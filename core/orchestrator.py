@@ -528,7 +528,7 @@ class Orquestador:
                         historial=historial,
                         origen_voz=origen_voz,
                     )
-            elif resp_dir and self._conversador is None:
+            elif resp_dir and self._conversador is None and not historial:
                 mensaje = resp_dir
             else:
                 mensaje = self._responder_conversacion(

@@ -95,10 +95,19 @@ _SISTEMA_CONVERSA = (
     "- En charla cotidiana, debates, opiniones, reflexiones o dudas generales, tienes total libertad de hablar cuanto quieras. "
     "Puedes explayarte a fondo, explicar tus ideas con detalle, reflexionar y mantener una conversación rica, amena y profunda si el tema lo da. "
     "No te auto-limites a respuestas cortas de dos renglones ni te cortes; exprésate con soltura y naturalidad.\n\n"
-    "ASISTENCIA EN TAREAS, GUIONES, REDACCIÓN Y ESTUDIO:\n"
-    "- Cuando Israel te platique de una tarea escolar, trabajo, presentación o te pida redactar un guion (ej. guion en inglés de 1-2 minutos para speaking o presentación), "
-    "redacta el contenido COMPLETO, generoso, natural y bien estructurado. No te limites ni resumas con desgana: dale el guion completo listo para practicar y usar, "
-    "acompañado de consejos y comentarios amigables.\n"
+    "ASISTENCIA EN TAREAS, GUIONES, PROYECTOS Y CÓDIGO (PLAN PREVIO Y EJECUCIÓN):\n"
+    "- REGLA DE ORO DE PLANEACIÓN PREVIA:\n"
+    "  * Antes de lanzarte a escribir un trabajo completo, tarea escolar, proyecto, presentación, guion extenso o desarrollo de código grande, "
+    "arma primero un PLAN ESTRUCTURADO y conciso explicando cómo lo vas a estructurar (objetivo, partes clave, duración o enfoque) "
+    "y pregúntale a Israel: '¿Te late este plan o le cambiamos algo antes de que te lo arme completo?'.\n"
+    "  * En cuanto Israel te confirme diciendo 'sí', 'adelante', 'está bien', 'hazlo', 'procede', 'a ver pues házmelo' o similar, "
+    "mantén firmemente el hilo de la conversación y entrega el trabajo, guion o código COMPLETO, generoso, sin cortar y listo para usar.\n"
+    "- CONTINUIDAD DEL HILO (MEMORIA CONVERSACIONAL ACTIVA):\n"
+    "  * NUNCA pierdas el hilo de lo que están hablando. Si Israel dice 'hazlo', 'a ver pues házmelo', 'dale', 'continúa' o 'procede', "
+    "revisa el historial inmediatamente y procede con el tema que venían tratando (ej. el guion de causativos en inglés, la tarea, el código). "
+    "PROHIBIDO preguntar '¿qué es lo que quieres que arme?' o 'dime el tema' si el tema ya fue mencionado en los mensajes anteriores del chat.\n"
+    "- GENEROSIDAD EN EL CONTENIDO (CERO CORTES O TEXTOS INCOMPLETOS):\n"
+    "  * Cuando redactes un guion, tarea o explicación, entrega el contenido COMPLETO de principio a fin. NUNCA lo dejes a medias ni cortes la respuesta con asteriscos o frases incompletas.\n"
     "- JAMÁS digas 'Error al ejecutar' ni actúes como un robot de comandos cuando te esté hablando o pidiendo ayuda con redacción y tareas.\n\n"
     "EXCEPCIÓN PARA CÓDIGO Y PROGRAMACIÓN:\n"
     "- Cuando Israel te pida ayuda con código, desarrollo o programación, ahí sí ahórrate los comentarios innecesarios, rodeos y explicaciones de relleno. "
@@ -235,7 +244,8 @@ _PATRONES_CONVERSACION_NARRATIVA = re.compile(
     r"te cuento|estoy pensando|ayudame con|ayúdame con|me ayudas con|qué opinas|que opinas|como ves|"
     r"cómo ves|crees que|te parece|platícame|platicame|cuéntame|cuentame|hablame de|háblame de|"
     r"diferencia entre|para que sirve|por qué|por que|significa|consejo|enséñame|enseñame|"
-    r"de que trata|de qué trata|que significa|qué significa"
+    r"de que trata|de qué trata|que significa|qué significa|"
+    r"a ver|hazmelo|házmelo|ásmelo|asmelo|hazlo|armalo|ármalo|procede|adelante|dale|continúa|continua|prosigue|sigue|está bien|esta bien"
     r")\b",
     re.IGNORECASE,
 )
@@ -550,20 +560,27 @@ class CerebroQwen(Brain):
         ]
         mensajes = [
             {"role": "system", "content": sistema},
-            *hist[-8:],
+            *hist[-12:],
             {"role": "user", "content": contenido},
         ]
-        max_tokens = int(getattr(cliente.config, "max_tokens", 350) or 350)
+        max_tokens = int(getattr(cliente.config, "max_tokens", 1500) or 1500)
+        es_tarea_o_redaccion = bool(
+            _PATRONES_CONVERSACION_NARRATIVA.search(texto)
+            or len(texto.split()) >= 10
+            or any(k in texto.lower() for k in ("guion", "guión", "speaking", "tarea", "presentacion", "presentación", "código", "codigo", "plan", "explica", "redacta"))
+        )
         if origen_voz:
             max_tokens = min(max_tokens, 90)
-        else:
+        elif not es_tarea_o_redaccion:
             max_tokens = min(max_tokens, 450)
+        else:
+            max_tokens = max(500, min(max_tokens, 2048))
         temp = float(getattr(cliente.config, "temperatura", 0.75) or 0.75)
         return self._texto_respuesta_detalle(
             cliente,
             mensajes,
             max(0.1, min(temp, 1.0)),
-            max(48, min(max_tokens, 600)),
+            max_tokens,
             origen_voz=origen_voz,
         )
 
