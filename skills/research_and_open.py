@@ -170,19 +170,25 @@ def investigar_y_abrir(parametros: Any, permisos: Any = None) -> str:
     if not hallazgos:
         return f"Investigué sobre '{query}', pero no encontré enlaces ni repositorios recientes."
 
-    # 2. Abrir pestañas en el navegador del usuario si open_results está activado
+    # 2. Abrir pestañas en el navegador del usuario de inmediato si open_results está activado
     urls = [h["url"] for h in hallazgos if h.get("url")]
     abrio = False
-    if open_results and urls:
-        abiertas = abrir_pestanas(urls)
-        abrio = abiertas > 0
+    if open_results:
+        # Si no hubo URLs específicas pero sí consulta, abrir la búsqueda web directa para respuesta instantánea
+        if not urls and query:
+            import urllib.parse
+            urls = [f"https://www.google.com/search?q={urllib.parse.quote(query)}"]
+        if urls:
+            abiertas = abrir_pestanas(urls)
+            abrio = abiertas > 0
 
     # 3. Resumir con Qwen o generar respuesta completa
     c = _cliente_llm()
     if c is not None:
         resumen = _resumir_con_llm(c, query, hallazgos, abrio)
         if resumen:
-            return resumen
+            from skills.apps import sanitizar_texto_salida
+            return sanitizar_texto_salida(resumen)
 
     # Fallback
     lineas = [f"Te encontré estos resultados sobre '{query}':"]
@@ -192,7 +198,8 @@ def investigar_y_abrir(parametros: Any, permisos: Any = None) -> str:
         lineas.append(f"{i}. {h.get('titulo', '')}{stars}{desc}")
     if abrio:
         lineas.append(f"\nYa te abrí las {len(urls)} pestañas en tu navegador.")
-    return "\n".join(lineas)
+    from skills.apps import sanitizar_texto_salida
+    return sanitizar_texto_salida("\n".join(lineas))
 
 
 # Alias en inglés para compatibilidad directa con tool-calling estilo DEX

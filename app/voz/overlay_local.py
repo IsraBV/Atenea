@@ -2174,7 +2174,7 @@ def main() -> int:
             if estado is None:
                 fallos_consecutivos += 1
                 # Si se conoce el PID del proceso padre y este ya no existe, cerrar inmediatamente.
-                # Si el proceso padre aún existe, no cerrar el overlay aunque la API esté momentáneamente ocupada.
+                # Si el proceso padre aún existe, NO cerrar el overlay aunque la API esté momentáneamente ocupada.
                 if padre_pid is not None:
                     try:
                         import psutil
@@ -2183,12 +2183,7 @@ def main() -> int:
                             break
                     except Exception:
                         pass
-                elif servidor_detectado and fallos_consecutivos >= 20:
-                    print("Atenea no responde tras 20 intentos. Cerrando overlay.")
-                    break
-                elif not servidor_detectado and fallos_consecutivos >= 30:
-                    print("No se pudo contactar a Atenea tras 30 intentos. Cerrando overlay.")
-                    break
+                # No auto-cerrar por fallos transitorios de red o alta carga del LLM/TTS
                 time.sleep(1.0)
                 continue
             else:

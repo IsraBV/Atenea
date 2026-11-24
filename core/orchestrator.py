@@ -154,7 +154,7 @@ class Orquestador:
         historial: list[dict[str, str]] | None = None,
         origen_voz: bool = False,
     ) -> str:
-        resp, _ = self._responder_conversacion_detalle(
+        resp, _ = self.responder_conversacion_detalle(
             texto,
             historial=historial,
             origen_voz=origen_voz,
@@ -170,13 +170,19 @@ class Orquestador:
         historial: list[dict[str, str]] | None = None,
         origen_voz: bool = False,
     ) -> tuple[str, str]:
-        return self._responder_conversacion_detalle(
+        t, pns = self._responder_conversacion_detalle(
             texto,
             imagenes=imagenes,
             contexto_proyecto=contexto_proyecto,
             historial=historial,
             origen_voz=origen_voz,
         )
+        try:
+            from skills.apps import sanitizar_texto_salida
+            t = sanitizar_texto_salida(t)
+        except Exception:
+            pass
+        return t, pns
 
     def _responder_conversacion_detalle(
         self,

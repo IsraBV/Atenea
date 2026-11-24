@@ -126,6 +126,52 @@ def reemplazar_urls_por_nombre_natural(texto: str) -> str:
     return resultado
 
 
+def limpiar_jerga_prohibida(texto: str) -> str:
+    """Elimina definitivamente palabras prohibidas como 'compa', 'bro', 'carnal', 'socio' de cualquier respuesta."""
+    if not isinstance(texto, str) or not texto:
+        return ""
+    t = texto
+    # Saludos o llamados directos con jerga: "Mira compa", "Hola bro", "Qué onda compa"
+    t = re.sub(
+        r"\b(mira|oye|hola|qué\s+onda|que\s+onda|buenas|va)\s*,\s*(?:compa|compita|bro|carnal(?:ito)?|socio|pana)\b",
+        r"\1, Israel",
+        t,
+        flags=re.IGNORECASE,
+    )
+    t = re.sub(
+        r"\b(mira|oye|hola|qué\s+onda|que\s+onda|buenas|va)\s+(?:compa|compita|bro|carnal(?:ito)?|socio|pana)\b",
+        r"\1, Israel",
+        t,
+        flags=re.IGNORECASE,
+    )
+    # Sueltos precedidos de coma: ", compa." -> ", Israel."
+    t = re.sub(
+        r",\s*(?:compa|compita|bro|carnal(?:ito)?|socio|pana)\b",
+        ", Israel",
+        t,
+        flags=re.IGNORECASE,
+    )
+    # Cualquier ocurrencia restante de jerga masculina en cualquier posición
+    t = re.sub(
+        r"\b(?:compa|compita|carnal(?:ito)?|socio|pana)\b",
+        "Israel",
+        t,
+        flags=re.IGNORECASE,
+    )
+    t = re.sub(r"\bbro\b", "Israel", t, flags=re.IGNORECASE)
+    # Limpiar duplicaciones accidentales como 'Israel Israel' o 'Israel, Israel'
+    t = re.sub(r"\bIsrael(?:,\s*|\s+)Israel\b", "Israel", t, flags=re.IGNORECASE)
+    return t
+
+
+def sanitizar_texto_salida(texto: str) -> str:
+    """Sanitiza todo texto devuelto por Atenea: reemplaza URLs por nombres limpios y elimina jerga prohibida."""
+    if not isinstance(texto, str) or not texto:
+        return ""
+    res = reemplazar_urls_por_nombre_natural(texto)
+    return limpiar_jerga_prohibida(res)
+
+
 def resolver_url(objetivo: str) -> str:
     obj = (objetivo or "").strip()
     if not obj:

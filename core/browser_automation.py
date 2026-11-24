@@ -183,6 +183,13 @@ def buscar_repositorios_github(query: str, max_results: int = 5) -> list[dict[st
     q_limpia = limpiar_query_github(query)
     resultados = _consultar_api_github(q_limpia, max_results)
 
+    # Si busca algo tipo voice studio / voicestudio o términos clave específicos
+    if not resultados and ("voice studio" in query.lower() or "voicestudio" in query.lower()):
+        for alt in ("voice studio", "VoiceStudio"):
+            resultados = _consultar_api_github(alt, max_results)
+            if resultados:
+                break
+
     # Si con la consulta limpia completa no hubo resultados, intentar con términos más concisos
     if not resultados and len(q_limpia.split()) > 2:
         palabras = q_limpia.split()
@@ -197,10 +204,6 @@ def buscar_web_ddgs(query: str, max_results: int = 5) -> list[dict[str, Any]]:
     # Si la consulta parece de software/tecnología pero usa palabras ambiguas como 'herramientas',
     # reforzar para evitar que el buscador devuelva martillos, taladros o ferreterías.
     q_busqueda = query
-    from datetime import datetime
-    ano_actual = datetime.now().year
-    if any(p in query.lower() for p in ("partido", "juego", "calendario", "proximo", "próximo", "siguiente")) and str(ano_actual) not in query:
-        q_busqueda = f"{q_busqueda} {ano_actual}"
     palabras_tec = ("diseño", "diseno", "herramientas", "tools", "aplicacion", "app", "ui", "ux", "codigo", "código")
     if any(p in query.lower() for p in palabras_tec) and not any(w in query.lower() for w in ("software", "digital", "github", "web")):
         q_busqueda = f"{query} software digital"

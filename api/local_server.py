@@ -769,34 +769,18 @@ def crear_app(
         )
         es_captura_overlay = bool("[ESTADO VISUAL EN TIEMPO REAL" in texto)
         if imagenes and not es_captura_overlay:
-            # 1. El usuario adjuntó o pegó una o más imágenes directamente en el chat (Ctrl+V, arrastrar o botón de adjuntar)
-            try:
-                from app.voz import vision_local
-                b64_in = None
-                if isinstance(imagenes[0], str) and "base64," in imagenes[0]:
-                    b64_in = imagenes[0].split("base64,")[1]
-                if pid:
-                    progreso.registrar_paso(pid, "Analyzing attached image with Gemma-Vision...", "reading")
-                analisis_img = vision_local.analizar_pantalla_multimodal(
-                    b64_in, prompt_usuario=texto, es_imagen_adjunta=True
-                )
-                if analisis_img:
-                    from skills.apps import reemplazar_urls_por_nombre_natural
-                    img_limpia = reemplazar_urls_por_nombre_natural(analisis_img)
-                    contexto_pantallas = (
-                        "[IMAGEN ADJUNTA/PEGADA POR ISRAEL EN EL CHAT - ANÁLISIS VISUAL DE ALTA FIDELIDAD]:\n"
-                        f"{img_limpia}\n\n"
-                        "[INSTRUCCIÓN ESTRICTA PARA ATENEA]: Israel acaba de pegar o adjuntar esta imagen directamente en el chat.\n"
-                        "- Comenta lo que se observa de forma 100% natural, cercana y relajada como su compañera que está viendo el monitor con él (ej. 'Veo que estás en YouTube...', 'Tienes abierto...').\n"
-                        "- PROHIBIDO usar lenguaje robótico o forense como 'Veo que me pasaste una captura de un navegador' o 'La pestaña activa es...'.\n"
-                        "- PROHIBIDO terminantemente recitar URLs, enlaces técnicos o parámetros (como 'youtube.com/watch?...'). Refiérete a las webs y apps solo por su nombre común (YouTube, Discord, Chrome, etc.).\n"
-                        "- IDENTIDAD CLARA: La barra o dock superior que dice 'ATENEA' eres TÚ misma (el overlay de Atenea). Israel se llama Israel; jamás digas 'una barra con tu nombre ATENEA'.\n"
-                        "- Termina siempre tu respuesta con ideas y oraciones completas, sin cortar la frase a medias."
-                    )
-                if pid:
-                    progreso.registrar_paso(pid, "Gemma-Vision analyzed attached image successfully", "search")
-            except Exception:
-                pass
+            # 1. El usuario adjuntó o pegó una o más imágenes directamente en el chat
+            if pid:
+                progreso.registrar_paso(pid, "Inspecting attached image with multimodal vision...", "reading")
+            contexto_pantallas = (
+                "[IMAGEN ADJUNTA/PEGADA POR ISRAEL EN EL CHAT - VISIÓN MULTIMODAL DIRECTA]:\n"
+                "[INSTRUCCIÓN ESTRICTA PARA ATENEA]: Israel acaba de pegar o adjuntar esta imagen directamente en el chat.\n"
+                "- Comenta lo que se observa de forma 100% natural, cercana y relajada como su compañera que está viendo el monitor con él (ej. 'Veo que estás en YouTube...', 'Tienes abierto...').\n"
+                "- PROHIBIDO usar lenguaje robótico o forense como 'Veo que me pasaste una captura de un navegador' o 'La pestaña activa es...'.\n"
+                "- PROHIBIDO terminantemente recitar URLs, enlaces técnicos o parámetros (como 'youtube.com/watch?...'). Refiérete a las webs y apps solo por su nombre común (YouTube, Discord, Chrome, etc.).\n"
+                "- IDENTIDAD CLARA: La barra o dock superior que dice 'ATENEA' eres TÚ misma (el overlay de Atenea). Israel se llama Israel; jamás digas 'una barra con tu nombre ATENEA'.\n"
+                "- Termina siempre tu respuesta con ideas y oraciones completas, sin cortar la frase a medias."
+            )
         elif es_captura_overlay:
             # Ya viene con el reporte visual estructurado desde el botón del overlay
             pass
@@ -833,7 +817,8 @@ def crear_app(
         meta_u: dict[str, Any] = {}
         if imagenes:
             meta_u["imagenes"] = len(imagenes)
-        chats.agregar_mensaje(chat_id, "user", texto or ("[imagen]" if imagenes else ""), meta=meta_u)
+        m_u = chats.agregar_mensaje(chat_id, "user", texto or ("[imagen]" if imagenes else ""), meta=meta_u)
+        msg_u_id = str(m_u.get("id") or "") if isinstance(m_u, dict) else ""
         if chat_obj.get("titulo") in {"Nuevo chat", "", None} and texto:
             chats.tocar_chat(chat_id, titulo=texto[:60])
 
@@ -891,17 +876,18 @@ def crear_app(
                 historial=hist_filtrado,
                 origen_voz=peticion.origen_voz,
             )
-            from skills.apps import reemplazar_urls_por_nombre_natural
-            respuesta = reemplazar_urls_por_nombre_natural(respuesta)
+            from skills.apps import sanitizar_texto_salida
+            respuesta = sanitizar_texto_salida(respuesta)
             orch.auditar(accion="conversacion", parametros={"chars": len(texto), "imagenes": len(imagenes), "chat_id": chat_id}, nivel=0, decision="aceptada", resultado=respuesta)
             orch.registrar_texto(texto or "[imagen]", "conversacion", "aceptada", 0)
             pasos_hist = progreso.obtener_pasos(pid)
-            chats.agregar_mensaje(chat_id, "assistant", respuesta, pensamiento=pensamiento, meta={"imagenes": len(imagenes), "pasos": pasos_hist})
+            m_a = chats.agregar_mensaje(chat_id, "assistant", respuesta, pensamiento=pensamiento, meta={"imagenes": len(imagenes), "pasos": pasos_hist})
+            msg_a_id = str(m_a.get("id") or "") if isinstance(m_a, dict) else ""
             try:
                 orch._ultimo_mensaje_overlay = str(respuesta or "")[:300]
             except Exception:
                 pass
-            r = {"ok": True, "decision": "aceptada", "mensaje": respuesta, "accion": "conversacion", "nivel": 0, "datos": None, "chat_id": chat_id, "proyecto": proyecto, "pasos": pasos_hist}
+            r = {"ok": True, "decision": "aceptada", "mensaje": respuesta, "accion": "conversacion", "nivel": 0, "datos": None, "chat_id": chat_id, "proyecto": proyecto, "pasos": pasos_hist, "mensaje_id": msg_a_id, "user_mensaje_id": msg_u_id}
             if pensamiento:
                 r["pensamiento"] = pensamiento
             voz = config_panel.leer_voz(base_config)
@@ -941,16 +927,22 @@ def crear_app(
                 )
                 msg_ej = res_ej.mensaje or "Acción confirmada y ejecutada."
                 pen_ej = res_ej.pensamiento or ""
+                from skills.apps import sanitizar_texto_salida
+                msg_ej = sanitizar_texto_salida(msg_ej)
                 pasos_hist = progreso.obtener_pasos(pid)
-                chats.agregar_mensaje(chat_id, "assistant", msg_ej, pensamiento=pen_ej, meta={"accion": res_ej.accion, "decision": "aceptada", "pasos": pasos_hist})
+                m_a = chats.agregar_mensaje(chat_id, "assistant", msg_ej, pensamiento=pen_ej, meta={"accion": res_ej.accion, "decision": "aceptada", "pasos": pasos_hist})
+                msg_a_id = str(m_a.get("id") or "") if isinstance(m_a, dict) else ""
                 try:
                     orch._ultimo_mensaje_overlay = msg_ej[:300]
                 except Exception:
                     pass
                 d = res_ej.to_dict()
+                d["mensaje"] = msg_ej
                 d["chat_id"] = chat_id
                 d["proyecto"] = proyecto
                 d["pasos"] = pasos_hist
+                d["mensaje_id"] = msg_a_id
+                d["user_mensaje_id"] = msg_u_id
                 voz = config_panel.leer_voz(base_config)
                 if bool(voz.get("tts_habilitado")) and msg_ej:
                     try:
@@ -967,6 +959,18 @@ def crear_app(
                     except Exception:
                         pass
                 return d
+            except Exception:
+                pass
+
+        if historial:
+            try:
+                from skills.research_and_open import establecer_historial as est_ro
+                est_ro(historial)
+            except Exception:
+                pass
+            try:
+                from skills.web_research import establecer_historial as est_wr
+                est_wr(historial)
             except Exception:
                 pass
 
@@ -1076,10 +1080,13 @@ def crear_app(
             peticion.texto, propuesta.accion, resultado.decision, resultado.nivel
         )
         d = resultado.to_dict()
-        msg = str(d.get("mensaje") or "")
+        from skills.apps import sanitizar_texto_salida
+        msg = sanitizar_texto_salida(str(d.get("mensaje") or ""))
+        d["mensaje"] = msg
         pen = str(d.get("pensamiento") or "") if isinstance(d.get("pensamiento"), str) else ""
         pasos_hist = progreso.obtener_pasos(pid)
-        chats.agregar_mensaje(chat_id, "assistant", msg, pensamiento=pen, meta={"accion": d.get("accion"), "decision": d.get("decision"), "pasos": pasos_hist})
+        m_a = chats.agregar_mensaje(chat_id, "assistant", msg, pensamiento=pen, meta={"accion": d.get("accion"), "decision": d.get("decision"), "pasos": pasos_hist})
+        msg_a_id = str(m_a.get("id") or "") if isinstance(m_a, dict) else ""
         try:
             orch._ultimo_mensaje_overlay = msg[:300]
         except Exception:
@@ -1087,6 +1094,8 @@ def crear_app(
         d["chat_id"] = chat_id
         d["proyecto"] = proyecto
         d["pasos"] = pasos_hist
+        d["mensaje_id"] = msg_a_id
+        d["user_mensaje_id"] = msg_u_id
         voz = config_panel.leer_voz(base_config)
         debe_reproducir_local = bool(peticion.origen_voz)
         if pid and msg and bool(voz.get("tts_habilitado")):
@@ -1367,8 +1376,19 @@ def crear_app(
             except Exception:
                 pass
 
+        def _precargar_recursos() -> None:
+            time.sleep(2.0)
+            try:
+                from app.voz import tts_local
+                tts_local.precargar_xtts()
+            except Exception:
+                pass
+
         threading.Thread(
             target=_auto_lanzar_overlay, daemon=True, name="atenea-startup-overlay"
+        ).start()
+        threading.Thread(
+            target=_precargar_recursos, daemon=True, name="atenea-preload-xtts"
         ).start()
 
     @app.on_event("shutdown")

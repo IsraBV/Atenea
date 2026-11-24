@@ -184,9 +184,15 @@ class ChatStore:
     def retroceder_desde_mensaje(self, chat_id: str, mensaje_id: str, incluir_mismo: bool = True) -> list[str]:
         cid = str(chat_id or "").strip()
         mid = str(mensaje_id or "").strip()
-        if not cid or not mid:
+        if not cid:
             return []
-        fila = self._conn.execute("SELECT creado FROM mensajes WHERE id=? AND chat_id=?", (mid, cid)).fetchone()
+        if not mid or mid.lower() in ("ultimo", "last"):
+            fila = self._conn.execute(
+                "SELECT id, creado FROM mensajes WHERE chat_id=? AND rol='user' ORDER BY creado DESC LIMIT 1",
+                (cid,),
+            ).fetchone()
+        else:
+            fila = self._conn.execute("SELECT id, creado FROM mensajes WHERE id=? AND chat_id=?", (mid, cid)).fetchone()
         if not fila:
             return []
         creado_target = fila["creado"]

@@ -573,8 +573,8 @@ class CerebroQwen(Brain):
                     limpio = resumen.strip()
             if not limpio:
                 return None
-            from skills.apps import reemplazar_urls_por_nombre_natural
-            limpio = reemplazar_urls_por_nombre_natural(limpio)
+            from skills.apps import sanitizar_texto_salida
+            limpio = sanitizar_texto_salida(limpio)
             if pensamiento:
                 pensamiento = _limpiar_canales_qwen(pensamiento)
                 if self._parece_prompt_eco(pensamiento):
@@ -607,13 +607,15 @@ class CerebroQwen(Brain):
             return None
         contenido: Any = texto[:4000]
         imgs = [i for i in (imagenes or []) if isinstance(i, str) and i.startswith("data:image/")]
-        soporta_multimodal = False
-        try:
-            mod = str(getattr(cliente.config, "modelo", "") or "").lower()
-            if any(k in mod for k in ("-vl", "vision", "multimodal", "llava", "omni", "pixtral")):
-                soporta_multimodal = True
-        except Exception:
-            soporta_multimodal = False
+        # Si hay imágenes presentes y el backend tiene mmproj o modelo multimodal activo
+        soporta_multimodal = bool(imgs)
+        if not soporta_multimodal:
+            try:
+                mod = str(getattr(cliente.config, "modelo", "") or "").lower()
+                if any(k in mod for k in ("-vl", "vision", "multimodal", "llava", "omni", "pixtral", "mmproj", "qwen")):
+                    soporta_multimodal = True
+            except Exception:
+                soporta_multimodal = False
 
         if imgs and soporta_multimodal:
             partes: list[dict[str, Any]] = []
