@@ -8,6 +8,7 @@ import base64
 import io
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -188,14 +189,96 @@ def obtener_telemetria() -> dict[str, Any]:
 
     try:
         import ctypes
+        import winreg
         from ctypes import wintypes
 
         user32 = ctypes.windll.user32
+
+        class MONITORINFOEXW(ctypes.Structure):
+            _fields_ = [
+                ("cbSize", wintypes.DWORD),
+                ("rcMonitor", wintypes.RECT),
+                ("rcWork", wintypes.RECT),
+                ("dwFlags", wintypes.DWORD),
+                ("szDevice", wintypes.WCHAR * 32),
+            ]
+
+        class DISPLAY_DEVICEW(ctypes.Structure):
+            _fields_ = [
+                ("cb", wintypes.DWORD),
+                ("DeviceName", wintypes.WCHAR * 32),
+                ("DeviceString", wintypes.WCHAR * 128),
+                ("StateFlags", wintypes.DWORD),
+                ("DeviceID", wintypes.WCHAR * 128),
+                ("DeviceKey", wintypes.WCHAR * 128),
+            ]
+
+        # Extraer nombres amigables de hardware desde el descriptor EDID en registro de Windows
+        edid_nombres: dict[str, str] = {}
+        try:
+            base_key = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Enum\DISPLAY")
+            for i in range(winreg.QueryInfoKey(base_key)[0]):
+                dev_name = winreg.EnumKey(base_key, i)
+                dev_k = winreg.OpenKey(base_key, dev_name)
+                for j in range(winreg.QueryInfoKey(dev_k)[0]):
+                    inst_name = winreg.EnumKey(dev_k, j)
+                    try:
+                        pk = winreg.OpenKey(dev_k, rf"{inst_name}\Device Parameters")
+                        edid, _ = winreg.QueryValueEx(pk, "EDID")
+                        for off in (54, 72, 90, 108):
+                            if off + 18 <= len(edid):
+                                desc = edid[off : off + 18]
+                                if desc[:3] == b"\x00\x00\x00" and desc[3] in (0xFC, 0xFE):
+                                    nom_txt = (
+                                        desc[5:]
+                                        .split(b"\n")[0]
+                                        .split(b"\x00")[0]
+                                        .decode("ascii", errors="ignore")
+                                        .strip()
+                                    )
+                                    if nom_txt:
+                                        edid_nombres[f"{dev_name}\\{inst_name}".upper()] = nom_txt
+                                        edid_nombres[inst_name.upper()] = nom_txt
+                                        edid_nombres[dev_name.upper()] = nom_txt
+                                        break
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
         monitores = []
 
         def _cb(hMonitor, hdcMonitor, lprcMonitor, dwData):
             r = lprcMonitor.contents
+            info = MONITORINFOEXW()
+            info.cbSize = ctypes.sizeof(MONITORINFOEXW)
+            user32.GetMonitorInfoW(hMonitor, ctypes.byref(info))
+
+            dev = DISPLAY_DEVICEW()
+            dev.cb = ctypes.sizeof(DISPLAY_DEVICEW)
+            user32.EnumDisplayDevicesW(info.szDevice, 0, ctypes.byref(dev), 1)
+
+            dev_str = dev.DeviceString.strip()
+            dev_id = dev.DeviceID.strip()
+
+            nombre_real = ""
+            parts = dev_id.replace("#", "\\").split("\\")
+            if len(parts) >= 3:
+                k1 = f"{parts[1]}\\{parts[2]}".upper()
+                nombre_real = edid_nombres.get(k1, "")
+            if not nombre_real and dev_str and dev_str != "Generic PnP Monitor":
+                nombre_real = dev_str
+            if not nombre_real:
+                for k, v in edid_nombres.items():
+                    if k in dev_id.upper():
+                        nombre_real = v
+                        break
+            if not nombre_real:
+                nombre_real = dev_str if dev_str and dev_str != "Generic PnP Monitor" else ""
+
             monitores.append({
+                "nombre": nombre_real,
+                "device": info.szDevice,
                 "left": int(r.left),
                 "top": int(r.top),
                 "right": int(r.right),
@@ -516,9 +599,11 @@ def obtener_contexto_pantallas(pregunta_usuario: str = "", b64: str | None = Non
     for idx, mon in enumerate(monitores):
         pos = posiciones[idx] if idx < len(posiciones) else f"Monitor {idx + 1}"
         ancho, alto = mon.get("ancho", 0), mon.get("alto", 0)
+        nom_hw = str(mon.get("nombre") or "").strip()
+        etiqueta_mon = f"{nom_hw} ({pos})" if nom_hw else f"Monitor {idx + 1} ({pos})"
         if idx in visibles:
             wins = ventanas_por_monitor.get(idx, [])
-            lineas.append(f"* Monitor {idx + 1} ({pos}, resolución {ancho}x{alto}) [VISIBLE / COMPARTIDO EN VERDE]:")
+            lineas.append(f"* {etiqueta_mon} [resolución {ancho}x{alto}] [VISIBLE / COMPARTIDO EN VERDE]:")
             if not wins:
                 lineas.append("  - Escritorio o sin aplicaciones maximizadas en esta pantalla.")
             else:
@@ -544,7 +629,7 @@ def obtener_contexto_pantallas(pregunta_usuario: str = "", b64: str | None = Non
                 except Exception:
                     pass
         else:
-            lineas.append(f"* Monitor {idx + 1} ({pos}, resolución {ancho}x{alto}) [PRIVADO / EN ROJO]: Oculto por Israel (no tienes visión ni datos de este monitor).")
+            lineas.append(f"* {etiqueta_mon} [resolución {ancho}x{alto}] [PRIVADO / EN ROJO]: Oculto por Israel (no tienes visión ni datos de este monitor).")
 
     return "\n".join(lineas)
 

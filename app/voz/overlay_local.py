@@ -738,9 +738,11 @@ class OverlayLocal:
             icono = "👁️" if esta_activo else "🔒"
             estado_txt = "VERDE (Activo)" if esta_activo else "ROJO (Oculto)"
 
+            nombre_mon = str(m.get("nombre") or "").strip() or f"Monitor {idx + 1}"
+
             btn_mon = tk.Button(
                 self._mon_cards_frame,
-                text=f"{icono} Monitor {idx + 1} ({pos})\n[{estado_txt}]",
+                text=f"{icono} {nombre_mon}\n[{estado_txt}]",
                 command=lambda i=idx: self._toggle_monitor_click(i),
                 bg=bg_color,
                 fg=fg_color,
@@ -879,7 +881,24 @@ class OverlayLocal:
                     bg=BG_CARD,
                     fg=lbl_color,
                     font=("Segoe UI", 8, "bold"),
-                ).pack(side="left", padx=(0, 6))
+                ).pack(side="left", padx=(0, 4))
+
+                if not conectado:
+                    tk.Button(
+                        self._obs_sc_row,
+                        text="▶️ Abrir OBS",
+                        command=lambda: self._ejecutar_accion_obs("escena", escenas[0] if escenas else "Scene"),
+                        bg=BG_PANEL,
+                        fg=PURPLE_SOFT,
+                        activebackground=PURPLE,
+                        activeforeground="#FFFFFF",
+                        relief="flat",
+                        bd=0,
+                        padx=5,
+                        pady=1,
+                        cursor="hand2",
+                        font=("Segoe UI", 8, "bold"),
+                    ).pack(side="left", padx=2)
 
                 for sc in escenas:
                     es_activa = (sc == escena_actual) and conectado
