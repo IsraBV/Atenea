@@ -2741,6 +2741,11 @@
         btnRewind.innerHTML = "<span>↩️</span> Regresar";
         btnRewind.onclick = async function(e) {
           e.stopPropagation();
+          // Interrumpir en automático a Atenea (voz, audio y generación en curso)
+          try {
+            interrumpirGeneracion();
+          } catch(_err) {}
+
           var entrada = $("entrada");
           if (entrada) {
             entrada.value = texto || "";
@@ -2748,6 +2753,9 @@
             entrada.style.height = "auto";
             entrada.style.height = Math.min(entrada.scrollHeight, 180) + "px";
           }
+          enviandoMensaje = false;
+          actualizarBotonParada(false);
+
           if (chatActual && chatActual.id && mensajeId) {
             try {
               await api("/chats/" + encodeURIComponent(chatActual.id) + "/retroceder", {
@@ -2758,6 +2766,10 @@
             } catch(err) {
               console.warn("Error retrocediendo chat:", err);
             }
+          }
+          if (entrada) {
+            entrada.focus();
+            entrada.setSelectionRange(entrada.value.length, entrada.value.length);
           }
         };
         act.appendChild(btnRewind);
