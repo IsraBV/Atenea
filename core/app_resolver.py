@@ -53,6 +53,7 @@ ALIAS_COMUNES: dict[str, list[str]] = {
 def _norm(s: str) -> str:
     base = unicodedata.normalize("NFKD", s or "")
     sin = "".join(c for c in base if not unicodedata.combining(c))
+    sin = re.sub(r"[-_®™©.]+", " ", sin)
     return re.sub(r"\s+", " ", sin.lower()).strip()
 
 
@@ -253,6 +254,38 @@ def _buscar_epic_games(nombre: str) -> list[dict[str, str]]:
     return candidatos
 
 
+def _buscar_escritorio(nombre: str) -> list[dict[str, str]]:
+    consulta = _norm(nombre)
+    if not consulta or len(consulta) < 2 or os.name != "nt":
+        return []
+    desktops = [
+        Path(os.environ.get("USERPROFILE", "")) / "Desktop",
+        Path(os.environ.get("PUBLIC", "")) / "Desktop",
+    ]
+    tokens = [t for t in re.split(r"[,o\s_]+", consulta) if len(t) >= 3 and t not in ("para", "este", "esta", "con", "juego", "abrir")]
+    candidatos: list[dict[str, str]] = []
+    for d in desktops:
+        if not d.is_dir():
+            continue
+        try:
+            for item in d.iterdir():
+                if item.suffix.lower() in (".lnk", ".url", ".exe"):
+                    stem_norm = _norm(item.stem)
+                    coincide = (consulta in stem_norm) or (stem_norm in consulta)
+                    if not coincide and tokens:
+                        coincide = any(t in stem_norm for t in tokens)
+                    if coincide:
+                        candidatos.append({
+                            "id": _slug(item.stem),
+                            "ejecutable": str(item),
+                            "origen": "desktop",
+                            "nombre": item.stem,
+                        })
+        except Exception:
+            pass
+    return candidatos
+
+
 def _buscar_app_paths(nombre: str) -> list[dict[str, str]]:
     consulta = _norm(nombre)
     if not consulta or os.name != "nt":
@@ -334,6 +367,26 @@ def resolver_app(nombre: str) -> dict[str, Any] | None:
                 "nombre": "NohBoard",
             }
     terminos = [nombre]
+    # Limpiar prefijos comunes como 'juego de', 'el juego de', 'abrir el juego de', 'app de', etc.
+    limpio = re.sub(
+        r"^(?:(?:abre|abrir|pon|inicia|iniciar|ejecuta|ejecutar|podrias|podrías)\s+)?(?:(?:el|la|los|las)\s+)?(?:juego|videojuego|app|programa|aplicacion|aplicación)\s+(?:de\s+)?",
+        "",
+        n_norm,
+        flags=re.IGNORECASE,
+    ).strip(" ?¿.!¡")
+    if limpio and limpio not in terminos:
+        terminos.append(limpio)
+    # Extraer palabras/tokens clave para juegos o apps compuestas (ej. 'batman', 'arkham', 'god of war', 'cs2')
+    sub_tokens = [t for t in re.split(r"[,o\s_]+", limpio) if len(t) >= 4 and t not in ("juego", "abrir", "podrias", "este", "para", "silum")]
+    for st in sub_tokens:
+        if st not in terminos:
+            terminos.append(st)
+    if "silum" in n_norm or "asylum" in n_norm:
+        if "arkham" not in terminos:
+            terminos.append("arkham")
+        if "batman" not in terminos:
+            terminos.append("batman")
+
     for k, v in ALIAS_COMUNES.items():
         kn = _norm(k)
         if kn == n_norm or kn in n_norm or n_norm in kn or _similitud(n_norm, kn) >= 0.72:
@@ -347,6 +400,8 @@ def resolver_app(nombre: str) -> dict[str, Any] | None:
 
     cands: list[dict[str, str]] = []
     for termino in terminos:
+        # 0. Accesos directos y juegos de escritorio
+        cands.extend(_buscar_escritorio(termino))
         # 1. Comprobar ruta directa en PATH
         w = shutil.which(termino) or shutil.which(f"{termino}.exe")
         if w and es_objetivo_app_valido(w):
@@ -390,6 +445,8 @@ def resolver_app(nombre: str) -> dict[str, Any] | None:
             sc += 8
         if "\\windowsapps\\" in exe.lower():
             sc += 3
+        if c.get("origen") == "desktop":
+            sc -= 3
         if c.get("origen") == "epic_manifest":
             sc -= 2
         if c.get("origen") == "start_menu":

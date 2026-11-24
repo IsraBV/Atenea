@@ -48,4 +48,17 @@ def cargar_env(ruta: Path | None = None) -> Path:
     except Exception:
         pass
 
+    # Auto-detectar contraseña de OBS WebSocket si existe en la configuración local de OBS
+    if "ATENEA_OBS_PASSWORD" not in os.environ:
+        try:
+            import json
+            obs_cfg = Path(os.environ.get("APPDATA", "")) / "obs-studio" / "plugin_config" / "obs-websocket" / "config.json"
+            if obs_cfg.exists():
+                d_cfg = json.loads(obs_cfg.read_text(encoding="utf-8"))
+                pwd = d_cfg.get("server_password", "")
+                if pwd:
+                    os.environ["ATENEA_OBS_PASSWORD"] = str(pwd)
+        except Exception:
+            pass
+
     return env_path

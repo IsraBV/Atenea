@@ -314,6 +314,14 @@ def _obs_solicitar(
             if isinstance(autenticacion, dict):
                 password = os.environ.get(password_env, "")
                 if not password:
+                    try:
+                        obs_cfg = Path(os.environ.get("APPDATA", "")) / "obs-studio" / "plugin_config" / "obs-websocket" / "config.json"
+                        if obs_cfg.exists():
+                            d_cfg = json.loads(obs_cfg.read_text(encoding="utf-8"))
+                            password = d_cfg.get("server_password", "")
+                    except Exception:
+                        pass
+                if not password:
                     raise RuntimeError(
                         "OBS exige contrasena; define la variable "
                         f"{password_env} con la del servidor WebSocket"
