@@ -313,7 +313,7 @@ def _obs_solicitar(
             autenticacion = datos_hello.get("authentication")
             if isinstance(autenticacion, dict):
                 password = os.environ.get(password_env, "")
-                if not password:
+                if not password and "PYTEST_CURRENT_TEST" not in os.environ:
                     try:
                         obs_cfg = Path(os.environ.get("APPDATA", "")) / "obs-studio" / "plugin_config" / "obs-websocket" / "config.json"
                         if obs_cfg.exists():

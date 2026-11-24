@@ -1437,53 +1437,52 @@ def crear_app(
         _forzar_cierre_overlay()
         return {"ok": True, "mensaje": "Overlay detenido."}
 
-    def _obtener_escenas_obs_disco() -> list[str]:
+    def _obtener_escenas_obs_disco() -> tuple[list[str], str]:
         escenas: list[str] = []
+        escena_actual = ""
         try:
             scenes_dir = Path(os.environ.get("APPDATA", "")) / "obs-studio" / "basic" / "scenes"
             if scenes_dir.is_dir():
-                ini_file = Path(os.environ.get("APPDATA", "")) / "obs-studio" / "global.ini"
-                col_activa = ""
-                if ini_file.is_file():
-                    for line in ini_file.read_text(encoding="utf-8", errors="ignore").splitlines():
-                        if line.startswith("SceneCollectionFile="):
-                            col_activa = line.split("=", 1)[1].strip()
-                            break
-                archivos_json: list[Path] = []
-                if col_activa and (scenes_dir / f"{col_activa}.json").is_file():
-                    archivos_json.append(scenes_dir / f"{col_activa}.json")
-                for p in scenes_dir.glob("*.json"):
-                    if p not in archivos_json and not p.name.endswith(".bak"):
-                        archivos_json.append(p)
+                archivos_json = [p for p in scenes_dir.glob("*.json") if not p.name.endswith(".bak")]
+                # Ordenar por fecha de modificacion para tomar la coleccion real activa en uso
+                archivos_json.sort(key=lambda p: p.stat().st_mtime, reverse=True)
                 for p in archivos_json:
-                    d = json.loads(p.read_text(encoding="utf-8", errors="ignore"))
-                    for s in d.get("scene_order", []):
-                        nom = s.get("name") if isinstance(s, dict) else str(s)
-                        if nom and nom not in escenas:
-                            escenas.append(nom)
-                    for s in d.get("sources", []):
-                        if isinstance(s, dict) and s.get("id") == "scene":
-                            nom = s.get("name")
-                            if nom and nom not in escenas:
-                                escenas.append(nom)
+                    try:
+                        d = json.loads(p.read_text(encoding="utf-8", errors="ignore"))
+                        so = d.get("scene_order", [])
+                        if so:
+                            for s in so:
+                                nom = s.get("name") if isinstance(s, dict) else str(s)
+                                if nom and nom not in escenas:
+                                    escenas.append(nom)
+                            escena_actual = str(
+                                d.get("current_scene")
+                                or d.get("current_program_scene")
+                                or (escenas[0] if escenas else "")
+                            )
+                            if escenas:
+                                break
+                    except Exception:
+                        pass
         except Exception:
             pass
-        return escenas
+        return escenas, escena_actual
 
     @app.get("/obs/estado", dependencies=dependencia)
     def obs_estado() -> dict[str, Any]:
         from skills.screen_capture import _obs_solicitar
         cfg = cargar_config(base_config)
         conexion = (str(cfg.obs_host), int(cfg.obs_puerto), str(cfg.obs_password_env), float(cfg.obs_timeout))
-        escenas_disco = _obtener_escenas_obs_disco()
-        default_scenes = escenas_disco or ["Principal", "Juego", "Charla / BRB", "Cámara grande", "Final"]
+        escenas_disco, escena_disco = _obtener_escenas_obs_disco()
+        default_scenes = escenas_disco or ["Starting", "Ahoritaa veng", "Scene", "Ending"]
+        default_current = escena_disco or (default_scenes[0] if default_scenes else "Scene")
         try:
             rec_status = _obs_solicitar(*conexion, "GetRecordStatus")
             stream_status = _obs_solicitar(*conexion, "GetStreamStatus")
             scenes_data = _obs_solicitar(*conexion, "GetSceneList")
             grabando = bool(rec_status.get("outputActive", False))
             transmitiendo = bool(stream_status.get("outputActive", False))
-            escena_actual = str(scenes_data.get("currentProgramSceneName", default_scenes[0]))
+            escena_actual = str(scenes_data.get("currentProgramSceneName", default_current))
             raw_scenes = scenes_data.get("scenes", [])
             escenas = [s.get("sceneName", s) if isinstance(s, dict) else str(s) for s in raw_scenes] or default_scenes
             return {
@@ -1500,7 +1499,7 @@ def crear_app(
                 "conectado": False,
                 "grabando": False,
                 "transmitiendo": False,
-                "escena_actual": default_scenes[0] if default_scenes else "Principal",
+                "escena_actual": default_current,
                 "escenas": default_scenes,
                 "mensaje": f"OBS desconectado ({exc})",
             }
