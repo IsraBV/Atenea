@@ -1,0 +1,499 @@
+"""Cambios de configuracion que aprueba Israel desde el panel.
+
+Atenea nunca llama a estas funciones: solo el endpoint del panel, previa
+confirmacion explicita del usuario y con el token de la API. Todo se valida,
+se comprueba reparsando el TOML y se escribe de forma atomica (R2/D7).
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import secrets
+import sys
+import tomllib
+from pathlib import Path
+from typing import Any
+
+from core.permissions import DIR_CONFIG, RAIZ
+
+ID_APP = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+SIMPLE_EXE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}\.exe$", re.IGNORECASE)
+
+# Propuestas en RAM: el chat solo sugiere, nunca concede permisos.
+_propuestas: dict[str, str] = {}
+
+_EJECUTABLES_SUGERIDOS = {
+    "spotify": "spotify.exe",
+    "discord": "Discord.exe",
+    "obs": "obs64.exe",
+    "chrome": "chrome.exe",
+    "firefox": "firefox.exe",
+}
+
+RUTA_DATOS_LOCAL = Path(
+    os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")
+) / "Atenea"
+
+
+def ruta_token_local() -> Path:
+    """Token compartido por el servidor y el lanzador del escritorio.
+
+    Vive fuera del repositorio. ``ATENEA_TOKEN_PATH`` permite aislarlo en
+    pruebas o en una instalación distinta.
+    """
+    return Path(
+        os.environ.get("ATENEA_TOKEN_PATH", RUTA_DATOS_LOCAL / "token.txt")
+    ).expanduser()
+
+
+def leer_token_local() -> str:
+    """Devuelve el token guardado, o ``''`` si todavía no existe."""
+    ruta = ruta_token_local()
+    if not ruta.is_file():
+        return ""
+    return ruta.read_text(encoding="utf-8").strip()
+
+
+def crear_token_local() -> str:
+    """Crea el token una sola vez; nunca sobrescribe uno existente."""
+    actual = leer_token_local()
+    if actual:
+        return actual
+    token = secrets.token_urlsafe(32)
+    ruta = ruta_token_local()
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    ruta.write_text(token + "\n", encoding="utf-8", newline="\n")
+    return token
+
+
+class ConfigInvalida(ValueError):
+    """El cambio pedido no cumple las reglas de la lista blanca."""
+
+
+def validar_app(app: str, ejecutable: str) -> tuple[str, str]:
+    """Devuelve el id y el ejecutable normalizados o lanza ConfigInvalida."""
+    id_app = str(app).strip().lower()
+    if not ID_APP.fullmatch(id_app):
+        raise ConfigInvalida("el id debe usar letras minusculas, numeros o guion bajo")
+    valor = str(ejecutable).strip().strip("'\"")
+    if not valor or any(caracter in valor for caracter in "\r\n\t"):
+        raise ConfigInvalida("el ejecutable no puede estar vacio ni tener saltos de linea")
+    if valor.lower().startswith("shell:appsfolder\\"):
+        if len(valor) <= len("shell:AppsFolder\\") or any(c in valor for c in ["\"", "'", ";", "&", "|", "`"]):
+            raise ConfigInvalida("AppID de AppsFolder invalido")
+        return id_app, valor
+        raise ConfigInvalida("el ejecutable no puede estar vacio ni tener saltos de linea")
+    if "/" in valor or "\\" in valor:
+        ruta = Path(valor)
+        if not ruta.is_absolute():
+            raise ConfigInvalida("la ruta del ejecutable debe ser absoluta")
+        if ruta.suffix.lower() != ".exe":
+            raise ConfigInvalida("la ruta debe apuntar a un .exe")
+        resuelta = ruta.resolve()
+        if resuelta == RAIZ or resuelta.is_relative_to(RAIZ):
+            raise ConfigInvalida("no se puede ejecutar codigo del propio proyecto")
+        return id_app, str(resuelta)
+    if not SIMPLE_EXE.fullmatch(valor):
+        raise ConfigInvalida("el nombre simple debe terminar en .exe")
+    return id_app, valor
+
+
+def leer_apps(dir_config: Path | None = None) -> dict[str, str]:
+    base = Path(dir_config) if dir_config is not None else DIR_CONFIG
+    ruta = base / "allowed_apps.toml"
+    if not ruta.exists():
+        return {}
+    with ruta.open("rb") as fh:
+        datos = tomllib.load(fh)
+    crudos = datos.get("apps", {})
+    return {str(k).strip().lower(): str(v) for k, v in crudos.items()}
+
+
+def _escribir_atomico(ruta: Path, contenido: str) -> None:
+    """Escribe el TOML validado con un reemplazo atomico."""
+    temporal = ruta.with_name(ruta.name + ".tmp")
+    temporal.write_text(contenido, encoding="utf-8", newline="\n")
+    os.replace(temporal, ruta)
+
+
+def guardar_apps(apps: dict[str, str], dir_config: Path | None = None) -> dict[str, str]:
+    """Reemplaza la lista blanca por un diccionario ya validado."""
+    base = Path(dir_config) if dir_config is not None else DIR_CONFIG
+    base.mkdir(parents=True, exist_ok=True)
+    normalizadas: dict[str, str] = {}
+    for app, ejecutable in apps.items():
+        id_app, valor = validar_app(str(app), str(ejecutable))
+        normalizadas[id_app] = valor
+    lineas = [
+        "# Lista blanca de aplicaciones. id = ejecutable",
+        "# Editada por Israel desde el panel; Atenea no la modifica.",
+        "[apps]",
+    ]
+    lineas.extend(f"{clave} = {json.dumps(valor)}" for clave, valor in sorted(normalizadas.items()))
+    contenido = "\n".join(lineas) + "\n"
+    tomllib.loads(contenido)  # nunca escribir un TOML que no se pueda leer
+    _escribir_atomico(base / "allowed_apps.toml", contenido)
+    return normalizadas
+
+
+def leer_lista_negra(dir_config: Path | None = None) -> dict[str, str]:
+    base = Path(dir_config) if dir_config is not None else DIR_CONFIG
+    ruta = base / "blocked_apps.toml"
+    if not ruta.exists():
+        return {}
+    with ruta.open("rb") as fh:
+        datos = tomllib.load(fh)
+    crudos = datos.get("bloqueadas", datos.get("apps", {}))
+    return {str(k).strip().lower(): str(v) for k, v in crudos.items()}
+
+
+def guardar_lista_negra(bloqueadas: dict[str, str], dir_config: Path | None = None) -> dict[str, str]:
+    """Guarda la lista negra de aplicaciones bloqueadas."""
+    base = Path(dir_config) if dir_config is not None else DIR_CONFIG
+    base.mkdir(parents=True, exist_ok=True)
+    normalizadas: dict[str, str] = {}
+    for app, ejecutable in bloqueadas.items():
+        id_app, valor = validar_app(str(app), str(ejecutable))
+        normalizadas[id_app] = valor
+    lineas = [
+        "# Lista negra de aplicaciones prohibidas (bloqueadas).",
+        "# Atenea tiene estrictamente prohibido abrir o manipular estas apps.",
+        "[bloqueadas]",
+    ]
+    lineas.extend(f"{clave} = {json.dumps(valor)}" for clave, valor in sorted(normalizadas.items()))
+    contenido = "\n".join(lineas) + "\n"
+    tomllib.loads(contenido)
+    _escribir_atomico(base / "blocked_apps.toml", contenido)
+    return normalizadas
+
+
+def _actualizar_literal(
+    seccion: str,
+    clave: str,
+    literal: str,
+    esperado: Any,
+    dir_config: Path | None = None,
+) -> None:
+    base = Path(dir_config) if dir_config is not None else DIR_CONFIG
+    ruta = base / "settings.toml"
+    if not ruta.exists():
+        raise ConfigInvalida("no existe settings.toml")
+    if not re.fullmatch(r"[a-z0-9_]+", seccion) or not re.fullmatch(r"[a-z0-9_]+", clave):
+        raise ConfigInvalida("nombre de seccion o clave invalido")
+
+    lineas = ruta.read_text(encoding="utf-8").splitlines()
+    cabecera = f"[{seccion}]"
+    inicio = next((i for i, linea in enumerate(lineas) if linea.strip() == cabecera), None)
+    if inicio is None:
+        if lineas and lineas[-1].strip():
+            lineas.append("")
+        lineas.extend([cabecera, f"{clave} = {literal}"])
+    else:
+        fin = next(
+            (i for i in range(inicio + 1, len(lineas)) if lineas[i].lstrip().startswith("[")),
+            len(lineas),
+        )
+        destino = next(
+            (
+                i
+                for i in range(inicio + 1, fin)
+                if re.match(rf"^\s*{re.escape(clave)}\s*=", lineas[i])
+            ),
+            None,
+        )
+        nueva = f"{clave} = {literal}"
+        if destino is None:
+            lineas.insert(inicio + 1, nueva)
+        else:
+            lineas[destino] = nueva
+
+    contenido = "\n".join(lineas) + "\n"
+    datos = tomllib.loads(contenido)
+    obtenido = datos.get(seccion, {}).get(clave)
+    if isinstance(esperado, bool):
+        ok = obtenido is esperado
+    elif isinstance(esperado, int) and not isinstance(esperado, bool):
+        ok = isinstance(obtenido, int) and not isinstance(obtenido, bool) and obtenido == esperado
+    elif isinstance(esperado, float):
+        ok = isinstance(obtenido, (int, float)) and float(obtenido) == float(esperado)
+    else:
+        ok = obtenido == esperado
+    if not ok:
+        raise ConfigInvalida("no se pudo aplicar el cambio")
+    _escribir_atomico(ruta, contenido)
+
+
+def actualizar_bool(
+    seccion: str,
+    clave: str,
+    valor: bool,
+    dir_config: Path | None = None,
+) -> None:
+    """Cambia un booleano de settings.toml sin tocar ninguna otra clave."""
+    _actualizar_literal(seccion, clave, str(bool(valor)).lower(), bool(valor), dir_config)
+
+
+def actualizar_int(
+    seccion: str,
+    clave: str,
+    valor: int,
+    dir_config: Path | None = None,
+) -> None:
+    """Cambia un entero de settings.toml sin tocar ninguna otra clave."""
+    if isinstance(valor, bool) or not isinstance(valor, int):
+        raise ConfigInvalida("valor entero invalido")
+    _actualizar_literal(seccion, clave, str(int(valor)), int(valor), dir_config)
+
+
+def actualizar_str(
+    seccion: str,
+    clave: str,
+    valor: str,
+    dir_config: Path | None = None,
+) -> None:
+    """Cambia un string de settings.toml sin tocar ninguna otra clave."""
+    if not isinstance(valor, str):
+        raise ConfigInvalida("valor de texto invalido")
+    _actualizar_literal(seccion, clave, json.dumps(valor), valor, dir_config)
+
+
+_VOZ_DEFAULTS: dict[str, Any] = {
+    "n1_sin_confirmacion": True,
+    "stt_habilitado": False,
+    "stt_idioma": "auto",
+    "tts_habilitado": False,
+    "overlay_habilitado": False,
+    "ocr_habilitado": False,
+    "ocr_fps_habilitado": False,
+    "ocr_chat_habilitado": False,
+    "push_to_talk": True,
+    "push_to_talk_modo": "hold",
+    "push_to_talk_tecla": "ctrl+space",
+    "push_to_talk_sonido": True,
+    "push_to_talk_indicador": True,
+    "push_to_talk_silenciar_audio": False,
+    "tts_voz": "",
+    "tts_velocidad": 0,
+    "tts_volumen": 100,
+    "dispositivo_entrada": "",
+    "dispositivo_salida": "",
+    "ocr_intervalo_ms": 1000,
+    "ocr_idioma": "spa+eng",
+    "overlay_siempre_visible": True,
+    "overlay_opacidad": 0.92,
+    "overlay_ancho": 420,
+    "overlay_alto": 180,
+    "overlay_x": 24,
+    "overlay_y": 24,
+    "overlay_posicion": "top-center",
+    "overlay_sensibilidad": 10,
+    "overlay_bloquear_juegos": True,
+    # Dock/accesos rapidos
+    "overlay_dock_habilitado": False,
+    "overlay_dock_auto_ocultar": True,
+    "overlay_dock_alto": 72,
+    "overlay_dock_opacidad": 0.96,
+    # Vision de pantalla (opt-in, local): captura como dato (R4), no instruccion.
+    "vision_pantalla_habilitada": False,
+    "vision_pantalla_completa": True,
+    "vision_region_x": 0,
+    "vision_region_y": 0,
+    "vision_region_ancho": 1280,
+    "vision_region_alto": 720,
+}
+
+
+def leer_voz(dir_config: Path | None = None) -> dict[str, Any]:
+    """Lee [voz] de settings.toml con valores seguros por defecto (opt-in)."""
+    base = Path(dir_config) if dir_config is not None else DIR_CONFIG
+    ruta = base / "settings.toml"
+    if not ruta.exists():
+        return dict(_VOZ_DEFAULTS)
+    with ruta.open("rb") as fh:
+        datos = tomllib.load(fh)
+    voz = datos.get("voz", {})
+    if not isinstance(voz, dict):
+        return dict(_VOZ_DEFAULTS)
+    resultado = dict(_VOZ_DEFAULTS)
+    for clave, defecto in _VOZ_DEFAULTS.items():
+        valor = voz.get(clave, defecto)
+        if isinstance(defecto, bool):
+            resultado[clave] = valor if type(valor) is bool else defecto
+        elif isinstance(defecto, int) and not isinstance(defecto, bool):
+            resultado[clave] = int(valor) if type(valor) in {int} and not isinstance(valor, bool) else defecto
+        elif isinstance(defecto, float):
+            resultado[clave] = (
+                float(valor) if type(valor) in {int, float} and not isinstance(valor, bool) else defecto
+            )
+        elif isinstance(defecto, str):
+            resultado[clave] = str(valor) if isinstance(valor, str) else defecto
+    return resultado
+
+
+def registrar_propuesta(app: str, ejecutable: str | None = None) -> str:
+    """Guarda en RAM una sugerencia para el panel; nunca ejecuta ni concede permisos."""
+    id_app = str(app).strip().lower()
+    if not ID_APP.fullmatch(id_app):
+        id_app = re.sub(r"[^a-z0-9_]+", "_", id_app).strip("_")[:64]
+    if not ID_APP.fullmatch(id_app):
+        raise ConfigInvalida("id de app invalido")
+    exe = str(ejecutable or "").strip().strip('"')
+    if not exe:
+        try:
+            from core.app_resolver import resolver_app
+            hallada = resolver_app(id_app)
+            if hallada and hallada.get("ejecutable"):
+                exe = str(hallada["ejecutable"])
+        except Exception:
+            pass
+    if not exe:
+        exe = _EJECUTABLES_SUGERIDOS.get(id_app, f"{id_app}.exe")
+    _propuestas[id_app] = exe
+    return (
+        f"Encontré '{id_app}' como posible app ({id_app} = '{exe}'). "
+        "La dejé como propuesta en el panel (Configuración > Apps); confírmala ahí si quieres agregarla."
+    )
+
+
+def propuestas_pendientes() -> dict[str, str]:
+    return dict(_propuestas)
+
+
+def descartar_propuesta(app: str) -> None:
+    _propuestas.pop(str(app).strip().lower(), None)
+
+
+def guardar_voz(valores: dict[str, Any], dir_config: Path | None = None) -> dict[str, Any]:
+    """Guarda [voz] en settings.toml. Solo claves conocidas; validacion estricta."""
+    base = Path(dir_config) if dir_config is not None else DIR_CONFIG
+    actual = leer_voz(base)
+    for clave, defecto in _VOZ_DEFAULTS.items():
+        if clave not in valores:
+            continue
+        v = valores[clave]
+        if isinstance(defecto, bool):
+            if type(v) is not bool:
+                raise ConfigInvalida(f"{clave} debe ser booleano")
+            actual[clave] = v
+        elif isinstance(defecto, int) and not isinstance(defecto, bool):
+            if type(v) is not int or isinstance(v, bool):
+                raise ConfigInvalida(f"{clave} debe ser entero")
+            actual[clave] = int(v)
+        elif isinstance(defecto, float):
+            if type(v) not in {int, float} or isinstance(v, bool):
+                raise ConfigInvalida(f"{clave} debe ser numero")
+            actual[clave] = float(v)
+        elif isinstance(defecto, str):
+            if not isinstance(v, str):
+                raise ConfigInvalida(f"{clave} debe ser texto")
+            actual[clave] = v[:200]
+    # Rangos seguros
+    actual["tts_velocidad"] = max(-10, min(10, int(actual["tts_velocidad"])))
+    actual["ocr_intervalo_ms"] = max(200, min(10000, int(actual["ocr_intervalo_ms"])))
+    actual["overlay_opacidad"] = max(0.2, min(1.0, float(actual["overlay_opacidad"])))
+    actual["overlay_dock_opacidad"] = max(0.2, min(1.0, float(actual["overlay_dock_opacidad"])))
+    actual["overlay_ancho"] = max(200, min(1200, int(actual["overlay_ancho"])))
+    actual["overlay_alto"] = max(80, min(800, int(actual["overlay_alto"])))
+    actual["overlay_dock_alto"] = max(40, min(160, int(actual["overlay_dock_alto"])))
+    for k in ("overlay_x","overlay_y","vision_region_x","vision_region_y"):
+        actual[k] = max(0, min(10000, int(actual[k])))
+    for k in ("vision_region_ancho","vision_region_alto"):
+        actual[k] = max(64, min(7680, int(actual[k])))
+
+    ruta = base / "settings.toml"
+    contenido = ruta.read_text(encoding="utf-8") if ruta.exists() else ""
+    # Reemplazar o agregar bloque [voz]
+    bloque = "[voz]\n"
+    for k in _VOZ_DEFAULTS:
+        v = actual[k]
+        if isinstance(v, bool):
+            bloque += f"{k} = {str(v).lower()}\n"
+        elif isinstance(v, int) and not isinstance(v, bool):
+            bloque += f"{k} = {int(v)}\n"
+        elif isinstance(v, float):
+            bloque += f"{k} = {v}\n"
+        else:
+            sv = str(v).replace(chr(92), chr(92)*2).replace('"', chr(92)+'"')
+            bloque += f'{k} = "{sv}"\n'
+    import re
+    patron = re.compile(r"(?ms)^\[voz\]\n.*?(?=^\[[^\]]+\]|\Z)")
+    if patron.search(contenido):
+        contenido = patron.sub(bloque + "\n", contenido)
+    else:
+        contenido = contenido.rstrip() + "\n\n" + bloque
+    _escribir_atomico(ruta, contenido)
+    return leer_voz(base)
+
+
+def consultar_inicio_windows() -> bool:
+    """Verifica si Atenea está configurada para iniciar con Windows en el registro HKCU."""
+    if sys.platform != "win32":
+        return False
+    try:
+        import winreg
+
+        key_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_READ) as key:
+            val, _ = winreg.QueryValueEx(key, "Atenea")
+            return bool(val)
+    except FileNotFoundError:
+        return False
+    except Exception:
+        return False
+
+
+def configurar_inicio_windows(activar: bool) -> bool:
+    """Configura o elimina el inicio automático de Atenea al encender Windows."""
+    if sys.platform != "win32":
+        return False
+    import winreg
+
+    key_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
+    if activar:
+        raiz = RAIZ
+        pythonw = raiz / ".venv" / "Scripts" / "pythonw.exe"
+        if not pythonw.exists():
+            pythonw = Path(sys.executable).parent / "pythonw.exe"
+        if not pythonw.exists():
+            pythonw = Path(sys.executable)
+        script = raiz / "app" / "desktop_app.py"
+        comando = f'"{pythonw}" "{script}"'
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_SET_VALUE) as key:
+            winreg.SetValueEx(key, "Atenea", 0, winreg.REG_SZ, comando)
+        return True
+    else:
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_SET_VALUE) as key:
+                winreg.DeleteValue(key, "Atenea")
+        except FileNotFoundError:
+            pass
+        return False
+
+
+def leer_sistema(_dir_config: Path | None = None) -> dict[str, Any]:
+    """Devuelve la configuración del sistema (inicio con Windows, minimizar al cerrar, etc.)."""
+    base = _dir_config or (RAIZ / "config")
+    ruta = base / "settings.toml"
+    minimizar = True
+    if ruta.exists():
+        try:
+            with open(ruta, "rb") as fh:
+                datos = tomllib.load(fh)
+                minimizar = bool(datos.get("sistema", {}).get("minimizar_al_cerrar", True))
+        except Exception:
+            pass
+    return {
+        "iniciar_con_windows": consultar_inicio_windows(),
+        "minimizar_al_cerrar": minimizar,
+    }
+
+
+def guardar_sistema(valores: dict[str, Any], dir_config: Path | None = None) -> dict[str, Any]:
+    """Actualiza la configuración del sistema."""
+    if "iniciar_con_windows" in valores:
+        activar = bool(valores["iniciar_con_windows"])
+        configurar_inicio_windows(activar)
+    if "minimizar_al_cerrar" in valores:
+        actualizar_bool("sistema", "minimizar_al_cerrar", bool(valores["minimizar_al_cerrar"]), dir_config)
+    return leer_sistema(dir_config)

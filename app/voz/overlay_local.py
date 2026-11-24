@@ -1,0 +1,1911 @@
+"""Overlay local de escritorio de Atenea (D27): ventana flotante externa, siempre visible y opt-in.
+
+Diseñado para flotar sobre el escritorio fuera de la app web:
+- Animaciones suaves con cubic easing al asomarse desde el borde de la pantalla.
+- Posicionamiento configurable (top-center, bottom-right, bottom-center, bottom-left).
+- Sensibilidad estricta: solo se abre cuando el cursor llega al borde exacto.
+- Máquina de estados robusta sin oscilaciones ni parpadeos (histeresis de 500ms).
+- Visualizador animado de onda de voz con ecualizador armónico dinámico.
+- Instancia única garantizada por socket local (evita procesos duplicados).
+- Cierre automático inteligente al cerrarse el servidor principal de Atenea.
+- Control integrado de OBS Studio: Funciones (Directo, Grabar, Captura) y selector de Escenas.
+- Accesos rápidos locales (Chat Atenea, Spotify, Micrófono).
+"""
+from __future__ import annotations
+
+import base64
+import json
+import math
+import os
+import re
+import socket
+import sys
+import threading
+import time
+import uuid
+import webbrowser
+from pathlib import Path
+from typing import Any
+from urllib.request import Request, urlopen
+
+# Asegurar raíz del proyecto en sys.path al ejecutarse como script independiente
+if sys.stdout is None:
+    sys.stdout = open(os.devnull, "w", encoding="utf-8")
+if sys.stderr is None:
+    sys.stderr = open(os.devnull, "w", encoding="utf-8")
+_RAIZ = Path(__file__).resolve().parents[2]
+RAIZ = _RAIZ
+if str(_RAIZ) not in sys.path:
+    sys.path.insert(0, str(_RAIZ))
+
+try:
+    import tkinter as tk
+except Exception:  # pragma: no cover
+    tk = None  # type: ignore[assignment]
+
+
+# Paleta Dexter / Atenea
+BG = "#0D0B14"
+BG_PANEL = "#171A23"
+BG_CARD = "#1E2330"
+BG_HOVER = "#2A3040"
+PURPLE = "#7C5CFF"
+PURPLE_SOFT = "#9278FF"
+PURPLE_DIM = "#5838DD"
+TEXT = "#F4F6FB"
+TEXT_MUTED = "#9AA3B5"
+BORDER = "#2A3040"
+DANGER = "#EF6262"
+SUCCESS = "#35D07F"
+
+
+def _leer_token() -> str:
+    env_tok = (os.environ.get("ATENEA_TOKEN", "") or "").strip()
+    if env_tok:
+        return env_tok
+    try:
+        from core.config_panel import leer_token_local
+        tok = (leer_token_local() or "").strip()
+        if tok:
+            return tok
+    except Exception:
+        pass
+    for p in [
+        _RAIZ / "config" / "token.txt",
+        Path("config/token.txt"),
+        Path.home() / ".atenea" / "token.txt",
+    ]:
+        try:
+            if p.exists():
+                t = p.read_text(encoding="utf-8").strip()
+                if t:
+                    return t
+        except Exception:
+            pass
+    return ""
+
+
+def _api_post(
+    base: str,
+    ruta: str,
+    token: str,
+    payload: dict[str, Any],
+    timeout: float = 35.0,
+) -> dict[str, Any] | None:
+    url = base.rstrip("/") + ruta
+    data = json.dumps(payload).encode("utf-8")
+    req = Request(
+        url,
+        data=data,
+        headers={
+            "Content-Type": "application/json",
+            "X-Atenea-Token": token,
+        },
+        method="POST",
+    )
+    try:
+        with urlopen(req, timeout=timeout) as resp:  # nosec B310
+            body = resp.read().decode("utf-8", errors="replace")
+            dato = json.loads(body)
+            return dato if isinstance(dato, dict) else {"ok": True, "dato": dato}
+    except Exception:
+        return None
+
+
+def _api_get(base: str, ruta: str, token: str) -> dict[str, Any] | None:
+    url = base.rstrip("/") + ruta
+    req = Request(url, headers={"X-Atenea-Token": token})
+    try:
+        with urlopen(req, timeout=5.0) as resp:  # nosec B310
+            dato = json.loads(resp.read().decode("utf-8", errors="replace"))
+            return dato if isinstance(dato, dict) else None
+    except Exception:
+        return None
+
+
+def _ease_out_cubic(t: float) -> float:
+    t = max(0.0, min(1.0, t))
+    return 1 - (1 - t) ** 3
+
+
+def _obtener_cursor() -> tuple[int, int]:
+    """Obtiene las coordenadas absolutas (x, y) del cursor en Windows o multi-monitor."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+
+            class POINT(ctypes.Structure):
+                _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+            pt = POINT()
+            if ctypes.windll.user32.GetCursorPos(ctypes.byref(pt)):
+                return int(pt.x), int(pt.y)
+        except Exception:
+            pass
+    try:
+        import pyautogui
+
+        p = pyautogui.position()
+        return int(p.x), int(p.y)
+    except Exception:
+        return -1, -1
+
+
+def _obtener_dimensiones_pantalla(root: Any = None) -> tuple[int, int]:
+    """Obtiene el ancho y alto real de la pantalla primaria."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+
+            user32 = ctypes.windll.user32
+            try:
+                user32.SetProcessDPIAware()
+            except Exception:
+                pass
+            sw = user32.GetSystemMetrics(0)
+            sh = user32.GetSystemMetrics(1)
+            if sw > 0 and sh > 0:
+                return sw, sh
+        except Exception:
+            pass
+    if root is not None:
+        try:
+            return int(root.winfo_screenwidth()), int(root.winfo_screenheight())
+        except Exception:
+            pass
+    return 1920, 1080
+
+
+def _cargar_config_local() -> dict[str, Any]:
+    """Carga configuración de respaldo directamente desde settings.toml."""
+    try:
+        import tomllib
+        from pathlib import Path
+
+        p = Path("config/settings.toml")
+        if not p.exists():
+            p = Path(__file__).resolve().parent.parent.parent / "config" / "settings.toml"
+        if p.exists():
+            with open(p, "rb") as f:
+                d = tomllib.load(f)
+                return d.get("voz", {})
+    except Exception:
+        pass
+    return {"overlay_habilitado": True, "overlay_posicion": "top-center", "overlay_sensibilidad": 10}
+
+
+def _tecla_str_a_vk(tecla: str) -> int | None:
+    t = tecla.lower().strip()
+    if t in ("ctrl", "control"):
+        return 0x11
+    if t == "alt":
+        return 0x12
+    if t == "shift":
+        return 0x10
+    if t in ("win", "meta", "windows"):
+        return 0x5B
+    if t == "space":
+        return 0x20
+    if t in ("capslock", "caps"):
+        return 0x14
+    if t == "tab":
+        return 0x09
+    if t == "enter":
+        return 0x0D
+    if t.startswith("f") and t[1:].isdigit():
+        num = int(t[1:])
+        if 1 <= num <= 24:
+            return 0x70 + (num - 1)
+    if len(t) == 1:
+        c = t.upper()
+        if "A" <= c <= "Z" or "0" <= c <= "9":
+            return ord(c)
+    return None
+
+
+def _combo_str_a_vks(combo_str: str) -> list[int]:
+    return [vk for vk in (_tecla_str_a_vk(p) for p in combo_str.split("+")) if vk is not None]
+
+
+def _combo_esta_presionado(vks: list[int]) -> bool:
+    if not vks or sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+
+        user32 = ctypes.windll.user32
+        for vk in vks:
+            if not bool(user32.GetAsyncKeyState(vk) & 0x8000):
+                return False
+        return True
+    except Exception:
+        return False
+
+
+class GrabadorVozOverlay:
+    """Captura de audio local por micrófono para Push To Talk en el overlay."""
+
+    def __init__(self) -> None:
+        self.grabando = False
+        self.frames: list[Any] = []
+        self.stream: Any = None
+        self.sr = 16000
+        self.lock = threading.Lock()
+
+    def iniciar(self, dispositivo: str | int | None = None) -> bool:
+        with self.lock:
+            if self.grabando:
+                return True
+            try:
+                import sounddevice as sd
+
+                self.frames = []
+                self.grabando = True
+
+                dev_idx = None
+                if dispositivo is not None and str(dispositivo).strip():
+                    try:
+                        from app.desktop_app import resolver_dispositivo_audio
+                        dev_idx = resolver_dispositivo_audio(str(dispositivo), es_entrada=True)
+                    except Exception:
+                        pass
+
+                def _cb(indata: Any, frames: int, time_info: Any, status: Any) -> None:
+                    if self.grabando:
+                        self.frames.append(indata.copy())
+
+                kwargs = {
+                    "samplerate": self.sr,
+                    "channels": 1,
+                    "dtype": "float32",
+                    "callback": _cb,
+                }
+                if dev_idx is not None:
+                    kwargs["device"] = dev_idx
+
+                self.stream = sd.InputStream(**kwargs)
+                self.stream.start()
+                return True
+            except Exception:
+                self.grabando = False
+                return False
+
+    def detener(self) -> bytes | None:
+        with self.lock:
+            if not self.grabando:
+                return None
+            self.grabando = False
+            try:
+                if self.stream is not None:
+                    self.stream.stop()
+                    self.stream.close()
+                    self.stream = None
+            except Exception:
+                pass
+            if not self.frames:
+                return None
+            try:
+                import io
+
+                import numpy as np
+                import soundfile as sf
+
+                audio_np = np.concatenate(self.frames, axis=0)
+                if len(audio_np) < int(0.25 * self.sr):
+                    return None
+                buf = io.BytesIO()
+                sf.write(buf, audio_np, self.sr, format="WAV")
+                return buf.getvalue()
+            except Exception:
+                return None
+
+    def obtener_parcial_wav(self) -> bytes | None:
+        with self.lock:
+            if not self.grabando or len(self.frames) < 6:
+                return None
+            try:
+                import io
+
+                import numpy as np
+                import soundfile as sf
+
+                copia = list(self.frames)
+                audio_np = np.concatenate(copia, axis=0)
+                if len(audio_np) < int(0.4 * self.sr):
+                    return None
+                buf = io.BytesIO()
+                sf.write(buf, audio_np, self.sr, format="WAV")
+                return buf.getvalue()
+            except Exception:
+                return None
+
+
+class OverlayLocal:
+    """Overlay de escritorio flotante externo para Atenea."""
+
+    def __init__(self, config: dict[str, Any] | None = None) -> None:
+        self.config = config or {}
+        self._thread: threading.Thread | None = None
+        self._root: Any = None
+        self._dock: Any = None
+        self._dock_frame: Any = None
+        self._obs_subframe: Any = None
+        self._status_label: Any = None
+        self._status_dot: Any = None
+        self._onda_canvas: Any = None
+        self._stop = threading.Event()
+        self._dock_visible = False
+        self._target_visible = False
+        self._cur_y = -54
+        self._anim_id = 0
+        self._tiempo_gracia = 0.50
+        self._ultimo_tiempo_dentro = 0.0
+        self._obs_expandido = False
+        self._vision_expandido = False
+        self._base_height = 54
+        self._obs_height = 160
+        self._vision_height = 136
+        self._vision_subframe: Any = None
+        self._lbl_vision_resumen: Any = None
+        self._mon_cards_frame: Any = None
+        self._mon_card_btns: list[Any] = []
+        self._dock_target_alpha = 0.97
+        self._base = os.environ.get("ATENEA_API_URL", "http://127.0.0.1:8765").strip()
+        self._token = _leer_token()
+        self._obs_estado: dict[str, Any] = {}
+        self._voz_activa = False
+        self._fin_voz_activa = 0.0
+        self._grabador = GrabadorVozOverlay()
+        self._grabando_voz = False
+        self._procesando_voz = False
+        self._btn_mic: Any = None
+        self._vision_activa = False
+        self._btn_vision: Any = None
+        self._subtitulo_anim_id = 0
+        self._ui_thread: threading.Thread | None = None
+
+    def disponible(self) -> bool:
+        return tk is not None
+
+    def iniciar(self) -> bool:
+        if not self.disponible():
+            return False
+        if self._thread and self._thread.is_alive():
+            return True
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._run, name="atenea-overlay-desktop", daemon=True)
+        self._thread.start()
+        return True
+
+    def _cfg(self, clave: str, defecto: Any) -> Any:
+        return self.config.get(clave, defecto)
+
+    def _aplicar_config(self, cfg: dict[str, Any] | None = None) -> None:
+        if cfg is not None:
+            self.config = cfg
+        dock = self._dock
+        if dock is None:
+            return
+        try:
+            dock.attributes("-topmost", bool(self._cfg("overlay_siempre_visible", True)))
+            op = float(self._cfg("overlay_opacidad", 0.96))
+            self._dock_target_alpha = max(0.3, min(1.0, op))
+            if hasattr(self, "_lbl_volumen_voz") and self._lbl_volumen_voz is not None:
+                vol = int(self._cfg("tts_volumen", self._volumen_voz))
+                if vol != self._volumen_voz:
+                    self._volumen_voz = vol
+                    ico = "🔇" if vol == 0 else ("🔉" if vol < 50 else "🔊")
+                    self._lbl_volumen_voz.config(text=f"{ico} {vol}%")
+        except Exception:
+            pass
+
+    def _guardar_volumen_async(self, nuevo: int) -> None:
+        def _bg() -> None:
+            token = self._token or self._cfg("auth_token", "") or _leer_token()
+            _api_post(self._base, "/voz/volumen", token, {"volumen": nuevo}, timeout=5.0)
+        threading.Thread(target=_bg, daemon=True, name="atenea-guardar-volumen").start()
+
+    def _posicion_actual(self) -> str:
+        pos = str(self._cfg("overlay_posicion", "top-center")).strip().lower()
+        if pos not in {"top-center", "bottom-right", "bottom-center", "bottom-left"}:
+            pos = "top-center"
+        return pos
+
+    def _posicionar_dock(self, dock: Any, oculto: bool = False) -> tuple[int, int, int, int]:
+        sw, sh = _obtener_dimensiones_pantalla(self._root)
+        pos = self._posicion_actual()
+        if self._vision_expandido:
+            h = self._vision_height
+        elif self._obs_expandido:
+            h = self._obs_height
+        else:
+            h = self._base_height
+
+        if pos == "top-center":
+            w = min(900, max(680, sw - 140))
+            x = max(0, (sw - w) // 2)
+            y = (-h + 6) if oculto else 8
+        elif pos == "bottom-right":
+            w = 700
+            x = max(10, sw - w - 24)
+            y = (sh - 6) if oculto else max(0, sh - h - 16)
+        elif pos == "bottom-center":
+            w = min(900, max(680, sw - 140))
+            x = max(0, (sw - w) // 2)
+            y = (sh - 6) if oculto else max(0, sh - h - 16)
+        else:  # bottom-left
+            w = 700
+            x = 24
+            y = (sh - 6) if oculto else max(0, sh - h - 16)
+
+        try:
+            dock.geometry(f"{w}x{h}+{x}+{y}")
+        except Exception:
+            pass
+        self._cur_y = y
+        return x, y, w, h
+
+    def _mostrar_dock(self) -> None:
+        if self._root is not None and self._ui_thread is not None and threading.current_thread() != self._ui_thread:
+            try:
+                self._root.after(0, self._mostrar_dock)
+                return
+            except Exception:
+                pass
+        if self._target_visible:
+            return
+        self._target_visible = True
+        self._animar_hacia(True)
+
+    def _ocultar_dock(self, *args: Any, **kwargs: Any) -> None:
+        if self._root is not None and self._ui_thread is not None and threading.current_thread() != self._ui_thread:
+            try:
+                self._root.after(0, self._ocultar_dock)
+                return
+            except Exception:
+                pass
+        if not self._target_visible:
+            return
+        self._target_visible = False
+        self._animar_hacia(False)
+
+    def _animar_hacia(self, mostrar: bool) -> None:
+        dock = self._dock
+        if dock is None or self._root is None:
+            return
+        self._anim_id += 1
+        my_id = self._anim_id
+
+        sw, sh = _obtener_dimensiones_pantalla(self._root)
+        pos = self._posicion_actual()
+        if self._vision_expandido:
+            h = self._vision_height
+        elif self._obs_expandido:
+            h = self._obs_height
+        else:
+            h = self._base_height
+
+        if pos in {"top-center", "bottom-center"}:
+            w = min(900, max(680, sw - 140))
+            x = max(0, (sw - w) // 2)
+        elif pos == "bottom-right":
+            w = 700
+            x = max(10, sw - w - 24)
+        else:
+            w = 700
+            x = 24
+
+        if pos == "top-center":
+            target_y = 8 if mostrar else (-h + 6)
+        else:
+            target_y = max(0, sh - h - 16) if mostrar else (sh - 6)
+
+        start_y = self._cur_y
+        try:
+            start_a = float(dock.attributes("-alpha") or 0.0)
+        except Exception:
+            start_a = 0.0
+        target_a = float(self._dock_target_alpha) if mostrar else 0.82
+
+        if mostrar:
+            try:
+                dock.deiconify()
+                dock.lift()
+            except Exception:
+                pass
+
+        duration = 200.0
+        t0 = time.time()
+
+        def step() -> None:
+            if my_id != self._anim_id or self._dock is None or self._root is None:
+                return
+            elapsed = (time.time() - t0) * 1000.0
+            p = max(0.0, min(1.0, elapsed / duration))
+            e = _ease_out_cubic(p)
+            cur_y = int(start_y + (target_y - start_y) * e)
+            cur_a = start_a + (target_a - start_a) * e
+            self._cur_y = cur_y
+            try:
+                self._dock.geometry(f"{w}x{h}+{x}+{cur_y}")
+                self._dock.attributes("-alpha", max(0.0, min(1.0, cur_a)))
+            except Exception:
+                return
+            if p < 1.0:
+                try:
+                    self._dock.after(16, step)
+                except Exception:
+                    pass
+                return
+            self._cur_y = target_y
+            self._dock_visible = mostrar
+
+        step()
+
+    def activar_voz(self, activo: bool, duracion: float = 3.5) -> None:
+        self._voz_activa = activo
+        if activo:
+            self._fin_voz_activa = time.time() + duracion
+            if self._status_dot is not None:
+                try:
+                    self._status_dot.config(fg="#35D07F")
+                except Exception:
+                    pass
+        else:
+            self._fin_voz_activa = 0.0
+            if self._status_dot is not None:
+                try:
+                    self._status_dot.config(fg=PURPLE)
+                except Exception:
+                    pass
+
+    def _es_juego_o_cursor_capturado(self) -> bool:
+        """Detecta si un juego está activo o el cursor está capturado/restringido en pantalla."""
+        if sys.platform != "win32":
+            return False
+        try:
+            import ctypes
+
+            user32 = ctypes.windll.user32
+            # 1. Comprobar si el cursor está restringido (mouse clip de FPS/juegos 3D)
+            class RECT(ctypes.Structure):
+                _fields_ = [
+                    ("left", ctypes.c_long),
+                    ("top", ctypes.c_long),
+                    ("right", ctypes.c_long),
+                    ("bottom", ctypes.c_long),
+                ]
+
+            clip = RECT()
+            if user32.GetClipCursor(ctypes.byref(clip)):
+                ancho = clip.right - clip.left
+                alto = clip.bottom - clip.top
+                if 0 < ancho < 500 or 0 < alto < 300:
+                    return True
+
+            # 2. Comprobar si la ventana activa en primer plano es un juego
+            hwnd = user32.GetForegroundWindow()
+            if hwnd:
+                pid = ctypes.c_ulong()
+                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                if pid.value:
+                    try:
+                        import psutil
+
+                        proc_nombre = psutil.Process(pid.value).name().lower()
+                        juegos_comunes = {
+                            "valorant.exe", "cs2.exe", "csgo.exe", "league of legends.exe",
+                            "leagueclient.exe", "fortniteclient-win64-shipping.exe", "dota2.exe",
+                            "apex.exe", "r5apex.exe", "overwatch.exe", "gta5.exe", "minecraft.exe",
+                            "javaw.exe", "rocketleague.exe", "pubg.exe", "destiny2.exe",
+                        }
+                        procesos_cfg = {p.lower() for p in self._cfg("procesos_juegos", [])}
+                        if proc_nombre in juegos_comunes or proc_nombre in procesos_cfg:
+                            return True
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+        return False
+
+    def _toggle_vision(self) -> None:
+        """Expande o colapsa el panel de selección de monitores y actualiza visibilidad."""
+        self._ultimo_tiempo_dentro = time.time()
+        self._target_visible = True
+        self._vision_expandido = not self._vision_expandido
+        if self._vision_expandido and self._obs_expandido:
+            self._obs_expandido = False
+            if self._obs_subframe is not None:
+                self._obs_subframe.pack_forget()
+
+        if self._vision_subframe is not None:
+            if self._vision_expandido:
+                self._vision_subframe.pack(fill="x", pady=(6, 2))
+                self._actualizar_ui_monitores()
+            else:
+                self._vision_subframe.pack_forget()
+
+        if self._dock is not None:
+            self._posicionar_dock(self._dock, oculto=not self._dock_visible)
+
+        self._actualizar_boton_vision()
+
+    def _actualizar_boton_vision(self) -> None:
+        if self._btn_vision is None:
+            return
+        try:
+            from app.voz import vision_local
+            visibles = vision_local.cargar_monitores_visibles()
+            total = len(vision_local.obtener_telemetria().get("monitores", [])) or 3
+            if visibles:
+                self._vision_activa = True
+                self._btn_vision.config(
+                    text=f"👁️ Visión: {len(visibles)}/{total}",
+                    bg="#059669",
+                    fg="#FFFFFF",
+                )
+            elif self._vision_expandido:
+                self._vision_activa = True
+                self._btn_vision.config(
+                    text="👁️ Visión: Monitores",
+                    bg="#B45309",
+                    fg="#FEF3C7",
+                )
+            else:
+                self._vision_activa = False
+                self._btn_vision.config(
+                    text="👁️ Visión: OFF",
+                    bg="#7F1D1D" if self._vision_expandido else BG_CARD,
+                    fg="#FECACA" if self._vision_expandido else TEXT_MUTED,
+                )
+        except Exception:
+            pass
+
+    def _actualizar_ui_monitores(self) -> None:
+        if self._mon_cards_frame is None:
+            return
+        for w in self._mon_cards_frame.winfo_children():
+            try:
+                w.destroy()
+            except Exception:
+                pass
+        self._mon_card_btns.clear()
+
+        try:
+            from app.voz import vision_local
+            tel = vision_local.obtener_telemetria()
+            monitores = tel.get("monitores", [])
+            visibles = vision_local.cargar_monitores_visibles()
+        except Exception:
+            monitores = []
+            visibles = set()
+
+        total = len(monitores) or 3
+        activos_cnt = len([i for i in range(total) if i in visibles])
+
+        if self._lbl_vision_resumen is not None:
+            if activos_cnt == 0:
+                self._lbl_vision_resumen.config(
+                    text="🔴 Todos en ROJO (Atenea no ve nada · Privado)",
+                    fg="#EF4444",
+                )
+            else:
+                self._lbl_vision_resumen.config(
+                    text=f"🟢 {activos_cnt}/{total} Monitores en VERDE (Atenea viendo en vivo)",
+                    fg="#34D399",
+                )
+
+        posiciones = (
+            ["Izquierdo", "Principal", "Derecho"]
+            if total == 3
+            else (["Principal", "Secundario"] if total == 2 else ["Principal"])
+        )
+
+        for idx in range(total):
+            m = monitores[idx] if idx < len(monitores) else {"ancho": 1920, "alto": 1080}
+            pos = posiciones[idx] if idx < len(posiciones) else f"Monitor {idx + 1}"
+            ancho = m.get("ancho", 0)
+            alto = m.get("alto", 0)
+            esta_activo = idx in visibles
+
+            bg_color = "#059669" if esta_activo else "#7F1D1D"
+            fg_color = "#FFFFFF" if esta_activo else "#FECACA"
+            hover_color = "#10B981" if esta_activo else "#991B1B"
+            icono = "👁️" if esta_activo else "🔒"
+            estado_txt = "VERDE (Activo)" if esta_activo else "ROJO (Oculto)"
+
+            btn_mon = tk.Button(
+                self._mon_cards_frame,
+                text=f"{icono} Monitor {idx + 1} ({pos})\n[{estado_txt}]",
+                command=lambda i=idx: self._toggle_monitor_click(i),
+                bg=bg_color,
+                fg=fg_color,
+                activebackground=hover_color,
+                activeforeground="#FFFFFF",
+                relief="flat",
+                bd=0,
+                padx=8,
+                pady=4,
+                cursor="hand2",
+                font=("Segoe UI", 8, "bold"),
+            )
+            btn_mon.pack(side="left", fill="both", expand=True, padx=3)
+            self._mon_card_btns.append(btn_mon)
+
+        self._actualizar_boton_vision()
+
+    def _toggle_monitor_click(self, idx: int) -> None:
+        try:
+            from app.voz import vision_local
+            ahora_activo = vision_local.toggle_monitor_visible(idx)
+            self._actualizar_ui_monitores()
+            if ahora_activo:
+                self.mostrar(f"👁️ Monitor {idx + 1} puesto en VERDE (Atenea ahora lo ve)", color="#34D399")
+            else:
+                self.mostrar(f"🔒 Monitor {idx + 1} puesto en ROJO (Oculto para Atenea)", color="#EF4444")
+        except Exception as exc:
+            self.mostrar(f"Error: {exc}", color="#EF6262")
+
+    def _activar_todos_monitores(self) -> None:
+        try:
+            from app.voz import vision_local
+            total = len(vision_local.obtener_telemetria().get("monitores", [])) or 3
+            vision_local.fijar_monitores_visibles(list(range(total)))
+            self._actualizar_ui_monitores()
+            self.mostrar("👁️ Todos los monitores en VERDE (Atenea ve todo en vivo)", color="#34D399")
+        except Exception as exc:
+            self.mostrar(f"Error: {exc}", color="#EF6262")
+
+    def _bloquear_todos_monitores(self) -> None:
+        try:
+            from app.voz import vision_local
+            vision_local.fijar_monitores_visibles([])
+            self._actualizar_ui_monitores()
+            self.mostrar("🔒 Todos los monitores en ROJO (Privacidad total)", color="#EF4444")
+        except Exception as exc:
+            self.mostrar(f"Error: {exc}", color="#EF6262")
+
+    def _comentar_partida_directo(self) -> None:
+        """Captura pantalla en vivo de los monitores activos en verde y pide a Atenea comentar."""
+        try:
+            from app.voz import vision_local
+            visibles = vision_local.cargar_monitores_visibles()
+            if not visibles:
+                self.mostrar("⚠️ Activa al menos un monitor (en verde) para que Atenea lo vea", color="#F2B84B")
+                if not self._vision_expandido:
+                    self._toggle_vision()
+                return
+        except Exception:
+            pass
+
+        self.mostrar("👁️ Capturando y analizando tus pantallas en vivo...", color="#34D399")
+
+        def _hilo_comentar() -> None:
+            token = self._token or _leer_token()
+            try:
+                from app.voz import vision_local
+                b64 = vision_local.capturar_b64(self.config.get("voz", {}))
+                ctx_pantallas = vision_local.obtener_contexto_pantallas(
+                    pregunta_usuario="Comenta lo que ves en las pantallas o lo que estoy haciendo",
+                    b64=b64,
+                )
+                pid = f"pv{uuid.uuid4().hex[:10]}"
+                payload = {
+                    "texto": f"{ctx_pantallas}\n\nComenta lo que ves en las pantallas que te estoy compartiendo o lo que estoy haciendo con tu personalidad amigable, gamer y atenta.",
+                    "origen_voz": True,
+                    "progreso_id": pid,
+                }
+                if b64:
+                    payload["imagenes"] = [f"data:image/jpeg;base64,{b64}"]
+                res = _api_post(self._base, "/chat", token, payload, timeout=120.0)
+                msg = res.get("mensaje") or "No pude analizar las pantallas." if res else "Atenea tardó en responder."
+                self._animar_subtitulo("✨ Atenea: ", f'"{msg}"', color="#C4B5FD", velocidad_ms=16)
+            except Exception as exc:
+                self.mostrar(f"Error al analizar pantallas: {exc}", color="#EF6262")
+
+        threading.Thread(target=_hilo_comentar, daemon=True, name="atenea-comentar-pantallas").start()
+
+    def _toggle_obs_panel(self) -> None:
+        self._obs_expandido = not self._obs_expandido
+        if self._obs_expandido and self._vision_expandido:
+            self._vision_expandido = False
+            if self._vision_subframe is not None:
+                self._vision_subframe.pack_forget()
+            self._actualizar_boton_vision()
+        if self._obs_subframe is not None:
+            if self._obs_expandido:
+                self._obs_subframe.pack(fill="x", pady=(6, 2))
+                self._actualizar_escenas_obs()
+            else:
+                self._obs_subframe.pack_forget()
+        if self._dock is not None:
+            self._posicionar_dock(self._dock, oculto=not self._dock_visible)
+
+    def _actualizar_escenas_obs(self) -> None:
+        token = self._token or _leer_token()
+        estado = _api_get(self._base, "/obs/estado", token) if token else None
+        if isinstance(estado, dict):
+            self._obs_estado = estado
+
+    def _ejecutar_accion_obs(self, tipo: str, param: str = "") -> None:
+        token = self._token or _leer_token()
+        if not token:
+            self.mostrar("Atenea: falta token local.")
+            return
+
+        def tarea() -> None:
+            if tipo == "directo":
+                res = _api_post(self._base, "/obs/directo", token, {})
+                msg = res.get("mensaje", "Orden enviada a OBS") if res else "OBS no respondió"
+                self.mostrar(f"OBS: {msg}")
+            elif tipo == "grabar":
+                res = _api_post(self._base, "/obs/grabar", token, {})
+                msg = res.get("mensaje", "Orden de grabación enviada") if res else "OBS no respondió"
+                self.mostrar(f"OBS: {msg}")
+            elif tipo == "captura":
+                res = _api_post(
+                    self._base,
+                    "/ejecutar",
+                    token,
+                    {"accion": "capturar_pantalla", "parametros": {"motor": "pantalla"}},
+                )
+                msg = res.get("mensaje", "Captura realizada") if res else "Error en captura"
+                self.mostrar(f"Atenea: {msg}")
+            elif tipo == "escena":
+                res = _api_post(self._base, "/obs/escena", token, {"escena": param})
+                msg = res.get("mensaje", f"Escena {param}") if res else "Error al cambiar escena"
+                self.mostrar(f"OBS: {msg}")
+
+        threading.Thread(target=tarea, daemon=True).start()
+
+    def _construir_dock(self, root: Any) -> Any:
+        dock = tk.Toplevel(root)
+        dock.overrideredirect(True)
+        try:
+            dock.attributes("-topmost", True)
+            dock.attributes("-alpha", 0.0)
+        except Exception:
+            pass
+        dock.configure(bg=BG)
+
+        outer = tk.Frame(dock, bg=BORDER, padx=1, pady=1)
+        outer.pack(fill="both", expand=True)
+        # Franja indicadora notch en reposo
+        notch_strip = tk.Frame(outer, bg=PURPLE, height=3)
+        notch_strip.pack(side="bottom", fill="x")
+        shell = tk.Frame(outer, bg=BG_PANEL, padx=10, pady=6)
+        shell.pack(fill="both", expand=True)
+        self._dock_frame = shell
+
+        # Fila principal
+        main_row = tk.Frame(shell, bg=BG_PANEL)
+        main_row.pack(fill="x")
+
+        # Brand pill Atenea
+        brand_frame = tk.Frame(main_row, bg=BG_CARD, padx=8, pady=4, cursor="hand2")
+        brand_frame.pack(side="left", padx=(0, 6))
+        dot = tk.Label(brand_frame, text="●", bg=BG_CARD, fg=PURPLE, font=("Segoe UI", 9))
+        dot.pack(side="left", padx=(0, 4))
+        self._status_dot = dot
+        title = tk.Label(
+            brand_frame,
+            text="ATENEA",
+            bg=BG_CARD,
+            fg=TEXT,
+            font=("Segoe UI", 9, "bold"),
+            cursor="hand2",
+        )
+        title.pack(side="left")
+
+        # Visualizador de onda de voz animada (Equalizador reactivo)
+        wave_canvas = tk.Canvas(main_row, width=76, height=24, bg=BG_PANEL, highlightthickness=0)
+        wave_canvas.pack(side="left", padx=(0, 8))
+        self._onda_canvas = wave_canvas
+
+        def abrir_dashboard(_e: Any = None) -> None:
+            try:
+                webbrowser.open(self._base)
+            except Exception:
+                pass
+
+        brand_frame.bind("<Button-1>", abrir_dashboard)
+        title.bind("<Button-1>", abrir_dashboard)
+
+        # Contenedor de botones en el lateral derecho (GARANTIZA visibilidad permanente)
+        btn_box = tk.Frame(main_row, bg=BG_PANEL)
+        btn_box.pack(side="right", padx=(4, 0))
+
+        # Botón Interrumpir / Parar voz de Atenea
+        btn_stop = tk.Button(
+            btn_box,
+            text="⏹️ Parar",
+            command=self._interrumpir_atenea,
+            bg=BG_CARD,
+            fg="#EF4444",
+            activebackground="#DC2626",
+            activeforeground="#FFFFFF",
+            relief="flat",
+            bd=0,
+            padx=7,
+            pady=4,
+            cursor="hand2",
+            font=("Segoe UI", 9, "bold"),
+        )
+        btn_stop.pack(side="right", padx=2)
+        self._btn_stop = btn_stop
+
+        # Botón OBS Studio
+        btn_obs = tk.Button(
+            btn_box,
+            text="🎬 OBS",
+            command=self._toggle_obs_panel,
+            bg=BG_CARD,
+            fg=TEXT,
+            activebackground=PURPLE_DIM,
+            activeforeground="#FFFFFF",
+            relief="flat",
+            bd=0,
+            padx=8,
+            pady=4,
+            cursor="hand2",
+            font=("Segoe UI", 9),
+        )
+        btn_obs.pack(side="right", padx=2)
+
+        # Botón Visión de Pantalla (Toggle ON/OFF)
+        btn_vision = tk.Button(
+            btn_box,
+            text="👁️ Visión: OFF",
+            command=self._toggle_vision,
+            bg=BG_CARD,
+            fg=TEXT_MUTED,
+            activebackground=PURPLE_DIM,
+            activeforeground="#FFFFFF",
+            relief="flat",
+            bd=0,
+            padx=8,
+            pady=4,
+            cursor="hand2",
+            font=("Segoe UI", 9),
+        )
+        btn_vision.pack(side="right", padx=2)
+        self._btn_vision = btn_vision
+
+        # Control de Volumen de Voz de Atenea
+        self._volumen_voz = max(0, min(100, int(self._cfg("tts_volumen", 100))))
+        vol_frame = tk.Frame(btn_box, bg=BG_CARD, padx=4, pady=2)
+        vol_frame.pack(side="right", padx=2)
+
+        def _cambiar_vol(delta: int) -> None:
+            nuevo = max(0, min(100, self._volumen_voz + delta))
+            self._volumen_voz = nuevo
+            ico = "🔇" if nuevo == 0 else ("🔉" if nuevo < 50 else "🔊")
+            lbl_vol.config(text=f"{ico} {nuevo}%")
+            self._guardar_volumen_async(nuevo)
+
+        btn_v_down = tk.Button(
+            vol_frame,
+            text="-",
+            command=lambda: _cambiar_vol(-10),
+            bg=BG_CARD,
+            fg=TEXT_MUTED,
+            activebackground=PURPLE_DIM,
+            activeforeground="#FFFFFF",
+            relief="flat",
+            bd=0,
+            padx=4,
+            pady=0,
+            cursor="hand2",
+            font=("Segoe UI", 9, "bold"),
+        )
+        btn_v_down.pack(side="left")
+
+        ico_init = "🔇" if self._volumen_voz == 0 else ("🔉" if self._volumen_voz < 50 else "🔊")
+        lbl_vol = tk.Label(
+            vol_frame,
+            text=f"{ico_init} {self._volumen_voz}%",
+            bg=BG_CARD,
+            fg=TEXT,
+            font=("Segoe UI", 8),
+            padx=2,
+            cursor="hand2",
+        )
+        lbl_vol.pack(side="left")
+        self._lbl_volumen_voz = lbl_vol
+
+        btn_v_up = tk.Button(
+            vol_frame,
+            text="+",
+            command=lambda: _cambiar_vol(10),
+            bg=BG_CARD,
+            fg=TEXT_MUTED,
+            activebackground=PURPLE_DIM,
+            activeforeground="#FFFFFF",
+            relief="flat",
+            bd=0,
+            padx=4,
+            pady=0,
+            cursor="hand2",
+            font=("Segoe UI", 9, "bold"),
+        )
+        btn_v_up.pack(side="left")
+
+        # Status text / Subtítulos en el centro
+        status_lbl = tk.Label(
+            main_row,
+            text="Atenea lista",
+            bg=BG_PANEL,
+            fg=TEXT_MUTED,
+            font=("Segoe UI", 9),
+            anchor="w",
+        )
+        status_lbl.pack(side="left", fill="x", expand=True, padx=(4, 8))
+        self._status_label = status_lbl
+
+        # Sub-panel de Visión de Pantallas (Monitores Conectados)
+        vision_sub = tk.Frame(shell, bg=BG_CARD, padx=8, pady=6)
+        self._vision_subframe = vision_sub
+
+        v_hdr = tk.Frame(vision_sub, bg=BG_CARD)
+        v_hdr.pack(fill="x", pady=(0, 4))
+        tk.Label(v_hdr, text="🖥️ Monitores Conectados:", bg=BG_CARD, fg=PURPLE_SOFT, font=("Segoe UI", 8, "bold")).pack(side="left", padx=(0, 6))
+
+        lbl_resumen = tk.Label(v_hdr, text="🔴 Todos en privado", bg=BG_CARD, fg="#EF4444", font=("Segoe UI", 8))
+        lbl_resumen.pack(side="left", padx=(0, 8))
+        self._lbl_vision_resumen = lbl_resumen
+
+        tk.Button(
+            v_hdr,
+            text="🔴 Ocultar Todos",
+            command=self._bloquear_todos_monitores,
+            bg=BG_HOVER,
+            fg=TEXT,
+            relief="flat",
+            bd=0,
+            padx=6,
+            pady=1,
+            cursor="hand2",
+            font=("Segoe UI", 7),
+        ).pack(side="right", padx=2)
+
+        tk.Button(
+            v_hdr,
+            text="🟢 Ver Todos",
+            command=self._activar_todos_monitores,
+            bg=BG_HOVER,
+            fg=TEXT,
+            relief="flat",
+            bd=0,
+            padx=6,
+            pady=1,
+            cursor="hand2",
+            font=("Segoe UI", 7),
+        ).pack(side="right", padx=2)
+
+        mon_cards = tk.Frame(vision_sub, bg=BG_CARD)
+        mon_cards.pack(fill="x", pady=(2, 4))
+        self._mon_cards_frame = mon_cards
+
+        v_act = tk.Frame(vision_sub, bg=BG_CARD)
+        v_act.pack(fill="x", pady=(2, 0))
+
+        tk.Button(
+            v_act,
+            text="🔄 Refrescar Monitores",
+            command=self._actualizar_ui_monitores,
+            bg=BG_HOVER,
+            fg=TEXT,
+            relief="flat",
+            bd=0,
+            padx=6,
+            pady=2,
+            cursor="hand2",
+            font=("Segoe UI", 8),
+        ).pack(side="left", padx=2)
+
+        # Sub-panel de OBS (Funciones y Escenas)
+        obs_sub = tk.Frame(shell, bg=BG_CARD, padx=8, pady=6)
+        self._obs_subframe = obs_sub
+
+        # Sub-panel fila funciones
+        fn_row = tk.Frame(obs_sub, bg=BG_CARD)
+        fn_row.pack(fill="x", pady=(0, 4))
+        tk.Label(fn_row, text="Funciones:", bg=BG_CARD, fg=PURPLE_SOFT, font=("Segoe UI", 8, "bold")).pack(side="left", padx=(0, 6))
+
+        tk.Button(
+            fn_row,
+            text="🔴 Directo",
+            command=lambda: self._ejecutar_accion_obs("directo"),
+            bg=BG_HOVER,
+            fg=TEXT,
+            relief="flat",
+            bd=0,
+            padx=7,
+            pady=2,
+            cursor="hand2",
+            font=("Segoe UI", 8),
+        ).pack(side="left", padx=2)
+
+        tk.Button(
+            fn_row,
+            text="⏺️ Grabar",
+            command=lambda: self._ejecutar_accion_obs("grabar"),
+            bg=BG_HOVER,
+            fg=TEXT,
+            relief="flat",
+            bd=0,
+            padx=7,
+            pady=2,
+            cursor="hand2",
+            font=("Segoe UI", 8),
+        ).pack(side="left", padx=2)
+
+        tk.Button(
+            fn_row,
+            text="📸 Captura",
+            command=lambda: self._ejecutar_accion_obs("captura"),
+            bg=BG_HOVER,
+            fg=TEXT,
+            relief="flat",
+            bd=0,
+            padx=7,
+            pady=2,
+            cursor="hand2",
+            font=("Segoe UI", 8),
+        ).pack(side="left", padx=2)
+
+        tk.Button(
+            fn_row,
+            text="🎮 Comentar partida",
+            command=self._comentar_partida_directo,
+            bg=BG_HOVER,
+            fg=TEXT,
+            relief="flat",
+            bd=0,
+            padx=7,
+            pady=2,
+            cursor="hand2",
+            font=("Segoe UI", 8),
+        ).pack(side="left", padx=2)
+
+        # Sub-panel fila escenas
+        sc_row = tk.Frame(obs_sub, bg=BG_CARD)
+        sc_row.pack(fill="x")
+        tk.Label(sc_row, text="Escenas:", bg=BG_CARD, fg=TEXT_MUTED, font=("Segoe UI", 8, "bold")).pack(side="left", padx=(0, 6))
+
+        escenas_default = ["Principal", "Juego", "Charla / BRB", "Cámara grande", "Final"]
+        for sc in escenas_default:
+            btn_sc = tk.Button(
+                sc_row,
+                text=sc,
+                command=lambda s=sc: self._ejecutar_accion_obs("escena", s),
+                bg=BG_PANEL,
+                fg=TEXT,
+                relief="flat",
+                bd=0,
+                padx=6,
+                pady=1,
+                cursor="hand2",
+                font=("Segoe UI", 8),
+            )
+            btn_sc.pack(side="left", padx=2)
+
+        self._posicionar_dock(dock, oculto=True)
+        dock.withdraw()
+        return dock
+
+    def _interrumpir_atenea(self) -> None:
+        """Detiene inmediatamente el audio de Atenea y cualquier acción en curso."""
+        try:
+            from app.voz import tts_local
+            tts_local.detener_audio()
+        except Exception:
+            pass
+        token = self._token or _leer_token()
+        try:
+            _api_post(self._base, "/voz/detener", token, {}, timeout=1.0)
+        except Exception:
+            pass
+        self._procesando_voz = False
+        self.mostrar("⏹️ Interrumpida", color="#EF4444")
+        if self._btn_mic is not None:
+            try:
+                self._btn_mic.config(text="🎙️ Mic", bg=BG_CARD, fg=TEXT)
+            except Exception:
+                pass
+        if self._root is not None:
+            self._root.after(1800, lambda: self.mostrar("Atenea lista", color=TEXT_MUTED))
+
+    def _hilo_transcribir_en_vivo(self) -> None:
+        """Transcribe fragmentos parciales mientras el usuario habla para mostrar sus palabras en tiempo real."""
+        ultimo_texto = ""
+        while self._grabando_voz:
+            time.sleep(0.35)
+            if not self._grabando_voz:
+                break
+            wav_parcial = self._grabador.obtener_parcial_wav()
+            if not wav_parcial:
+                continue
+            token = self._token or _leer_token()
+            try:
+                b64 = base64.b64encode(wav_parcial).decode("ascii")
+                res = _api_post(
+                    self._base,
+                    "/voz/transcribir",
+                    token,
+                    {"audio_b64": b64, "formato": "wav", "idioma": self._cfg("stt_idioma", "auto")},
+                    timeout=1.8,
+                )
+                if res and res.get("texto"):
+                    txt = str(res["texto"]).strip()
+                    if txt and txt != ultimo_texto and self._grabando_voz:
+                        ultimo_texto = txt
+                        if self._root is not None:
+                            self._root.after(
+                                0,
+                                lambda t=txt: self.mostrar(f"🎙️ {t}...", color="#35D07F") if self._grabando_voz else None,
+                            )
+            except Exception:
+                pass
+
+    def _iniciar_grabacion_voz(self) -> None:
+        if self._grabando_voz:
+            return
+        self._mostrar_dock()
+        disp_in = str(self._cfg("dispositivo_entrada", "") or "").strip()
+        ok = self._grabador.iniciar(dispositivo=disp_in)
+        if ok:
+            self._grabando_voz = True
+            self.activar_voz(True, duracion=60.0)
+            self.mostrar("🎙️ Escuchando... habla ahora", color="#35D07F")
+            if self._btn_mic is not None:
+                try:
+                    self._btn_mic.config(text="🛑 Mic", bg=DANGER, fg="#FFFFFF")
+                except Exception:
+                    pass
+
+            # Iniciar hilo de transcripción en tiempo real (streaming de palabras al hablar)
+            th_live = threading.Thread(
+                target=self._hilo_transcribir_en_vivo,
+                daemon=True,
+                name="atenea-overlay-live-stt",
+            )
+            th_live.start()
+
+    def _detener_grabacion_voz(self) -> None:
+        if not self._grabando_voz:
+            return
+        self._grabando_voz = False
+        if self._btn_mic is not None:
+            try:
+                self._btn_mic.config(text="🎙️ Mic", bg=BG_CARD, fg=TEXT)
+            except Exception:
+                pass
+        self._procesando_voz = True
+        self._mostrar_dock()
+        self.mostrar("🎙️ Procesando voz...", color="#A78BFA")
+        wav_bytes = self._grabador.detener()
+        if not wav_bytes:
+            self._procesando_voz = False
+            self.activar_voz(False)
+            self.mostrar("Atenea lista", color=TEXT_MUTED)
+            return
+
+        def _enviar() -> None:
+            self._procesando_voz = True
+            token = self._token or _leer_token()
+            try:
+                b64 = base64.b64encode(wav_bytes).decode("ascii")
+                res = _api_post(
+                    self._base,
+                    "/voz/transcribir",
+                    token,
+                    {"audio_b64": b64, "formato": "wav", "idioma": self._cfg("stt_idioma", "auto")},
+                    timeout=20.0,
+                )
+                texto = (res.get("texto") or "").strip() if res else ""
+                if not texto:
+                    self.mostrar("⚠️ No se detectó voz clara", color="#F2B84B")
+                    self.activar_voz(False)
+                    self._procesando_voz = False
+                    time.sleep(2.0)
+                    self.mostrar("Atenea lista", color=TEXT_MUTED)
+                    return
+
+                # 1. Animar lo que habló el usuario (letras apareciendo para el usuario)
+                self._animar_subtitulo("🎙️ Tú: ", f'"{texto}"', color="#35D07F", velocidad_ms=15)
+
+                pid_overlay = f"pv{uuid.uuid4().hex[:10]}"
+                detener_poll = threading.Event()
+
+                def _poll_ack() -> None:
+                    desde = 0
+                    for _ in range(30):
+                        if detener_poll.is_set():
+                            break
+                        try:
+                            r_ev = _api_get(self._base, f"/chat/progreso/{pid_overlay}?desde={desde}", token)
+                            if r_ev and isinstance(r_ev, dict):
+                                desde = int(r_ev.get("siguiente") or desde)
+                                for ev in r_ev.get("eventos") or []:
+                                    if ev.get("tipo") == "ack" and ev.get("texto"):
+                                        self._animar_subtitulo("✨ Atenea: ", f'"{ev["texto"]}"', color="#C4B5FD", velocidad_ms=14)
+                                        return
+                                if r_ev.get("fin"):
+                                    return
+                        except Exception:
+                            pass
+                        time.sleep(0.15)
+
+                th_poll = threading.Thread(target=_poll_ack, daemon=True, name="atenea-overlay-ack-poll")
+                th_poll.start()
+
+                pide_vision = bool(re.search(
+                    r"\b(partida|juego|pantalla|ves|mira|mirar|cómo voy|como voy|que opinas|qué opinas|comenta|comentame|coméntame|jugada|gameplay|observa|revisa)\b",
+                    texto.lower(),
+                ))
+                if pide_vision and not self._vision_activa:
+                    self._toggle_vision()
+
+                payload_chat: dict[str, Any] = {"texto": texto, "origen_voz": True, "progreso_id": pid_overlay}
+                if pide_vision and self._vision_activa:
+                    try:
+                        from app.voz.vision_local import capturar_b64
+                        b64_img = capturar_b64(self.config.get("voz", {}))
+                        if b64_img:
+                            payload_chat["imagenes"] = [f"data:image/jpeg;base64,{b64_img}"]
+                    except Exception:
+                        pass
+
+                chat_res = _api_post(
+                    self._base,
+                    "/chat",
+                    token,
+                    payload_chat,
+                    timeout=120.0,
+                )
+                detener_poll.set()
+                msg = (chat_res.get("mensaje") or "Ejecutado") if chat_res else "Atenea tardó en responder"
+
+                # 2. Animar lo que responde Atenea (letras apareciendo para Atenea)
+                self._animar_subtitulo("✨ Atenea: ", f'"{msg}"', color="#C4B5FD", velocidad_ms=16)
+
+                dur = max(3.0, min(90.0, len(msg) * 0.075))
+                if chat_res and chat_res.get("audio_b64"):
+                    try:
+                        import io
+
+                        import sounddevice as sd
+                        import soundfile as sf
+
+                        raw_audio = base64.b64decode(chat_res["audio_b64"])
+                        data, sr = sf.read(io.BytesIO(raw_audio))
+                        dur = float(len(data)) / float(sr)
+                        dev_out = str(self._cfg("dispositivo_salida", "") or "").strip()
+                        dev_idx = None
+                        if dev_out:
+                            try:
+                                from app.desktop_app import resolver_dispositivo_audio
+                                dev_idx = resolver_dispositivo_audio(dev_out, es_entrada=False)
+                            except Exception:
+                                pass
+                        self.activar_voz(True, duracion=dur)
+                        sd.play(data, sr, device=dev_idx)
+                    except Exception:
+                        try:
+                            import io
+
+                            import pygame
+
+                            raw_audio = base64.b64decode(chat_res["audio_b64"])
+                            if not pygame.mixer.get_init():
+                                pygame.mixer.init()
+                            pygame.mixer.music.load(io.BytesIO(raw_audio))
+                            pygame.mixer.music.play()
+                            dur = max(2.5, min(15.0, len(msg) * 0.08))
+                            self.activar_voz(True, duracion=dur)
+                        except Exception:
+                            self.activar_voz(False)
+                else:
+                    # En modo streaming, el servidor local reproduce la voz oración por oración de forma secuencial.
+                    # Activamos el orbe de voz por la duración estimada del discurso.
+                    self.activar_voz(True, duracion=dur)
+
+                # 3. Tras terminar de hablar, volver al estado normal "Atenea lista" sin quedarse congelado
+                def _restaurar() -> None:
+                    time.sleep(dur + 0.6)
+                    self.activar_voz(False)
+                    self._procesando_voz = False
+                    if not self._grabando_voz and not self._voz_activa:
+                        self.mostrar("Atenea lista", color=TEXT_MUTED)
+
+                threading.Thread(target=_restaurar, daemon=True).start()
+
+            except Exception as ex:
+                self.mostrar(f"Error: {ex}", color="#EF6262")
+                self.activar_voz(False)
+                self._procesando_voz = False
+                time.sleep(3.0)
+                self.mostrar("Atenea lista", color=TEXT_MUTED)
+
+        threading.Thread(target=_enviar, daemon=True).start()
+
+    def _toggle_grabacion_voz(self) -> None:
+        if self._grabando_voz:
+            self._detener_grabacion_voz()
+        else:
+            self._iniciar_grabacion_voz()
+
+    def _loop_hotkey_ptt(self) -> None:
+        if sys.platform != "win32":
+            return
+        presionado_prev = False
+        while not self._stop.is_set():
+            time.sleep(0.025)
+            ptt_habilitado = bool(self._cfg("push_to_talk", True))
+            if not ptt_habilitado:
+                continue
+            combo = str(self._cfg("push_to_talk_tecla", "ctrl+space"))
+            modo = str(self._cfg("push_to_talk_modo", "hold")).lower()
+            vks = _combo_str_a_vks(combo)
+            if not vks:
+                continue
+
+            presionado = _combo_esta_presionado(vks)
+            if modo == "hold":
+                if presionado and not presionado_prev:
+                    presionado_prev = True
+                    if self._root is not None:
+                        self._root.after(0, self._iniciar_grabacion_voz)
+                elif not presionado and presionado_prev:
+                    presionado_prev = False
+                    if self._root is not None:
+                        self._root.after(0, self._detener_grabacion_voz)
+            else:  # toggle
+                if presionado and not presionado_prev:
+                    presionado_prev = True
+                    if self._root is not None:
+                        self._root.after(0, self._toggle_grabacion_voz)
+                elif not presionado:
+                    presionado_prev = False
+
+    def _run(self) -> None:
+        if tk is None:
+            return
+        self._ui_thread = threading.current_thread()
+        root = tk.Tk()
+        self._root = root
+        root.title("Atenea Desktop Overlay")
+        try:
+            root.overrideredirect(True)
+            root.withdraw()
+        except Exception:
+            pass
+
+        self._dock = self._construir_dock(root)
+        self._aplicar_config(self.config)
+
+        # Iniciar escucha de tecla PTT global en Windows
+        threading.Thread(target=self._loop_hotkey_ptt, daemon=True, name="atenea-overlay-ptt").start()
+
+        # Mostrar el dock de forma inicial por 4.5 segundos para confirmar visualmente su posición
+        self._ultimo_tiempo_dentro = time.time() + 4.5
+        try:
+            self._mostrar_dock()
+        except Exception:
+            pass
+
+        def tick_onda() -> None:
+            if self._stop.is_set():
+                return
+            ahora = time.time()
+            if self._fin_voz_activa > 0 and ahora > self._fin_voz_activa:
+                self.activar_voz(False)
+
+            can = self._onda_canvas
+            if can is not None:
+                try:
+                    can.delete("all")
+                    activa = self._voz_activa
+                    num_barras = 7
+                    w_barra = 4
+                    espacio = 6
+                    start_x = 4
+                    max_h = 20
+                    base_h = 3
+
+                    for i in range(num_barras):
+                        if activa:
+                            # Ondulación viva y reactiva a la voz
+                            factor = abs(
+                                math.sin(ahora * 7.5 + i * 0.95) * 0.65
+                                + math.cos(ahora * 4.2 + i * 1.3) * 0.35
+                            )
+                            altura = max(4, min(max_h, int(base_h + (max_h - base_h) * factor)))
+                            color = PURPLE_SOFT if i % 2 == 0 else "#35D07F"
+                        else:
+                            # Reposo sereno
+                            pulso = abs(math.sin(ahora * 1.8 + i * 0.4)) * 1.2
+                            altura = int(base_h + pulso)
+                            color = "#3A2F6E"
+
+                        x0 = start_x + i * (w_barra + espacio)
+                        x1 = x0 + w_barra
+                        y0 = (24 - altura) // 2
+                        y1 = y0 + altura
+                        can.create_rectangle(x0, y0, x1, y1, fill=color, width=0)
+                except Exception:
+                    pass
+
+            try:
+                root.after(30, tick_onda)
+            except Exception:
+                pass
+
+        root.after(30, tick_onda)
+
+        def tick() -> None:
+            if self._stop.is_set():
+                try:
+                    if self._dock is not None:
+                        self._dock.destroy()
+                    root.destroy()
+                except Exception:
+                    pass
+                return
+
+            try:
+                bloquear_juegos = bool(self._cfg("overlay_bloquear_juegos", True))
+                if bloquear_juegos and self._es_juego_o_cursor_capturado():
+                    if self._target_visible:
+                        self._ocultar_dock()
+                    root.after(200, tick)
+                    return
+
+                sw, sh = _obtener_dimensiones_pantalla(root)
+                px, py = _obtener_cursor()
+                pos = self._posicion_actual()
+                sens = max(4, min(25, int(self._cfg("overlay_sensibilidad", 10))))
+                if self._vision_expandido:
+                    h = self._vision_height
+                elif self._obs_expandido:
+                    h = self._obs_height
+                else:
+                    h = self._base_height
+
+                if pos in {"top-center", "bottom-center"}:
+                    w = min(880, max(560, sw - 140))
+                    dock_x = max(0, (sw - w) // 2)
+                elif pos == "bottom-right":
+                    w = 620
+                    dock_x = max(10, sw - w - 24)
+                else:  # bottom-left
+                    w = 620
+                    dock_x = 24
+
+                # 1. Zona de activación: cursor toca el borde o la franja notch
+                near_edge = False
+                if pos == "top-center":
+                    limite_y = max(30, sens)
+                    near_edge = (-30 <= py <= limite_y) and (dock_x - 80 <= px <= dock_x + w + 80)
+                elif pos == "bottom-right":
+                    limite_y = min(sh - 30, sh - sens)
+                    near_edge = (limite_y <= py <= sh + 20) and (dock_x - 40 <= px <= sw + 20)
+                elif pos == "bottom-center":
+                    limite_y = min(sh - 30, sh - sens)
+                    near_edge = (limite_y <= py <= sh + 20) and (dock_x - 80 <= px <= dock_x + w + 80)
+                elif pos == "bottom-left":
+                    limite_y = min(sh - 30, sh - sens)
+                    near_edge = (limite_y <= py <= sh + 20) and (-20 <= px <= dock_x + w + 40)
+
+                # 2. Zona de interacción: mantener abierto mientras el cursor esté sobre el dock o la zona superior
+                inside_dock = False
+                if self._target_visible and self._dock is not None:
+                    try:
+                        dw = self._dock.winfo_width()
+                        dh = self._dock.winfo_height()
+                        dx = self._dock.winfo_rootx()
+                        if dw > 100 and dh > 30:
+                            w = max(w, dw)
+                            h = max(h, dh)
+                            dock_x = dx
+                    except Exception:
+                        pass
+
+                    pad_x = 60
+                    pad_y = 60 if (self._vision_expandido or self._obs_expandido) else 24
+                    if pos == "top-center":
+                        inside_dock = (dock_x - pad_x <= px <= dock_x + w + pad_x) and (-40 <= py <= 8 + h + pad_y)
+                    elif pos in {"bottom-center", "bottom-right", "bottom-left"}:
+                        dock_y = max(0, sh - h - 16)
+                        inside_dock = (dock_x - pad_x <= px <= dock_x + w + pad_x) and (dock_y - pad_y <= py <= sh + 40)
+
+                ahora = time.time()
+                hablando_o_respondiendo = (
+                    self._grabando_voz
+                    or self._voz_activa
+                    or (ahora < getattr(self, "_fin_voz_activa", 0.0))
+                    or getattr(self, "_procesando_voz", False)
+                )
+
+                if near_edge or inside_dock or hablando_o_respondiendo:
+                    self._ultimo_tiempo_dentro = ahora
+                    self._mostrar_dock()
+                elif bool(self._cfg("overlay_dock_auto_ocultar", True)):
+                    # Margen de gracia tras salir del área para evitar oscilaciones
+                    tiempo_gracia = 2.5 if (self._vision_expandido or self._obs_expandido) else 0.80
+                    if ahora - getattr(self, "_ultimo_tiempo_dentro", 0) > tiempo_gracia:
+                        self._ocultar_dock()
+            except Exception:
+                pass
+
+            try:
+                root.after(35, tick)
+            except Exception:
+                pass
+
+        root.after(40, tick)
+        try:
+            root.mainloop()
+        except Exception:
+            pass
+
+    def _animar_subtitulo(
+        self,
+        prefijo: str,
+        texto: str,
+        color: str = TEXT,
+        velocidad_ms: int = 20,
+    ) -> None:
+        """Muestra texto con efecto progresivo letra a letra tanto para el usuario como para Atenea."""
+        lbl = self._status_label
+        root = self._root
+        if lbl is None or root is None:
+            return
+
+        self._subtitulo_anim_id += 1
+        anim_id = self._subtitulo_anim_id
+
+        limpio = (texto or "").strip()
+        max_chars = 46
+        if len(limpio) > max_chars:
+            limpio = limpio[:max_chars - 3] + "..."
+
+        full_text = f"{prefijo}{limpio}"
+
+        def paso(i: int) -> None:
+            if anim_id != self._subtitulo_anim_id or self._root is None:
+                return
+            if i <= len(full_text):
+                try:
+                    lbl.config(text=full_text[:i], fg=color)
+                except Exception:
+                    pass
+                if i < len(full_text):
+                    root.after(velocidad_ms, lambda: paso(i + 1))
+
+        try:
+            root.after(0, lambda: paso(1))
+        except Exception:
+            try:
+                lbl.config(text=full_text, fg=color)
+            except Exception:
+                pass
+
+    def mostrar(self, texto: str, color: str | None = None) -> None:
+        self._subtitulo_anim_id += 1  # Cancela animación de subtítulo previa
+        msg = (texto or "").strip()[:140] or "Atenea lista"
+        lbl = self._status_label
+        if lbl is None or self._root is None:
+            return
+        col = color or TEXT_MUTED
+        try:
+            self._root.after(0, lambda m=msg, c=col: lbl.config(text=m, fg=c))
+        except Exception:
+            try:
+                lbl.config(text=msg, fg=col)
+            except Exception:
+                pass
+
+    def detener(self) -> None:
+        self._stop.set()
+        root = self._root
+        if root is not None:
+            try:
+                root.after(0, root.destroy)
+            except Exception:
+                pass
+
+
+_OVERLAY_MUTEX_HANDLE = None
+
+
+def _adquirir_instancia_unica() -> Any:
+    """Evita múltiples overlays superpuestos con mutex exclusivo en Windows y fallback a socket."""
+    global _OVERLAY_MUTEX_HANDLE
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            name = "Local\\AteneaOverlaySingleInstance"
+            kernel32 = ctypes.windll.kernel32
+            CreateMutexW = kernel32.CreateMutexW
+            CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
+            CreateMutexW.restype = wintypes.HANDLE
+            handle = CreateMutexW(None, False, name)
+            ERROR_ALREADY_EXISTS = 183
+            if handle and kernel32.GetLastError() == ERROR_ALREADY_EXISTS:
+                try:
+                    kernel32.CloseHandle(handle)
+                except Exception:
+                    pass
+                return None
+            _OVERLAY_MUTEX_HANDLE = handle
+            return handle
+        except Exception:
+            pass
+
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind(("127.0.0.1", 48765))
+        s.listen(1)
+        return s
+    except OSError:
+        return None
+
+
+def _liberar_instancia_unica(sock: Any) -> None:
+    global _OVERLAY_MUTEX_HANDLE
+    if _OVERLAY_MUTEX_HANDLE is not None:
+        try:
+            import ctypes
+
+            ctypes.windll.kernel32.CloseHandle(_OVERLAY_MUTEX_HANDLE)
+        except Exception:
+            pass
+        _OVERLAY_MUTEX_HANDLE = None
+    if sock is not None:
+        try:
+            if hasattr(sock, "close"):
+                sock.close()
+        except Exception:
+            pass
+
+
+def main() -> int:
+    if tk is None:
+        return 1
+    bloqueo = _adquirir_instancia_unica()
+    if bloqueo is None:
+        print("Ya existe una instancia de Atenea Overlay activa. Saliendo.")
+        return 0
+    base = os.environ.get("ATENEA_API_URL", "http://127.0.0.1:8765").strip()
+    token = _leer_token()
+    padre_pid_str = os.environ.get("ATENEA_PADRE_PID", "").strip()
+    padre_pid = int(padre_pid_str) if padre_pid_str.isdigit() else None
+
+    # Guardar PID para cierre forzado rápido
+    pid_file = _RAIZ / ".pid_overlay"
+    try:
+        pid_file.write_text(str(os.getpid()), encoding="utf-8")
+    except Exception:
+        pass
+
+    overlay = OverlayLocal()
+    visible = False
+    ultimo = ""
+    fallos_consecutivos = 0
+    servidor_detectado = False
+
+    try:
+        while True:
+            # Si el proceso padre de Atenea ya no existe, apagar de inmediato
+            if padre_pid is not None:
+                try:
+                    import psutil
+                    if not psutil.pid_exists(padre_pid):
+                        print(f"Proceso padre de Atenea (PID {padre_pid}) no existe. Cerrando overlay.")
+                        break
+                except Exception:
+                    pass
+
+            if not token:
+                token = _leer_token()
+            estado = _api_get(base, "/voz/overlay", token) if token else None
+
+            if estado is None:
+                fallos_consecutivos += 1
+                # Si se conoce el PID del proceso padre y este ya no existe, cerrar inmediatamente.
+                # Si el proceso padre aún existe, no cerrar el overlay aunque la API esté momentáneamente ocupada.
+                if padre_pid is not None:
+                    try:
+                        import psutil
+                        if not psutil.pid_exists(padre_pid):
+                            print(f"Proceso padre (PID {padre_pid}) terminado. Cerrando overlay.")
+                            break
+                    except Exception:
+                        pass
+                elif servidor_detectado and fallos_consecutivos >= 20:
+                    print("Atenea no responde tras 20 intentos. Cerrando overlay.")
+                    break
+                elif not servidor_detectado and fallos_consecutivos >= 30:
+                    print("No se pudo contactar a Atenea tras 30 intentos. Cerrando overlay.")
+                    break
+                time.sleep(1.0)
+                continue
+            else:
+                servidor_detectado = True
+                fallos_consecutivos = 0
+
+            voz = estado.get("voz") or {}
+            habilitado = bool(voz.get("overlay_habilitado", True))
+            if not habilitado:
+                if visible:
+                    overlay.detener()
+                    visible = False
+                    overlay = OverlayLocal()
+                time.sleep(1.2)
+                continue
+
+            overlay.config = voz
+            overlay._base = base
+            overlay._token = token
+            if not visible:
+                overlay.iniciar()
+                visible = True
+                time.sleep(0.2)
+            overlay._aplicar_config(voz)
+
+            # Sincronizar actividad de voz
+            if estado.get("voz_activa"):
+                overlay.activar_voz(True, duracion=3.5)
+
+            msg = str(estado.get("mensaje") or "").strip()
+            if not msg:
+                partes = ["Atenea lista"]
+                if bool(voz.get("vision_pantalla_habilitada")):
+                    partes.append("visión activa")
+                msg = " • ".join(partes)
+            if msg != ultimo:
+                overlay.mostrar(msg)
+                ultimo = msg
+            time.sleep(0.8)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        try:
+            pid_file.unlink(missing_ok=True)
+        except Exception:
+            pass
+        try:
+            overlay.detener()
+        except Exception:
+            pass
+        _liberar_instancia_unica(bloqueo)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

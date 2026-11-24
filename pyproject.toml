@@ -1,0 +1,17 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+markers = [
+  "at: pruebas de aceptacion de Atenea 0.1 (AT-01...AT-15)",
+  "adversarial: frases e intentos maliciosos",
+  "slow: entrenamientos o mediciones largas",
+  "gpu: requieren CUDA",
+  "h7: pruebas de captura, grabación e instalación de pantalla",
+  "h8: pruebas de personalidad y conversación",
+  "h9: pruebas del clasificador Transformer de intenciones",
+  "h10: pruebas de deteccion de juego/stream del modo gaming",
+  "interfaz: panel web local, multimedia y Spotify opt-in",
+]
+
+[tool.ruff]
+line-length = 100

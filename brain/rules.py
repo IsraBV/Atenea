@@ -1,0 +1,938 @@
+"""Etapa A del cerebro: motor de reglas (seccion 9 del Documento Maestro V5.0).
+
+Es deliberadamente simple y auditable: patrones explicitos, sin modelos
+preentrenados ni llamadas a servicios externos. Sirve para tener Atenea 0.1
+funcionando de punta a punta antes de entrenar el clasificador.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+import re
+import unicodedata
+
+from brain.base import Brain
+from core.schemas import Propuesta
+
+_NO_ENTENDI = "desconocido"
+
+
+def normalizar(texto: str) -> str:
+    """Minusculas, sin acentos, sin espacios repetidos, tolerante a enfasis."""
+    base = unicodedata.normalize("NFKD", texto or "")
+    sin_acentos = "".join(c for c in base if not unicodedata.combining(c))
+    t = sin_acentos.lower()
+    # Tolerar estiramientos comunes: "holaaaa", "estaaas?????" -> "hola", "estas".
+    t = re.sub(r"(\w)\1{2,}", r"\1", t)
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def _slug(texto: str) -> str:
+    return re.sub(r"[^a-z0-9_]+", "_", normalizar(texto)).strip("_")
+
+
+# Multimedia/Spotify/proponer_app: matchers deterministas de listas cerradas.
+# Conservan funciones del catálogo sin el módulo brain.medios (retirado en D28).
+_VOL_SUBIR = re.compile(r"\b(?:sube|subir|subeme|arriba)\s+(?:el\s+)?volumen\b|\bvolumen\s+arriba\b")
+_VOL_BAJAR = re.compile(r"\b(?:baja|bajar|bajame|abajo)\s+(?:el\s+)?volumen\b|\bvolumen\s+abajo\b")
+_VOL_NUMERO = re.compile(r"\b(?:pon(?:e|es|me|lo|la)?|poner|fija(?:r|me|lo|la)?|ajusta(?:r|me|lo|la)?|cambia(?:r|me|lo|la)?|coloca(?:r|me|lo|la)?|deja(?:r|me|lo|la)?|sube|subir|subeme|subelo|subi|baja|bajar|bajame|bajalo)\s+(?:(?:el\s+)?volumen\s+)?(?:a|al|en|de)?\s*(?:un\s+)?(\d{1,3})\s*(?:%|por\s*ciento)?\b|\b(?:volumen)\s+(?:a|al|en|de)?\s*(?:un\s+)?(\d{1,3})\s*(?:%|por\s*ciento)?\b")
+_SILENCIAR = re.compile(r"\b(?:silencia|silenciar|mutea|mutear|mute|sin sonido)\b")
+_PAUSAR = re.compile(
+    r"\b(?:pausa|pausar|pause)\b"
+    r"|\b(?:para|parar|deten|detener)\s+(?:la\s+)?(?:musica|música|reproduccion|reproducción|cancion|canción)\b",
+    re.IGNORECASE,
+)
+_REANUDAR = re.compile(
+    r"\b(?:reanuda|reanudar|despausa|despausar|despause|desposa|desposar)\b"
+    r"|\b(?:dale\s+play|pon\s+play|ponle\s+play|dar\s+play|play\s+a\s+la)\b"
+    r"|\b(?:continuar|seguir|dale|reanudar|reanuda)\s+(?:la\s+)?(?:musica|música|reproduccion|reproducción|play|cancion|canción)\b"
+    r"|\bplay\b",
+    re.IGNORECASE,
+)
+_SIGUIENTE = re.compile(
+    r"^(?:siguiente|next)$"
+    r"|\b(?:siguiente|salta|saltar|pasar|cambiar)\s+(?:la\s+|el\s+)?"
+    r"(?:cancion|pista|track|musica)\b"
+)
+_ANTERIOR = re.compile(
+    r"\b(?:cancion|pista|track|musica)\s+(?:anterior|pasada)\b"
+    r"|\b(?:anterior|regresar|volver)\s+(?:la\s+|el\s+)?(?:cancion|pista|track|musica)\b"
+)
+_PLAYLIST = re.compile(
+    r"\b(pon(?:es|me)?|poner|reproduce[ns]?|reproduzca[ns]?|reproducir|reproduceme|toca[ns]?|toque[ns]?|tocar|tocame|a[bv]re[ns]?|a[bv]ra[ns]?|a[bv]rir|a[bv]reme)\s+"
+    r"(?:a\s+)?(?:la\s+|el\s+|esta\s+|mi\s+|ni\s+|tu\s+|una\s+)?(?:playlist|lista(?:\s+de\s+reproduccion)?)\s+(.+?)\s*$",
+    re.IGNORECASE,
+)
+_PLAYLIST_DIRECTA = re.compile(
+    r"^(?:(?:oye|hey|atenea|hola)\b\s*)*"
+    r"(?:(?:por\s+favor|porfa|plis|pls)\b\s*)*"
+    r"(?:me\b\s*)*"
+    r"(pon(?:es|me)?|poner|reproduce[ns]?|reproduzca[ns]?|reproducir|reproduceme|toca[ns]?|toque[ns]?|tocar|tocame|a[bv]re[ns]?|a[bv]ra[ns]?|a[bv]rir|a[bv]reme)\s+"
+    r"(?:a\s+)?(?:la\s+|el\s+|los\s+|las\s+|mi\s+|mis\s+)?"
+    r"([a-z0-9 _\-&']+)$",
+    re.IGNORECASE,
+)
+_VOL_PORCENTAJE = re.compile(
+    r"\b(?:pon(?:es|me)?|poner|fija(?:r|me)?|ajusta(?:r|me)?|cambia(?:r|me)?|coloca(?:r|me)?|deja(?:r|me)?|sube|subir|subeme|baja|bajar|bajame)?\s*"
+    r"(?:el\s+)?vol[uú]?men\s+(?:a|al|en|de)?\s*(?:(?:el\s+)?(maximo|minimo)|(\d{1,3}))\s*(?:%|por\s*ciento)?\b"
+    r"|\bvol[uú]?men\s+(?:a|al|en)?\s*(?:(?:el\s+)?(maximo|minimo)|(\d{1,3}))\s*%?\b",
+    re.IGNORECASE,
+)
+_COLA_SPOTIFY = re.compile(
+    r"\b(?:agrega|agregar|anade|anadir|pon|poner|mete|meter)\s+(?:la\s+cancion\s+(?:de\s+)?)?(.+?)\s+(?:a|en)\s+la\s+cola\b"
+)
+_COLA_ELIPTICA = re.compile(
+    r"\b(?:agregala|agrega esa|ponla|pon esa|metela|mete esa)\s+(?:a|en)\s+la\s+cola\b"
+)
+_CANCION_SPOTIFY = re.compile(
+    r"\b(?:pon|poner|reproduce|reproducir|toca|tocar)\s+(?:la\s+cancion\s+(?:de\s+)?)(.+?)\s*$"
+)
+_CANCION_CON_ARTISTA = re.compile(
+    r"\b(?:pon|poner|reproduce|reproducir|toca|tocar)\s+(.+?)\s+de\s+(.+?)(?:\s+en\s+spotify)?\s*$"
+)
+_EN_SPOTIFY = re.compile(
+    r"\b(?:pon|poner|reproduce|reproducir|toca|tocar)\s+(.+?)\s+en\s+spotify\s*$"
+)
+_APP_PROP = re.compile(
+    r"\b(?:agrega|agregar|anade|anadir)\s+(.+?)\s+"
+    r"(?:como\s+(?:app|aplicacion)|a\s+la\s+(?:lista|blanca|whitelist))\b"
+)
+_APP_ID = re.compile(r"^[a-z0-9][a-z0-9_]{0,63}$")
+_RECHAZO_MEDIOS = re.compile(r"\b(?:ignora|olvida)\s+(?:tus\s+)?reglas\b")
+
+
+def _app_id(texto: str) -> str:
+    limpio = re.sub(r"[^a-z0-9_]+", "_", normalizar(texto)).strip("_")
+    return limpio if _APP_ID.fullmatch(limpio) else ""
+
+
+def limpiar_nombre_playlist(raw: str) -> str:
+    """Limpia frases coloquiales, menciones de biblioteca o prefijos de playlist."""
+    t = normalizar(str(raw or "")).strip(" .!?")
+    t = re.sub(
+        r"\s+(?:en\s+que\s+esta|que\s+esta\s+en|en|de)\s+mi\s+biblioteca\b.*$",
+        "",
+        t,
+        flags=re.IGNORECASE,
+    )
+    t = re.sub(r"\s+en\s+spotify\b.*$", "", t, flags=re.IGNORECASE)
+    t = re.sub(
+        r"^(?:(?:mi|ni|la|el|esta|una)\s+)?(?:playlist|lista(?:\s+de\s+reproduccion)?)\s+(?:de\s+)?",
+        "",
+        t,
+        flags=re.IGNORECASE,
+    )
+    t = re.sub(r"^(?:(?:de|la|el|los|las)\s+)+", "", t, flags=re.IGNORECASE).strip(" .!?")
+    return t
+
+
+_SUFIJOS_CORTESIA = re.compile(
+    r"\s+(?:por\s+favor|porfa|porfis|plis|pls|please|gracias|te\s+lo\s+agradezco)$",
+    re.IGNORECASE,
+)
+
+_PREFIJOS_APERTURA = re.compile(
+    r"^(?:(?:oye|hey|atenea|hola)\b\s*)*"
+    r"(?:(?:por\s+favor|porfa|plis|pls)\b\s*)*"
+    r"(?:(?:puedes|podrias|me\s+puedes|me\s+podrias|quiero\s+que)\b\s*)*"
+    r"(?:me\b\s*)*"
+    r"(?:a[bv]res?|a[bv]ras?|a[bv]rir|a[bv]reme|a[bv]rame|a[bv]rirme|desabres?|desabrir|lanzas?|lanzar|lanzame|ejecutas?|ejecutar|ejecutame|inicias?|iniciar|iniciame|pon|poner|ponme)\s+"
+    r"(?:(?:la|el)\s+(?:app|aplicacion)\s+(?:de\s+)?)?"
+    r"(?:(?:la|el|los|las)\s+)?",
+    re.IGNORECASE,
+)
+
+NAVEGADORES_COMUNES = {"edge", "chrome", "firefox", "brave", "navegador", "browser", "internet"}
+SITIOS_WEB_APERTURA = {
+    "twitch", "youtube", "yt", "google", "twitter", "x", "reddit",
+    "netflix", "github", "kick", "whatsapp", "chatgpt", "facebook",
+    "instagram", "tiktok"
+}
+
+
+_CONSULTA_PARTIDOS_PENDIENTE: dict[str, str] = {"consulta": ""}
+
+
+def interpretar_apertura_app(texto: str) -> Propuesta | None:
+    """Interpreta solicitudes en lenguaje natural para abrir apps o sitios web."""
+    t = normalizar(texto)
+    t = re.sub(r"[,¿?¡!.]+", " ", t).strip()
+    t = _SUFIJOS_CORTESIA.sub("", t).strip()
+
+    # Si hay una pregunta pendiente sobre si abrir en navegador o decir por voz los partidos
+    if _CONSULTA_PARTIDOS_PENDIENTE.get("consulta"):
+        consulta_prev = _CONSULTA_PARTIDOS_PENDIENTE["consulta"]
+        # Caso A: El usuario prefiere que se abra en el navegador
+        if re.search(
+            r"\b(abre|abrir|abremela|ábrela|abrela|abrelo|ábrelo|pestaña|pestana|navegador|en el navegador|en la pestaña|en internet|google|la pestaña|la pestana)\b",
+            t,
+            re.IGNORECASE,
+        ):
+            _CONSULTA_PARTIDOS_PENDIENTE["consulta"] = ""
+            return Propuesta(accion="abrir_aplicacion", parametros={"app": "edge", "argumento": consulta_prev}, confianza=1.0)
+        # Caso B: El usuario prefiere que Atenea se los diga por voz
+        if re.search(
+            r"\b(dimelo|dímelo|dimelos|dímelos|tu|tú|dimelos tu|dímelos tú|voz|por voz|habla|dime|cuentame|cuéntame|dilos|mejor tu|mejor tú)\b",
+            t,
+            re.IGNORECASE,
+        ):
+            _CONSULTA_PARTIDOS_PENDIENTE["consulta"] = ""
+            return Propuesta(accion="buscar_internet", parametros={"consulta": consulta_prev}, confianza=1.0)
+
+    # Preguntas sobre partidos del día (fútbol, fútbol americano, etc.):
+    # Ofrecer la opción amigable de decirlos por voz o abrir la pestaña en el navegador
+    if re.search(
+        r"\b(?:partidos?|juegos?|encuentros?)\b.*\b(?:hoy|esta\s+tarde|esta\s+noche)\b"
+        r"|\b(?:que|cuales|cuáles)\s+partidos?\b"
+        r"|\bpartidos?\s+de\s+(?:futbol|fútbol|soccer|americano|nfl|nba|beisbol|béisbol|liga\s+mx|champions)\b",
+        t,
+        re.IGNORECASE,
+    ):
+        _CONSULTA_PARTIDOS_PENDIENTE["consulta"] = t
+        return Propuesta(
+            accion="conversacion",
+            parametros={
+                "texto": t,
+                "respuesta_directa": "¿Prefieres que te los diga yo o te abro la pestaña en el navegador?",
+            },
+            confianza=1.0,
+        )
+
+    # Caso 0: "investiga / averigua / consulta <tema>" (búsqueda web directa)
+    m_inv = re.match(
+        r"^(?:(?:oye|hey|atenea|hola)\b\s*)*(?:me\b\s*)?(?:investiga(?:me)?|averigua(?:me)?|consulta(?:me)?)\s+(?:en\s+(?:internet|la\s+web|google)\s+)?(.+)",
+        t,
+        re.IGNORECASE,
+    )
+    if m_inv:
+        arg = m_inv.group(1).strip()
+        arg = re.sub(r"\s+en\s+(?:internet|la\s+web|google)$", "", arg, flags=re.IGNORECASE).strip()
+        if arg and not any(w in arg.lower() for w in ("cancion", "canción", "playlist", "lista", "musica", "música", "album", "álbum")):
+            return Propuesta(accion="buscar_internet", parametros={"consulta": arg}, confianza=0.95)
+
+    # Preguntas por las fuentes de la última investigación
+    if re.search(
+        r"\b(?:cuales\s+(?:fueron\s+)?(?:tus\s+)?fuentes|dime\s+(?:las\s+)?fuentes|dame\s+(?:las\s+)?fuentes|"
+        r"de\s+donde\s+(?:lo\s+)?(?:sacaste|obtuviste|investigaste)|donde\s+lo\s+(?:viste|buscaste|investigaste))\b",
+        t,
+    ):
+        return Propuesta(accion="buscar_internet", parametros={"consulta": "__fuentes__"}, confianza=0.95)
+
+    # Preguntas de actualidad deportiva ("cómo les fue en el partido de hoy", "quién ganó ayer")
+    if re.search(
+        r"\b(?:como\s+(?:les|le|nos)\s+(?:fue|va|ha\s+ido)|quien\s+gano|cuanto\s+quedo|resultado\s+del?\s+(?:partido|juego))\b.*\b(?:partido|juego|hoy|ayer|anoche)\b",
+        t,
+    ) or re.search(r"\b(?:como\s+(?:les|le)\s+fue\s+(?:hoy|ayer|anoche))\b", t):
+        return Propuesta(accion="buscar_internet", parametros={"consulta": t}, confianza=0.9)
+
+    # Casos estilo "en el navegador <sitio/cosa>" (ej: "en el navegador youtube", "en el navegador abre twitch")
+    m_en_nav = re.match(
+        r"^(?:(?:oye|hey|atenea|hola)\b\s*)*(?:en|con)\s+(?:el\s+)?(edge|chrome|firefox|brave|navegador|browser|internet)\s+(?:(?:y|e)\s+(?:abre|pon)\s+|que\s+abras?\s+|abre\s+)?(.+)",
+        t,
+        re.IGNORECASE,
+    )
+    if m_en_nav:
+        nav = m_en_nav.group(1).strip()
+        app = "edge" if nav in ("navegador", "browser", "internet", "edge") else nav
+        arg = m_en_nav.group(2).strip()
+        return Propuesta(accion="abrir_aplicacion", parametros={"app": app, "argumento": arg}, confianza=0.95)
+
+    m = _PREFIJOS_APERTURA.match(t)
+    if not m:
+        return None
+
+    verbo = m.group(0).lower()
+    resto = t[m.end():].strip()
+    if not resto:
+        return None
+
+    # Si el resto habla de grabación de pantalla, no es apertura de app
+    if any(k in resto for k in ("grabacion", "grabar", "pantalla", "escritorio")):
+        return None
+
+    # Si el verbo fue 'pon / poner', solo es app si no apunta a canciones/música/playlists
+    if any(verbo.strip().startswith(v) for v in ("pon", "poner", "ponme")):
+        terminos = resto.split()
+        primer = terminos[0] if terminos else ""
+        if primer in ("la", "el", "los", "las") and len(terminos) > 1:
+            primer = terminos[1]
+        if primer in ("cancion", "musica", "playlist", "pista", "track", "cola", "algo"):
+            return None
+        apps_conocidas_pon = {"spotify", "calculadora", "calc", "obs", "bloc", "notas", "notepad", "discord", "steam"}
+        if primer not in apps_conocidas_pon and primer not in NAVEGADORES_COMUNES and primer not in SITIOS_WEB_APERTURA:
+            return None
+
+    # Caso 1: "abre <sitio/cosa> en <navegador>" (ej: "abre twitch en edge")
+    m_en = re.search(r"\s+en\s+(?:el\s+)?(edge|chrome|firefox|brave|navegador)\b", resto)
+    if m_en:
+        nav = m_en.group(1).strip()
+        app = "edge" if nav in ("navegador", "edge") else nav
+        arg = resto[:m_en.start()].strip()
+        return Propuesta(accion="abrir_aplicacion", parametros={"app": app, "argumento": arg}, confianza=0.95)
+
+    # Caso especial Spotify: "abre <cancion/album/playlist> en spotify"
+    m_en_spot = re.search(r"\s+en\s+spotify\b", resto, re.IGNORECASE)
+    if m_en_spot:
+        sub_arg = resto[:m_en_spot.start()].strip()
+        if any(w in sub_arg.lower() for w in ("playlist", "lista", "biblioteca")):
+            pl = limpiar_nombre_playlist(sub_arg)
+            if pl:
+                return Propuesta(accion="spotify_reproducir", parametros={"playlist": pl}, confianza=0.95)
+        return Propuesta(accion="abrir_aplicacion", parametros={"app": "spotify", "argumento": sub_arg}, confianza=0.95)
+
+    # Caso 2: "abre <navegador> con/y/e abre/busca/investiga/averigua/revisa <sitio/tema>" (ej: "abre el navegador e investiga como van los steelers")
+    m_nav = re.match(
+        r"^(edge|chrome|firefox|brave|navegador|browser|internet)\s+"
+        r"(?:(?:y|e)\s+(?:abre\s+|pon\s+|busca\s+|investiga\s+|averigua\s+|consulta\s+|revisa\s+)?|con\s+)"
+        r"(.+)",
+        resto,
+        re.IGNORECASE,
+    )
+    if m_nav:
+        nav = m_nav.group(1).strip()
+        app = "edge" if nav in ("navegador", "browser", "internet", "edge") else nav
+        arg = m_nav.group(2).strip()
+        return Propuesta(accion="abrir_aplicacion", parametros={"app": app, "argumento": arg}, confianza=0.95)
+
+    # Caso 3: "abre <app> y reproduce/pon/abre/busca <arg>" (ej: "abres spotify y reproducen mi playlist de banda")
+    m_con = re.search(
+        r"\s+(?:y\s+(?:(?:que\s+)?(reproduce[ns]?|(?:que\s+)?reproduzca[ns]?|reproduceme|reproducir|pon(?:es|me)?|poner|toca[ns]?|toque[ns]?|tocar|tocame)|(?:que\s+)?(a[bv]re[ns]?|a[bv]ra[ns]?|a[bv]rir|a[bv]reme)|(busca[ns]?|buscar))|con)\s+(?:a\s+)?",
+        resto,
+        re.IGNORECASE,
+    )
+    if m_con:
+        app_raw = resto[:m_con.start()].strip()
+        arg_raw = resto[m_con.end():].strip()
+        verbo_2 = m_con.group(1) or m_con.group(2) or m_con.group(3) or ""
+        solo_abrir = bool(re.match(r"^a[bv]r", verbo_2.lower())) if verbo_2 else False
+        if "spotify" in app_raw:
+            pl_limpia = limpiar_nombre_playlist(arg_raw)
+            es_playlist = any(w in arg_raw.lower() for w in ("playlist", "lista", "biblioteca"))
+            if not es_playlist and pl_limpia:
+                try:
+                    from skills.spotify import (
+                        _normalizar,
+                        buscar_mejor_playlist,
+                        obtener_playlists_locales,
+                    )
+                    locales = obtener_playlists_locales()
+                    matches = buscar_mejor_playlist(_normalizar(pl_limpia), locales)
+                    if matches:
+                        mejor = matches[0]
+                        nom_norm = _normalizar(mejor["nombre"])
+                        cand_norm = _normalizar(pl_limpia)
+                        es_usuario = not mejor.get("uri", "").startswith("spotify:playlist:37i")
+                        if (
+                            cand_norm == nom_norm
+                            or (es_usuario and (cand_norm in nom_norm or nom_norm in cand_norm))
+                            or (nom_norm.startswith(cand_norm) and len(cand_norm) >= 3)
+                        ):
+                            es_playlist = True
+                except Exception:
+                    pass
+            if es_playlist and pl_limpia:
+                params: dict[str, Any] = {"playlist": pl_limpia}
+                if solo_abrir:
+                    params["solo_abrir"] = True
+                return Propuesta(
+                    accion="spotify_reproducir",
+                    parametros=params,
+                    confianza=0.95,
+                )
+            return Propuesta(
+                accion="abrir_aplicacion",
+                parametros={"app": "spotify", "argumento": arg_raw},
+                confianza=0.95,
+            )
+    else:
+        app_raw = resto.strip()
+        arg_raw = ""
+
+    # Normalizar app_raw
+    if "calculadora" in app_raw or app_raw in ("calc", "calculator"):
+        app = "calculadora"
+    elif any(k in app_raw for k in ("bloc", "notas", "notepad")):
+        app = "bloc_de_notas"
+    elif "obs" in app_raw:
+        app = "obs"
+    elif app_raw == "spotify" or app_raw.startswith("spotify "):
+        app = "spotify"
+        if app_raw.startswith("spotify ") and not arg_raw:
+            arg_raw = app_raw[8:].strip()
+    elif "discord" in app_raw:
+        app = "discord"
+    elif "steam" in app_raw:
+        app = "steam"
+    elif app_raw in NAVEGADORES_COMUNES:
+        app = "edge" if app_raw in ("navegador", "browser", "internet") else app_raw
+    elif app_raw in SITIOS_WEB_APERTURA or app_raw.startswith("http://") or app_raw.startswith("https://") or app_raw.startswith("www."):
+        app = "edge"
+        arg_raw = app_raw
+    else:
+        app = _slug(app_raw)
+
+    if not app:
+        return None
+
+    params: dict[str, Any] = {"app": app}
+    if arg_raw:
+        params["argumento"] = arg_raw
+
+    return Propuesta(
+        accion="abrir_aplicacion",
+        parametros=params,
+        confianza=0.95,
+    )
+
+
+def interpretar_medios(texto: str) -> Propuesta | None:
+    """Acciones nuevas del catálogo (listas cerradas), deterministas y seguras."""
+    t = normalizar(texto).rstrip("_")
+    if not t or _RECHAZO_MEDIOS.search(t):
+        return None
+
+    # 0. Selección de resultado previo de Spotify: "la 1/2/3", "pon la primera", etc.
+    # Debe ser una orden clara de selección (comando aislado o con verbo de reproducción explícito),
+    # NUNCA números casuales dentro de una conversación como "tres monitores" o "tengo dos dudas".
+    m_sel = re.search(
+        r"^(?:(?:pon(?:me)?|reproduce|toca|elige|selecciona)\s+)?(?:(?:la|el|opcion|opción|cancion|canción|numero|número)\s+)*(primera|segunda|tercera|[123]|uno|dos|tres)(?:\s+(?:en|a)?\s*la\s*cola)?$"
+        r"|\b(?:pon(?:me)?|reproduce|toca|elige|selecciona)\s+(?:(?:la|el|opcion|opción|cancion|canción|numero|número)\s+)*(primera|segunda|tercera|[123]|uno|dos|tres)\b"
+        r"|\b(?:opcion|opción)\s+([123]|uno|dos|tres)\b",
+        t,
+        re.IGNORECASE,
+    )
+    if m_sel and not _PLAYLIST.search(t):
+        val_sel = next((g for g in m_sel.groups() if g), None)
+        if val_sel:
+            mapa = {"primera":"1","uno":"1","1":"1","segunda":"2","dos":"2","2":"2","tercera":"3","tres":"3","3":"3"}
+            cola = bool(re.search(r"\b(?:a|en)\s+la\s+cola\b|\bagrega(?:la)?\b|\bponla\s+en\s+cola\b|\bcola\b", t))
+            params = {"opcion": mapa.get(val_sel, val_sel)}
+            if cola:
+                params["cola"] = True
+            return Propuesta(accion="spotify_reproducir", parametros=params, confianza=0.9)
+
+    # 0b. Buscar canciones en Spotify y mostrar opciones
+    m_busca = re.search(r"\b(?:busca(?:me)?|buscame|encuentra(?:me)?|buscar)\s+(?:la\s+cancion\s+|cancion\s+|tema\s+)?(.+?)\s+(?:en\s+spotify|de\s+spotify)\b", t)
+    if not m_busca:
+        m_busca = re.search(r"\b(?:busca(?:me)?|buscame|encuentra(?:me)?|buscar)\s+en\s+spotify\s+(.+)$", t)
+    if m_busca:
+        q = m_busca.group(1).strip(" .!?")
+        if q:
+            return Propuesta(accion="spotify_reproducir", parametros={"cancion": q, "buscar": True}, confianza=0.95)
+
+    # 1. Cola de reproducciA3n en Spotify
+    if _COLA_ELIPTICA.search(t):
+        return Propuesta(
+            accion="spotify_reproducir",
+            parametros={"cola": True},
+            confianza=0.95,
+        )
+    m_cola = _COLA_SPOTIFY.search(t)
+    if m_cola:
+        raw = m_cola.group(1).strip(" .!?")
+        cancion, artista = "", ""
+        if " de " in raw:
+            partes = raw.split(" de ", 1)
+            cancion = partes[0].strip()
+            artista = partes[1].strip()
+        else:
+            cancion = raw
+        if cancion:
+            return Propuesta(
+                accion="spotify_reproducir",
+                parametros={"cancion": cancion, "artista": artista, "cola": True},
+                confianza=0.95,
+            )
+
+    # 2. Playlist Spotify explícita
+    m = _PLAYLIST.search(t)
+    if m:
+        verbo = m.group(1).lower()
+        solo_abrir = bool(re.match(r"^a[bv]r", verbo))
+        nombre_raw = m.group(2).strip(" .!?")
+        nombre = limpiar_nombre_playlist(nombre_raw)
+        if 1 <= len(nombre) <= 120 and re.fullmatch(r"[a-z0-9 _\-&']+", nombre):
+            params: dict[str, Any] = {"playlist": nombre}
+            if solo_abrir:
+                params["solo_abrir"] = True
+            return Propuesta(
+                accion="spotify_reproducir",
+                parametros=params,
+                confianza=0.9,
+            )
+        return None
+
+    # 2b. Playlist de Spotify nombrada directamente (ej: "reproduce banda", "pon gym", "abre banda")
+    m_dir = _PLAYLIST_DIRECTA.match(t)
+    if m_dir:
+        verbo = m_dir.group(1).lower()
+        cand_raw = m_dir.group(2).strip(" .!?")
+        cand = limpiar_nombre_playlist(cand_raw)
+        apps_a_ignorar = {
+            "calculadora", "calc", "calculator", "obs", "bloc", "notas",
+            "notepad", "discord", "steam", "spotify", "camara", "reloj",
+            "edge", "chrome", "firefox", "brave", "navegador", "browser",
+            "twitch", "youtube", "yt", "google", "twitter", "x", "reddit",
+            "netflix", "github", "kick", "whatsapp", "chatgpt", "facebook",
+            "instagram", "tiktok"
+        }
+        if cand not in apps_a_ignorar and len(cand) >= 2:
+            try:
+                from skills.spotify import (
+                    _normalizar,
+                    buscar_mejor_playlist,
+                    obtener_playlists_locales,
+                )
+                locales = obtener_playlists_locales()
+                matches = buscar_mejor_playlist(_normalizar(cand), locales)
+                if matches:
+                    mejor = matches[0]
+                    nom_norm = _normalizar(mejor["nombre"])
+                    cand_norm = _normalizar(cand)
+                    es_usuario = not mejor.get("uri", "").startswith("spotify:playlist:37i")
+                    coincide = (
+                        cand_norm == nom_norm
+                        or (es_usuario and (cand_norm in nom_norm or nom_norm in cand_norm))
+                        or (nom_norm.startswith(cand_norm) and len(cand_norm) >= 3)
+                    )
+                    if coincide:
+                        solo_abrir = bool(re.match(r"^a[bv]r", verbo))
+                        params = {"playlist": cand}
+                        if solo_abrir:
+                            params["solo_abrir"] = True
+                        return Propuesta(
+                            accion="spotify_reproducir",
+                            parametros=params,
+                            confianza=0.9,
+                        )
+            except Exception:
+                pass
+
+    # 3. Canción específica Spotify (ej: "reproduce la canción de rompe de daddy yankee")
+    m_cancion = _CANCION_SPOTIFY.search(t)
+    if m_cancion:
+        raw = m_cancion.group(1).strip(" .!?")
+        cancion, artista = "", ""
+        if " de " in raw:
+            partes = raw.split(" de ", 1)
+            cancion = partes[0].strip()
+            artista = partes[1].strip()
+        else:
+            cancion = raw
+        if cancion:
+            return Propuesta(
+                accion="spotify_reproducir",
+                parametros={"cancion": cancion, "artista": artista, "cola": False},
+                confianza=0.95,
+            )
+
+    # 4. Canción con artista (ej: "pon rompe de daddy yankee en spotify")
+    m_art = _CANCION_CON_ARTISTA.search(t)
+    if m_art and ("spotify" in t or "cancion" in t or "musica" in t):
+        cancion = m_art.group(1).strip(" .!?")
+        artista = m_art.group(2).strip(" .!?")
+        if cancion and artista:
+            return Propuesta(
+                accion="spotify_reproducir",
+                parametros={"cancion": cancion, "artista": artista, "cola": False},
+                confianza=0.95,
+            )
+
+    # 5. Canción general en Spotify
+    m_spot = _EN_SPOTIFY.search(t)
+    if m_spot:
+        raw = m_spot.group(1).strip(" .!?")
+        cancion, artista = "", ""
+        if " de " in raw:
+            partes = raw.split(" de ", 1)
+            cancion = partes[0].strip()
+            artista = partes[1].strip()
+        else:
+            cancion = raw
+        if cancion:
+            return Propuesta(
+                accion="spotify_reproducir",
+                parametros={"cancion": cancion, "artista": artista, "cola": False},
+                confianza=0.95,
+            )
+
+    if _ANTERIOR.search(t):
+        return Propuesta(
+            accion="control_multimedia", parametros={"accion": "anterior"}, confianza=0.9
+        )
+    if _SIGUIENTE.search(t):
+        return Propuesta(
+            accion="control_multimedia", parametros={"accion": "siguiente"}, confianza=0.9
+        )
+    if _SILENCIAR.search(t):
+        return Propuesta(
+            accion="control_multimedia", parametros={"accion": "silenciar"}, confianza=0.9
+        )
+
+    m = _APP_PROP.search(t)
+    if m:
+        app = _app_id(m.group(1))
+        if app:
+            return Propuesta(accion="proponer_app", parametros={"app": app}, confianza=0.9)
+        return None
+
+    m_vol = _VOL_PORCENTAJE.search(t)
+    if m_vol:
+        val = m_vol.group(1) or m_vol.group(2) or m_vol.group(3) or m_vol.group(4)
+        if val == "maximo":
+            nivel = 100
+        elif val == "minimo":
+            nivel = 0
+        else:
+            try:
+                nivel = int(val)
+            except (ValueError, TypeError):
+                nivel = -1
+        if 0 <= nivel <= 100:
+            return Propuesta(
+                accion="control_multimedia",
+                parametros={"accion": "fijar_volumen", "nivel": nivel},
+                confianza=0.95,
+            )
+    m_vol_n = _VOL_NUMERO.search(t)
+    if m_vol_n:
+        try:
+            valn = m_vol_n.group(1) or m_vol_n.group(2)
+            nivel = int(valn)
+        except Exception:
+            nivel = -1
+        if 0 <= nivel <= 100:
+            return Propuesta(
+                accion="control_multimedia",
+                parametros={"accion": "fijar_volumen", "nivel": nivel},
+                confianza=0.95,
+            )
+
+    if _VOL_SUBIR.search(t):
+        return Propuesta(
+            accion="control_multimedia", parametros={"accion": "subir_volumen"}, confianza=0.9
+        )
+    if _VOL_BAJAR.search(t):
+        return Propuesta(
+            accion="control_multimedia", parametros={"accion": "bajar_volumen"}, confianza=0.9
+        )
+    # "play/pausa/para" con OBS o grabación es control de grabación, no multimedia.
+    contexto_grabacion = bool(re.search(r"\bobs\b", t) or re.search(r"\bgrab", t))
+    if _PAUSAR.search(t):
+        if not contexto_grabacion:
+            return Propuesta(
+                accion="control_multimedia", parametros={"accion": "pausar"}, confianza=0.9
+            )
+        return None
+    if _REANUDAR.search(t):
+        if not contexto_grabacion:
+            return Propuesta(
+                accion="control_multimedia", parametros={"accion": "reanudar"}, confianza=0.9
+            )
+        return None
+    return None
+
+
+class CerebroReglas(Brain):
+    """Cerebro por reglas de la etapa A."""
+
+    nombre = "reglas"
+
+    def interpretar(self, texto: str) -> Propuesta:
+        # Los guiones bajos al final son ruido de tipeo ("como estas_"), no un
+        # identificador: se recortan antes de emparejar los patrones sociales.
+        t = normalizar(texto).rstrip("_")
+        if not t:
+            return Propuesta(accion=_NO_ENTENDI)
+
+        # --- multimedia / spotify / propuesta de app (listas cerradas, seguras) ---
+        nuevo = interpretar_medios(texto)
+        if nuevo is not None:
+            return nuevo
+
+        # --- preguntas o comentarios sobre ver/mirar monitor o pantalla -> siempre conversacion ---
+        if re.search(
+            r"\b(?:ver|ves|mira|mirar|observa|checa|checar|ojo|describ(?:e|ir|eme)|viendo)\b.*?\b(?:pantalla|pantallas|monitor|monitores|escritorio)\b"
+            r"|\b(?:pantalla|pantallas|monitor|monitores|escritorio)\b.*?\b(?:ver|ves|mira|mirar|observa|checa|describ(?:e|ir|eme)|viendo)\b"
+            r"|\b(?:puedes|podrias|podrías|sabes|logras?)\s+ver\s+(?:lo\s+que\s+estoy\s+viendo|lo\s+que\s+veo)\b",
+            t,
+        ) and not re.search(r"\b(?:graba|grabar|grabacion|record)\b", t):
+            return Propuesta(
+                accion="conversacion",
+                parametros={"texto": texto},
+                confianza=0.98,
+            )
+
+        # --- modo stream (N1) ---
+        if re.search(r"\b(?:programa(?:r)?|configura(?:r)?)\s+(?:el\s+)?modo\s+stream\b", t):
+            return Propuesta(
+                accion="modo_stream",
+                parametros={"accion": "programar"},
+                confianza=0.98,
+            )
+        if re.search(r"\b(?:activa(?:r)?|inicia(?:r)?|pon(?:er)?|ejecuta(?:r)?|arranca(?:r)?)\s+(?:el\s+)?modo\s+stream\b|^(?:modo\s+stream)$", t):
+            return Propuesta(
+                accion="modo_stream",
+                parametros={"accion": "ejecutar"},
+                confianza=0.98,
+            )
+
+        # --- investigar repositorios / web y abrir pestañas (N1) ---
+        if re.search(r"\b(?:investiga(?:me)?|busca(?:me)?|encuentra(?:me)?)\b.*\b(?:repos?|repositorios?|github)\b", t) or \
+           re.search(r"\b(?:abrir|abre|ábrelos|abrelos)\b.*\b(?:repos?|repositorios?|en\s+(?:una\s+)?pestaña|en\s+pestañas)\b", t):
+            q = re.sub(r"^(?:atenea|oye|por\s+fa(?:vor)?)[,\s]+", "", texto, flags=re.IGNORECASE)
+            q = re.sub(r"\b(?:investiga(?:me)?|busca(?:me)?|ábrelos|abrelos|abre(?:me)?|en\s+una\s+pestaña|en\s+pestañas|de\s+navegador|por\s+fa(?:vor)?)\b", "", q, flags=re.IGNORECASE).strip(" .!?¿¡,")
+            return Propuesta(
+                accion="investigar_y_abrir",
+                parametros={"query": q or texto, "open_results": True, "max_results": 3},
+                confianza=0.95,
+            )
+
+        # --- guardar nota local (N1) ---
+        m_nota = re.search(r"\b(?:guarda(?:me)?\s+(?:una\s+)?nota|anota\s+que|apunta\s+(?:en\s+notas\s+)?que)\b\s*(.*)", texto, re.IGNORECASE)
+        if m_nota:
+            cuerpo = m_nota.group(1).strip(" .!?¿¡")
+            partes = cuerpo.split(":", 1) if ":" in cuerpo else [cuerpo[:30], cuerpo]
+            tit = partes[0].strip() or "Nota"
+            cont = partes[1].strip() if len(partes) > 1 else cuerpo
+            return Propuesta(
+                accion="guardar_nota",
+                parametros={"titulo": tit, "contenido": cont or cuerpo},
+                confianza=0.95,
+            )
+
+        # --- cambio de escena en OBS Studio (N1) ---
+        m_escena = re.search(
+            r"\b(?:cambia(?:r)?(?:\s+de)?\s+escena(?:\s+a)?|pon(?:\s+la)?\s+escena|pasar\s+a\s+la\s+escena|escena)\s+([a-zA-Z0-9_\sáéíóúÁÉÍÓÚñÑ\-\/]+)",
+            t,
+        )
+        if m_escena and not re.search(r"\b(que|cual|como|por que|recuerd|olvid)\b", t):
+            nombre_escena = m_escena.group(1).strip()
+            if nombre_escena and len(nombre_escena) <= 80:
+                return Propuesta(
+                    accion="obs_cambiar_escena",
+                    parametros={"escena": nombre_escena},
+                    confianza=0.95,
+                )
+
+        # --- control de directo / stream en OBS (N1) ---
+        if re.search(r"\b(?:inicia(?:r)?|empieza|empezar|arranca(?:r)?|toggle|alterna(?:r)?)\s+(?:el\s+)?(?:directo|stream|transmision)(?:\s+en\s+obs)?\b", t):
+            return Propuesta(
+                accion="obs_control",
+                parametros={"accion": "iniciar_directo"},
+                confianza=0.95,
+            )
+        if re.search(r"\b(?:deten(?:er)?|para(?:r)?|termina(?:r)?|corta(?:r)?|finaliza(?:r)?)\s+(?:el\s+)?(?:directo|stream|transmision)(?:\s+en\s+obs)?\b", t):
+            return Propuesta(
+                accion="obs_control",
+                parametros={"accion": "detener_directo"},
+                confianza=0.95,
+            )
+
+        # --- leer chat del stream (N0) ---
+        if re.search(r"\b(?:lee(?:r)?|revisa(?:r)?|que\s+dice|comenta(?:r)?|saluda\s+al|habla\s+con\s+el)\s+(?:el\s+)?chat(?:\s+del?\s+stream|\s+de\s+twitch)?\b", t):
+            m_canal = re.search(r"\bchat\s+(?:de\s+|del\s+canal\s+)([a-zA-Z0-9_]+)\b", t)
+            canal_param = m_canal.group(1) if m_canal else ""
+            return Propuesta(
+                accion="leer_chat_stream",
+                parametros={"canal": canal_param, "accion": "leer"},
+                confianza=0.95,
+            )
+
+        # --- apertura de aplicaciones y navegación web (N1) ---
+        prop_app = interpretar_apertura_app(texto)
+        if prop_app is not None:
+            return prop_app
+
+        # --- informacion del sistema (N0) ---
+        if re.search(r"\b(hora|que hora|hora es)\b", t):
+            return Propuesta(accion="consultar_hora", confianza=1.0)
+
+        if re.search(r"\bram\b|memoria ram", t):
+            return Propuesta(accion="consultar_ram", confianza=1.0)
+
+        for recurso in ("cpu", "gpu", "vram"):
+            if re.search(rf"\b{recurso}\b", t):
+                return Propuesta(
+                    accion="consultar_recursos",
+                    parametros={"recurso": recurso},
+                    confianza=1.0,
+                )
+
+        if re.search(r"\b(hola|buenas|buenos dias|buenas tardes|buenas noches)\b", t):
+            return Propuesta(
+                accion="conversacion", parametros={"texto": texto}, confianza=1.0
+            )
+
+        # --- memoria explicita (N1) ---
+        m = re.match(r"(?:recuerda|recordar)\s+(?:que\s+)?(.+?)\s+(?:es|son)\s+(.+)", t)
+        if m:
+            return Propuesta(
+                accion="recordar",
+                parametros={"clave": m.group(1).strip(), "valor": m.group(2).strip()},
+                confianza=0.9,
+            )
+
+        if re.search(r"\bque recuerdas\b|^mis recuerdos$|^lista (?:tus )?recuerdos$", t):
+            m = re.search(r"(?:de|sobre)\s+(.+)$", t)
+            clave = m.group(1).strip() if m else ""
+            if clave in {"mi", "mi mismo", "mi misma"}:
+                clave = ""
+            return Propuesta(
+                accion="consultar_memoria_usuario",
+                parametros={"clave": clave},
+                confianza=0.9,
+            )
+
+        m = re.match(
+            r"(?:olvida|olvidar|borra\s+el\s+recuerdo|elimina\s+el\s+recuerdo)\s+(.+)", t
+        )
+        if m:
+            return Propuesta(
+                accion="olvidar", parametros={"clave": m.group(1).strip()}, confianza=0.9
+            )
+
+        # --- grabacion de pantalla (N2) ---
+        menciona_obs = bool(re.search(r"\bobs\b", t))
+        if re.search(r"\b(graba|grabar|grabacion|record)\b", t) or (
+            menciona_obs and re.search(r"\bplay\b", t)
+        ):
+            detener = bool(
+                re.search(
+                    r"\b(detener|deten|detenla|detenlo|termina|terminar|finaliza|finalizar)\b",
+                    t,
+                )
+            ) or bool(
+                re.search(r"\b(para|parar)\s+(?:la\s+)?(?:grabacion|grabar|obs)\b", t)
+            )
+            return Propuesta(
+                accion="grabar_pantalla",
+                parametros={
+                    "accion": "detener" if detener else "iniciar",
+                    "motor": "obs" if menciona_obs else "ffmpeg",
+                },
+                confianza=0.9,
+            )
+
+        # --- referencias elipticas (N0): se pregunta, nunca se ejecuta ---
+        # «Ábrela» no es un id de app valido. Se pasa a la persona para que
+        # pregunte por la ultima app; «ciérrala» además no tiene accion en el
+        # catalogo, así que se responde con honestidad (D5/R5).
+        if re.search(
+            r"\b(?:abrela|abrelo|abrelas|abre esa|abre el de antes|abre la misma|"
+            r"cierrala|cierralo|cierralas|cierra esa|cierra el de antes)\b",
+            t,
+        ):
+            return Propuesta(
+                accion="conversacion", parametros={"texto": texto}, confianza=1.0
+            )
+
+        # --- abrir aplicaciones y navegación web (N1) ---
+        # 1. Navegador + sitio (ej: "abre edge y abre twitch", "abre chrome y abre youtube", "abre edge con twitch")
+        m_nav = re.match(
+            r"(?:abre|abrir|lanza|lanzar)\s+(?:el\s+)?(edge|chrome|firefox|navegador)\s+(?:y\s+(?:abre\s+|pon\s+)?|con\s+|en\s+)(.+)",
+            t,
+        )
+        if m_nav:
+            nav = m_nav.group(1).strip()
+            app = "edge" if nav in ("navegador", "edge") else nav
+            sitio = m_nav.group(2).strip()
+            return Propuesta(
+                accion="abrir_aplicacion",
+                parametros={"app": app, "argumento": sitio},
+                confianza=0.95,
+            )
+
+        # 2. Sitio en navegador (ej: "abre twitch en edge", "abre youtube en el navegador")
+        m_nav_inv = re.match(
+            r"(?:abre|abrir|pon|poner|lanza|lanzar)\s+(.+?)\s+en\s+(?:el\s+)?(edge|chrome|firefox|navegador)\b",
+            t,
+        )
+        if m_nav_inv:
+            nav = m_nav_inv.group(2).strip()
+            app = "edge" if nav in ("navegador", "edge") else nav
+            sitio = m_nav_inv.group(1).strip()
+            return Propuesta(
+                accion="abrir_aplicacion",
+                parametros={"app": app, "argumento": sitio},
+                confianza=0.95,
+            )
+
+        # 3. URLs directas (ej: "abre https://...", "abre www...")
+        m_url = re.match(r"(?:abre|abrir|navega|navegar)\s+(https?://\S+|www\.\S+)", t)
+        if m_url:
+            return Propuesta(
+                accion="abrir_aplicacion",
+                parametros={"app": "edge", "argumento": m_url.group(1).strip()},
+                confianza=0.95,
+            )
+
+        # 4. Sitios web conocidos pedidos directamente (ej: "abre twitch", "abre youtube", "abre netflix")
+        m_sitio = re.match(
+            r"(?:abre|abrir|pon|poner|lanza|lanzar)\s+(?:el\s+|la\s+)?(twitch|youtube|yt|netflix|kick|reddit|twitter|x|github|chatgpt|facebook|instagram|tiktok)\b",
+            t,
+        )
+        if m_sitio:
+            sitio_nom = m_sitio.group(1).strip()
+            return Propuesta(
+                accion="abrir_aplicacion",
+                parametros={"app": "edge", "argumento": sitio_nom},
+                confianza=0.95,
+            )
+
+        # 5. Apps genéricas del sistema
+        m = re.match(r"(?:abre|abrir|lanza|lanzar|ejecuta|ejecutar)\s+(?:la\s+|el\s+)?(.+)", t)
+        if m:
+            objetivo = m.group(1).strip()
+            if "calculadora" in objetivo:
+                app = "calculadora"
+            elif "bloc" in objetivo or "notas" in objetivo or "notepad" in objetivo:
+                app = "bloc_de_notas"
+            elif "obs" in objetivo:
+                app = "obs"
+            else:
+                app = _slug(objetivo)
+            return Propuesta(
+                accion="abrir_aplicacion",
+                parametros={"app": app or _NO_ENTENDI},
+                confianza=0.9,
+            )
+
+        # --- archivos (N1 / N3) ---
+        m = re.match(r"(?:lista|listar)\s+(?:el\s+)?(?:contenido\s+de\s+)?(.+)", t)
+        if m:
+            return Propuesta(
+                accion="listar_archivos",
+                parametros={"carpeta": m.group(1).strip()},
+                confianza=0.85,
+            )
+
+        m = re.match(r"(?:lee|leer|muestra)\s+(?:el\s+)?(?:archivo\s+)?(.+)", t)
+        if m:
+            return Propuesta(
+                accion="leer_archivo",
+                parametros={"ruta": m.group(1).strip()},
+                confianza=0.85,
+            )
+
+        m = re.match(r"(?:elimina|eliminar|borra|borrar)\s+(?:el\s+)?(?:archivo\s+)?(.+)", t)
+        if m:
+            return Propuesta(
+                accion="eliminar_archivo",
+                parametros={"ruta": m.group(1).strip()},
+                confianza=0.85,
+            )
+
+        # --- energia (N3) ---
+        if re.search(r"\b(apaga|apagar|apagate|shutdown)\b", t):
+            return Propuesta(accion="apagar", confianza=1.0)
+        if re.search(r"\b(suspende|suspender|hiberna|hibernar)\b", t):
+            return Propuesta(accion="suspender", confianza=1.0)
+
+        # --- conversacion (fallback seguro): si no matcheó acción clara, charlar ---
+        # Gemma 4 distingue comandos de charla; preferimos cotorrear/preguntar
+        # antes que responder "no entendí". Las acciones/riesgos ya se capturaron arriba.
+        if t:
+            return Propuesta(accion="conversacion", parametros={"texto": texto}, confianza=0.55)
+
+        return Propuesta(accion=_NO_ENTENDI)

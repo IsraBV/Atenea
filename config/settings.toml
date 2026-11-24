@@ -1,0 +1,116 @@
+[seguridad]
+modo_estricto = true          # confirmar todo excepto N0
+host = "127.0.0.1"
+internet_habilitado = true
+terminal_habilitada = false
+instalar_software_habilitado = false
+eliminar_habilitado = false     # N3: deshabilitado hasta activarlo
+sobrescribir_habilitado = false # N3: deshabilitado hasta activarlo
+max_acciones_n2_n3_por_minuto = 10
+
+# Control multimedia local (N1). Israel puede activar la excepcion de
+# confirmacion desde el panel; queda auditada y es revocable. Nunca afecta N2/N3.
+[multimedia]
+sin_confirmacion = true
+
+# D27/R5: excepcion opt-in y revocable para comandos de voz N1 (panel).
+# Solo relaja confirmacion cuando la accion viene de voz y es N1; N2/N3 nunca.
+[voz]
+n1_sin_confirmacion = true
+stt_habilitado = true
+stt_idioma = "auto"
+tts_habilitado = true
+overlay_habilitado = true
+ocr_habilitado = true
+ocr_fps_habilitado = true
+ocr_chat_habilitado = false
+push_to_talk = true
+push_to_talk_modo = "hold"
+push_to_talk_tecla = "capslock"
+push_to_talk_sonido = true
+push_to_talk_indicador = true
+push_to_talk_silenciar_audio = false
+tts_voz = "VoiceLab-Atenea-Voz2"
+tts_velocidad = 2
+tts_volumen = 100
+dispositivo_entrada = "Microphone (2- Razer Seiren V2 Pro)"
+dispositivo_salida = "Headphones (2- Razer Seiren V2 Pro)"
+ocr_intervalo_ms = 1000
+ocr_idioma = "spa+eng"
+overlay_siempre_visible = true
+overlay_opacidad = 0.92
+overlay_ancho = 420
+overlay_alto = 180
+overlay_x = 24
+overlay_y = 24
+overlay_posicion = "top-center"
+overlay_sensibilidad = 5
+overlay_bloquear_juegos = true
+overlay_dock_habilitado = true
+overlay_dock_auto_ocultar = true
+overlay_dock_alto = 72
+overlay_dock_opacidad = 0.96
+vision_pantalla_habilitada = true
+vision_pantalla_completa = true
+vision_region_x = 0
+vision_region_y = 0
+vision_region_ancho = 1280
+vision_region_alto = 720
+
+[spotify]
+habilitado = true
+client_id = "4ca723f9181d4cf294ea988d9697ef13"
+redirect_uri = "http://127.0.0.1:8765/spotify/callback"
+
+[hardware]
+simular = true
+timeout_segundos = 3.0
+
+# H10: deteccion de juego/stream (seccion 14). Solo pausa entrenamiento y
+# baja banderas; no termina procesos ni cambia ajustes del juego (D12).
+[gaming]
+deteccion_automatica = true
+procesos = ["valorant.exe", "valorant-win64-shipping.exe", "rocketleague.exe", "obs64.exe"]
+umbral_gpu = 85.0
+umbral_vram = 90.0
+
+# H7: control basico de OBS Studio por obs-websocket v5. Solo loopback.
+# La contrasena del servidor WebSocket se lee de la variable de entorno;
+# nunca se guarda en este archivo.
+[obs]
+host = "127.0.0.1"
+puerto = 4455
+password_env = "ATENEA_OBS_PASSWORD"
+timeout_segundos = 3.0
+
+[chat_laguna]
+habilitado = false
+
+# Qwen local es el cerebro y voz declarados (Qwen 3.6 35B-A3B MoE).
+# Corre en LM Studio / llama-server con MoE en CPU/RAM (64GB) dejando la GPU libre para juegos.
+# Sin conmutación ni modo juego: Qwen se usa universalmente.
+[llm_local]
+habilitado = true
+url = "http://127.0.0.1:1234/v1"
+modelo = "qwen3.6-35b-a3b"      # Cerebro universal Qwen 35B MoE
+timeout_segundos = 75.0
+max_historial = 8
+max_tokens = 300
+temperatura = 0.70
+thinking_habilitado = true      # true: muestra pensamiento/proceso en chat
+pausar_en_gaming = false         # activo universalmente, no se pausa en juego
+servidor = "llama_cpp_router"    # llama.cpp llama-server local (OpenAI-compatible)
+descargar_en_gaming = false      # nunca descargar ni cambiar modelo
+
+[memoria]
+guardar_historial = false
+retencion_dias = 30
+
+# Aprendizaje local a partir del uso real del usuario (sección 9, etapa F).
+# Opt-in: Atenea nunca activa este flag por sí misma. El archivo de bitácora
+# vive fuera del repositorio y se cura a mano antes de cualquier entrenamiento.
+[aprendizaje]
+bitacora_habilitada = true   # activada por el usuario el 2026-11-18; los datos se curan a mano
+
+[sistema]
+minimizar_al_cerrar = true

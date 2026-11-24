@@ -1,0 +1,20 @@
+# Solo se controlan dispositivos declarados aqui. El token se lee desde una
+# variable de entorno y nunca se almacena en este archivo.
+[wol]
+mac = ""
+broadcast = "255.255.255.255"
+port = 9
+
+[devices]
+# Ejemplo:
+# [devices.escritorio]
+# host = "192.168.1.50"
+# port = 8766
+# token_env = "ATENEA_ESP32_ESCRITORIO_TOKEN"
+# relay_id = 1
+# ca_file = "C:\\certificados\\atenea-esp32-ca.pem"
+#
+# [devices.escritorio.commands.ventilador_on]
+# type = "relay"
+# id = 2
+# state = true

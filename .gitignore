@@ -1,0 +1,25 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.coverage
+.mypy_cache/
+.ruff_cache/
+*.db
+*.sqlite
+auditoria.jsonl
+logs/
+checkpoints/
+
+
+# Secretos locales
+.env
+.env.local
+data/spotify_token.json
+memoria.db-shm
+memoria.db-wal
+data/atenea.db
+data/atenea.db-shm
+data/atenea.db-wal
+.pid_overlay
+data/notas/*.md

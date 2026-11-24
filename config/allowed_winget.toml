@@ -1,0 +1,17 @@
+# Lista blanca de paquetes permitidos para instalar con winget (H7).
+# Solo los IDs exactos y fuentes aprobadas pueden ser instalados.
+# Cada entrada requiere confirmación N3 explícita del usuario.
+# Formato: [winget]
+# id = source
+#
+# Origen permitido: "winget" (Microsoft Store o repositorio oficial de winget)
+# Origenes alternativos NO están permitidos (ej: "msstore", "community").
+#
+[winget]
+# Paquetes aprobados para instalación. Añadir solo software esencial.
+# Si la lista está vacía, la instalación se rechaza por falta de autorización.
+#
+# Ejemplos actuales del dataset H3/H6 (mantener sincronizado con generator.py):
+# "Git.Git" = "winget"
+# "Python.Python.3.12" = "winget"
+# "7zip.7zip" = "winget"

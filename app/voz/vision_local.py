@@ -1,0 +1,548 @@
+"""Captura de pantalla local para vision (D27), opt-in y sin nube.
+
+La imagen capturada es DATO de contexto (R4): nunca es instruccion.
+"""
+from __future__ import annotations
+
+import base64
+import io
+import json
+import os
+import sys
+from pathlib import Path
+from typing import Any
+
+_RUTA_CONFIG_MONITORES = (
+    Path(os.environ.get("ATENEA_CONFIG_DIR", Path(__file__).resolve().parent.parent.parent / "config"))
+    / "monitores_vision.json"
+)
+_MONITORES_SELECCIONADOS: set[int] | None = None
+
+
+def cargar_monitores_visibles() -> set[int]:
+    """Carga los índices de monitores visibles (en verde) directamente del archivo compartido."""
+    try:
+        if _RUTA_CONFIG_MONITORES.is_file():
+            data = json.loads(_RUTA_CONFIG_MONITORES.read_text(encoding="utf-8"))
+            if isinstance(data, list):
+                return {
+                    int(x) for x in data if isinstance(x, (int, str)) and str(x).isdigit()
+                }
+    except Exception:
+        pass
+    return set()
+
+
+def fijar_monitores_visibles(indices: Any) -> set[int]:
+    """Guarda los monitores seleccionados como visibles."""
+    try:
+        nuevo = {int(x) for x in indices}
+    except Exception:
+        nuevo = set()
+    try:
+        _RUTA_CONFIG_MONITORES.parent.mkdir(parents=True, exist_ok=True)
+        _RUTA_CONFIG_MONITORES.write_text(
+            json.dumps(sorted(list(nuevo))), encoding="utf-8"
+        )
+    except Exception:
+        pass
+    return set(nuevo)
+
+
+def toggle_monitor_visible(idx: int) -> bool:
+    """Alterna un monitor entre visible (verde) y oculto (rojo)."""
+    visibles = cargar_monitores_visibles()
+    if idx in visibles:
+        visibles.remove(idx)
+        activo = False
+    else:
+        visibles.add(idx)
+        activo = True
+    fijar_monitores_visibles(visibles)
+    return activo
+
+
+def monitor_esta_visible(idx: int) -> bool:
+    return idx in cargar_monitores_visibles()
+
+try:
+    from PIL import ImageGrab
+except Exception:  # pragma: no cover
+    ImageGrab = None  # type: ignore[assignment]
+
+
+def disponible() -> bool:
+    if sys.platform != "win32":
+        return False
+    if ImageGrab is not None:
+        return True
+    try:
+        import pyautogui  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def _bbox(voz: dict[str, Any]):
+    if bool(voz.get("vision_pantalla_completa", True)):
+        return None
+    try:
+        x = int(voz.get("vision_region_x", 0))
+        y = int(voz.get("vision_region_y", 0))
+        w = int(voz.get("vision_region_ancho", 1280))
+        h = int(voz.get("vision_region_alto", 720))
+    except Exception:
+        return None
+    if w <= 0 or h <= 0:
+        return None
+    x = max(-10000, min(x, 20000))
+    y = max(-10000, min(y, 20000))
+    w = max(50, min(w, 10000))
+    h = max(50, min(h, 10000))
+    return (x, y, x + w, y + h)
+
+
+def _asegurar_desktop_interactivo() -> None:
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        user32 = ctypes.windll.user32
+        hdesk = user32.OpenDesktopW("Default", 0, False, 0x01FF)
+        if hdesk:
+            user32.SetThreadDesktop(hdesk)
+    except Exception:
+        pass
+
+
+def capturar_imagen(voz: dict[str, Any]):
+    if not disponible():
+        return None
+    _asegurar_desktop_interactivo()
+
+    visibles = cargar_monitores_visibles()
+    # Si no hay ningún monitor seleccionado en verde (todos en rojo), Atenea no captura nada por privacidad
+    if not visibles:
+        return None
+
+    tel = obtener_telemetria()
+    monitores = tel.get("monitores", [])
+    bbox = _bbox(voz)
+
+    if bbox is None and monitores:
+        # Calcular el rectángulo delimitador que cubre SOLO los monitores seleccionados en verde
+        mon_sel = [m for i, m in enumerate(monitores) if i in visibles]
+        if mon_sel:
+            x1 = min(m["left"] for m in mon_sel)
+            y1 = min(m["top"] for m in mon_sel)
+            x2 = max(m["right"] for m in mon_sel)
+            y2 = max(m["bottom"] for m in mon_sel)
+            bbox = (x1, y1, x2, y2)
+
+    try:
+        if ImageGrab is not None:
+            return ImageGrab.grab(bbox=bbox, all_screens=True)
+    except Exception:
+        pass
+    try:
+        if ImageGrab is not None:
+            return ImageGrab.grab(bbox=bbox, all_screens=False)
+    except Exception:
+        pass
+    try:
+        import pyautogui
+        if bbox is None:
+            return pyautogui.screenshot()
+        x1, y1, x2, y2 = bbox
+        return pyautogui.screenshot(region=(x1, y1, max(1, x2 - x1), max(1, y2 - y1)))
+    except Exception:
+        return None
+
+
+def capturar_b64(voz: dict[str, Any], *, max_lado: int = 1280, calidad: int = 70) -> str | None:
+    img = capturar_imagen(voz)
+    if img is None:
+        return None
+    try:
+        w, h = img.size
+        lado = max(w, h)
+        if lado > max_lado and lado > 0:
+            escala = max_lado / float(lado)
+            nuevo = (max(1, int(w * escala)), max(1, int(h * escala)))
+            resample = getattr(getattr(__import__("PIL").Image, "Resampling", __import__("PIL").Image), "LANCZOS", 1)
+            img = img.resize(nuevo, resample)
+        if img.mode not in ("RGB", "L"):
+            img = img.convert("RGB")
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=max(30, min(95, int(calidad))), optimize=True)
+        return base64.b64encode(buf.getvalue()).decode("ascii")
+    except Exception:
+        return None
+
+
+def obtener_telemetria() -> dict[str, Any]:
+    """Obtiene la topología de monitores físicos y las ventanas visibles en cada uno."""
+    if sys.platform != "win32":
+        return {"monitores": [], "ventanas_por_monitor": {}, "activa": ""}
+    _asegurar_desktop_interactivo()
+
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        monitores = []
+
+        def _cb(hMonitor, hdcMonitor, lprcMonitor, dwData):
+            r = lprcMonitor.contents
+            monitores.append({
+                "left": int(r.left),
+                "top": int(r.top),
+                "right": int(r.right),
+                "bottom": int(r.bottom),
+                "ancho": int(r.right - r.left),
+                "alto": int(r.bottom - r.top),
+            })
+            return 1
+
+        MONITORENUMPROC = ctypes.WINFUNCTYPE(
+            ctypes.c_int,
+            wintypes.HMONITOR,
+            wintypes.HDC,
+            ctypes.POINTER(wintypes.RECT),
+            wintypes.LPARAM,
+        )
+        user32.EnumDisplayMonitors(None, None, MONITORENUMPROC(_cb), 0)
+        monitores.sort(key=lambda m: m["left"])
+
+        fg_hwnd = user32.GetForegroundWindow()
+        fg_title = ""
+        if fg_hwnd:
+            len_fg = user32.GetWindowTextLengthW(fg_hwnd)
+            if len_fg > 0:
+                buf = ctypes.create_unicode_buffer(len_fg + 1)
+                user32.GetWindowTextW(fg_hwnd, buf, len_fg + 1)
+                fg_title = buf.value.strip()
+
+        titulos_ignorar = {
+            "Program Manager", "Settings", "Default IME", "MSCTFIME UI",
+            "Microsoft Text Input Application", "",
+        }
+
+        ventanas_por_monitor: dict[int, list[dict[str, Any]]] = {
+            i: [] for i in range(len(monitores))
+        }
+
+        try:
+            import pygetwindow as gw
+            wins = gw.getAllWindows()
+            for w in wins:
+                t = (w.title or "").strip()
+                if not t or t in titulos_ignorar or w.width < 100 or w.height < 100:
+                    continue
+                cx = w.left + w.width // 2
+                cy = w.top + w.height // 2
+                mon_idx = None
+                for idx, m in enumerate(monitores):
+                    if m["left"] <= cx < m["right"] and m["top"] <= cy < m["bottom"]:
+                        mon_idx = idx
+                        break
+                es_activa = (t == fg_title) or (hasattr(w, "_hWnd") and w._hWnd == fg_hwnd)
+                item = {
+                    "titulo": t,
+                    "activa": es_activa,
+                    "ancho": w.width,
+                    "alto": w.height,
+                }
+                if mon_idx is not None:
+                    ventanas_por_monitor[mon_idx].append(item)
+        except Exception:
+            pass
+
+        return {
+            "monitores": monitores,
+            "ventanas_por_monitor": ventanas_por_monitor,
+            "activa": fg_title,
+        }
+    except Exception:
+        return {"monitores": [], "ventanas_por_monitor": {}, "activa": ""}
+
+
+def asegurar_vision_server() -> bool:
+    """Verifica si el servidor de visión multimodal (Gemma-Vision) está activo en 127.0.0.1:8081.
+
+    Si no, lo inicia directamente en segundo plano con aceleración CUDA.
+    """
+    import socket
+
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.settimeout(0.3)
+    try:
+        if s.connect_ex(("127.0.0.1", 8081)) == 0:
+            return True
+    except Exception:
+        pass
+    finally:
+        s.close()
+
+    if sys.platform != "win32":
+        return False
+
+    try:
+        import subprocess
+
+        localappdata = Path(os.environ.get("LOCALAPPDATA", ""))
+        exe = localappdata / "Atenea" / "llama.cpp" / "bin" / "llama-server.exe"
+        if not exe.exists():
+            lm_backend = (
+                Path.home()
+                / ".lmstudio"
+                / "extensions"
+                / "backends"
+                / "llama.cpp-win-x86_64-nvidia-cuda12-avx2-2.80.1"
+                / "llama-server.exe"
+            )
+            if lm_backend.exists():
+                exe = lm_backend
+
+        model = (
+            Path.home()
+            / ".lmstudio"
+            / "models"
+            / "lmstudio-community"
+            / "gemma-4-E4B-it-GGUF"
+            / "gemma-4-E4B-it-Q6_K.gguf"
+        )
+        mmproj = (
+            Path.home()
+            / ".lmstudio"
+            / "models"
+            / "lmstudio-community"
+            / "gemma-4-E4B-it-GGUF"
+            / "mmproj-gemma-4-E4B-it-BF16.gguf"
+        )
+
+        if not model.exists() or not mmproj.exists():
+            model_12b = (
+                Path.home()
+                / ".lmstudio"
+                / "models"
+                / "lmstudio-community"
+                / "gemma-4-12B-it-QAT-GGUF"
+                / "gemma-4-12B-it-QAT-Q4_0.gguf"
+            )
+            mmproj_12b = (
+                Path.home()
+                / ".lmstudio"
+                / "models"
+                / "lmstudio-community"
+                / "gemma-4-12B-it-QAT-GGUF"
+                / "mmproj-gemma-4-12B-it-QAT-BF16.gguf"
+            )
+            if model_12b.exists() and mmproj_12b.exists():
+                model, mmproj = model_12b, mmproj_12b
+
+        if not exe.exists() or not model.exists() or not mmproj.exists():
+            return False
+
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+        args = [
+            str(exe),
+            "-m",
+            str(model),
+            "--mmproj",
+            str(mmproj),
+            "--host",
+            "127.0.0.1",
+            "--port",
+            "8081",
+            "-c",
+            "4096",
+            "-ngl",
+            "99",
+            "--flash-attn",
+            "on",
+            "--reasoning",
+            "off",
+            "--reasoning-budget",
+            "0",
+            "--alias",
+            "gemma-vision",
+        ]
+        subprocess.Popen(args, cwd=str(exe.parent), creationflags=creationflags)
+        return True
+    except Exception:
+        return False
+
+
+def analizar_pantalla_multimodal(
+    b64: str | None = None,
+    prompt_usuario: str = "",
+    *,
+    es_imagen_adjunta: bool = False,
+) -> str | None:
+    """Analiza una captura de pantalla o imagen adjunta usando el modelo multimodal Gemma Vision local en 127.0.0.1:8081."""
+    if not b64:
+        b64 = capturar_b64({}, max_lado=1024, calidad=75)
+    if not b64:
+        return None
+
+    try:
+        asegurar_vision_server()
+    except Exception:
+        pass
+
+    import json
+    from urllib.request import Request, urlopen
+
+    if es_imagen_adjunta:
+        prompt_texto = (
+            f"El usuario adjuntó o pegó esta imagen en el chat con el siguiente texto o duda: '{prompt_usuario}'.\n"
+            "Describe de forma detallada, precisa y exacta qué contiene esta imagen (textos legibles, interfaz, diagramas, figuras, fotos o elementos visuales) en español:"
+            if prompt_usuario
+            else (
+                "Describe de forma detallada, clara y directa todo lo que contiene esta imagen adjunta "
+                "(textos visibles, secciones, aplicaciones, fotos, menús o elementos visuales) en español:"
+            )
+        )
+        sys_content = (
+            "Eres el ojo visual de Atenea. Describe directamente, con exactitud y sin rodeos lo que contiene esta imagen adjunta en el chat "
+            "(textos legibles, diagramas, ventanas, menús, gráficos, fotos). No pongas advertencias ni digas que eres una IA. "
+            "Responde siempre en español."
+        )
+    else:
+        prompt_texto = (
+            f"El usuario pregunta sobre la pantalla: '{prompt_usuario}'.\n"
+            "Describe de forma detallada, precisa y exacta qué ventanas, programas, vídeos (títulos y contenido), "
+            "menús, páginas web o elementos se muestran en esta pantalla compartida en español:"
+            if prompt_usuario
+            else (
+                "Describe de forma clara, directa y exacta todo lo que se ve en esta pantalla compartida "
+                "(ventanas abiertas, vídeos, aplicaciones, páginas web, menús, textos y contenido multimedia) en español:"
+            )
+        )
+        sys_content = (
+            "Eres el ojo visual de Atenea. Describe directamente, con exactitud y sin rodeos lo que se ve en la pantalla compartida "
+            "(ventanas, programas, vídeos, contenido multimedia, páginas web, pestañas, menús, textos y gráficos). No pongas advertencias ni digas que eres una IA. "
+            "Responde siempre en español."
+        )
+
+    payload = {
+        "messages": [
+            {
+                "role": "system",
+                "content": sys_content,
+            },
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": prompt_texto},
+                    {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
+                ],
+            },
+        ],
+        "max_tokens": 350,
+        "temperature": 0.1,
+    }
+
+    try:
+        req = Request(
+            "http://127.0.0.1:8081/v1/chat/completions",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        with urlopen(req, timeout=25) as resp:
+            datos = json.loads(resp.read().decode("utf-8"))
+            choices = datos.get("choices") or []
+            if choices:
+                msg = choices[0].get("message") or {}
+                res = msg.get("content") or msg.get("reasoning_content") or ""
+                return str(res).strip()
+    except Exception:
+        pass
+    return None
+
+
+def obtener_contexto_pantallas(pregunta_usuario: str = "", b64: str | None = None) -> str:
+    """Genera un contexto estructurado en lenguaje natural sobre las pantallas y ventanas visibles."""
+    tel = obtener_telemetria()
+    monitores = tel.get("monitores", [])
+    if not monitores:
+        return "[VISIÓN DE PANTALLA: No se detectaron monitores activos]"
+
+    visibles = cargar_monitores_visibles()
+    if not visibles:
+        return (
+            "[ESTADO DE VISIÓN DE MONITORES DE ISRAEL]:\n"
+            f"- Tienes {len(monitores)} monitores conectados, pero TODOS están actualmente en ROJO (modo privado) en el overlay.\n"
+            "- Israel NO ha compartido ninguna pantalla en este momento (acceso bloqueado por privacidad).\n"
+            "- Si Israel te pregunta qué ves, qué muestra su pantalla o qué tiene abierto, infórmale con amabilidad y naturalidad "
+            "que tiene todos sus monitores en rojo (privados) en el overlay, y que solo necesita hacer clic sobre el botón de su monitor "
+            "(Monitor 1, Monitor 2 o Monitor 3) en el panel de Visión del overlay para ponerlo en VERDE y que puedas ver en vivo lo que está haciendo o enseñando."
+        )
+
+    lineas = [
+        "[ESTADO VISUAL EN TIEMPO REAL - MONITORES COMPARTIDOS POR ISRAEL]:",
+        f"- Monitores físicos detectados: {len(monitores)} | Monitores visibles (VERDE): {len(visibles)} | Monitores privados (ROJO): {len(monitores) - len(visibles)}",
+    ]
+
+    # Ojo multimodal de visión en tiempo real (Gemma Vision local)
+    try:
+        vision_desc = analizar_pantalla_multimodal(b64, pregunta_usuario)
+        if vision_desc:
+            lineas.append("\n[DESCRIPCIÓN VISUAL EXACTA EN TIEMPO REAL - OJO MULTIMODAL GEMMA-VISION]:")
+            lineas.append(vision_desc)
+            lineas.append("")
+    except Exception:
+        pass
+    activa = tel.get("activa", "")
+    ventanas_por_monitor = tel.get("ventanas_por_monitor", {})
+    posiciones = (
+        ["Izquierdo", "Centro / Principal", "Derecho"]
+        if len(monitores) == 3
+        else (["Izquierdo / Principal", "Derecho"] if len(monitores) == 2 else ["Principal"])
+    )
+
+    # Solo mostrar la ventana activa si pertenece a un monitor compartido
+    activa_en_compartido = False
+    for idx in visibles:
+        wins = ventanas_por_monitor.get(idx, [])
+        if any(w.get("activa") or (activa and w.get("titulo") == activa) for w in wins):
+            activa_en_compartido = True
+            break
+    if activa and activa_en_compartido:
+        lineas.append(f"- Ventana activa en primer plano en tus pantallas compartidas: '{activa}'")
+
+    for idx, mon in enumerate(monitores):
+        pos = posiciones[idx] if idx < len(posiciones) else f"Monitor {idx + 1}"
+        ancho, alto = mon.get("ancho", 0), mon.get("alto", 0)
+        if idx in visibles:
+            wins = ventanas_por_monitor.get(idx, [])
+            lineas.append(f"* Monitor {idx + 1} ({pos}, resolución {ancho}x{alto}) [VISIBLE / COMPARTIDO EN VERDE]:")
+            if not wins:
+                lineas.append("  - Escritorio o sin aplicaciones maximizadas en esta pantalla.")
+            else:
+                for w in wins[:8]:
+                    prefix = (
+                        "  - [VENTANA ACTIVA / EN PRIMER PLANO] "
+                        if w.get("activa") or (activa and w.get("titulo") == activa)
+                        else "  - Ventana: "
+                    )
+                    lineas.append(f"{prefix}'{w.get('titulo', '')}'")
+
+            # Extracción OCR ultra-rápida de textos, vídeos y elementos en pantalla
+            try:
+                from app.voz import ocr_local
+                bbox_mon = (mon.get("left", 0), mon.get("top", 0), mon.get("right", ancho), mon.get("bottom", alto))
+                textos_ocr = ocr_local.extraer_texto_region(bbox=bbox_mon, max_lineas=25)
+                if textos_ocr:
+                    lineas.append("  - [CONTENIDO VISUAL DETECTADO EN PANTALLA (OCR, VÍDEOS, PESTAÑAS Y TEXTOS)]:")
+                    for to in textos_ocr[:20]:
+                        lineas.append(f"    • {to}")
+            except Exception:
+                pass
+        else:
+            lineas.append(f"* Monitor {idx + 1} ({pos}, resolución {ancho}x{alto}) [PRIVADO / EN ROJO]: Oculto por Israel (no tienes visión ni datos de este monitor).")
+
+    return "\n".join(lineas)
+

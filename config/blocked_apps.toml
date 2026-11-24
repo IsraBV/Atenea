@@ -1,0 +1,5 @@
+# Lista negra de aplicaciones prohibidas (bloqueadas).
+# Atenea tiene estrictamente prohibido abrir o manipular estas apps.
+[bloqueadas]
+cmd = "cmd.exe"
+powershell = "powershell.exe"

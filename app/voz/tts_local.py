@@ -1,0 +1,782 @@
+"""TTS local y neuronal de alta fidelidad (D27).
+
+Prioriza síntesis neuronal ultra-ligera y humana (sin sonido robótico) vía edge-tts
+con voces en español (ej. es-MX-DaliaNeural para acento mexicano natural).
+Soporta clonación zero-shot de voz en local ejecutada 100% en CPU y memoria RAM
+(dejando la GPU y VRAM totalmente libres para el modelo LLM y juegos) mediante F5-TTS
+con muestras de referencia en app/voz/voces_personalizadas/.
+Incluye fallback automático a voces SAPI de Windows cuando está sin conexión.
+
+Opt-in: solo se invoca si [voz].tts_habilitado = true. El texto hablado es
+salida de Atenea; no otorga permisos ni ejecuta acciones (R4).
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import concurrent.futures
+import importlib.util
+import io
+import queue
+import re
+import subprocess  # nosec B404
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+
+class ErrorTTS(RuntimeError):
+    """Fallo al sintetizar voz local o neuronal."""
+
+
+VOZ_PREDETERMINADA = "es-MX-DaliaNeural"
+
+VOCES_DIR = Path(__file__).resolve().parent / "voces_personalizadas"
+
+VOCES_NEURALES: list[dict[str, str]] = [
+    {"id": "es-MX-DaliaNeural", "nombre": "es-MX-DaliaNeural (Neuronal Mexicana - Natural)"},
+    {"id": "es-MX-JorgeNeural", "nombre": "es-MX-JorgeNeural (Neuronal Mexicano - Natural)"},
+    {"id": "es-ES-ElviraNeural", "nombre": "es-ES-ElviraNeural (Neuronal España - Natural)"},
+    {"id": "es-ES-AlvaroNeural", "nombre": "es-ES-AlvaroNeural (Neuronal España - Natural)"},
+    {"id": "es-US-PalomaNeural", "nombre": "es-US-PalomaNeural (Neuronal Latino - Natural)"},
+]
+
+_f5_model: Any = None
+_f5_lock = threading.Lock()
+_xtts_model: Any = None
+_xtts_lock = threading.Lock()
+_xtts_latents_cache: dict[str, tuple[Any, Any]] = {}
+
+
+def _tiene(modulo: str) -> bool:
+    try:
+        return importlib.util.find_spec(modulo) is not None
+    except Exception:
+        return False
+
+
+def voces_clonadas() -> list[dict[str, Any]]:
+    """Devuelve la lista de voces personalizadas/clonadas disponibles localmente en CPU/RAM."""
+    if not VOCES_DIR.exists():
+        return []
+    resultado: list[dict[str, Any]] = []
+    for archivo in sorted(VOCES_DIR.glob("*.wav")):
+        nombre_base = archivo.stem
+        # Omitir archivos temporales o de salida de prueba
+        if nombre_base.startswith(("test_", "tmp_", "temp_")) or nombre_base in ("test_output", "output"):
+            continue
+        txt_path = archivo.with_suffix(".txt")
+        ref_text = ""
+        if txt_path.exists():
+            try:
+                ref_text = txt_path.read_text(encoding="utf-8").strip()
+            except Exception:
+                pass
+        if nombre_base == "atenea_referencia":
+            voice_id = "VoiceLab-Atenea"
+            label = "VoiceLab-Atenea (Español Nativo - Voz 1)"
+        elif nombre_base == "atenea_voz_2":
+            voice_id = "VoiceLab-Atenea-Voz2"
+            label = "VoiceLab-Atenea-Voz2 (Español Nativo - Voz 2)"
+        else:
+            nombre_limpio = nombre_base.replace("_", " ").title()
+            voice_id = f"VoiceLab-{nombre_base}"
+            label = f"{voice_id} ({nombre_limpio} - Español Nativo)"
+        resultado.append({
+            "id": voice_id,
+            "nombre": label,
+            "archivo_wav": str(archivo),
+            "ref_text": ref_text,
+        })
+    return resultado
+
+
+def _aplicar_parche_soundfile() -> None:
+    """Parche para torchaudio en Windows sin dependencia de torchcodec."""
+    try:
+        import soundfile as sf
+        import torch
+        import torchaudio
+
+        def soundfile_load(uri: Any, *args: Any, **kwargs: Any) -> tuple[torch.Tensor, int]:
+            data, sr = sf.read(uri)
+            tensor = torch.from_numpy(data).float()
+            if tensor.ndim == 1:
+                tensor = tensor.unsqueeze(0)
+            elif tensor.ndim == 2:
+                tensor = tensor.t()
+            return tensor, sr
+
+        torchaudio.load = soundfile_load
+    except Exception:
+        pass
+
+
+def _obtener_modelo_xtts() -> Any:
+    """Obtiene el singleton de XTTS-v2 para clonación zero-shot en español nativo."""
+    global _xtts_model
+    with _xtts_lock:
+        if _xtts_model is None:
+            _aplicar_parche_soundfile()
+            import os
+            os.environ["COQUI_TOS_AGREED"] = "1"
+            import torch
+            from TTS.api import TTS
+
+            disp = "cuda" if torch.cuda.is_available() else "cpu"
+            _xtts_model = TTS("tts_models/multilingual/multi-dataset/xtts_v2").to(disp)
+        return _xtts_model
+
+
+def precargar_xtts() -> None:
+    """Precarga el modelo XTTS-v2 y cachea los latentes de la voz de Atenea en segundo plano."""
+    try:
+        xtts = _obtener_modelo_xtts()
+        vcs = voces_clonadas()
+        for vc in vcs:
+            ref_audio = vc["archivo_wav"]
+            if ref_audio not in _xtts_latents_cache:
+                with _xtts_lock:
+                    if ref_audio not in _xtts_latents_cache:
+                        latents = xtts.synthesizer.tts_model.get_conditioning_latents(audio_path=ref_audio)
+                        _xtts_latents_cache[ref_audio] = latents
+    except Exception:
+        pass
+
+
+def _calcular_speed_factor(velocidad: int) -> float:
+    """Mapea velocidad (-10 a 10) a un factor multiplicador de velocidad (0.6x a 1.8x)."""
+    v = max(-5, min(5, int(velocidad)))
+    if v == 0:
+        return 1.0
+    if v > 0:
+        return round(1.0 + v * 0.12, 2)
+    return round(max(0.6, 1.0 + v * 0.10), 2)
+
+
+def dividir_en_oraciones(texto: str, max_chars: int = 220) -> list[str]:
+    """Divide un texto en oraciones naturales y compactas para síntesis fluida e instantánea."""
+    if not isinstance(texto, str) or not texto.strip():
+        return []
+
+    texto = texto.strip()
+
+    # Proteger abreviaturas comunes en español
+    abrevs = {
+        "Sr.": "Sr@@@", "Sra.": "Sra@@@", "Dr.": "Dr@@@", "Dra.": "Dra@@@",
+        "ej.": "ej@@@", "vs.": "vs@@@", "etc.": "etc@@@", "pág.": "pág@@@",
+        "EE.UU.": "EE@@@UU@@@", "U.S.": "U@@@S@@@", "No.": "No@@@",
+    }
+    t_mod = texto
+    for ab, rep in abrevs.items():
+        t_mod = t_mod.replace(ab, rep)
+
+    # Separar por saltos de línea y signos de fin de oración (. ! ? …)
+    patron_fin = re.compile(r'(?<=[.!?…\n])\s+')
+    bloques = [b.strip() for b in patron_fin.split(t_mod) if b.strip()]
+
+    oraciones: list[str] = []
+    for b in bloques:
+        # Restaurar abreviaturas
+        for ab, rep in abrevs.items():
+            b = b.replace(rep, ab)
+
+        if len(b) <= max_chars:
+            oraciones.append(b)
+            continue
+
+        # Si el bloque excede max_chars, dividir por signos de pausa (, ; :)
+        sub_patron = re.compile(r'(?<=[,;:\n])\s+')
+        sub_frags = [sf.strip() for sf in sub_patron.split(b) if sf.strip()]
+
+        acum = ""
+        for sf in sub_frags:
+            if not acum:
+                acum = sf
+            elif len(acum) + len(sf) + 1 <= max_chars:
+                acum = f"{acum} {sf}"
+            else:
+                oraciones.append(acum)
+                acum = sf
+        if acum:
+            if len(acum) > max_chars:
+                # Fallback por palabras si una sola cláusula no tiene pausas
+                palabras = acum.split()
+                linea = ""
+                for p in palabras:
+                    if not linea:
+                        linea = p
+                    elif len(linea) + len(p) + 1 <= max_chars:
+                        linea = f"{linea} {p}"
+                    else:
+                        oraciones.append(linea)
+                        linea = p
+                if linea:
+                    oraciones.append(linea)
+            else:
+                oraciones.append(acum)
+
+    return [o for o in oraciones if o.strip()]
+
+
+def _sintetizar_xtts(texto: str, voz_solicitada: str = "", velocidad: int = 0) -> tuple[bytes, str]:
+    """Sintetiza audio con XTTS-v2 nativo en español reproduciendo el timbre clonado ultra-rápido en memoria."""
+    vcs = voces_clonadas()
+    if not vcs:
+        raise ErrorTTS("No hay audios de referencia en app/voz/voces_personalizadas")
+
+    elegida = vcs[0]
+    # 1. Coincidencia exacta primero (ej: "VoiceLab-Atenea-Voz2")
+    for vc in vcs:
+        if vc["id"].lower() == voz_solicitada.lower() or vc["nombre"].lower() == voz_solicitada.lower():
+            elegida = vc
+            break
+    else:
+        # 2. Coincidencia por subcadena ordenada de más específica/larga a más corta
+        for vc in sorted(vcs, key=lambda x: len(x["id"]), reverse=True):
+            if vc["id"].lower() in voz_solicitada.lower() or vc["nombre"].lower() in voz_solicitada.lower():
+                elegida = vc
+                break
+
+    ref_audio = elegida["archivo_wav"]
+    xtts = _obtener_modelo_xtts()
+    factor_speed = _calcular_speed_factor(velocidad)
+
+    try:
+        import io
+        import numpy as np
+        import soundfile as sf
+        import torch
+
+        # Sintetizar directamente en memoria usando latents cacheados
+        with _xtts_lock:
+            if ref_audio not in _xtts_latents_cache:
+                latents = xtts.synthesizer.tts_model.get_conditioning_latents(audio_path=ref_audio)
+                _xtts_latents_cache[ref_audio] = latents
+
+            gpt_cond_latent, speaker_embedding = _xtts_latents_cache[ref_audio]
+
+            if len(texto) < 250:
+                oraciones = [texto]
+            else:
+                oraciones = dividir_en_oraciones(texto, max_chars=220)
+                if not oraciones:
+                    oraciones = [texto]
+
+            wav_list: list[np.ndarray] = []
+            for oracion in oraciones:
+                out = xtts.synthesizer.tts_model.inference(
+                    text=oracion,
+                    language="es",
+                    gpt_cond_latent=gpt_cond_latent,
+                    speaker_embedding=speaker_embedding,
+                    temperature=0.75,
+                    repetition_penalty=3.0,
+                    speed=factor_speed,
+                    enable_text_splitting=False,
+                )
+                wav_list.append(np.array(out["wav"], dtype=np.float32))
+
+            if len(wav_list) == 1:
+                wav_arr = wav_list[0]
+            else:
+                wav_arr = np.concatenate(wav_list, axis=0)
+
+            buf = io.BytesIO()
+            sf.write(buf, wav_arr, 24000, format="WAV")
+            audio_bytes = buf.getvalue()
+
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+
+        return audio_bytes, elegida["id"]
+    except Exception:
+        import tempfile
+        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
+            tmp_path = tmp.name
+
+        try:
+            with _xtts_lock:
+                xtts.tts_to_file(
+                    text=texto,
+                    speaker_wav=ref_audio,
+                    language="es",
+                    file_path=tmp_path,
+                    speed=factor_speed,
+                    split_sentences=True,
+                    temperature=0.75,
+                    repetition_penalty=3.0,
+                )
+                import torch
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+
+            with open(tmp_path, "rb") as f:
+                audio_bytes = f.read()
+        finally:
+            try:
+                Path(tmp_path).unlink(missing_ok=True)
+            except Exception:
+                pass
+
+        return audio_bytes, elegida["id"]
+
+
+def _sintetizar_clonada(texto: str, voz_solicitada: str = "", velocidad: int = 0) -> tuple[bytes, str]:
+    """Sintetiza voz clonada priorizando XTTS-v2 nativo en español con fallback a F5-TTS."""
+    # Intentar primero XTTS-v2 (español nativo perfecto sin acento extranjero)
+    try:
+        return _sintetizar_xtts(texto, voz_solicitada, velocidad=velocidad)
+    except Exception as exc_xtts:
+        # Fallback a F5-TTS si XTTS no está disponible
+        try:
+            return _sintetizar_f5_tts_cpu(texto, voz_solicitada, velocidad=velocidad)
+        except Exception as exc_f5:
+            raise ErrorTTS(f"Error sintetizando voz clonada (XTTS: {exc_xtts}, F5: {exc_f5})") from exc_xtts
+
+
+def _obtener_modelo_f5() -> Any:
+    """Obtiene el singleton de F5TTS instanciado con aceleración GPU (o CPU de respaldo)."""
+    global _f5_model
+    with _f5_lock:
+        if _f5_model is None:
+            _aplicar_parche_soundfile()
+            import torch
+            from f5_tts.api import F5TTS
+
+            disp = "cuda" if torch.cuda.is_available() else "cpu"
+            _f5_model = F5TTS(device=disp)
+        return _f5_model
+
+
+def _sintetizar_f5_tts_cpu(texto: str, voz_solicitada: str = "", velocidad: int = 0) -> tuple[bytes, str]:
+    """Sintetiza audio con F5-TTS ultra-rápido en GPU CUDA (~2s) o CPU."""
+    vcs = voces_clonadas()
+    if not vcs:
+        raise ErrorTTS("No hay audios de referencia en app/voz/voces_personalizadas")
+
+    elegida = vcs[0]
+    # 1. Coincidencia exacta primero (ej: "VoiceLab-Atenea-Voz2")
+    for vc in vcs:
+        if vc["id"].lower() == voz_solicitada.lower() or vc["nombre"].lower() == voz_solicitada.lower():
+            elegida = vc
+            break
+    else:
+        # 2. Coincidencia por subcadena ordenada de más específica/larga a más corta
+        for vc in sorted(vcs, key=lambda x: len(x["id"]), reverse=True):
+            if vc["id"].lower() in voz_solicitada.lower() or vc["nombre"].lower() in voz_solicitada.lower():
+                elegida = vc
+                break
+
+    ref_audio = elegida["archivo_wav"]
+    ref_text = elegida.get("ref_text") or "Bienvenido a VoiceLab. Escribe cualquier texto aquí y conviértelo en voz natural y realista."
+    factor_speed = _calcular_speed_factor(velocidad)
+
+    try:
+        f5 = _obtener_modelo_f5()
+    except Exception as exc:
+        raise ErrorTTS(f"No se pudo cargar el modelo F5-TTS: {exc}") from exc
+
+    import torch
+
+    es_cuda = torch.cuda.is_available() and getattr(f5, "device", "cpu") == "cuda"
+    pasos = 10 if es_cuda else 8
+
+    with _f5_lock:
+        wav, sr, _ = f5.infer(
+            ref_file=ref_audio,
+            ref_text=ref_text,
+            gen_text=texto,
+            nfe_step=pasos,
+            speed=factor_speed,
+        )
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+
+    import soundfile as sf
+
+    buf = io.BytesIO()
+    sf.write(buf, wav, sr, format="WAV")
+    return buf.getvalue(), elegida["id"]
+
+
+def _ps_command(texto: str, voz_nombre: str, velocidad: int) -> str:
+    def lit(valor: str) -> str:
+        return "'" + valor.replace("'", "''") + "'"
+
+    vel = max(-10, min(10, int(velocidad)))
+    elegir = ""
+    if voz_nombre.strip():
+        elegir = f"$s.SelectVoice({lit(voz_nombre.strip())}); "
+    return (
+        "Add-Type -AssemblyName System.Speech; "
+        "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+        f"$s.Rate = {vel}; "
+        f"{elegir}"
+        f"$s.Speak({lit(texto)});"
+    )
+
+
+def disponible() -> bool:
+    if _tiene("edge_tts"):
+        return True
+    if sys.platform != "win32":
+        return False
+    try:
+        cp = subprocess.run(  # nosec B603 B607
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", "Add-Type -AssemblyName System.Speech; 'ok'"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        return cp.returncode == 0 and "ok" in (cp.stdout or "")
+    except Exception:
+        return False
+
+
+def voces() -> list[str]:
+    resultado: list[str] = []
+    # 1. Voces clonadas locales (100% CPU / RAM)
+    try:
+        for vc in voces_clonadas():
+            resultado.append(vc["nombre"])
+    except Exception:
+        pass
+    # 2. Voces neuronales Edge-TTS
+    resultado.extend([v["nombre"] for v in VOCES_NEURALES])
+    # 3. Voces SAPI Windows
+    if sys.platform == "win32":
+        try:
+            script = (
+                "Add-Type -AssemblyName System.Speech; "
+                "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+                "$s.GetInstalledVoices() | ForEach-Object { $_.VoiceInfo.Name }"
+            )
+            cp = subprocess.run(  # nosec B603 B607
+                ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            if cp.returncode == 0:
+                sapi_voces = [linea.strip() + " (SAPI Windows)" for linea in (cp.stdout or "").splitlines() if linea.strip()]
+                resultado.extend(sapi_voces)
+        except Exception:
+            pass
+    return resultado
+
+
+async def _sintetizar_edge_tts_async(texto: str, voz_id: str, rate_str: str) -> bytes:
+    import edge_tts
+
+    communicate = edge_tts.Communicate(texto, voz_id, rate=rate_str)
+    chunks: list[bytes] = []
+    async for chunk in communicate.stream():
+        if chunk.get("type") == "audio":
+            chunks.append(chunk["data"])
+    return b"".join(chunks)
+
+
+def _sintetizar_edge_tts(texto: str, voz_id: str, velocidad: int = 0) -> bytes:
+    vel_int = max(-10, min(10, int(velocidad)))
+    rate_str = f"{vel_int * 8:+d}%" if vel_int != 0 else "+0%"
+
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
+
+    if loop and loop.is_running():
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            return pool.submit(
+                lambda: asyncio.run(_sintetizar_edge_tts_async(texto, voz_id, rate_str))
+            ).result(timeout=20)
+    return asyncio.run(_sintetizar_edge_tts_async(texto, voz_id, rate_str))
+
+
+_cola_audio_local: queue.Queue[bytes | None] = queue.Queue()
+_hilo_reproductor_local: threading.Thread | None = None
+_lock_reproductor = threading.Lock()
+_evento_detener_audio = threading.Event()
+_reproduciendo_ahora = threading.Event()
+
+
+def esta_reproduciendo() -> bool:
+    """Indica si actualmente hay audio reproduciéndose localmente o en cola."""
+    return _reproduciendo_ahora.is_set() or not _cola_audio_local.empty()
+
+
+def _reproducir_un_buffer(datos: bytes) -> bool:
+    if not datos or _evento_detener_audio.is_set():
+        return False
+
+    # 1. Prioridad: sounddevice con el dispositivo de salida configurado en settings
+    try:
+        import sounddevice as sd
+        import soundfile as sf
+
+        from app.desktop_app import resolver_dispositivo_audio
+        from core import config_panel
+
+        voz = config_panel.leer_voz()
+        dev_out = str(voz.get("dispositivo_salida", "") or "").strip()
+        dev_idx = resolver_dispositivo_audio(dev_out, es_entrada=False) if dev_out else None
+        vol_pct = max(0, min(100, int(voz.get("tts_volumen", 100))))
+        factor_vol = float(vol_pct / 100.0)
+
+        data, sr = sf.read(io.BytesIO(datos))
+        if factor_vol < 0.999:
+            data = (data * factor_vol).astype(data.dtype)
+        sd.play(data, sr, device=dev_idx)
+        # Esperar activamente a que termine de reproducir para encadenar chunks sin pisar ni cortar
+        while True:
+            if _evento_detener_audio.is_set():
+                sd.stop()
+                return True
+            stream = sd.get_stream()
+            if stream is None or not stream.active:
+                break
+            time.sleep(0.04)
+        return True
+    except Exception:
+        pass
+
+    # 2. Respaldo nativo de Windows para WAV (winsound)
+    if sys.platform == "win32" and datos.startswith(b"RIFF"):
+        try:
+            import winsound
+
+            if _evento_detener_audio.is_set():
+                return False
+            winsound.PlaySound(datos, winsound.SND_MEMORY | winsound.SND_NODEFAULT)
+            return True
+        except Exception:
+            pass
+
+    # 3. Respaldo pygame mixer
+    try:
+        import pygame
+
+        if _evento_detener_audio.is_set():
+            return False
+        if not pygame.mixer.get_init():
+            pygame.mixer.init()
+        try:
+            pygame.mixer.music.set_volume(max(0.0, min(1.0, factor_vol)))
+        except Exception:
+            pass
+        pygame.mixer.music.load(io.BytesIO(datos))
+        pygame.mixer.music.play()
+        while pygame.mixer.music.get_busy():
+            if _evento_detener_audio.is_set():
+                pygame.mixer.music.stop()
+                return True
+            time.sleep(0.04)
+        return True
+    except Exception:
+        return False
+
+
+def _bucle_reproductor_local() -> None:
+    while True:
+        try:
+            item = _cola_audio_local.get()
+            if item is None:
+                _cola_audio_local.task_done()
+                break
+            if _evento_detener_audio.is_set():
+                _cola_audio_local.task_done()
+                continue
+            _reproduciendo_ahora.set()
+            try:
+                _reproducir_un_buffer(item)
+            finally:
+                _reproduciendo_ahora.clear()
+                _cola_audio_local.task_done()
+        except Exception:
+            _reproduciendo_ahora.clear()
+
+
+def _asegurar_worker_reproduccion() -> None:
+    global _hilo_reproductor_local
+    with _lock_reproductor:
+        if _hilo_reproductor_local is None or not _hilo_reproductor_local.is_alive():
+            _hilo_reproductor_local = threading.Thread(
+                target=_bucle_reproductor_local,
+                daemon=True,
+                name="atenea-audio-local-worker",
+            )
+            _hilo_reproductor_local.start()
+
+
+def reproducir_audio_local(datos: bytes) -> bool:
+    """Reproduce bytes de audio (WAV o MP3) localmente de forma secuencial y sin latencia."""
+    if not datos:
+        return False
+    _asegurar_worker_reproduccion()
+    _evento_detener_audio.clear()
+    _cola_audio_local.put(datos)
+    return True
+
+
+def detener_audio() -> None:
+    """Detiene cualquier reproducción de audio local en curso y vacía la cola."""
+    _evento_detener_audio.set()
+    _reproduciendo_ahora.clear()
+    try:
+        while not _cola_audio_local.empty():
+            try:
+                _cola_audio_local.get_nowait()
+                _cola_audio_local.task_done()
+            except Exception:
+                break
+    except Exception:
+        pass
+
+    try:
+        import sounddevice as sd
+
+        sd.stop()
+    except Exception:
+        pass
+
+    if sys.platform == "win32":
+        try:
+            import winsound
+
+            winsound.PlaySound(None, 0)
+        except Exception:
+            pass
+
+    try:
+        import pygame
+
+        if pygame.mixer.get_init():
+            pygame.mixer.stop()
+            pygame.mixer.music.stop()
+    except Exception:
+        pass
+
+
+def _hablar_sapi(texto: str, voz_nombre: str = "", velocidad: int = 0) -> dict[str, Any]:
+    if sys.platform != "win32":
+        raise ErrorTTS("TTS SAPI requiere Windows")
+    nombre_limpio = voz_nombre.replace("(SAPI Windows)", "").strip()
+    comando = _ps_command(texto, nombre_limpio, velocidad)
+    encoded = base64.b64encode(comando.encode("utf-16-le")).decode("ascii")
+    try:
+        cp = subprocess.run(  # nosec B603 B607
+            [
+                "powershell",
+                "-NoProfile",
+                "-NonInteractive",
+                "-EncodedCommand",
+                encoded,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+    except Exception as exc:
+        raise ErrorTTS(f"no se pudo ejecutar TTS local: {exc}") from exc
+    if cp.returncode != 0:
+        detalle = (cp.stderr or cp.stdout or "").strip()[:300]
+        raise ErrorTTS(detalle or "fallo en síntesis de voz local")
+    return {"backend": "sapi", "caracteres": len(texto)}
+
+
+def hablar(
+    texto: str,
+    voz_nombre: str = "",
+    velocidad: int = 0,
+    reproducir_local: bool = False,
+) -> dict[str, Any]:
+    """Sintetiza texto a voz.
+
+    Soporta:
+    1. Voces clonadas en local (100% CPU / RAM) con F5-TTS zero-shot.
+    2. Voces neuronales naturales vía edge-tts (es-MX-DaliaNeural, etc.).
+    3. Fallback a voces locales SAPI de Windows.
+    """
+    if not isinstance(texto, str) or not texto.strip():
+        raise ErrorTTS("texto vacio")
+    limpio = texto.strip()[:2000]
+
+    # Resolver voz a usar
+    voz_solicitada = (voz_nombre or "").strip()
+
+    # 1. Caso: Voz personalizada VoiceLab local con XTTS-v2 nativo en español (o fallback F5-TTS)
+    es_clonada = (
+        voz_solicitada.startswith("VoiceLab-")
+        or "VoiceLab" in voz_solicitada
+        or "voicelab" in voz_solicitada.lower()
+        or voz_solicitada.startswith("Clonada-")
+        or "Clonada" in voz_solicitada
+        or "clonada" in voz_solicitada.lower()
+    )
+    if es_clonada:
+        try:
+            try:
+                audio_bytes, voz_id = _sintetizar_clonada(limpio, voz_solicitada, velocidad=velocidad)
+            except TypeError:
+                audio_bytes, voz_id = _sintetizar_clonada(limpio, voz_solicitada)
+            audio_b64 = base64.b64encode(audio_bytes).decode("ascii")
+
+            if reproducir_local:
+                reproducir_audio_local(audio_bytes)
+
+            return {
+                "ok": True,
+                "backend": "xtts_v2",
+                "voz": voz_id,
+                "caracteres": len(limpio),
+                "audio_b64": audio_b64,
+                "formato": "wav",
+            }
+        except Exception as exc:
+            # Si no hay edge-tts disponible, fallar con error descriptivo
+            if not _tiene("edge_tts"):
+                raise ErrorTTS(f"Error sintetizando voz clonada: {exc}") from exc
+            # Fallback a voz neuronal si ocurre algún error imprevisto
+
+    # 2. Caso: Edge-TTS neuronal o SAPI
+    es_sapi_explicito = "SAPI" in voz_solicitada or (
+        voz_solicitada and not any(voz_solicitada.startswith(v["id"]) for v in VOCES_NEURALES) and not voz_solicitada.startswith("es-")
+    )
+
+    if not es_sapi_explicito and _tiene("edge_tts"):
+        voz_id = VOZ_PREDETERMINADA
+        encontrada = False
+        for v in VOCES_NEURALES:
+            if v["id"] in voz_solicitada or voz_solicitada.startswith(v["id"]):
+                voz_id = v["id"]
+                encontrada = True
+                break
+        if not encontrada and voz_solicitada.startswith("es-"):
+            voz_id = voz_solicitada.split()[0]
+
+        try:
+            audio_bytes = _sintetizar_edge_tts(limpio, voz_id, velocidad)
+            audio_b64 = base64.b64encode(audio_bytes).decode("ascii")
+
+            if reproducir_local:
+                reproducir_audio_local(audio_bytes)
+
+            return {
+                "ok": True,
+                "backend": "edge_tts",
+                "voz": voz_id,
+                "caracteres": len(limpio),
+                "audio_b64": audio_b64,
+                "formato": "mp3",
+            }
+        except Exception:
+            # Fallback transparente a SAPI si edge-tts no tiene red
+            pass
+
+    return _hablar_sapi(limpio, voz_solicitada, velocidad)

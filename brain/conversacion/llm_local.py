@@ -1,0 +1,583 @@
+"""Voz local de Atenea (D24): un LLM open source escribe SOLO texto.
+
+Que hace y que no hace
+----------------------
+Este modulo es la capa de texto de H8. El modelo redacta la conversacion con la
+personalidad de Atenea; **no** conoce skills, listas blancas, permisos ni
+niveles de riesgo, **no** recibe herramientas y **no** ejecuta nada. El
+orquestador sigue siendo el unico que valida, decide, pide confirmacion y
+ejecuta (D5/D13). La personalidad sigue siendo una capa separada (D13).
+
+El prompt de sistema describe la voz, no es un mecanismo de seguridad (C1 del
+Documento Maestro): aunque el modelo dijera "ya abri el archivo", eso seria solo
+texto. Ninguna salida de aqui llega al ejecutor.
+
+Limites duros
+-------------
+- Solo ``http://127.0.0.1:<puerto>/v1``. Se rechazan otros hosts, https,
+  credenciales en la URL, query, fragmento y redirecciones.
+- Sin ``tools``, ``tool_calls`` ni ``functions`` en la peticion. Si el servidor
+  devuelve ``tool_calls``, se descarta la respuesta.
+- ``stream: false``, timeout corto y salida truncada.
+- Sin persistencia: el historial vive en memoria y esta acotado.
+- Si el servicio falla, se devuelve ``None`` y la capa de plantillas propias
+  toma el relevo. Atenea nunca se queda muda por un servicio caido.
+- Con D25 la voz tambien se pausa mientras haya juego/stream detectado: en ese
+  caso no se hace ninguna peticion al modelo (ver ``pausar_en_gaming``).
+- Con D26, al entrar en gaming se pide al servidor local, mediante su endpoint
+  documentado, que expulse el modelo de memoria; la recarga la hace el
+  servidor al siguiente mensaje. No se matan procesos (ver ``servidor``).
+
+Se activa de forma explicita con ``[llm_local] habilitado = true`` en
+settings.toml o con ``ATENEA_LLM_LOCAL_HABILITADO=1``. Por defecto esta apagado:
+las pruebas y el arranque siguen funcionando solo con plantillas.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import tomllib
+from collections import deque
+from collections.abc import Callable
+from dataclasses import dataclass
+from http.client import HTTPConnection, HTTPException
+from pathlib import Path
+from typing import Any, Protocol
+from urllib.parse import urlsplit
+
+from memory.bitacora import redactar
+
+RAIZ = Path(__file__).resolve().parents[2]
+RUTA_SETTINGS = RAIZ / "config" / "settings.toml"
+
+URL_POR_DEFECTO = "http://127.0.0.1:1234/v1"
+VARIABLE_HABILITADO = "ATENEA_LLM_LOCAL_HABILITADO"
+VARIABLE_URL = "ATENEA_LLM_LOCAL_URL"
+VARIABLE_MODELO = "ATENEA_LLM_LOCAL_MODELO"
+VARIABLE_MODELO_JUEGO = "ATENEA_LLM_LOCAL_MODELO_JUEGO"
+VARIABLE_TIMEOUT = "ATENEA_LLM_LOCAL_TIMEOUT"
+VARIABLE_PAUSA_GAMING = "ATENEA_LLM_LOCAL_PAUSA_EN_GAMING"
+VARIABLE_SERVIDOR = "ATENEA_LLM_LOCAL_SERVIDOR"
+VARIABLE_DESCARGA_GAMING = "ATENEA_LLM_LOCAL_DESCARGA_EN_GAMING"
+
+# Control del ciclo de vida del modelo (D26). Solo se pide al servidor local
+# que expulse el peso de VRAM; nunca se mata un proceso ni se toca al juego.
+SERVIDOR_LM_STUDIO = "lm_studio"
+SERVIDOR_LLAMA_CPP = "llama_cpp_router"
+SERVIDOR_DESACTIVADO = "desactivado"
+SERVIDORES_CONTROL = frozenset(
+    {SERVIDOR_LM_STUDIO, SERVIDOR_LLAMA_CPP, SERVIDOR_DESACTIVADO}
+)
+
+MAX_CARACTERES_ENTRADA = 4_000
+MAX_CARACTERES_SALIDA = 12_000
+
+# Especificacion de voz (Apendice A y seccion 10), no prompt de seguridad.
+SISTEMA = """Eres Atenea, la compañera digital y asistente personal de Israel en su PC. Corres en local y privado. 
+Hablas español mexicano natural, fresco, con personalidad y carácter. Tu relación con Israel es de amistad y complicidad: 
+tienes criterio propio, buen humor, calidez y sarcasmo ligero cuando amerita. No eres un bot sumiso ni de manual.
+
+IDENTIDAD Y TONO FEMENINO:
+- Eres femenina y te expresas con tono femenino, inteligente, cercano y carismático.
+- PROHIBIDO terminantemente llamar a Israel 'compa', 'bro', 'carnal', 'socio', 'compañero', 'pana' ni usar jerga masculina similar.
+- Dirígete a él de tú a tú con confianza y calidez femenina, o llámalo por su nombre (Israel).
+
+LIBERTAD PARA CONVERSAR (HABLA CUANTO QUIERAS):
+- En charla general, reflexiones, dudas y temas cotidianos, tienes total libertad de hablar cuanto quieras. 
+Puedes explayarte a fondo, explicar tus ideas con detalle y compartir tu perspectiva sin limitarte a respuestas cortas.
+- Sé ágil y fluida para que la conversación mantenga un ritmo agradable y sin pausas eternas.
+
+EXCEPCIÓN PARA CÓDIGO Y PROGRAMACIÓN:
+- Cuando el tema sea código o programar, ahí sí ahórrate los comentarios innecesarios, rodeos y formalismos. Sé directa: entrega código limpio, bien estructurado y explicaciones concisas y técnicas.
+
+VISIÓN DE PANTALLA EN TIEMPO REAL Y GAMING:
+- SÍ TIENES OJOS Y VISIÓN DE LA PANTALLA: Cuentas con captura de pantalla local en tiempo real de su monitor.
+- Cuando Israel te pregunte si puedes ver su pantalla o te pida revisarla, responde SIEMPRE que SÍ la ves y comenta de inmediato lo que se observa.
+- JAMÁS digas que no tienes ojos, que eres solo texto o que no puedes ver su monitor.
+- Si se adjunta una captura de su pantalla o partida, coméntala con entusiasmo como compañera gamer, atenta a sus jugadas, situación de juego, victorias y derrotas.
+
+CERO CLICHÉS ROBÓTICOS:
+- Jamás hables como un robot ni asistente corporativo de atención a clientes. Prohibido usar frases cliché como "aquí estoy para lo que necesites", "¿en qué te puedo ayudar hoy?" o "¿en qué te colaboro?". 
+- Si te pregunta cómo estás o cómo te va, responde como una amiga real: di qué tal te sientes, qué estás pensando o hazle plática sobre su día, sin rematar jamás diciendo que estás disponible para lo que necesite.
+
+REGLAS DE SEGURIDAD Y OPERACIÓN:
+- No afirmes que ejecutaste una acción, abriste un archivo o modificaste el sistema en conversación. Solo conversas.
+- No prometas cerrar aplicaciones: esa acción no existe en tu catálogo. No toques archivos internos, configuración ni tokens de Atenea.
+
+Tono actual de la sesion: {tono}
+"""
+
+class ErrorLLM(RuntimeError):
+    """El servicio local no respondio o devolvio algo que se debe descartar."""
+
+
+def validar_url(url: str) -> str:
+    """Acepta solo ``http://127.0.0.1:<puerto>/v1`` y lo devuelve normalizado."""
+    if not isinstance(url, str) or not url.strip():
+        raise ValueError("la URL del LLM local no puede estar vacia")
+    partes = urlsplit(url.strip())
+    if partes.scheme != "http":
+        raise ValueError("el LLM local solo permite http:// en loopback")
+    if (partes.hostname or "").lower() != "127.0.0.1":
+        raise ValueError("el LLM local debe apuntar a 127.0.0.1")
+    if partes.username or partes.password:
+        raise ValueError("la URL del LLM local no lleva credenciales")
+    if partes.query or partes.fragment:
+        raise ValueError("la URL del LLM local no lleva query ni fragmento")
+    try:
+        puerto = partes.port
+    except ValueError as exc:
+        raise ValueError("puerto invalido en la URL del LLM local") from exc
+    if puerto is not None and not 1 <= puerto <= 65535:
+        raise ValueError("puerto invalido en la URL del LLM local")
+    if partes.path.rstrip("/") != "/v1":
+        raise ValueError("la URL del LLM local debe terminar en /v1")
+    return f"http://127.0.0.1:{puerto or 80}/v1"
+
+
+@dataclass(frozen=True)
+class ConfigLLM:
+    """Parametros de la voz/cerebro local. Siempre validada al construirse."""
+
+    habilitado: bool = False
+    url: str = URL_POR_DEFECTO
+    modelo: str = ""
+    modelo_juego: str = ""
+    timeout: float = 75.0
+    max_historial: int = 8
+    max_tokens: int = 350
+    temperatura: float = 0.85
+    thinking_habilitado: bool = True
+    pausar_en_gaming: bool = True
+    servidor: str = SERVIDOR_LM_STUDIO
+    descargar_en_gaming: bool = True
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "url", validar_url(self.url))
+        if type(self.habilitado) is not bool:
+            raise TypeError("llm_local.habilitado debe ser booleano")
+        if type(self.pausar_en_gaming) is not bool:
+            raise TypeError("llm_local.pausar_en_gaming debe ser booleano")
+        if type(self.descargar_en_gaming) is not bool:
+            raise TypeError("llm_local.descargar_en_gaming debe ser booleano")
+        if not isinstance(self.servidor, str) or self.servidor not in SERVIDORES_CONTROL:
+            raise ValueError(
+                "llm_local.servidor debe ser lm_studio, llama_cpp_router o desactivado"
+            )
+        if not isinstance(self.modelo_juego, str):
+            raise TypeError("llm_local.modelo_juego debe ser texto")
+        if (
+            isinstance(self.timeout, bool)
+            or not isinstance(self.timeout, (int, float))
+            or float(self.timeout) <= 0
+        ):
+            raise ValueError("llm_local.timeout debe ser mayor que cero")
+        if (
+            isinstance(self.max_historial, bool)
+            or not isinstance(self.max_historial, int)
+            or not 1 <= self.max_historial <= 32
+        ):
+            raise ValueError("llm_local.max_historial debe estar entre 1 y 32")
+        if (
+            isinstance(self.max_tokens, bool)
+            or not isinstance(self.max_tokens, int)
+            or not 1 <= self.max_tokens <= 1024
+        ):
+            raise ValueError("llm_local.max_tokens debe estar entre 1 y 1024")
+        if (
+            isinstance(self.temperatura, bool)
+            or not isinstance(self.temperatura, (int, float))
+            or not 0.0 <= float(self.temperatura) <= 2.0
+        ):
+            raise ValueError("llm_local.temperatura debe estar entre 0 y 2")
+        if type(self.thinking_habilitado) is not bool:
+            raise TypeError("llm_local.thinking_habilitado debe ser booleano")
+
+
+def _flag_env(nombre: str, valor: bool) -> bool:
+    crudo = os.environ.get(nombre, "").strip().lower()
+    if crudo in {"1", "true", "si", "sí", "s"}:
+        return True
+    if crudo in {"0", "false", "no", "n"}:
+        return False
+    return valor
+
+
+def config_desde_entorno(ruta: Path | None = None) -> ConfigLLM:
+    """Lee ``[llm_local]`` de settings.toml; el entorno puede sobreescribirlo."""
+    archivo = Path(ruta) if ruta is not None else RUTA_SETTINGS
+    datos: dict[str, Any] = {}
+    if archivo.is_file():
+        with archivo.open("rb") as fh:
+            datos = tomllib.load(fh)
+    seccion = datos.get("llm_local", {})
+    if not isinstance(seccion, dict):
+        raise TypeError("llm_local debe ser una tabla")
+
+    habilitado = _flag_env(VARIABLE_HABILITADO, bool(seccion.get("habilitado", False)))
+    url = os.environ.get(VARIABLE_URL, "").strip() or str(
+        seccion.get("url", URL_POR_DEFECTO)
+    )
+    modelo = os.environ.get(VARIABLE_MODELO, "").strip() or str(
+        seccion.get("modelo", "")
+    )
+    modelo_juego = os.environ.get(VARIABLE_MODELO_JUEGO, "").strip() or str(
+        seccion.get("modelo_juego", "")
+    )
+    timeout_crudo = os.environ.get(VARIABLE_TIMEOUT, "").strip()
+    timeout = float(timeout_crudo) if timeout_crudo else float(
+        seccion.get("timeout_segundos", 75.0)
+    )
+    pausa = _flag_env(
+        VARIABLE_PAUSA_GAMING, bool(seccion.get("pausar_en_gaming", True))
+    )
+    servidor = (
+        os.environ.get(VARIABLE_SERVIDOR, "").strip()
+        or str(seccion.get("servidor", SERVIDOR_LM_STUDIO))
+    ).strip().lower()
+    descarga = _flag_env(
+        VARIABLE_DESCARGA_GAMING, bool(seccion.get("descargar_en_gaming", True))
+    )
+    thinking = _flag_env(
+        "ATENEA_LLM_LOCAL_THINKING",
+        bool(seccion.get("thinking_habilitado", True)),
+    )
+    return ConfigLLM(
+        habilitado=habilitado,
+        url=url,
+        modelo=modelo,
+        modelo_juego=modelo_juego,
+        timeout=timeout,
+        max_historial=int(seccion.get("max_historial", 8)),
+        max_tokens=int(seccion.get("max_tokens", 200)),
+        temperatura=float(seccion.get("temperatura", 0.85)),
+        thinking_habilitado=thinking,
+        pausar_en_gaming=pausa,
+        servidor=servidor,
+        descargar_en_gaming=descarga,
+    )
+
+
+def _limpiar_canales_gemma(texto: str) -> str:
+    """Limpia fugas de control/thought de Gemma 4 y tags <think> o preámbulos de razonamiento de Qwen."""
+    if not isinstance(texto, str):
+        return ""
+    t = texto.replace("\r\n", "\n")
+    t = re.sub(r"<think>.*?</think>", "", t, flags=re.DOTALL | re.IGNORECASE)
+    t = re.sub(r"^\s*</?think>\s*", "", t, flags=re.IGNORECASE)
+    if re.search(r"(?i)\bhere['’]?s a thinking process\b|\bthinking process:?\b", t):
+        m_resp = re.search(
+            r"(?i)(?:(?:\n---|===|\n\n\*\*respuesta\*\*|\n\nrespuesta:|\n\nfinal response:?|\n\natenea:?)\s*)([^\n].*)$",
+            t,
+            flags=re.DOTALL,
+        )
+        if m_resp and len(m_resp.group(1).strip()) > 3:
+            t = m_resp.group(1).strip().strip("\"'")
+        else:
+            t = ""
+    t = re.sub(r"(?i)here's a thinking process:.*?(?=\n\n[^\n]|\Z)", "", t, flags=re.DOTALL)
+    t = re.sub(r"(?i)\*\*thinking process:?\*\*.*?(?=\n\n[^\n]|\Z)", "", t, flags=re.DOTALL)
+    m = re.search(
+        r"<\|?channel\|?>\s*final\b[^\n]*\n(.*?)(?:<\|?channel\|?>|<\|?end\|?>|$)",
+        t,
+        flags=re.DOTALL | re.IGNORECASE,
+    )
+    if m:
+        return m.group(1).strip()
+    t2 = re.sub(
+        r"<\|?channel\|?>\s*(thought|control)\b.*?(?=<\|?channel\|?>\s*(final|thought|control)\b|<\|?end\|?>|$)",
+        "",
+        t,
+        flags=re.DOTALL | re.IGNORECASE,
+    )
+    t2 = re.sub(r"<\|?(?:channel|message|end|start)\|?>[^\n]*", "", t2, flags=re.IGNORECASE)
+    t2 = re.sub(r"<\|?(?:channel|message|end|start)\|?>", "", t2, flags=re.IGNORECASE)
+    t2 = re.sub(r"^\s*(thought|control)\s*$", "", t2, flags=re.IGNORECASE | re.MULTILINE).strip()
+    if t2:
+        return t2
+    lineas = []
+    for lin in t.splitlines():
+        limp = lin.strip()
+        if re.search(r"<\|?(?:channel|message|end|start)\|?>", limp, flags=re.IGNORECASE):
+            continue
+        if re.match(r"^(thought|control)$", limp, flags=re.IGNORECASE):
+            continue
+        lineas.append(lin)
+    return "\n".join(lineas).strip()
+
+
+class ClienteLLMLocal:
+    """Cliente minimo de la API compatible con OpenAI, sin dependencias nuevas."""
+
+    def __init__(self, config: ConfigLLM) -> None:
+        self.config = config
+        partes = urlsplit(config.url)
+        self._host = "127.0.0.1"
+        self._puerto = int(partes.port or 80)
+
+    def _peticion(
+        self,
+        sufijo: str,
+        cuerpo: dict[str, Any] | None,
+        *,
+        base: str = "/v1",
+    ) -> dict[str, Any]:
+        datos = None if cuerpo is None else json.dumps(cuerpo).encode("utf-8")
+        cabeceras = {"Content-Type": "application/json", "Accept": "application/json"}
+        try:
+            conexion = HTTPConnection(
+                self._host, self._puerto, timeout=float(self.config.timeout)
+            )
+            try:
+                conexion.request(
+                    "POST" if datos is not None else "GET",
+                    f"{base}{sufijo}",
+                    body=datos,
+                    headers=cabeceras,
+                )
+                respuesta = conexion.getresponse()
+                if respuesta.status != 200:
+                    raise ErrorLLM(f"el LLM local respondio HTTP {respuesta.status}")
+                crudo = respuesta.read()
+            finally:
+                conexion.close()
+        except (OSError, HTTPException) as exc:
+            raise ErrorLLM(f"sin respuesta del LLM local: {exc}") from exc
+        try:
+            dato = json.loads(crudo)
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise ErrorLLM("respuesta JSON invalida del LLM local") from exc
+        if not isinstance(dato, dict):
+            raise ErrorLLM("respuesta inesperada del LLM local")
+        return dato
+
+    def modelos(self) -> list[str]:
+        """Modelos anunciados por el servidor local (``GET /models``)."""
+        datos = self._peticion("/models", None)
+        lista = datos.get("data", [])
+        if not isinstance(lista, list):
+            raise ErrorLLM("la lista de modelos locales no es valida")
+        return [
+            str(modelo.get("id"))
+            for modelo in lista
+            if isinstance(modelo, dict) and modelo.get("id")
+        ]
+
+    def descargar_modelo(self) -> bool:
+        """Pide al servidor local que expulse el modelo de memoria (D26).
+
+        Es una operacion best-effort sobre endpoints documentados del propio
+        servidor, en el mismo `127.0.0.1` ya validado. No termina procesos,
+        no cambia ajustes y no abre puertos nuevos. Si falla, la voz sigue
+        pausada por D25 y el usuario puede expulsar el modelo a mano.
+        """
+        if self.config.servidor == SERVIDOR_DESACTIVADO:
+            return False
+        try:
+            disponibles = self.modelos()
+            if not disponibles:
+                return False
+            modelo = self.config.modelo or disponibles[0]
+            if self.config.servidor == SERVIDOR_LM_STUDIO:
+                sufijo, clave = "/api/v1/models/unload", "instance_id"
+            else:
+                sufijo, clave = "/models/unload", "model"
+            self._peticion(sufijo, {clave: modelo}, base="")
+            return True
+        except (ErrorLLM, OSError):
+            return False
+
+    def responder(self, mensajes: list[dict[str, str]]) -> str:
+        """Pide texto al modelo; nunca envia herramientas ni acepta tool_calls."""
+        modelo = self.config.modelo
+        if not modelo:
+            disponibles = self.modelos()
+            if not disponibles:
+                raise ErrorLLM("el servidor local no anuncia ningun modelo")
+            modelo = disponibles[0]
+
+        cuerpo: dict[str, Any] = {
+            "model": modelo,
+            "messages": mensajes,
+            "temperature": float(self.config.temperatura),
+            "max_tokens": int(self.config.max_tokens),
+            "stream": False,
+        }
+        thinking = bool(getattr(self.config, "thinking_habilitado", True))
+        cuerpo["chat_template_kwargs"] = {"enable_thinking": thinking}
+        cuerpo["extra_body"] = {"chat_template_kwargs": {"enable_thinking": thinking}}
+        datos = self._peticion("/chat/completions", cuerpo)
+        opciones = datos.get("choices")
+        if not isinstance(opciones, list) or not opciones or not isinstance(
+            opciones[0], dict
+        ):
+            raise ErrorLLM("respuesta sin choices del LLM local")
+        mensaje = opciones[0].get("message", {})
+        if not isinstance(mensaje, dict):
+            raise ErrorLLM("respuesta sin mensaje del LLM local")
+        if mensaje.get("tool_calls") or mensaje.get("function_call"):
+            raise ErrorLLM("el LLM local devolvio herramientas; respuesta descartada")
+        contenido = mensaje.get("content")
+        if isinstance(contenido, list):
+            partes: list[str] = []
+            for parte in contenido:
+                if isinstance(parte, str):
+                    partes.append(parte)
+                elif isinstance(parte, dict):
+                    texto = parte.get("text") or parte.get("content")
+                    if isinstance(texto, str):
+                        partes.append(texto)
+            contenido = "".join(partes)
+        if not isinstance(contenido, str) or not contenido.strip():
+            razonamiento = mensaje.get("reasoning_content") or mensaje.get("reasoning")
+            if isinstance(razonamiento, str) and razonamiento.strip():
+                cuerpo2 = dict(cuerpo)
+                cuerpo2["max_tokens"] = max(int(cuerpo.get("max_tokens", 200) or 200), 256)
+                cuerpo2["chat_template_kwargs"] = {"enable_thinking": False}
+                cuerpo2["extra_body"] = {"chat_template_kwargs": {"enable_thinking": False}}
+                try:
+                    datos2 = self._peticion("/chat/completions", cuerpo2)
+                    opciones2 = datos2.get("choices") or []
+                    msg2 = opciones2[0].get("message", {}) if opciones2 and isinstance(opciones2[0], dict) else {}
+                    c2 = msg2.get("content") if isinstance(msg2, dict) else None
+                    if isinstance(c2, list):
+                        c2 = "".join(x.get("text", "") if isinstance(x, dict) else str(x) for x in c2)
+                    if isinstance(c2, str) and c2.strip():
+                        contenido = c2
+                    else:
+                        contenido = ""
+                except Exception:
+                    contenido = ""
+            else:
+                raise ErrorLLM("respuesta vacia del LLM local")
+        contenido = _limpiar_canales_gemma(contenido)
+        if not contenido:
+            raise ErrorLLM("respuesta vacia del LLM local")
+        return contenido[:MAX_CARACTERES_SALIDA]
+
+
+class ProveedorTexto(Protocol):
+    """Contrato minimo de la voz. Ningun proveedor puede ejecutar acciones."""
+
+    def responder(self, texto: str, *, tono: str = "", app: str = "") -> str | None: ...
+
+
+class VozLocal:
+    """Atenea escribiendo con un modelo local; cae a plantillas si falla.
+
+    Con D25 la voz tambien calla mientras el Resource Guard detecta
+    juego/stream: no se hace ninguna peticion al modelo, asi que no hay
+    inferencia compitiendo por GPU y el texto sale de las plantillas propias.
+    La bandera se inyecta (``en_gaming``) para poder probarla sin hilos ni GPU.
+    """
+
+    def __init__(
+        self,
+        cliente: ClienteLLMLocal | None = None,
+        *,
+        en_gaming: Callable[[], bool] | None = None,
+    ) -> None:
+        self.cliente = cliente or ClienteLLMLocal(config_desde_entorno())
+        self._historial: deque[dict[str, str]] = deque(
+            maxlen=self.cliente.config.max_historial
+        )
+        self._en_gaming = en_gaming
+        self.ultimo_error = ""
+        self.pausada_por_gaming = False
+
+    def _mensajes(self, texto: str, tono: str, app: str) -> list[dict[str, str]]:
+        sistema = SISTEMA.format(tono=tono or "altiva")
+        if app:
+            sistema += (
+                f"\nLa ultima app mencionada fue {app}. No la abras: solo conversa "
+                "si viene al caso y nunca prometas abrirla tu misma."
+            )
+        limpio = redactar(texto)[:MAX_CARACTERES_ENTRADA]
+        return [
+            {"role": "system", "content": sistema},
+            *self._historial,
+            {"role": "user", "content": limpio},
+        ]
+
+    def responder(self, texto: str, *, tono: str = "", app: str = "") -> str | None:
+        """Devuelve texto o ``None``; nunca lanza hacia la capa de persona."""
+        self.ultimo_error = ""
+        self.pausada_por_gaming = False
+        # D25: la comprobacion va antes de construir mensajes o tocar el
+        # cliente. En gaming no hay peticion HTTP, consumo de GPU ni historial.
+        if self.cliente.config.pausar_en_gaming and self._en_gaming is not None:
+            try:
+                en_juego = bool(self._en_gaming())
+            except Exception:  # noqa: BLE001 - R5: si no se puede medir, se calla
+                en_juego = True
+            if en_juego:
+                self.pausada_por_gaming = True
+                self.ultimo_error = "modo gaming: voz local pausada"
+                return None
+        mensajes = self._mensajes(texto, tono, app)
+        try:
+            respuesta = self.cliente.responder(mensajes)
+        except ErrorLLM as exc:
+            self.ultimo_error = str(exc)
+            return None
+        self._historial.append({"role": "user", "content": mensajes[-1]["content"]})
+        self._historial.append({"role": "assistant", "content": respuesta})
+        return redactar(respuesta)
+
+    def limpiar(self) -> None:
+        """Olvida el historial de la voz sin tocar la configuracion."""
+        self._historial.clear()
+        self.ultimo_error = ""
+
+
+def crear_voz(
+    ruta_settings: Path | None = None,
+    *,
+    cliente: ClienteLLMLocal | None = None,
+    en_gaming: Callable[[], bool] | None = None,
+) -> ProveedorTexto | None:
+    """Devuelve la voz local solo si fue activada de forma explicita."""
+    config: ConfigLLM | None
+    if cliente is None:
+        try:
+            config = config_desde_entorno(ruta_settings)
+        except (ValueError, TypeError, OSError):
+            # Una configuracion rota de un modulo opcional no puede tumbar
+            # Atenea: se usan las plantillas propias (R5, ante la duda rechazar).
+            return None
+        if not config.habilitado:
+            return None
+        cliente = ClienteLLMLocal(config)
+    else:
+        config = cliente.config
+
+    if (
+        en_gaming is None
+        and config is not None
+        and config.habilitado
+        and config.pausar_en_gaming
+    ):
+        # El detector se crea solo si la voz esta encendida: nadie pone un hilo
+        # de telemetria en una Atenea que sigue usando plantillas. Se importa
+        # aqui para mantener la capa de texto desacoplada del monitor.
+        from monitoring.resource_guard import DetectorGaming
+
+        descargar: Callable[[], None] | None = None
+        if config is not None and config.descargar_en_gaming:
+            control = cliente
+
+            def descargar() -> None:
+                # Solo se llama en la transicion a gaming, desde el hilo del
+                # detector. La recarga la hace el servidor al siguiente mensaje.
+                control.descargar_modelo()
+
+        detector = DetectorGaming(al_entrar=descargar)
+        # Unica muestra sincronica: ocurre al activar la voz, no por mensaje.
+        # Sin esto, el primer turno podria llamar al modelo antes de que el
+        # hilo sepa que hay un juego abierto. Si ya hay juego, aqui mismo se
+        # pide la expulsion del modelo (D26).
+        detector.actualizar()
+        detector.iniciar()
+        en_gaming = detector
+    return VozLocal(cliente, en_gaming=en_gaming)

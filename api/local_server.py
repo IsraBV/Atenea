@@ -1,0 +1,1738 @@
+"""API local de Atenea (FastAPI, solo 127.0.0.1) - seccion 5.1 del documento.
+
+Endpoints de 0.1: /interpretar, /ejecutar, /confirmar, /estado, /memoria,
+/alto, /reanudar y /documentos/extraer. El panel anade /panel, /chat,
+/configuracion y /spotify. Toda peticion de datos exige el token
+``X-Atenea-Token``; el HTML del panel es estatico y no contiene secretos.
+La extraccion de documentos no pasa por el orquestador y su texto se devuelve
+siempre como dato (R4/C10).
+"""
+from __future__ import annotations
+
+import base64
+import logging
+import os
+import re
+import secrets
+import tempfile
+import threading
+import sys
+import time
+import unicodedata
+import uuid
+import webbrowser
+from html import escape
+from pathlib import Path
+from typing import Annotated, Any
+
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
+from fastapi.responses import HTMLResponse, Response
+from pydantic import BaseModel, Field, field_validator
+
+try:
+    from core.env_local import cargar_env
+    cargar_env()
+except Exception:
+    pass
+
+from brain.documentos import EXTENSIONES, LIMITE_ARCHIVO_BYTES, extraer_texto
+from core import config_panel, progreso
+from core.ack import acuse_para
+from core.orchestrator import AccionInexistente, Orquestador, ParametrosInvalidos
+from core.permissions import DIR_CONFIG, cargar_config
+from skills import spotify as spotify_skill
+from skills.memory import memoria_actual
+
+logger = logging.getLogger("atenea.api")
+
+
+def _host_local(valor: str | None) -> str:
+    """En 0.1 la API solo escucha en 127.0.0.1 (seccion 7.2).
+
+    Cualquier otro valor en settings.toml se ignora a proposito: no se expone
+    la API fuera de loopback ni por error de configuracion.
+    """
+    limpio = str(valor or "").strip().lower()
+    if limpio in {"127.0.0.1", "localhost", "::1"}:
+        return "127.0.0.1"
+    return "127.0.0.1"
+
+
+HOST = _host_local(cargar_config().host)
+PUERTO = 8765
+TOKEN_POR_DEFECTO = (
+    os.environ.get("ATENEA_TOKEN", "").strip() or config_panel.leer_token_local()
+)
+
+
+class PeticionTexto(BaseModel):
+    texto: str = Field(default="", max_length=4000)
+    imagenes: list[str] = Field(default_factory=list, max_length=4)
+    chat_id: str | None = None
+    proyecto_id: str | None = None
+    origen_voz: bool = False
+    progreso_id: str | None = Field(default=None, max_length=64)
+
+    @field_validator("texto")
+    @classmethod
+    def _texto_o_imagen(cls, v: str, info: Any = None) -> str:
+        return str(v or "")
+
+    def model_post_init(self, __context: Any) -> None:
+        if not str(self.texto or "").strip() and not self.imagenes:
+            raise ValueError("texto o imagen requerido")
+        limpias: list[str] = []
+        for img in self.imagenes or []:
+            if not isinstance(img, str):
+                continue
+            s = img.strip()
+            if not s.startswith("data:image/"):
+                continue
+            if len(s) > 6_000_000:
+                continue
+            limpias.append(s)
+        self.imagenes = limpias
+
+
+class PeticionProyecto(BaseModel):
+    nombre: str = Field(min_length=1, max_length=120)
+    carpeta: str = Field(default="", max_length=500)
+
+
+class PeticionChatNuevo(BaseModel):
+    proyecto_id: str | None = None
+    titulo: str = Field(default="Nuevo chat", max_length=120)
+
+
+class PeticionEjecutar(BaseModel):
+    accion: str = Field(min_length=1)
+    parametros: dict[str, Any] = Field(default_factory=dict)
+
+
+class PeticionConfirmar(BaseModel):
+    id: str = Field(min_length=1)
+    respuesta: str = ""
+
+
+class PeticionApp(BaseModel):
+    app: str = Field(min_length=1)
+    ejecutable: str = ""
+    quitar: bool = False
+    confirmar: bool = False
+
+
+class PeticionMultimedia(BaseModel):
+    sin_confirmacion: bool
+    confirmar: bool = False
+
+
+class PeticionSpotify(BaseModel):
+    codigo: str = ""
+    estado: str = ""
+    playlist: str = ""
+
+
+DIR_PANEL = Path(__file__).resolve().parent / "panel"
+PANEL_HTML = DIR_PANEL / "index.html"
+
+
+def crear_app(
+    orquestador: Orquestador | None = None,
+    token: str | None = None,
+    dir_config: Path | None = None,
+) -> FastAPI:
+    orch = orquestador or Orquestador(origen="api")
+    clave = token if token is not None else TOKEN_POR_DEFECTO
+    base_config = Path(dir_config) if dir_config is not None else DIR_CONFIG
+    pendientes: dict[str, dict[str, Any]] = {}
+    from memory.chat_store import ChatStore
+    chats = ChatStore()
+    proceso_overlay: list[Any] = [None]
+    ultimo_evento_voz: list[float] = [0.0]
+    ultimo_chat_activo: list[str | None] = [None]
+
+    app = FastAPI(title="Atenea 0.1", docs_url=None, redoc_url=None)
+
+    def verificar_token(x_atenea_token: str = Header(default="")) -> None:
+        if not clave:
+            raise HTTPException(status_code=503, detail="token no configurado")
+        try:
+            correcto = secrets.compare_digest(x_atenea_token, clave)
+        except TypeError:
+            correcto = False
+        if not correcto:
+            raise HTTPException(status_code=401, detail="token invalido")
+
+    dependencia = [Depends(verificar_token)]
+
+    @app.get("/salud")
+    def salud() -> dict[str, str]:
+        return {"estado": "ok", "servicio": "atenea"}
+
+    @app.post("/interpretar", dependencies=dependencia)
+    def interpretar(peticion: PeticionTexto) -> dict[str, Any]:
+        if peticion.origen_voz:
+            ultimo_evento_voz[0] = time.time()
+        return orch.procesar_texto(
+            peticion.texto, origen_voz=peticion.origen_voz
+        ).to_dict()
+
+    @app.post("/ejecutar", dependencies=dependencia)
+    def ejecutar(peticion: PeticionEjecutar) -> Any:
+        datos = {"accion": peticion.accion, "parametros": peticion.parametros}
+        try:
+            propuesta, _, nivel = orch.preparar(datos)
+        except AccionInexistente as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except ParametrosInvalidos as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        resultado = orch.ejecutar_propuesta(propuesta)
+        if resultado.decision == "sin_confirmacion":
+            requeridas = max(1, orch.confirmaciones_requeridas(resultado.accion, nivel))
+            pendiente_id = uuid.uuid4().hex
+            pendientes[pendiente_id] = {
+                "datos": datos,
+                "nivel": nivel,
+                "requeridas": requeridas,
+                "recibidas": 0,
+            }
+            return {
+                "ok": False,
+                "decision": "pendiente_confirmacion",
+                "id": pendiente_id,
+                "mensaje": resultado.mensaje,
+                "accion": resultado.accion,
+                "nivel": resultado.nivel,
+                "confirmaciones_requeridas": requeridas,
+                "confirmaciones_recibidas": 0,
+            }
+        return resultado.to_dict()
+
+    @app.post("/confirmar", dependencies=dependencia)
+    def confirmar(peticion: PeticionConfirmar) -> dict[str, Any]:
+        pendiente = pendientes.get(peticion.id)
+        if pendiente is None:
+            raise HTTPException(status_code=404, detail="confirmacion no encontrada")
+
+        datos = pendiente["datos"]
+        nivel = pendiente["nivel"]
+        if not orch.permisos.confirmar(nivel, peticion.respuesta):
+            pendientes.pop(peticion.id, None)
+            mensaje = "Confirmacion requerida; la accion no se ejecuto."
+            orch.auditar(
+                accion=str(datos.get("accion", "")),
+                parametros=datos.get("parametros") or {},
+                nivel=int(nivel),
+                decision="sin_confirmacion",
+                resultado=mensaje,
+            )
+            return {
+                "ok": False,
+                "decision": "sin_confirmacion",
+                "mensaje": mensaje,
+                "accion": datos.get("accion", ""),
+                "nivel": int(nivel),
+            }
+
+        pendiente["recibidas"] = int(pendiente["recibidas"]) + 1
+        if pendiente["recibidas"] < int(pendiente["requeridas"]):
+            return {
+                "ok": False,
+                "decision": "pendiente_confirmacion",
+                "id": peticion.id,
+                "mensaje": (
+                    f"Confirmacion {pendiente['recibidas']}/{pendiente['requeridas']} "
+                    "registrada. Falta confirmar de nuevo."
+                ),
+                "accion": datos.get("accion", ""),
+                "nivel": int(nivel),
+                "confirmaciones_requeridas": int(pendiente["requeridas"]),
+                "confirmaciones_recibidas": int(pendiente["recibidas"]),
+            }
+
+        pendientes.pop(peticion.id, None)
+        resultado = orch.ejecutar_propuesta(
+            datos, confirmador=lambda *_: peticion.respuesta
+        )
+        return resultado.to_dict()
+
+    @app.post("/alto", dependencies=dependencia)
+    def alto() -> dict[str, Any]:
+        """Interruptor de emergencia: detiene skills y cancela pendientes (AT-13)."""
+        canceladas = len(pendientes)
+        pendientes.clear()
+        grabacion = orch.alto()
+        respuesta = {"estado": "detenido", "confirmaciones_canceladas": canceladas}
+        if grabacion is not None:
+            respuesta["grabacion"] = grabacion
+        return respuesta
+
+    @app.post("/reanudar", dependencies=dependencia)
+    def reanudar() -> dict[str, Any]:
+        orch.reanudar()
+        return {"estado": "activo"}
+
+    @app.get("/estado", dependencies=dependencia)
+    def estado() -> dict[str, Any]:
+        return {
+            "servicio": "atenea",
+            "version": "0.1",
+            "host": HOST,
+            "modo_estricto": orch.permisos.config.modo_estricto,
+            "confirmaciones_pendientes": len(pendientes),
+            "parada_activa": orch.parada_activa(),
+        }
+
+    @app.get("/estado/modelo", dependencies=dependencia)
+    def estado_modelo() -> dict[str, Any]:
+        """Estado del modelo local (llama.cpp / LM Studio compatible)."""
+        try:
+            from brain.conversacion.llm_local import ClienteLLMLocal, config_desde_entorno
+            cfg = config_desde_entorno()
+        except Exception:
+            return {"servidor_ok": False, "configurado": "", "habilitado": False, "cargados": [], "activo": ""}
+
+        cargados: list[str] = []
+        servidor_ok = False
+        try:
+            cliente = ClienteLLMLocal(cfg)
+            cargados = cliente.modelos()
+            servidor_ok = True
+        except Exception:
+            pass
+
+        activo = ""
+        if cargados:
+            if cfg.modelo and cfg.modelo in cargados:
+                activo = cfg.modelo
+            elif cfg.modelo_juego and cfg.modelo_juego in cargados:
+                activo = cfg.modelo_juego
+            else:
+                activo = cargados[0]
+
+        return {
+            "servidor_ok": servidor_ok,
+            "configurado": cfg.modelo,
+            "habilitado": bool(cfg.habilitado),
+            "cargados": cargados,
+            "activo": activo,
+            "servidor": getattr(cfg, "servidor", ""),
+        }
+
+    @app.get("/memoria", dependencies=dependencia)
+    def listar_memoria() -> dict[str, Any]:
+        recuerdos = memoria_actual().listar()
+        orch.auditar(
+            accion="consultar_memoria_usuario",
+            parametros={},
+            nivel=1,
+            decision="aceptada",
+            resultado=f"{len(recuerdos)} recuerdos listados",
+        )
+        return {"recuerdos": recuerdos}
+
+    @app.get("/memoria/{clave}", dependencies=dependencia)
+    def consultar_recuerdo(clave: str) -> dict[str, Any]:
+        valor = memoria_actual().consultar(clave)
+        if valor is None:
+            raise HTTPException(status_code=404, detail="recuerdo no encontrado")
+        orch.auditar(
+            accion="consultar_memoria_usuario",
+            parametros={"clave": clave},
+            nivel=1,
+            decision="aceptada",
+            resultado="recuerdo encontrado",
+        )
+        return {"clave": clave, "valor": valor}
+
+    @app.post("/documentos/extraer", dependencies=dependencia)
+    async def extraer_documento(
+        archivo: Annotated[UploadFile, File(...)],
+    ) -> dict[str, Any]:
+        """PDF/DOCX ΓåÆ texto plano. Sin orquestador: el texto es dato (R4/C10)."""
+        extension = Path(archivo.filename or "").suffix.lower()
+        if extension not in EXTENSIONES:
+            raise HTTPException(
+                status_code=415,
+                detail=f"formato no soportado; se admiten {', '.join(EXTENSIONES)}",
+            )
+        contenido = await archivo.read(LIMITE_ARCHIVO_BYTES + 1)
+        if len(contenido) > LIMITE_ARCHIVO_BYTES:
+            raise HTTPException(
+                status_code=413, detail="el documento supera el l├¡mite de 1 MiB"
+            )
+
+        # El nombre del cliente nunca se usa como ruta: siempre se escribe un
+        # nombre fijo en un temporal aislado que se borra al terminar.
+        with tempfile.TemporaryDirectory(prefix="atenea-documento-") as temporal:
+            ruta = Path(temporal) / f"documento{extension}"
+            ruta.write_bytes(contenido)
+            try:
+                extraido = extraer_texto(ruta)
+            except (OSError, ValueError, RuntimeError) as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        return {
+            "formato": extraido.formato,
+            "paginas": extraido.paginas,
+            "texto": extraido.texto,
+        }
+
+    # ---------------------------------------------------------------- panel web
+    @app.get("/panel", response_class=HTMLResponse, include_in_schema=False)
+    def panel() -> HTMLResponse:
+        if not PANEL_HTML.is_file():
+            raise HTTPException(status_code=404, detail="panel no encontrado")
+        return HTMLResponse(PANEL_HTML.read_text(encoding="utf-8"))
+
+    @app.post("/app/mostrar", dependencies=dependencia)
+    def app_mostrar() -> dict[str, Any]:
+        fn = getattr(app.state, "mostrar_ventana", None)
+        if callable(fn):
+            try:
+                fn()
+                return {"ok": True}
+            except Exception as exc:
+                return {"ok": False, "error": str(exc)}
+        return {"ok": False, "error": "sin ventana de escritorio"}
+
+    def _archivo_panel(nombre: str, tipo: str) -> Response:
+        ruta = DIR_PANEL / nombre
+        if not ruta.is_file():
+            raise HTTPException(status_code=404, detail="archivo del panel no encontrado")
+        return Response(content=ruta.read_bytes(), media_type=tipo)
+
+    @app.get("/panel/manifest.webmanifest", include_in_schema=False)
+    def manifiesto() -> Response:
+        return _archivo_panel("manifest.webmanifest", "application/manifest+json")
+
+    @app.get("/panel/sw.js", include_in_schema=False)
+    def service_worker() -> Response:
+        # El service worker debe servirse desde el mismo origen y sin token.
+        return _archivo_panel("sw.js", "application/javascript")
+
+    @app.get("/panel/icon-{tamano}.png", include_in_schema=False)
+    def icono(tamano: int) -> Response:
+        if tamano not in (192, 512):
+            raise HTTPException(status_code=404, detail="tamano de icono no soportado")
+        return _archivo_panel(f"icon-{tamano}.png", "image/png")
+
+    @app.get("/app/estado_carga", include_in_schema=False)
+    def app_estado_carga() -> dict[str, Any]:
+        """Informa el estado de carga y preparación de los modelos y motores locales."""
+        llama_listo = False
+        llama_cargando = False
+        cfg_llm = None
+        try:
+            from brain.conversacion.llm_local import config_desde_entorno
+            cfg_llm = config_desde_entorno()
+        except Exception:
+            pass
+
+        if cfg_llm is not None and not bool(getattr(cfg_llm, "habilitado", True)):
+            llama_listo = True
+            llama_cargando = False
+        else:
+            try:
+                import json
+                import socket
+                from urllib.request import Request, urlopen
+
+                s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                s.settimeout(0.3)
+                res = s.connect_ex(("127.0.0.1", 1234))
+                s.close()
+                if res == 0:
+                    llama_cargando = True
+                    try:
+                        req = Request("http://127.0.0.1:1234/v1/models")
+                        with urlopen(req, timeout=0.5) as resp:
+                            if resp.status == 200:
+                                d_models = json.loads(resp.read().decode("utf-8"))
+                                if isinstance(d_models.get("data"), list) and len(d_models["data"]) > 0:
+                                    llama_listo = True
+                    except Exception:
+                        try:
+                            req = Request("http://127.0.0.1:1234/health")
+                            with urlopen(req, timeout=0.35) as resp:
+                                if resp.status == 200:
+                                    d_h = json.loads(resp.read().decode("utf-8"))
+                                    if d_h.get("status") in ("ok", "no slot available"):
+                                        llama_listo = True
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+
+        proceso_llama_activo = False
+        try:
+            import psutil
+
+            for p in psutil.process_iter(["name"]):
+                if (p.info.get("name") or "").lower() in ("llama-server.exe", "llama-server"):
+                    proceso_llama_activo = True
+                    break
+        except Exception:
+            pass
+
+        tts_listo = False
+        try:
+            from app.voz import tts_local
+
+            xtts = getattr(tts_local, "_xtts_model", None)
+            cache_latents = getattr(tts_local, "_xtts_latents_cache", {})
+            tts_listo = xtts is not None and bool(cache_latents)
+        except Exception:
+            pass
+
+        stt_listo = False
+        try:
+            from app.voz import stt_local
+
+            stt_listo = getattr(stt_local, "_MODELO_WHISPER", None) is not None
+        except Exception:
+            pass
+
+        if llama_listo:
+            porcentaje = 100
+            mensaje = "¡Atenea lista al 100%! Todo cargado."
+            listo = True
+        elif llama_cargando:
+            porcentaje = 70
+            mensaje = "Inicializando capas MoE en VRAM (RTX 3080) y 64GB RAM..."
+            listo = False
+        elif proceso_llama_activo:
+            porcentaje = 50
+            mensaje = "Cargando modelo Qwen 35B MoE en RAM y VRAM (20.5 GB)..."
+            listo = False
+        else:
+            porcentaje = 25
+            mensaje = "Iniciando servidor de inteligencia local..."
+            listo = False
+
+        return {
+            "ok": True,
+            "listo": listo,
+            "porcentaje": porcentaje,
+            "mensaje": mensaje,
+            "motores": {
+                "llama_server": "listo" if llama_listo else ("cargando" if llama_cargando else "iniciando"),
+                "tts": "listo" if tts_listo else "cargando",
+                "stt": "listo" if stt_listo else "cargando",
+            },
+        }
+
+    def _resolver_chat(peticion: PeticionTexto) -> dict[str, Any]:
+        cid = str(peticion.chat_id or "").strip()
+        if not cid and ultimo_chat_activo[0]:
+            cid = str(ultimo_chat_activo[0]).strip()
+
+        chat_obj = chats.obtener_chat(cid) if cid else None
+        if chat_obj is None:
+            pid = str(peticion.proyecto_id or "").strip() or None
+            existentes = chats.listar_chats(proyecto_id=pid)
+            if existentes:
+                chat_obj = existentes[0]
+                ultimo_chat_activo[0] = chat_obj["id"]
+            else:
+                titulo = (str(peticion.texto or "").strip()[:60] or "Nuevo chat")
+                chat_obj = chats.crear_chat(proyecto_id=pid, titulo=titulo)
+                ultimo_chat_activo[0] = chat_obj["id"]
+        else:
+            ultimo_chat_activo[0] = chat_obj["id"]
+        return chat_obj
+
+    @app.get("/proyectos", dependencies=dependencia)
+    def listar_proyectos() -> dict[str, Any]:
+        proyectos = chats.listar_proyectos()
+        for p in proyectos:
+            p["chats"] = chats.listar_chats(proyecto_id=p["id"])
+        return {"proyectos": proyectos}
+
+    @app.post("/proyectos", dependencies=dependencia)
+    def crear_proyecto(p: PeticionProyecto) -> dict[str, Any]:
+        proyecto = chats.crear_proyecto(p.nombre, p.carpeta)
+        return {"ok": True, "proyecto": proyecto}
+
+    @app.delete("/proyectos/{proyecto_id}", dependencies=dependencia)
+    def borrar_proyecto(proyecto_id: str) -> dict[str, Any]:
+        ok = chats.borrar_proyecto(proyecto_id)
+        if not ok:
+            raise HTTPException(status_code=404, detail="proyecto no encontrado")
+        return {"ok": True, "proyecto_id": proyecto_id}
+
+    @app.post("/proyectos/elegir-carpeta", dependencies=dependencia)
+    def elegir_carpeta() -> dict[str, Any]:
+        try:
+            import tkinter as tk
+            from tkinter import filedialog
+            root = tk.Tk()
+            root.withdraw()
+            root.attributes("-topmost", True)
+            carpeta = filedialog.askdirectory(title="Elige carpeta del proyecto")
+            root.destroy()
+            return {"ok": True, "carpeta": carpeta or ""}
+        except Exception as exc:
+            return {"ok": False, "carpeta": "", "mensaje": str(exc)}
+
+    @app.get("/chats", dependencies=dependencia)
+    def listar_chats(proyecto_id: str | None = None) -> dict[str, Any]:
+        return {"chats": chats.listar_chats(proyecto_id=proyecto_id)}
+
+    @app.post("/chats", dependencies=dependencia)
+    def crear_chat(p: PeticionChatNuevo) -> dict[str, Any]:
+        chat_obj = chats.crear_chat(proyecto_id=p.proyecto_id, titulo=p.titulo)
+        return {"ok": True, "chat": chat_obj}
+
+    @app.get("/chats/{chat_id}", dependencies=dependencia)
+    def obtener_chat(chat_id: str) -> dict[str, Any]:
+        chat_obj = chats.obtener_chat(chat_id)
+        if not chat_obj:
+            raise HTTPException(status_code=404, detail="chat no encontrado")
+        ultimo_chat_activo[0] = chat_obj["id"]
+        msgs = chats.listar_mensajes(chat_id)
+        proyecto = chats.obtener_proyecto(chat_obj["proyecto_id"]) if chat_obj.get("proyecto_id") else None
+        return {"chat": chat_obj, "mensajes": msgs, "proyecto": proyecto}
+
+    @app.post("/chats/activo", dependencies=dependencia)
+    def fijar_chat_activo(p: dict[str, Any]) -> dict[str, Any]:
+        cid = str(p.get("chat_id") or "").strip()
+        if cid and chats.obtener_chat(cid):
+            ultimo_chat_activo[0] = cid
+            return {"ok": True, "chat_id": cid}
+        return {"ok": False}
+
+    @app.delete("/chats/{chat_id}", dependencies=dependencia)
+    def borrar_chat(chat_id: str) -> dict[str, Any]:
+        ok = chats.borrar_chat(chat_id)
+        if not ok:
+            raise HTTPException(status_code=404, detail="chat no encontrado")
+        return {"ok": True, "chat_id": chat_id}
+
+    _audio_diferido: set[str] = set()
+    _tts_lock = threading.Lock()
+    _cache_ack_audio: dict[tuple[str, str], tuple[str, str]] = {}
+
+    def _texto_para_hablar(msg: str, origen_voz: bool) -> str:
+        # No cortar a 260 caracteres para que la voz lea la respuesta completa.
+        # Solo se limita en caso de salidas gigantescas (> 1500 caracteres, ej. código largo).
+        if len(msg) > 1500:
+            partes = [p.strip() for p in re.split(r'(?<=[.!?])\s+', msg) if p.strip()]
+            if partes:
+                acum = ""
+                for p in partes:
+                    if len(acum) + len(p) <= 1500:
+                        acum = (acum + " " + p).strip()
+                    else:
+                        break
+                return acum or partes[0]
+        return msg
+
+    def _sintetizar(texto: str, reproducir_local: bool = False) -> tuple[str, str]:
+        """Devuelve (audio_b64, formato) o ('', '') si TTS apagado/falla."""
+        voz = config_panel.leer_voz(base_config)
+        if not (bool(voz.get("tts_habilitado")) and texto):
+            return "", ""
+        from app.voz import tts_local
+
+        with _tts_lock:
+            res = tts_local.hablar(
+                texto,
+                voz_nombre=str(voz.get("tts_voz") or ""),
+                velocidad=int(voz.get("tts_velocidad") or 0),
+                reproducir_local=reproducir_local,
+            )
+        return str(res.get("audio_b64") or ""), str(res.get("formato", "wav"))
+
+    def _acuse_en_segundo_plano(pid: str, texto: str, reproducir_local: bool = False) -> None:
+        def _t() -> None:
+            progreso.usar(pid)
+            try:
+                clave = (texto, str(config_panel.leer_voz(base_config).get("tts_voz") or ""))
+                if clave not in _cache_ack_audio:
+                    _cache_ack_audio[clave] = _sintetizar(texto, reproducir_local=reproducir_local)
+                else:
+                    if reproducir_local:
+                        from app.voz.tts_local import reproducir_audio_local
+                        b64_c = _cache_ack_audio[clave][0]
+                        if b64_c:
+                            reproducir_audio_local(base64.b64decode(b64_c))
+                b64, fmt = _cache_ack_audio[clave]
+                if b64 and not progreso.respondida(pid):
+                    progreso.emitir("audio", "", pid=pid, audio_b64=b64, formato=fmt, ack=True)
+            except Exception:
+                pass
+
+        threading.Thread(target=_t, daemon=True, name="atenea-ack-tts").start()
+
+    def _respuesta_en_segundo_plano(pid: str, texto: str, reproducir_local: bool = False) -> None:
+        """Sintetiza la respuesta oración por oración en streaming para reproducción instantánea sin lag."""
+        _audio_diferido.add(pid)
+
+        def _t() -> None:
+            progreso.usar(pid)
+            try:
+                from app.voz import tts_local
+
+                oraciones = tts_local.dividir_en_oraciones(texto)
+                if not oraciones:
+                    oraciones = [texto]
+                for oracion in oraciones:
+                    b64, fmt = _sintetizar(oracion, reproducir_local=reproducir_local)
+                    if b64:
+                        progreso.emitir("audio", "", pid=pid, audio_b64=b64, formato=fmt, ack=False)
+            except Exception:
+                pass
+            finally:
+                progreso.finalizar(pid)
+                _audio_diferido.discard(pid)
+
+        threading.Thread(target=_t, daemon=True, name="atenea-resp-tts").start()
+
+    @app.get("/chat/progreso/{pid}", dependencies=dependencia)
+    def chat_progreso(pid: str, desde: int = 0) -> dict[str, Any]:
+        return progreso.leer(pid, desde)
+
+    @app.post("/chat", dependencies=dependencia)
+    def chat(peticion: PeticionTexto) -> dict[str, Any]:
+        pid = progreso.iniciar(peticion.progreso_id or f"p{uuid.uuid4().hex[:12]}")
+        try:
+            return _chat_interno(peticion, pid)
+        finally:
+            progreso.marcar_respondida(pid)
+            if pid and pid not in _audio_diferido:
+                progreso.finalizar(pid)
+
+    def _chat_interno(peticion: PeticionTexto, pid: str | None) -> dict[str, Any]:
+        """Chat con el cerebro propio: N0 responde, N1+ espera confirmacion."""
+        if peticion.origen_voz:
+            ultimo_evento_voz[0] = time.time()
+        imagenes = [img for img in (peticion.imagenes or []) if isinstance(img, str) and img.startswith("data:image/")]
+        texto = str(peticion.texto or "").strip()
+
+        # Si el usuario pregunta si Atenea puede ver su pantalla o pide analizarla y no adjuntó imagen,
+        # capturar la pantalla localmente de forma automática (visión en tiempo real de todos los monitores).
+        _re_pantalla = re.compile(
+            r"\b(?:pantalla|pantallas|monitor|monitores|escritorio)\b"
+            r"|\b(?:puedes|podrias|podrías|sabes|logras?|llegas?|alcanzas?)\s+(?:a\s+)?(?:ver|mirar)\b"
+            r"|\b(?:que|qué)\s+(?:videos?|vídeos?|ves|estoy\s+viendo|hay\s+en\s+mi\s+pantalla|se\s+ve|muestran?)\b"
+            r"|\b(?:describe|describir|descríbeme|describeme)\s+(?:que|qué|lo\s+que|los\s+videos?|los\s+vídeos?)\b"
+            r"|\bcomenta\s+(?:mi\s+)?(?:partida|juego|pantalla|stream|jugada)\b"
+            r"|\b(?:que|qué)\s+estoy\s+(?:jugando|haciendo|viendo)\b"
+            r"|\blo\s+que\s+estoy\s+viendo\b",
+            re.IGNORECASE,
+        )
+        contexto_pantallas = ""
+        visibles_activos: list[int] = []
+        try:
+            from app.voz import vision_local
+            visibles_activos = vision_local.cargar_monitores_visibles()
+        except Exception:
+            visibles_activos = []
+
+        es_consulta_pantalla = bool(texto and _re_pantalla.search(texto)) or (
+            bool(visibles_activos)
+            and any(w in (texto or "").lower() for w in ("que ves", "qué ves", "ves", "mira", "viendo", "video", "vídeo", "pantalla", "monitor", "abierto"))
+        )
+        es_captura_overlay = bool("[ESTADO VISUAL EN TIEMPO REAL" in texto)
+        if imagenes and not es_captura_overlay:
+            # 1. El usuario adjuntó o pegó una o más imágenes directamente en el chat (Ctrl+V, arrastrar o botón de adjuntar)
+            try:
+                from app.voz import vision_local
+                b64_in = None
+                if isinstance(imagenes[0], str) and "base64," in imagenes[0]:
+                    b64_in = imagenes[0].split("base64,")[1]
+                if pid:
+                    progreso.registrar_paso(pid, "Analyzing attached image with Gemma-Vision...", "reading")
+                analisis_img = vision_local.analizar_pantalla_multimodal(
+                    b64_in, prompt_usuario=texto, es_imagen_adjunta=True
+                )
+                if analisis_img:
+                    contexto_pantallas = (
+                        "[IMAGEN ADJUNTA/PEGADA POR ISRAEL EN EL CHAT - ANÁLISIS VISUAL DE ALTA FIDELIDAD]:\n"
+                        f"{analisis_img}\n\n"
+                        "[INSTRUCCIÓN ESTRICTA]: Israel acaba de pegar o adjuntar esta imagen directamente en el chat. "
+                        "Describe con total fidelidad lo que se observa en ella y responde directamente a su mensaje basándote en la descripción visual de arriba. "
+                        "NO hables de monitores en rojo ni de compartir pantalla; esta es una imagen de archivo adjunta."
+                    )
+                if pid:
+                    progreso.registrar_paso(pid, "Gemma-Vision analyzed attached image successfully", "search")
+            except Exception:
+                pass
+        elif es_captura_overlay:
+            # Ya viene con el reporte visual estructurado desde el botón del overlay
+            pass
+        elif es_consulta_pantalla:
+            # 2. Consulta de visión en tiempo real sobre los monitores físicos de escritorio
+            try:
+                from app.voz import vision_local
+                voz_cfg = config_panel.leer_voz(base_config)
+                if pid:
+                    progreso.registrar_paso(pid, "Reading screen capture and active windows...", "reading")
+                b64 = vision_local.capturar_b64(voz_cfg)
+                if b64:
+                    imagenes = [f"data:image/jpeg;base64,{b64}"]
+                contexto_pantallas = vision_local.obtener_contexto_pantallas(pregunta_usuario=texto, b64=b64)
+                if pid:
+                    progreso.registrar_paso(pid, "Analyzed screen context and multimodal vision", "search")
+            except Exception:
+                pass
+
+        chat_obj = _resolver_chat(peticion)
+        chat_id = chat_obj["id"]
+        proyecto = chats.obtener_proyecto(chat_obj["proyecto_id"]) if chat_obj.get("proyecto_id") else None
+        contexto_proyecto = chats.contexto_proyecto(chat_obj["proyecto_id"]) if chat_obj.get("proyecto_id") else ""
+
+        # Recuperar historial previo del chat para mantener el hilo conversacional
+        mensajes_previos = chats.listar_mensajes(chat_id, limite=12)
+        historial = [
+            {"role": str(m["rol"]), "content": str(m["texto"])}
+            for m in mensajes_previos
+            if m.get("texto") and m.get("rol") in ("user", "assistant")
+        ]
+
+        # guarda mensaje usuario
+        meta_u: dict[str, Any] = {}
+        if imagenes:
+            meta_u["imagenes"] = len(imagenes)
+        chats.agregar_mensaje(chat_id, "user", texto or ("[imagen]" if imagenes else ""), meta=meta_u)
+        if chat_obj.get("titulo") in {"Nuevo chat", "", None} and texto:
+            chats.tocar_chat(chat_id, titulo=texto[:60])
+
+        if imagenes or contexto_pantallas:
+            prompt_defecto = "Describe con detalle lo que se observa en esta imagen adjunta." if imagenes else "Describe lo que ves en las pantallas."
+            prompt_img = texto or prompt_defecto
+            if contexto_pantallas:
+                if "[INSTRUCCIÓN ESTRICTA]" in contexto_pantallas:
+                    prompt_img = f"{contexto_pantallas}\n\nPregunta o mensaje de Israel:\n{prompt_img}"
+                else:
+                    prompt_img = (
+                        f"{contexto_pantallas}\n\n"
+                        "[INSTRUCCIÓN ESTRICTA DE VISIÓN EN VIVO]: Describe con fidelidad absoluta lo que se ve en la pantalla en este momento según el reporte visual de arriba. "
+                        "NO inventes aplicaciones ni repitas cosas de mensajes anteriores (como Spotify o Discord si no están visibles ahora en la pantalla).\n\n"
+                        f"Pregunta de Israel:\n{prompt_img}"
+                    )
+            if contexto_proyecto:
+                prompt_img = f"Contexto del proyecto:\n{contexto_proyecto}\n\n{prompt_img}"
+            if pid:
+                progreso.registrar_paso(pid, f"Analyzed user prompt ({len(texto)} chars)", "search")
+                progreso.registrar_paso(pid, "Reading visual screen capture (all monitors)", "reading")
+                progreso.registrar_paso(pid, "Thinking conversational response", "think")
+            hist_filtrado = historial
+            if (es_consulta_pantalla or imagenes) and historial:
+                hist_filtrado = [
+                    h for h in historial
+                    if not any(k in h.get("content", "").lower() for k in ("enverdeado", "tienes spotify abierto", "discord corriendo", "playlist \"banda\""))
+                ]
+            respuesta, pensamiento = orch.responder_conversacion_detalle(
+                prompt_img,
+                imagenes=imagenes,
+                contexto_proyecto=contexto_proyecto,
+                historial=hist_filtrado,
+                origen_voz=peticion.origen_voz,
+            )
+            orch.auditar(accion="conversacion", parametros={"chars": len(texto), "imagenes": len(imagenes), "chat_id": chat_id}, nivel=0, decision="aceptada", resultado=respuesta)
+            orch.registrar_texto(texto or "[imagen]", "conversacion", "aceptada", 0)
+            pasos_hist = progreso.obtener_pasos(pid)
+            chats.agregar_mensaje(chat_id, "assistant", respuesta, pensamiento=pensamiento, meta={"imagenes": len(imagenes), "pasos": pasos_hist})
+            try:
+                orch._ultimo_mensaje_overlay = str(respuesta or "")[:300]
+            except Exception:
+                pass
+            r = {"ok": True, "decision": "aceptada", "mensaje": respuesta, "accion": "conversacion", "nivel": 0, "datos": None, "chat_id": chat_id, "proyecto": proyecto, "pasos": pasos_hist}
+            if pensamiento:
+                r["pensamiento"] = pensamiento
+            voz = config_panel.leer_voz(base_config)
+            if bool(voz.get("tts_habilitado")) and respuesta:
+                try:
+                    from app.voz import tts_local
+                    texto_hablar = _texto_para_hablar(respuesta, peticion.origen_voz)
+                    tts_res = tts_local.hablar(
+                        texto_hablar,
+                        voz_nombre=str(voz.get("tts_voz") or ""),
+                        velocidad=int(voz.get("tts_velocidad") or 0),
+                        reproducir_local=False,
+                    )
+                    if tts_res.get("audio_b64"):
+                        r["audio_b64"] = tts_res["audio_b64"]
+                        r["formato"] = tts_res.get("formato", "wav")
+                except Exception:
+                    pass
+            return r
+
+        afirmaciones = {
+            "si", "si.", "si!", "sí", "sí.", "sí!", "confirmo", "si confirmo",
+            "sí confirmo", "se confirmo", "se confirmó", "adelante", "hazlo",
+            "dale", "s", "yes", "y"
+        }
+        texto_limpio = "".join(
+            c for c in unicodedata.normalize("NFD", texto.strip().lower()) if not unicodedata.combining(c)
+        ).strip(".!¡¿ ")
+
+        if pendientes and (texto.strip().lower() in afirmaciones or texto_limpio in {"si", "confirmo", "si confirmo", "se confirmo", "adelante", "hazlo", "dale", "s"}):
+            pendiente_id = list(pendientes.keys())[-1]
+            pendiente = pendientes.pop(pendiente_id)
+            datos_p = pendiente.get("datos", {})
+            try:
+                res_ej = orch.ejecutar_propuesta(
+                    datos_p, confirmador=lambda *_: "si", origen_voz=peticion.origen_voz
+                )
+                msg_ej = res_ej.mensaje or "Acción confirmada y ejecutada."
+                pen_ej = res_ej.pensamiento or ""
+                pasos_hist = progreso.obtener_pasos(pid)
+                chats.agregar_mensaje(chat_id, "assistant", msg_ej, pensamiento=pen_ej, meta={"accion": res_ej.accion, "decision": "aceptada", "pasos": pasos_hist})
+                try:
+                    orch._ultimo_mensaje_overlay = msg_ej[:300]
+                except Exception:
+                    pass
+                d = res_ej.to_dict()
+                d["chat_id"] = chat_id
+                d["proyecto"] = proyecto
+                d["pasos"] = pasos_hist
+                voz = config_panel.leer_voz(base_config)
+                if bool(voz.get("tts_habilitado")) and msg_ej:
+                    try:
+                        from app.voz import tts_local
+                        tts_res = tts_local.hablar(
+                            msg_ej,
+                            voz_nombre=str(voz.get("tts_voz") or ""),
+                            velocidad=int(voz.get("tts_velocidad") or 0),
+                            reproducir_local=False,
+                        )
+                        if tts_res.get("audio_b64"):
+                            d["audio_b64"] = tts_res["audio_b64"]
+                            d["formato"] = tts_res.get("formato", "wav")
+                    except Exception:
+                        pass
+                return d
+            except Exception:
+                pass
+
+        texto_modelo = texto
+        if contexto_proyecto:
+            texto_modelo = f"[Contexto del proyecto]\n{contexto_proyecto}\n\n[Mensaje actual]\n{texto}"
+        try:
+            with progreso.Etapa(f"Analyzed prompt and intent ({len(texto)} chars)"):
+                propuesta, _, nivel = orch.preparar_texto(texto_modelo)
+        except (AccionInexistente, ParametrosInvalidos) as exc:
+            chats.agregar_mensaje(chat_id, "assistant", str(exc), meta={"error": True})
+            return {"ok": False, "decision": "rechazada", "mensaje": str(exc), "chat_id": chat_id, "proyecto": proyecto}
+        datos = {"accion": propuesta.accion, "parametros": propuesta.parametros}
+        requeridas = orch.confirmaciones_requeridas(
+            propuesta.accion, nivel, origen_voz=peticion.origen_voz
+        )
+        if requeridas:
+            pendiente_id = uuid.uuid4().hex
+            pendientes[pendiente_id] = {
+                "datos": datos,
+                "nivel": int(nivel),
+                "requeridas": requeridas,
+                "recibidas": 0,
+            }
+            orch.auditar(
+                accion=propuesta.accion,
+                parametros=propuesta.parametros or None,
+                nivel=int(nivel),
+                decision="pendiente_confirmacion",
+                resultado="esperando confirmacion del panel",
+            )
+            orch.registrar_texto(
+                peticion.texto, propuesta.accion, "pendiente_confirmacion", int(nivel)
+            )
+            if propuesta.accion == "abrir_aplicacion":
+                nombre_app = str((propuesta.parametros or {}).get("app", "la aplicación")).capitalize()
+                msg_conf = f"Voy a abrir {nombre_app}. ¿Confirmas?"
+            elif propuesta.accion == "spotify_reproducir":
+                c = str((propuesta.parametros or {}).get("cancion", "") or (propuesta.parametros or {}).get("playlist", ""))
+                msg_conf = f"Voy a reproducir {c} en Spotify. ¿Confirmas?" if c else "Voy a reproducir música en Spotify. ¿Confirmas?"
+            elif propuesta.accion in {"investigar_y_abrir", "research_and_open"}:
+                q = str((propuesta.parametros or {}).get("query", "el tema"))
+                msg_conf = f"Voy a investigar {q} y abrir las pestañas en el navegador. ¿Confirmas?"
+            elif propuesta.accion in {"guardar_nota", "save_note"}:
+                tit = str((propuesta.parametros or {}).get("titulo", "la nota"))
+                msg_conf = f"Voy a guardar la nota '{tit}'. ¿Confirmas?"
+            elif propuesta.accion == "eliminar_archivo":
+                msg_conf = f"Voy a eliminar el archivo permanentemente. ¿Confirmas? (nivel {nivel.name})"
+            else:
+                msg_conf = f"Voy a {propuesta.accion.replace('_', ' ')}. ¿Confirmas? (nivel {nivel.name})"
+            return {
+                "ok": False,
+                "decision": "pendiente_confirmacion",
+                "id": pendiente_id,
+                "accion": propuesta.accion,
+                "nivel": int(nivel),
+                "mensaje": msg_conf,
+                "confirmaciones_requeridas": requeridas,
+                "confirmaciones_recibidas": 0,
+            }
+        acuse = acuse_para(propuesta.accion, propuesta.parametros)
+        debe_reproducir_local = bool(peticion.origen_voz)
+        if acuse and pid:
+            progreso.emitir("ack", acuse)
+            try:
+                orch._ultimo_mensaje_overlay = acuse
+            except Exception:
+                pass
+            _acuse_en_segundo_plano(pid, acuse, reproducir_local=debe_reproducir_local)
+        _params = propuesta.parametros or {}
+        _nombres_etapa = {
+            "obs_cambiar_escena": f"Ran obs_cambiar_escena --scene=\"{_params.get('escena', '')}\"",
+            "obs_control": f"Ran obs_control --action=\"{_params.get('accion', '')}\"",
+            "leer_chat_stream": f"Reading stream chat (channel='{_params.get('canal', 'israel_stream')}')",
+            "spotify_reproducir": f"Ran spotify_reproducir ({', '.join(f'{k}={v}' for k, v in _params.items()) or 'play'})",
+            "abrir_aplicacion": f"Ran start process {_params.get('app', 'app')}",
+            "control_multimedia": f"Ran media_control ({_params.get('accion', '')})",
+            "captura_pantalla": f"Ran screen_capture -> {_params.get('guardar_en', 'desktop')}",
+            "grabar_pantalla": f"Ran screen_record ({_params.get('accion', '')})",
+            "consultar_recursos": f"Ran check system resources ({_params.get('recurso', 'all')})",
+            "consultar_hora": "Ran get system time",
+            "leer_archivo": f"Reading {os.path.basename(str(_params.get('ruta', 'archivo')))}",
+            "editar_archivo": f"Editing {os.path.basename(str(_params.get('ruta', 'archivo')))}",
+            "sobrescribir_archivo": f"Editing {os.path.basename(str(_params.get('ruta', 'archivo')))}",
+            "listar_archivos": f"Ran list files in {os.path.basename(str(_params.get('carpeta', 'workspace')))}",
+            "buscar_internet": f"Searching web '{_params.get('consulta', '')}'",
+            "investigar_y_abrir": f"Researching & opening browser tabs ({_params.get('query', '')})",
+            "research_and_open": f"Researching & opening browser tabs ({_params.get('query', '')})",
+            "guardar_nota": f"Saving note '{_params.get('titulo', '')}'",
+            "save_note": f"Saving note '{_params.get('titulo', '')}'",
+            "abrir_pestanas": f"Opening {len(_params.get('urls', []))} browser tabs",
+            "open_tabs": f"Opening {len(_params.get('urls', []))} browser tabs",
+            "conversacion": "Thinking conversational response",
+            "desconocido": "Thinking conversational response",
+        }
+        with progreso.Etapa(_nombres_etapa.get(propuesta.accion, f"Ran {propuesta.accion}")) as _et:
+            resultado = orch.ejecutar_propuesta(
+                propuesta,
+                historial=historial,
+                origen_voz=peticion.origen_voz,
+            )
+            _pen_et = getattr(resultado, "pensamiento", "")
+            if isinstance(_pen_et, str) and _pen_et.strip():
+                _et.detalle = _pen_et.strip()[:1500]
+        orch.registrar_texto(
+            peticion.texto, propuesta.accion, resultado.decision, resultado.nivel
+        )
+        d = resultado.to_dict()
+        msg = str(d.get("mensaje") or "")
+        pen = str(d.get("pensamiento") or "") if isinstance(d.get("pensamiento"), str) else ""
+        pasos_hist = progreso.obtener_pasos(pid)
+        chats.agregar_mensaje(chat_id, "assistant", msg, pensamiento=pen, meta={"accion": d.get("accion"), "decision": d.get("decision"), "pasos": pasos_hist})
+        try:
+            orch._ultimo_mensaje_overlay = msg[:300]
+        except Exception:
+            pass
+        d["chat_id"] = chat_id
+        d["proyecto"] = proyecto
+        d["pasos"] = pasos_hist
+        voz = config_panel.leer_voz(base_config)
+        debe_reproducir_local = bool(peticion.origen_voz)
+        if pid and msg and bool(voz.get("tts_habilitado")):
+            # El texto sale ya; el audio llega por el canal de progreso y suena localmente si es comando por voz
+            _respuesta_en_segundo_plano(
+                pid, _texto_para_hablar(msg, peticion.origen_voz), reproducir_local=debe_reproducir_local
+            )
+        elif bool(voz.get("tts_habilitado")) and msg:
+            try:
+                b64, fmt = _sintetizar(
+                    _texto_para_hablar(msg, peticion.origen_voz), reproducir_local=debe_reproducir_local
+                )
+                if b64:
+                    d["audio_b64"] = b64
+                    d["formato"] = fmt
+            except Exception:
+                pass
+        return d
+
+    @app.get("/configuracion", dependencies=dependencia)
+    def configuracion() -> dict[str, Any]:
+        config = cargar_config(base_config)
+        voz = config_panel.leer_voz(base_config)
+        try:
+            from app.voz import estado_perifericos
+            voz_estado = estado_perifericos(voz)
+        except Exception:
+            voz_estado = {"voz": voz, "disponible": {}}
+        return {
+            "apps": config_panel.leer_apps(base_config),
+            "lista_negra": config_panel.leer_lista_negra(base_config),
+            "apps_bloqueadas": config_panel.leer_lista_negra(base_config),
+            "propuestas": config_panel.propuestas_pendientes(),
+            "modo_estricto": config.modo_estricto,
+            "multimedia_sin_confirmacion": config.multimedia_sin_confirmacion,
+            "spotify": {
+                "habilitado": config.spotify_habilitado,
+                "internet_habilitado": config.internet_habilitado,
+                "client_id_configurado": bool(config.spotify_client_id),
+                **spotify_skill.estado(config.spotify_client_id),
+            },
+            "voz": voz_estado,
+            "sistema": config_panel.leer_sistema(base_config),
+        }
+
+    @app.post("/configuracion/apps", dependencies=dependencia)
+    def configurar_apps(peticion: PeticionApp) -> dict[str, Any]:
+        """Alta/baja de apps: solo la aprueba Israel desde el panel (R2/D7)."""
+        if not peticion.confirmar:
+            raise HTTPException(status_code=400, detail="falta la confirmacion explicita")
+        apps = config_panel.leer_apps(base_config)
+        bloqueadas = config_panel.leer_lista_negra(base_config)
+        if peticion.quitar:
+            if peticion.app not in apps and peticion.app not in bloqueadas:
+                raise HTTPException(status_code=404, detail="la app no esta en la lista")
+            if peticion.app in apps:
+                apps.pop(peticion.app, None)
+            if peticion.app in bloqueadas:
+                bloqueadas.pop(peticion.app, None)
+            detalle = f"app {peticion.app} desbloqueada/retirada por el usuario"
+        else:
+            if not peticion.ejecutable:
+                raise HTTPException(status_code=400, detail="falta el ejecutable")
+            try:
+                id_app, valor = config_panel.validar_app(peticion.app, peticion.ejecutable)
+            except config_panel.ConfigInvalida as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            apps[id_app] = valor
+            bloqueadas[id_app] = valor
+            detalle = f"app {id_app} = {valor} agregada a la lista negra por el usuario"
+        try:
+            guardadas = config_panel.guardar_apps(apps, base_config)
+            config_panel.guardar_lista_negra(bloqueadas, base_config)
+        except (config_panel.ConfigInvalida, OSError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        config_panel.descartar_propuesta(peticion.app)
+        orch.permisos.config = cargar_config(base_config)
+        orch.auditar(
+            accion="_configuracion_apps",
+            parametros={"app": peticion.app, "origen": "panel", "confirmada": True},
+            nivel=1,
+            decision="aceptada",
+            resultado=detalle,
+        )
+        # Combinar para compatibilidad con tests que lean 'apps' y panel que lee 'lista_negra'
+        res_apps = {**guardadas, **bloqueadas}
+        return {"apps": res_apps, "lista_negra": bloqueadas, "apps_bloqueadas": bloqueadas}
+
+    @app.post("/configuracion/multimedia", dependencies=dependencia)
+    def configurar_multimedia(peticion: PeticionMultimedia) -> dict[str, Any]:
+        if not peticion.confirmar:
+            raise HTTPException(status_code=400, detail="falta la confirmacion explicita")
+        try:
+            config_panel.actualizar_bool(
+                "multimedia", "sin_confirmacion", peticion.sin_confirmacion, base_config
+            )
+        except (config_panel.ConfigInvalida, OSError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        orch.permisos.config = cargar_config(base_config)
+        orch.auditar(
+            accion="_configuracion_multimedia",
+            parametros={"sin_confirmacion": peticion.sin_confirmacion, "origen": "panel"},
+            nivel=1,
+            decision="aceptada",
+            resultado="opcion de multimedia actualizada por el usuario",
+        )
+        return {"sin_confirmacion": peticion.sin_confirmacion}
+
+    @app.get("/voz/estado", dependencies=dependencia)
+    def voz_estado() -> dict[str, Any]:
+        voz = config_panel.leer_voz(base_config)
+        try:
+            from app.voz import estado_perifericos
+            return estado_perifericos(voz)
+        except Exception as exc:
+            return {"voz": voz, "disponible": {}, "error": str(exc)}
+
+    @app.post("/configuracion/voz", dependencies=dependencia)
+    def configurar_voz(p: dict[str, Any]) -> dict[str, Any]:
+        if not bool(p.get("confirmar")):
+            raise HTTPException(status_code=400, detail="falta la confirmacion explicita")
+        valores = {k: v for k, v in p.items() if k != "confirmar"}
+        try:
+            voz = config_panel.guardar_voz(valores, base_config)
+        except (config_panel.ConfigInvalida, OSError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        orch.permisos.config = cargar_config(base_config)
+        orch.auditar(
+            accion="_configuracion_voz",
+            parametros={"claves": sorted(valores.keys()), "origen": "panel", "confirmada": True},
+            nivel=1,
+            decision="aceptada",
+            resultado="configuracion voz actualizada",
+        )
+        try:
+            from app.voz import estado_perifericos
+            estado = estado_perifericos(voz)
+        except Exception:
+            estado = {"voz": voz, "disponible": {}}
+        return {"ok": True, **estado}
+
+    @app.get("/configuracion/sistema", dependencies=dependencia)
+    def configuracion_sistema() -> dict[str, Any]:
+        return {"ok": True, "sistema": config_panel.leer_sistema(base_config)}
+
+    @app.post("/configuracion/sistema", dependencies=dependencia)
+    def configurar_sistema(p: dict[str, Any]) -> dict[str, Any]:
+        if not bool(p.get("confirmar")):
+            raise HTTPException(status_code=400, detail="falta la confirmacion explicita")
+        valores = {k: v for k, v in p.items() if k != "confirmar"}
+        sistema = config_panel.guardar_sistema(valores, base_config)
+        orch.auditar(
+            accion="_configuracion_sistema",
+            parametros={"claves": sorted(valores.keys()), "origen": "panel", "confirmada": True},
+            nivel=1,
+            decision="aceptada",
+            resultado="configuracion sistema actualizada",
+        )
+        return {"ok": True, "sistema": sistema}
+
+    @app.get("/voz/voces", dependencies=dependencia)
+    def voz_listar_voces() -> dict[str, Any]:
+        try:
+            from app.voz import tts_local
+
+            return {"ok": True, "voces": tts_local.voces()}
+        except Exception as exc:
+            return {"ok": False, "voces": [], "error": str(exc)}
+
+    @app.get("/audio/dispositivos", dependencies=dependencia)
+    def audio_listar_dispositivos() -> dict[str, Any]:
+        try:
+            from app.desktop_app import obtener_dispositivos_audio
+
+            res = obtener_dispositivos_audio()
+            cfg_voz = config_panel.leer_voz(base_config)
+            res["dispositivo_entrada_actual"] = cfg_voz.get("dispositivo_entrada", "")
+            res["dispositivo_salida_actual"] = cfg_voz.get("dispositivo_salida", "")
+            return res
+        except Exception as exc:
+            return {
+                "ok": False,
+                "error": str(exc),
+                "entradas": [],
+                "salidas": [],
+                "dispositivo_entrada_actual": "",
+                "dispositivo_salida_actual": "",
+            }
+
+    @app.post("/voz/transcribir", dependencies=dependencia)
+    def voz_transcribir(p: dict[str, Any]) -> dict[str, Any]:
+        voz = config_panel.leer_voz(base_config)
+        if not bool(voz.get("stt_habilitado", True)):
+            return {"ok": False, "mensaje": "STT desactivado"}
+        audio_b64 = str(p.get("audio_b64") or "").strip()
+        if not audio_b64:
+            raise HTTPException(status_code=422, detail="audio_b64 requerido")
+        try:
+            from app.voz import stt_local
+
+            datos = base64.b64decode(audio_b64)
+            formato = str(p.get("formato") or "wav")
+            idioma = str(p.get("idioma") or voz.get("stt_idioma") or "auto").strip().lower()
+            r = stt_local.transcribir_audio(datos, formato=formato, idioma=idioma)
+            ultimo_evento_voz[0] = time.time()
+            return {"ok": True, **r}
+        except Exception as exc:
+            return {"ok": False, "mensaje": str(exc)}
+
+    @app.post("/voz/hablar", dependencies=dependencia)
+    def voz_hablar(p: dict[str, Any]) -> dict[str, Any]:
+        voz = config_panel.leer_voz(base_config)
+        texto = str(p.get("texto") or "").strip()[:2000]
+        if not texto:
+            raise HTTPException(status_code=422, detail="texto requerido")
+        try:
+            from app.voz import tts_local
+
+            voz_nombre = str(p.get("voz") or voz.get("tts_voz") or "")
+            reproducir = bool(p.get("reproducir", False))
+            vel = int(p.get("velocidad", voz.get("tts_velocidad") or 0))
+            r = tts_local.hablar(
+                texto,
+                voz_nombre=voz_nombre,
+                velocidad=vel,
+                reproducir_local=reproducir,
+            )
+            return {"ok": True, **r}
+        except Exception as exc:
+            return {"ok": False, "mensaje": str(exc)}
+
+    @app.post("/voz/detener", dependencies=dependencia)
+    def voz_detener() -> dict[str, Any]:
+        try:
+            from app.voz import tts_local
+
+            tts_local.detener_audio()
+        except Exception:
+            pass
+        return {"ok": True}
+
+    @app.get("/voz/volumen", dependencies=dependencia)
+    def voz_obtener_volumen() -> dict[str, Any]:
+        voz = config_panel.leer_voz(base_config)
+        return {"ok": True, "volumen": int(voz.get("tts_volumen", 100))}
+
+    @app.post("/voz/volumen", dependencies=dependencia)
+    def voz_fijar_volumen(p: dict[str, Any]) -> dict[str, Any]:
+        vol = max(0, min(100, int(p.get("volumen", 100))))
+        config_panel.actualizar_str(base_config, "voz", "tts_volumen", vol)
+        return {"ok": True, "volumen": vol}
+
+    @app.get("/voz/overlay", dependencies=dependencia)
+    def voz_overlay_estado() -> dict[str, Any]:
+        voz = config_panel.leer_voz(base_config)
+        msg = ""
+        try:
+            msg = str(getattr(orch, "_ultimo_mensaje_overlay", "") or "")
+        except Exception:
+            pass
+        voz_activa = (time.time() - ultimo_evento_voz[0] < 4.5)
+        proceso_activo = bool(proceso_overlay[0] is not None and proceso_overlay[0].poll() is None)
+        return {
+            "voz": voz,
+            "mensaje": msg,
+            "voz_activa": voz_activa,
+            "proceso_activo": proceso_activo,
+        }
+
+    @app.on_event("startup")
+    def al_iniciar() -> None:
+        def _auto_lanzar_overlay() -> None:
+            time.sleep(1.0)
+            try:
+                voz = config_panel.leer_voz(base_config)
+                if bool(voz.get("overlay_habilitado", True)):
+                    voz_overlay_abrir()
+            except Exception:
+                pass
+
+        threading.Thread(
+            target=_auto_lanzar_overlay, daemon=True, name="atenea-startup-overlay"
+        ).start()
+
+    @app.on_event("shutdown")
+    def al_apagar() -> None:
+        try:
+            from app.voz import tts_local
+
+            tts_local.detener_audio()
+        except Exception:
+            pass
+
+    @app.post("/voz/actividad", dependencies=dependencia)
+    def voz_actividad() -> dict[str, Any]:
+        ultimo_evento_voz[0] = time.time()
+        return {"ok": True, "voz_activa": True}
+
+    @app.post("/voz/overlay/abrir", dependencies=dependencia)
+    def voz_overlay_abrir() -> dict[str, Any]:
+        voz = config_panel.leer_voz(base_config)
+        if not bool(voz.get("overlay_habilitado")):
+            voz["overlay_habilitado"] = True
+            config_panel.guardar_voz(voz, base_config)
+        if proceso_overlay[0] is not None and proceso_overlay[0].poll() is None:
+            return {"ok": True, "mensaje": "Overlay ya está activo en el escritorio."}
+        try:
+            import subprocess
+            import sys
+            from pathlib import Path as _P
+            raiz = _P(__file__).resolve().parents[1]
+            script = raiz / "app" / "voz" / "overlay_local.py"
+            env = {str(k): str(v) for k, v in os.environ.items() if isinstance(k, str)}
+            env["ATENEA_API_URL"] = f"http://{HOST}:{PUERTO}"
+            env["ATENEA_TOKEN"] = str(token or "")
+            env["PYTHONPATH"] = str(raiz)
+            env["ATENEA_PADRE_PID"] = str(os.getpid())
+
+            # Buscar pythonw para ejecutar proceso GUI desacoplado sin ventana de consola
+            exe = sys.executable
+            candidatos_exe = [
+                raiz / ".venv" / "Scripts" / "pythonw.exe",
+                raiz / ".venv" / "Scripts" / "python.exe",
+                _P(sys.executable).parent / "pythonw.exe",
+                _P(sys.executable),
+            ]
+            for cand in candidatos_exe:
+                if cand.exists():
+                    exe = str(cand)
+                    break
+
+            proceso_overlay[0] = subprocess.Popen(
+                [exe, str(script)],
+                env=env,
+                cwd=str(raiz),
+            )
+            try:
+                (raiz / ".pid_overlay").write_text(str(proceso_overlay[0].pid), encoding="utf-8")
+            except Exception:
+                pass
+            return {"ok": True, "mensaje": "Overlay iniciado en el escritorio."}
+        except Exception as exc:
+            return {"ok": False, "mensaje": str(exc)}
+
+    def _forzar_cierre_overlay() -> None:
+        if proceso_overlay[0] is not None:
+            try:
+                proceso_overlay[0].kill()
+                if sys.platform == "win32":
+                    import subprocess
+                    subprocess.run(["taskkill", "/F", "/T", "/PID", str(proceso_overlay[0].pid)], capture_output=True, check=False)
+            except Exception:
+                pass
+            proceso_overlay[0] = None
+        try:
+            from pathlib import Path as _P
+            raiz = _P(__file__).resolve().parents[1]
+            pid_file = raiz / ".pid_overlay"
+            if pid_file.exists():
+                pid_txt = pid_file.read_text(encoding="utf-8").strip()
+                pid_file.unlink(missing_ok=True)
+                if pid_txt.isdigit() and sys.platform == "win32":
+                    import subprocess
+                    subprocess.run(["taskkill", "/F", "/T", "/PID", pid_txt], capture_output=True, check=False)
+        except Exception:
+            pass
+        try:
+            import psutil
+            pid_actual = os.getpid()
+            for proc in psutil.process_iter(["pid", "name", "cmdline"]):
+                try:
+                    if proc.pid == pid_actual:
+                        continue
+                    cmd = " ".join(proc.info.get("cmdline") or [])
+                    if "overlay_local.py" in cmd:
+                        if sys.platform == "win32":
+                            import subprocess
+                            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, check=False)
+                        else:
+                            proc.kill()
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+    @app.post("/voz/overlay/cerrar", dependencies=dependencia)
+    def voz_overlay_cerrar() -> dict[str, Any]:
+        voz = config_panel.leer_voz(base_config)
+        voz["overlay_habilitado"] = False
+        config_panel.guardar_voz(voz, base_config)
+        _forzar_cierre_overlay()
+        return {"ok": True, "mensaje": "Overlay detenido."}
+
+    @app.get("/obs/estado", dependencies=dependencia)
+    def obs_estado() -> dict[str, Any]:
+        from skills.screen_capture import _obs_solicitar
+        cfg = cargar_config(base_config)
+        conexion = (str(cfg.obs_host), int(cfg.obs_puerto), str(cfg.obs_password_env), float(cfg.obs_timeout))
+        default_scenes = ["Principal", "Juego", "Charla / BRB", "Cámara grande", "Final"]
+        try:
+            rec_status = _obs_solicitar(*conexion, "GetRecordStatus")
+            stream_status = _obs_solicitar(*conexion, "GetStreamStatus")
+            scenes_data = _obs_solicitar(*conexion, "GetSceneList")
+            grabando = bool(rec_status.get("outputActive", False))
+            transmitiendo = bool(stream_status.get("outputActive", False))
+            escena_actual = str(scenes_data.get("currentProgramSceneName", "Principal"))
+            raw_scenes = scenes_data.get("scenes", [])
+            escenas = [s.get("sceneName", s) if isinstance(s, dict) else str(s) for s in raw_scenes] or default_scenes
+            return {
+                "ok": True,
+                "conectado": True,
+                "grabando": grabando,
+                "transmitiendo": transmitiendo,
+                "escena_actual": escena_actual,
+                "escenas": escenas,
+            }
+        except Exception as exc:
+            return {
+                "ok": False,
+                "conectado": False,
+                "grabando": False,
+                "transmitiendo": False,
+                "escena_actual": "Principal",
+                "escenas": default_scenes,
+                "mensaje": str(exc),
+            }
+
+    @app.post("/obs/escena", dependencies=dependencia)
+    def obs_cambiar_escena(peticion: dict[str, Any]) -> dict[str, Any]:
+        escena = str(peticion.get("escena", "")).strip()
+        if not escena:
+            raise HTTPException(status_code=400, detail="Falta el nombre de la escena")
+        from skills.screen_capture import _obs_solicitar
+        cfg = cargar_config(base_config)
+        conexion = (str(cfg.obs_host), int(cfg.obs_puerto), str(cfg.obs_password_env), float(cfg.obs_timeout))
+        try:
+            _obs_solicitar(*conexion, "SetCurrentProgramScene", datos_peticion={"sceneName": escena})
+            return {"ok": True, "mensaje": f"Escena cambiada a {escena}", "escena": escena}
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"No se pudo cambiar de escena en OBS: {exc}")
+
+    @app.post("/obs/directo", dependencies=dependencia)
+    def obs_toggle_directo() -> dict[str, Any]:
+        from skills.screen_capture import _obs_solicitar
+        cfg = cargar_config(base_config)
+        conexion = (str(cfg.obs_host), int(cfg.obs_puerto), str(cfg.obs_password_env), float(cfg.obs_timeout))
+        try:
+            res = _obs_solicitar(*conexion, "ToggleStream")
+            activo = bool(res.get("outputActive", False))
+            return {"ok": True, "transmitiendo": activo, "mensaje": "Directo iniciado" if activo else "Directo detenido"}
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"Error al controlar directo en OBS: {exc}")
+
+    @app.post("/obs/grabar", dependencies=dependencia)
+    def obs_toggle_grabar() -> dict[str, Any]:
+        from skills.screen_capture import _obs_solicitar
+        cfg = cargar_config(base_config)
+        conexion = (str(cfg.obs_host), int(cfg.obs_puerto), str(cfg.obs_password_env), float(cfg.obs_timeout))
+        try:
+            res = _obs_solicitar(*conexion, "ToggleRecord")
+            activo = bool(res.get("outputActive", False))
+            return {"ok": True, "grabando": activo, "mensaje": "Grabación iniciada" if activo else "Grabación detenida"}
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"Error al controlar grabación en OBS: {exc}")
+
+    @app.get("/obs/chat/mensajes", dependencies=dependencia)
+    def obs_chat_mensajes(limite: int = 20) -> dict[str, Any]:
+        from skills.stream_chat import obtener_mensajes_recientes, _CANAL_ACTUAL
+        return {
+            "ok": True,
+            "canal": _CANAL_ACTUAL,
+            "mensajes": obtener_mensajes_recientes(limite=limite),
+        }
+
+    @app.post("/obs/chat/conectar", dependencies=dependencia)
+    def obs_chat_conectar(peticion: dict[str, Any]) -> dict[str, Any]:
+        canal = str(peticion.get("canal", "")).strip()
+        if not canal:
+            raise HTTPException(status_code=400, detail="Falta el canal de Twitch")
+        from skills.stream_chat import conectar_chat
+        ok = conectar_chat(canal)
+        return {"ok": ok, "canal": canal, "mensaje": f"Conectando al chat de #{canal}" if ok else "No se pudo conectar"}
+
+    @app.post("/obs/chat/mensaje", dependencies=dependencia)
+    def obs_chat_agregar(peticion: dict[str, Any]) -> dict[str, Any]:
+        usuario = str(peticion.get("usuario", "Espectador")).strip()
+        texto = str(peticion.get("texto", "")).strip()
+        if not texto:
+            raise HTTPException(status_code=400, detail="Texto vacío")
+        from skills.stream_chat import registrar_mensaje_chat
+        registrar_mensaje_chat(usuario, texto)
+        return {"ok": True, "mensaje": "Mensaje registrado en el búfer de stream"}
+
+    def _cliente_spotify() -> Any:
+        config = cargar_config(base_config)
+        if not config.spotify_habilitado or not config.internet_habilitado:
+            raise HTTPException(status_code=423, detail="Spotify o internet estan deshabilitados")
+        if not config.spotify_client_id:
+            raise HTTPException(status_code=423, detail="falta el client_id de Spotify")
+        return config
+
+    @app.post("/spotify/autorizar", dependencies=dependencia)
+    def spotify_autorizar() -> dict[str, str]:
+        config = _cliente_spotify()
+        logger.info("spotify_autorizar solicitado")
+        try:
+            url = spotify_skill.url_autorizacion(
+                config.spotify_client_id, config.spotify_redirect_uri
+            )
+            logger.info("spotify_autorizar url generada")
+            try:
+                abierto = webbrowser.open(url)
+                logger.info("spotify_autorizar webbrowser.open=%s", abierto)
+            except Exception as exc:
+                logger.warning("spotify_autorizar webbrowser.open fallo: %s", exc)
+        except spotify_skill.ErrorSpotify as exc:
+            logger.warning("spotify_autorizar error: %s", exc)
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {"url": url}
+
+    @app.post("/spotify/abrir_navegador", dependencies=dependencia)
+    def spotify_abrir_navegador(peticion: dict[str, Any]) -> dict[str, bool]:
+        url = str(peticion.get("url", "")).strip()
+        if not url.startswith("https://accounts.spotify.com/"):
+            raise HTTPException(status_code=400, detail="URL no permitida")
+        try:
+            abierto = webbrowser.open(url)
+            logger.info("spotify_abrir_navegador webbrowser.open=%s", abierto)
+            return {"ok": bool(abierto)}
+        except Exception as exc:
+            logger.warning("spotify_abrir_navegador fallo: %s", exc)
+            return {"ok": False}
+
+    @app.post("/spotify/desvincular", dependencies=dependencia)
+    def spotify_desvincular() -> dict[str, bool]:
+        eliminado = spotify_skill.desvincular()
+        return {"ok": True, "eliminado": bool(eliminado)}
+
+    @app.get("/spotify/callback", response_class=HTMLResponse, include_in_schema=False)
+    def spotify_retorno(code: str = "", state: str = "") -> HTMLResponse:
+        """Retorno OAuth: canjea el codigo automaticamente y muestra estado simple."""
+        config = cargar_config(base_config)
+        ok = False
+        mensaje = "No se pudo autorizar Spotify."
+        try:
+            if not config.spotify_habilitado or not config.internet_habilitado:
+                mensaje = "Spotify o internet estan deshabilitados en Atenea."
+            elif not config.spotify_client_id:
+                mensaje = "Falta el Client ID de Spotify en Atenea."
+            else:
+                mensaje = spotify_skill.intercambiar_codigo(
+                    code, state, config.spotify_client_id, config.spotify_redirect_uri
+                )
+                ok = True
+                try:
+                    if config.spotify_client_id:
+                        config_panel.actualizar_str("spotify", "client_id", config.spotify_client_id, base_config)
+                        sp_env = Path(os.environ.get("LOCALAPPDATA", "")) / "Atenea" / "spotify.env"
+                        sp_env.parent.mkdir(parents=True, exist_ok=True)
+                        sp_env.write_text(
+                            f"ATENEA_SPOTIFY_CLIENT_ID={config.spotify_client_id}\nATENEA_SPOTIFY_HABILITADO=1\nATENEA_INTERNET_HABILITADO=1\n",
+                            encoding="utf-8",
+                        )
+                except Exception:
+                    pass
+                try:
+                    orch.auditar(
+                        accion="_spotify_autorizacion",
+                        parametros={"origen": "callback"},
+                        nivel=2,
+                        decision="aceptada",
+                        resultado="Spotify autorizado",
+                    )
+                except Exception:
+                    pass
+        except Exception as exc:
+            mensaje = str(exc)
+        color = "#61d6a3" if ok else "#ff7d94"
+        titulo = "Spotify conectado" if ok else "No se pudo conectar Spotify"
+        detalle = "Ya puedes cerrar esta pestana y volver a Atenea." if ok else "Vuelve a Atenea, revisa la configuracion e intenta de nuevo."
+        seguro_mensaje = escape(mensaje, quote=True)
+        js_ok = "true" if ok else "false"
+        html = (
+            "<!doctype html><html lang='es'><head><meta charset='utf-8'>"
+            "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+            "<title>Atenea - Spotify</title></head>"
+            "<body style='background:#0d0b14;color:#ece7f5;font-family:Segoe UI,sans-serif;max-width:560px;margin:60px auto;padding:20px'>"
+            f"<h2 style='color:{color};margin-top:0'>{titulo}</h2>"
+            f"<p>{seguro_mensaje}</p>"
+            f"<p style='color:#a99fc0'>{detalle}</p>"
+            "<script>"
+            f"try{{localStorage.setItem('atenea_spotify_auth', JSON.stringify({{ts:Date.now(),ok:{js_ok}}}));}}catch(e){{}}"
+            f"try{{if(window.opener){{window.opener.postMessage({{type:'spotify-callback',ok:{js_ok}}},'*');}}}}catch(e){{}}"
+            "</script>"
+            "</body></html>"
+        )
+        return HTMLResponse(html)
+
+    @app.post("/spotify/callback", dependencies=dependencia)
+    def spotify_callback(peticion: PeticionSpotify) -> dict[str, str]:
+        config = _cliente_spotify()
+        try:
+            mensaje = spotify_skill.intercambiar_codigo(
+                peticion.codigo,
+                peticion.estado,
+                config.spotify_client_id,
+                config.spotify_redirect_uri,
+            )
+            try:
+                if config.spotify_client_id:
+                    config_panel.actualizar_str("spotify", "client_id", config.spotify_client_id, base_config)
+                    sp_env = Path(os.environ.get("LOCALAPPDATA", "")) / "Atenea" / "spotify.env"
+                    sp_env.parent.mkdir(parents=True, exist_ok=True)
+                    sp_env.write_text(
+                        f"ATENEA_SPOTIFY_CLIENT_ID={config.spotify_client_id}\nATENEA_SPOTIFY_HABILITADO=1\nATENEA_INTERNET_HABILITADO=1\n",
+                        encoding="utf-8",
+                    )
+            except Exception:
+                pass
+        except spotify_skill.ErrorSpotify as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        orch.auditar(
+            accion="_spotify_autorizacion",
+            parametros={"origen": "panel"},
+            nivel=2,
+            decision="aceptada",
+            resultado=mensaje,
+        )
+        return {"mensaje": mensaje}
+
+    @app.get("/spotify/playlists", dependencies=dependencia)
+    def spotify_playlists() -> dict[str, Any]:
+        config = _cliente_spotify()
+        try:
+            return {"playlists": spotify_skill.listar_playlists(config.spotify_client_id)}
+        except spotify_skill.ErrorSpotify as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    @app.post("/spotify/reproducir", dependencies=dependencia)
+    def spotify_reproducir(peticion: PeticionSpotify) -> dict[str, Any]:
+        datos = {
+            "accion": "spotify_reproducir",
+            "parametros": {"playlist": peticion.playlist},
+        }
+        try:
+            propuesta, _, nivel = orch.preparar(datos)
+        except (AccionInexistente, ParametrosInvalidos) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if orch.confirmaciones_requeridas(propuesta.accion, nivel):
+            pendiente_id = uuid.uuid4().hex
+            pendientes[pendiente_id] = {
+                "datos": datos,
+                "nivel": int(nivel),
+                "requeridas": 1,
+                "recibidas": 0,
+            }
+            return {
+                "ok": False,
+                "decision": "pendiente_confirmacion",
+                "id": pendiente_id,
+                "mensaje": f"Voy a poner {peticion.playlist}. ┬┐Confirmas?",
+                "nivel": int(nivel),
+            }
+        return orch.ejecutar_propuesta(propuesta).to_dict()
+
+    @app.post("/servidor/salir", dependencies=dependencia)
+    def salir_servidor(request: Request) -> dict[str, str]:
+        """Cierra Uvicorn y mata el overlay inmediatamente."""
+        _forzar_cierre_overlay()
+        servidor = getattr(request.app.state, "servidor", None)
+        if servidor is None:
+            return {"mensaje": "La ventana se cerró; Atenea sigue en segundo plano."}
+        threading.Thread(target=_detener_servidor, args=(servidor,), daemon=True).start()
+        return {"mensaje": "Atenea se está cerrando."}
+
+    return app
+
+
+def _detener_servidor(servidor: Any) -> None:
+    """Da tiempo a responder y pide a Uvicorn que termine limpiamente."""
+    time.sleep(0.2)
+    servidor.should_exit = True
+
+
+app = crear_app()
+
+
+def ejecutar_servidor() -> None:
+    """Arranca Uvicorn enlazado solo a 127.0.0.1 (AT-12)."""
+    import uvicorn
+
+    token = (
+        os.environ.get("ATENEA_TOKEN", "").strip()
+        or TOKEN_POR_DEFECTO
+        or config_panel.leer_token_local()
+    )
+    if not token:
+        raise SystemExit(
+            "Falta la clave: define ATENEA_TOKEN o ejecuta scripts/configurar_atenea.ps1."
+        )
+    aplicacion = app if token == TOKEN_POR_DEFECTO else crear_app(token=token)
+
+    servidor = uvicorn.Server(
+        uvicorn.Config(aplicacion, host=HOST, port=PUERTO, log_level="info")
+    )
+    aplicacion.state.servidor = servidor
+    servidor.run()
+
+
+if __name__ == "__main__":
+    ejecutar_servidor()

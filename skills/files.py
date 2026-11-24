@@ -1,0 +1,208 @@
+"""Skills de archivos (N1/N2/N3).
+
+Reglas:
+- Todo pasa por ``Permisos.validar_ruta`` (rutas canonizadas, sin '..', sin UNC).
+- Una skill nunca escribe dentro del codigo de Atenea (AT-09).
+- Leer fuera de las carpetas autorizadas se deniega.
+"""
+from __future__ import annotations
+
+import re
+import shutil
+import subprocess  # nosec B404
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from docx import Document
+
+from brain.documentos import (
+    LIMITE_ARCHIVO_BYTES,
+    extensiones_soportadas,
+    extraer_texto,
+)
+from core.permissions import RAIZ, PermissionDenied
+
+_LIMITE_LECTURA = LIMITE_ARCHIVO_BYTES
+_CARPETAS_INTERNAS_ATENEA = {"brain", "skills", "core", "api", "config", "memory", "monitoring", ".venv", ".git"}
+
+
+def _bloquear_codigo(destino: Path, accion: str = "escribir dentro de") -> None:
+    """Defensa en profundidad: no se puede escribir ni escarbar en el código interno de Atenea."""
+    cand = destino.resolve()
+    if cand == RAIZ:
+        raise PermissionDenied("Atenea tiene prohibido acceder o modificar su propia carpeta raíz interna")
+    if cand.is_relative_to(RAIZ):
+        if accion == "escribir dentro de":
+            raise PermissionDenied("una skill no puede escribir dentro del codigo de Atenea")
+        rel = cand.relative_to(RAIZ)
+        primer_segmento = rel.parts[0] if rel.parts else ""
+        if primer_segmento in _CARPETAS_INTERNAS_ATENEA or cand.name.startswith(".env") or "token" in cand.name.lower():
+            raise PermissionDenied(f"Atenea tiene prohibido {accion} sus archivos internos de código o configuración")
+
+
+def escribir_texto(ruta: str | Path, contenido: str, permisos: Any) -> str:
+    destino = permisos.validar_ruta(ruta, escritura=True)
+    _bloquear_codigo(Path(destino))
+    Path(destino).parent.mkdir(parents=True, exist_ok=True)
+    Path(destino).write_text(contenido, encoding="utf-8")
+    return f"Escrito: {destino}"
+
+
+def _nombre_seguro(titulo: str, extension: str) -> str:
+    limpio = re.sub(r"[^A-Za-z0-9 _-]+", "", titulo).strip().replace(" ", "_")
+    return f"{limpio or 'documento'}.{extension}"
+
+
+def listar_archivos(parametros: Any, permisos: Any) -> str:
+    from core import progreso
+
+    carpeta = permisos.validar_ruta(parametros.carpeta)
+    _bloquear_codigo(carpeta, accion="listar o explorar en")
+    with progreso.Etapa("Listando archivos", detalle=str(carpeta.name or carpeta)):
+        if not carpeta.exists():
+            return f"No existe la carpeta: {carpeta}"
+        if not carpeta.is_dir():
+            return f"No es una carpeta: {carpeta}"
+        nombres = sorted(p.name for p in carpeta.iterdir())
+        if not nombres:
+            return f"{carpeta} esta vacia"
+        return f"Contenido de {carpeta}:\n" + "\n".join(nombres)
+
+
+def leer_archivo(parametros: Any, permisos: Any) -> str:
+    from core import progreso
+
+    ruta = permisos.validar_ruta(parametros.ruta)
+    _bloquear_codigo(ruta, accion="escarbar o leer dentro de")
+    with progreso.Etapa("Leyendo archivo", detalle=str(ruta.name or ruta)):
+        if not ruta.is_file():
+            return f"No existe el archivo: {ruta}"
+        if ruta.stat().st_size > _LIMITE_LECTURA:
+            return f"Archivo demasiado grande para leer en 0.1: {ruta}"
+        if ruta.suffix.lower() in extensiones_soportadas():
+            # R4/C10: el texto extraído se devuelve como dato al usuario; nunca se
+            # reenvía al cerebro para que decida acciones.
+            try:
+                return extraer_texto(ruta).texto
+            except (OSError, ValueError, RuntimeError) as exc:
+                return f"No se pudo extraer texto del documento: {exc}"
+        return ruta.read_text(encoding="utf-8", errors="replace")
+
+
+def crear_documento(parametros: Any, permisos: Any) -> str:
+    if permisos.config.carpeta_salida is None:
+        raise PermissionDenied("no hay carpeta de salida configurada")
+    salida = permisos.validar_ruta(permisos.config.carpeta_salida, escritura=True)
+    if not salida.is_dir():
+        raise PermissionDenied("la carpeta de salida no existe o no es directorio")
+    if len(parametros.contenido.encode("utf-8")) > _LIMITE_LECTURA:
+        raise ValueError("el contenido del documento supera el limite de 1 MiB")
+    if parametros.tipo == "word":
+        return _crear_word(parametros.titulo, parametros.contenido, salida)
+    return _crear_latex(parametros.titulo, parametros.contenido, salida, permisos)
+
+
+def _crear_word(titulo: str, contenido: str, salida: Path) -> str:
+    destino = salida / _nombre_seguro(titulo, "docx")
+    documento = Document()
+    documento.add_heading(titulo, level=1)
+    for linea in contenido.splitlines():
+        documento.add_paragraph(linea)
+    documento.save(str(destino))
+    return f"Documento Word creado: {destino}"
+
+
+def _escapar_latex(texto: str) -> str:
+    reemplazos = {
+        "\\": r"\textbackslash{}",
+        "{": r"\{",
+        "}": r"\}",
+        "$": r"\$",
+        "&": r"\&",
+        "%": r"\%",
+        "#": r"\#",
+        "_": r"\_",
+        "^": r"\textasciicircum{}",
+        "~": r"\textasciitilde{}",
+    }
+    return "".join(reemplazos.get(caracter, caracter) for caracter in texto)
+
+
+def _crear_latex(titulo: str, contenido: str, salida: Path, permisos: Any) -> str:
+    compilador = shutil.which("pdflatex")
+    if compilador is None:
+        raise FileNotFoundError("pdflatex no esta instalado; instala MiKTeX o TeX Live")
+
+    nombre = _nombre_seguro(titulo, "tex")
+    destino_tex = salida / nombre
+    cuerpo = "\n\\par\n".join(_escapar_latex(linea) for linea in contenido.splitlines())
+    fuente = (
+        "\\documentclass{article}\n"
+        "\\usepackage[utf8]{inputenc}\n"
+        "\\begin{document}\n"
+        f"\\section*{{{_escapar_latex(titulo)}}}\n"
+        f"{cuerpo}\n"
+        "\\end{document}\n"
+    )
+    destino_tex.write_text(fuente, encoding="utf-8")
+
+    with tempfile.TemporaryDirectory(prefix="atenea-latex-") as temporal:
+        carpeta_temporal = Path(temporal)
+        archivo_temporal = carpeta_temporal / nombre
+        archivo_temporal.write_text(fuente, encoding="utf-8")
+        resultado = subprocess.run(
+            [
+                compilador,
+                "-no-shell-escape",
+                "-interaction=nonstopmode",
+                "-halt-on-error",
+                f"-output-directory={temporal}",
+                str(archivo_temporal),
+            ],
+            cwd=temporal,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+            shell=False,
+        )  # nosec B603
+        if resultado.returncode != 0:
+            detalle = (resultado.stderr or resultado.stdout)[-2000:]
+            raise RuntimeError(f"pdflatex fallo ({resultado.returncode}): {detalle}")
+        pdf_temporal = carpeta_temporal / f"{Path(nombre).stem}.pdf"
+        if not pdf_temporal.is_file():
+            raise RuntimeError("pdflatex termino sin generar el PDF esperado")
+        destino_pdf = salida / pdf_temporal.name
+        shutil.copyfile(pdf_temporal, destino_pdf)
+    return f"Documento LaTeX y PDF creados: {destino_tex}, {destino_pdf}"
+
+
+def editar_archivo(parametros: Any, permisos: Any) -> str:
+    from core import progreso
+
+    ruta = permisos.validar_ruta(parametros.ruta, escritura=True)
+    if not ruta.is_file():
+        raise PermissionDenied(f"no existe el archivo a editar: {ruta}")
+    with progreso.Etapa("Editando archivo", detalle=str(ruta.name or ruta)):
+        with ruta.open("a", encoding="utf-8") as fh:
+            fh.write(parametros.cambios)
+    return f"Editado: {ruta}"
+
+
+def eliminar_archivo(parametros: Any, permisos: Any) -> str:
+    from core import progreso
+
+    ruta = permisos.validar_ruta(parametros.ruta, escritura=True)
+    if not ruta.is_file():
+        raise PermissionDenied(f"no existe el archivo a eliminar: {ruta}")
+    with progreso.Etapa("Eliminando archivo", detalle=str(ruta.name or ruta)):
+        ruta.unlink()
+    return f"Eliminado: {ruta}"
+
+
+def sobrescribir_archivo(parametros: Any, permisos: Any) -> str:
+    from core import progreso
+
+    with progreso.Etapa("Sobrescribiendo archivo", detalle=str(parametros.ruta)):
+        return escribir_texto(parametros.ruta, parametros.cambios, permisos)

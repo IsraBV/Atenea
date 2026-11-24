@@ -1,0 +1,90 @@
+"""Registro de skills disponibles (seccion 5.3 del Documento Maestro V5.0).
+
+Una skill es una funcion concreta con parametros ya validados por el
+orquestador. Si una accion no tiene skill, el orquestador la marca como error
+en vez de improvisar.
+"""
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+from skills.apps import abrir_aplicacion, abrir_pestanas_skill
+from skills.configuracion import proponer_app
+from skills.files import (
+    crear_documento,
+    editar_archivo,
+    eliminar_archivo,
+    leer_archivo,
+    listar_archivos,
+    sobrescribir_archivo,
+)
+from skills.hardware import apagar, control_luz, esp32_comando, suspender, wol
+from skills.memory import consultar_memoria_usuario, olvidar, recordar
+from skills.multimedia import control_multimedia
+from skills.notes import guardar_nota
+from skills.obs import cambiar_escena as obs_cambiar_escena
+from skills.obs import control_obs as obs_control
+from skills.research_and_open import investigar_y_abrir
+from skills.screen_capture import (
+    captura_pantalla,
+    grabar_pantalla,
+    instalar_software,
+)
+from skills.spotify import reproducir as spotify_reproducir
+from skills.stream_chat import leer_chat_stream
+from skills.stream_mode import modo_stream
+from skills.system_info import consultar_hora, consultar_ram, consultar_recursos
+from skills.web_research import buscar_internet
+
+Skill = Callable[[Any, Any], Any]
+
+REGISTRO: dict[str, Skill] = {
+    # N0
+    "consultar_hora": consultar_hora,
+    "consultar_ram": consultar_ram,
+    "consultar_recursos": consultar_recursos,
+    "leer_chat_stream": leer_chat_stream,
+    # N0 (solo propone; no escribe configuracion)
+    "proponer_app": proponer_app,
+    # N1
+    "abrir_aplicacion": abrir_aplicacion,
+    "control_multimedia": control_multimedia,
+    "listar_archivos": listar_archivos,
+    "leer_archivo": leer_archivo,
+    "recordar": recordar,
+    "consultar_memoria_usuario": consultar_memoria_usuario,
+    "olvidar": olvidar,
+    "control_luz": control_luz,
+    "captura_pantalla": captura_pantalla,
+    "obs_cambiar_escena": obs_cambiar_escena,
+    "obs_control": obs_control,
+    "modo_stream": modo_stream,
+    "investigar_y_abrir": investigar_y_abrir,
+    "research_and_open": investigar_y_abrir,
+    "guardar_nota": guardar_nota,
+    "save_note": guardar_nota,
+    "abrir_pestanas": abrir_pestanas_skill,
+    "open_tabs": abrir_pestanas_skill,
+    # N2
+    "crear_documento": crear_documento,
+    "editar_archivo": editar_archivo,
+    "wol": wol,
+    "esp32_comando": esp32_comando,
+    "grabar_pantalla": grabar_pantalla,
+    "spotify_reproducir": spotify_reproducir,
+    "buscar_internet": buscar_internet,
+    # N3
+    "eliminar_archivo": eliminar_archivo,
+    "sobrescribir_archivo": sobrescribir_archivo,
+    "apagar": apagar,
+    "suspender": suspender,
+    "instalar_software": instalar_software,
+}
+
+
+def ejecutar(accion: str, parametros: Any, permisos: Any) -> Any:
+    skill = REGISTRO.get(accion)
+    if skill is None:
+        raise NotImplementedError(f"skill no implementada en este hito: {accion}")
+    return skill(parametros, permisos)

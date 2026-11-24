@@ -1,0 +1,4 @@
+# Carpetas que Atenea puede listar/leer. Ajusta las rutas.
+# Validación local H6/H11: una sola carpeta de pruebas, fuera del código de Atenea.
+carpetas = ["C:/Users/ifgom/Documents/Atenea-Pruebas"]
+carpeta_salida = "C:/Users/ifgom/Documents/Atenea-Pruebas"

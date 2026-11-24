@@ -1,0 +1,150 @@
+"""Skill de investigación automatizada con navegador (DEX-inspired).
+
+Busca repositorios (GitHub API) o contenido web (DuckDuckGo), abre las pestañas
+automáticamente en el navegador del usuario y resume los hallazgos con Qwen.
+"""
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from core.browser_automation import (
+    abrir_pestanas,
+    buscar_repositorios_github,
+    buscar_web_ddgs,
+)
+
+
+def _cliente_llm() -> Any | None:
+    try:
+        from brain.conversacion.llm_local import ClienteLLMLocal, config_desde_entorno
+
+        cfg = config_desde_entorno()
+        if not getattr(cfg, "habilitado", False):
+            return None
+        return ClienteLLMLocal(cfg)
+    except Exception:
+        return None
+
+
+def _resumir_con_llm(cliente: Any, query: str, hallazgos: list[dict[str, Any]], abrio_pestanas: bool) -> str:
+    """Usa Qwen para generar un resumen conversacional cercano, fluido y natural."""
+    try:
+        from brain.qwen import obtener_contexto_temporal
+        ctx_temp = obtener_contexto_temporal()
+    except Exception:
+        ctx_temp = ""
+
+    try:
+        lista_texto = "\n".join(
+            f"- {item.get('titulo', '')}: {item.get('descripcion', '')} (URL: {item.get('url', '')})"
+            for item in hallazgos
+        )
+        sistema = (
+            "Eres Atenea, la compañera digital y asistente local de Israel. "
+            "Hablas en español de México, con calidez, inteligencia, tono femenino y directo.\n\n"
+            f"{ctx_temp}\n\n"
+            "Israel te pidió investigar un tema o próximos eventos/partidos. Explícale de forma concisa y amena "
+            "lo que encontraste y confírmale que ya le dejaste abiertas las pestañas en su navegador.\n"
+            "CONSCIENCIA TEMPORAL Y EVENTOS FUTUROS:\n"
+            "- Debes tener plena consciencia del día de hoy. Toda fecha anterior a hoy ya ocurrió y es pasada.\n"
+            "- Si Israel pregunta por el 'próximo partido', 'siguiente juego', 'próximo concierto' o similar, "
+            "debes indicar el juego que se llevará a cabo en el FUTURO (después de hoy).\n"
+            "- Si entre los resultados ves un partido o evento de ayer o fechas pasadas, aclara con naturalidad que ese ya se jugó "
+            "e indica el siguiente partido programado en el calendario.\n"
+            "Máximo 2 o 3 párrafos cortos. No uses formalismos aburridos ni clichés."
+        )
+        usuario = (
+            f"Búsqueda realizada: '{query}'.\n"
+            f"Pestañas abiertas en el navegador: {'Sí' if abrio_pestanas else 'No'}.\n"
+            f"Resultados encontrados:\n{lista_texto}"
+        )
+        res = cliente.responder(
+            [
+                {"role": "system", "content": sistema},
+                {"role": "user", "content": usuario},
+            ]
+        )
+        texto = str(res or "").strip()
+        if texto:
+            return texto
+    except Exception:
+        pass
+
+    # Fallback determinista limpio si el LLM no responde
+    lineas = [f"¡Listo, Israel! Te investigué sobre '{query}'."]
+    if abrio_pestanas:
+        lineas.append(f"Ya te abrí {len(hallazgos)} pestañas en tu navegador con los enlaces:")
+    for i, h in enumerate(hallazgos, 1):
+        desc = f" - {h['descripcion']}" if h.get("descripcion") else ""
+        lineas.append(f"{i}. {h.get('titulo', '')}{desc}")
+    return "\n".join(lineas)
+
+
+def investigar_y_abrir(parametros: Any, permisos: Any = None) -> str:
+    query = str(getattr(parametros, "query", "") or getattr(parametros, "consulta", "") or "").strip()
+    open_results = bool(getattr(parametros, "open_results", True))
+    max_results = int(getattr(parametros, "max_results", 3) or 3)
+    tipo = str(getattr(parametros, "tipo", "auto") or "auto").lower()
+
+    if not query:
+        raise ValueError("falta la consulta de investigacion (query)")
+
+    # 1. Determinar si es búsqueda de repositorios GitHub o web general
+    es_github = (
+        tipo == "github"
+        or any(
+            k in query.lower()
+            for k in (
+                "repo", "repos", "repositorio", "repositorios", "github",
+                "estrellas", "stars", "open source", "codigo", "código",
+                "librería", "libreria", "librerias", "framework", "tools", "herramientas"
+            )
+        )
+    )
+
+    hallazgos: list[dict[str, Any]] = []
+    if es_github:
+        hallazgos = buscar_repositorios_github(query, max_results=max_results)
+
+    # Si no es GitHub o GitHub no arrojó resultados, buscar en la web vía DDGS
+    if not hallazgos:
+        hallazgos = buscar_web_ddgs(query, max_results=max_results)
+
+    # Descartar enlaces de tiendas físicas / ferreterías (Mercado Libre, Home Depot, etc.)
+    from core.browser_automation import DOMINIOS_COMPRAS_FISICAS
+    hallazgos = [
+        h for h in hallazgos
+        if not any(dom in h.get("url", "").lower() for dom in DOMINIOS_COMPRAS_FISICAS)
+    ]
+
+    if not hallazgos:
+        return f"Investigué sobre '{query}', pero no encontré enlaces ni repositorios recientes."
+
+    # 2. Abrir pestañas en el navegador del usuario si open_results está activado
+    urls = [h["url"] for h in hallazgos if h.get("url")]
+    abrio = False
+    if open_results and urls:
+        abiertas = abrir_pestanas(urls)
+        abrio = abiertas > 0
+
+    # 3. Resumir con Qwen o generar respuesta completa
+    c = _cliente_llm()
+    if c is not None:
+        resumen = _resumir_con_llm(c, query, hallazgos, abrio)
+        if resumen:
+            return resumen
+
+    # Fallback
+    lineas = [f"Te encontré estos resultados sobre '{query}':"]
+    for i, h in enumerate(hallazgos, 1):
+        stars = f" (⭐ {h['estrellas']})" if h.get("estrellas") else ""
+        desc = f": {h['descripcion']}" if h.get("descripcion") else ""
+        lineas.append(f"{i}. {h.get('titulo', '')}{stars}{desc}")
+    if abrio:
+        lineas.append(f"\nYa te abrí las {len(urls)} pestañas en tu navegador.")
+    return "\n".join(lineas)
+
+
+# Alias en inglés para compatibilidad directa con tool-calling estilo DEX
+research_and_open = investigar_y_abrir

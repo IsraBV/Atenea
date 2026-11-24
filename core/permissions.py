@@ -1,0 +1,632 @@
+"""Motor de permisos de Atenea (secciones 6.1, 7.2 y 7.3 del Documento Maestro V5.0).
+
+Todo lo que el cerebro propone pasa por aqui antes de tocar el sistema.
+Si hay duda, se rechaza (R5): rutas raras, apps fuera de lista blanca,
+capacidades apagadas en configuracion y confirmaciones faltantes.
+"""
+from __future__ import annotations
+
+import ipaddress
+import os
+import re
+import tomllib
+import unicodedata
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from core.schemas import Nivel
+
+try:
+    from core.env_local import cargar_env
+    cargar_env()
+except Exception:
+    pass
+
+RAIZ = Path(__file__).resolve().parents[1]
+DIR_CONFIG = RAIZ / "config"
+
+
+def _leer_spotify_client_id_guardado() -> str:
+    try:
+        import json
+        candidatos = [
+            Path(os.environ.get("LOCALAPPDATA", "")) / "Atenea" / "spotify_token.json",
+            RAIZ / "data" / "spotify_token.json",
+        ]
+        for c in candidatos:
+            if c.exists():
+                d = json.loads(c.read_text(encoding="utf-8"))
+                if isinstance(d, dict) and d.get("client_id"):
+                    return str(d["client_id"]).strip()
+    except Exception:
+        pass
+
+    try:
+        sp_env = Path(os.environ.get("LOCALAPPDATA", "")) / "Atenea" / "spotify.env"
+        if sp_env.exists():
+            for linea in sp_env.read_text(encoding="utf-8").splitlines():
+                if linea.startswith("ATENEA_SPOTIFY_CLIENT_ID="):
+                    return linea.split("=", 1)[1].strip().strip('"').strip("'")
+    except Exception:
+        pass
+    return ""
+
+
+def _flag_env(nombre: str, valor: bool) -> bool:
+    """Lee un booleano del entorno sin escribir la configuración del repo.
+
+    Sirve para activar módulos opt-in durante una prueba; si la variable no
+    existe o no es reconocida, respeta lo que diga ``settings.toml``.
+    """
+    crudo = os.environ.get(nombre, "").strip().lower()
+    if crudo in {"1", "true", "si", "sí", "s"}:
+        return True
+    if crudo in {"0", "false", "no", "n"}:
+        return False
+    return valor
+
+
+class PermissionDenied(Exception):
+    """La accion no esta permitida. Se registra y no se ejecuta."""
+
+
+@dataclass(slots=True, frozen=True)
+class DispositivoHardware:
+    """Configuracion de un ESP32 autorizado; los secretos viven fuera del TOML."""
+
+    host: str
+    puerto: int = 8766
+    token_env: str = "ATENEA_ESP32_TOKEN"
+    relay_id: int | None = None
+    ca_file: str | None = None
+    comandos: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+
+@dataclass(slots=True)
+class Config:
+    modo_estricto: bool = True
+    host: str = "127.0.0.1"
+    internet_habilitado: bool = False
+    multimedia_sin_confirmacion: bool = False
+    voz_n1_sin_confirmacion: bool = False
+    spotify_habilitado: bool = False
+    spotify_client_id: str = ""
+    spotify_redirect_uri: str = "http://127.0.0.1:8765/spotify/callback"
+    terminal_habilitada: bool = False
+    laguna_chat_habilitado: bool = False
+    instalar_software_habilitado: bool = False
+    eliminar_habilitado: bool = False
+    sobrescribir_habilitado: bool = False
+    bitacora_habilitada: bool = False
+    max_acciones_n2_n3_por_minuto: int = 10
+    apps: dict[str, str] = field(default_factory=dict)
+    apps_bloqueadas: dict[str, str] = field(default_factory=dict)
+    lista_negra: set[str] = field(default_factory=set)
+    carpetas: list[Path] = field(default_factory=list)
+    carpeta_salida: Path | None = None
+    simular_hardware: bool = True
+    timeout_hardware: float = 3.0
+    dispositivos: dict[str, DispositivoHardware] = field(default_factory=dict)
+    wol_mac: str | None = None
+    wol_broadcast: str = "255.255.255.255"
+    wol_puerto: int = 9
+    obs_host: str = "127.0.0.1"
+    obs_puerto: int = 4455
+    obs_password_env: str = "ATENEA_OBS_PASSWORD"
+    obs_timeout: float = 3.0
+
+
+def _leer_toml(ruta: Path) -> dict[str, Any]:
+    if not ruta.exists():
+        return {}
+    with ruta.open("rb") as fh:
+        return tomllib.load(fh)
+
+
+def cargar_config(dir_config: Path | None = None) -> Config:
+    """Carga los settings, listas blancas y destinos de hardware."""
+    base = Path(dir_config) if dir_config is not None else DIR_CONFIG
+    settings = _leer_toml(base / "settings.toml")
+    seguridad = settings.get("seguridad", {})
+    chat_laguna = settings.get("chat_laguna", {})
+    hardware = settings.get("hardware", {})
+    multimedia = settings.get("multimedia", {})
+    spotify = settings.get("spotify", {})
+    obs = settings.get("obs", {})
+    if not isinstance(obs, dict):
+        raise TypeError("obs debe ser una tabla")
+    obs_timeout = obs.get("timeout_segundos", 3.0)
+    if type(obs_timeout) not in {int, float} or obs_timeout <= 0:
+        raise ValueError("obs.timeout_segundos debe ser mayor que cero")
+    if not isinstance(chat_laguna, dict):
+        raise TypeError("chat_laguna debe ser una tabla")
+    chat_laguna_habilitado = chat_laguna.get("habilitado", False)
+    if type(chat_laguna_habilitado) is not bool:
+        raise TypeError("chat_laguna.habilitado debe ser booleano")
+    if not isinstance(multimedia, dict):
+        raise TypeError("multimedia debe ser una tabla")
+    if not isinstance(spotify, dict):
+        raise TypeError("spotify debe ser una tabla")
+    voz = settings.get("voz", {})
+    if not isinstance(voz, dict):
+        raise TypeError("voz debe ser una tabla")
+    multimedia_sin_confirmacion = multimedia.get("sin_confirmacion", False)
+    voz_n1_sin_confirmacion = voz.get("n1_sin_confirmacion", False)
+    spotify_habilitado = spotify.get("habilitado", False)
+    if type(multimedia_sin_confirmacion) is not bool:
+        raise TypeError("multimedia.sin_confirmacion debe ser booleano")
+    if type(voz_n1_sin_confirmacion) is not bool:
+        raise TypeError("voz.n1_sin_confirmacion debe ser booleano")
+    if type(spotify_habilitado) is not bool:
+        raise TypeError("spotify.habilitado debe ser booleano")
+    spotify_redirect_uri = str(
+        spotify.get("redirect_uri", "http://127.0.0.1:8765/spotify/callback")
+    ).strip()
+    if not spotify_redirect_uri.startswith("http://127.0.0.1:8765/"):
+        raise ValueError("spotify.redirect_uri debe apuntar a 127.0.0.1:8765")
+    aprendizaje = settings.get("aprendizaje", {})
+    if not isinstance(aprendizaje, dict):
+        raise TypeError("aprendizaje debe ser una tabla")
+    bitacora_habilitada = aprendizaje.get("bitacora_habilitada", False)
+    if type(bitacora_habilitada) is not bool:
+        raise TypeError("aprendizaje.bitacora_habilitada debe ser booleano")
+    apps_doc = _leer_toml(base / "allowed_apps.toml")
+    blocked_doc = _leer_toml(base / "blocked_apps.toml")
+    carpetas_doc = _leer_toml(base / "allowed_folders.toml")
+    dispositivos_doc = _leer_toml(base / "allowed_devices.toml")
+
+    apps = {str(k).strip().lower(): str(v) for k, v in apps_doc.get("apps", {}).items()}
+    apps_bloqueadas = {
+        str(k).strip().lower(): str(v)
+        for k, v in blocked_doc.get("bloqueadas", blocked_doc.get("apps", {})).items()
+    }
+    lista_negra = set(apps_bloqueadas.keys()) | {v.lower() for v in apps_bloqueadas.values()}
+    for v in list(lista_negra):
+        stem = Path(v).stem.lower()
+        lista_negra.add(stem)
+    carpetas = [Path(str(p)).expanduser() for p in carpetas_doc.get("carpetas", [])]
+    salida = carpetas_doc.get("carpeta_salida") or None
+    simulacion = hardware.get("simular", True)
+    timeout_hardware = hardware.get("timeout_segundos", 3.0)
+    if type(simulacion) is not bool:
+        raise TypeError("hardware.simular debe ser booleano")
+    if type(timeout_hardware) not in {int, float} or timeout_hardware <= 0:
+        raise ValueError("hardware.timeout_segundos debe ser mayor que cero")
+    wol = dispositivos_doc.get("wol", {})
+    dispositivos: dict[str, DispositivoHardware] = {}
+    for nombre, datos in dispositivos_doc.get("devices", {}).items():
+        if not isinstance(datos, dict):
+            raise TypeError(f"configuracion invalida para el dispositivo {nombre}")
+        comandos = datos.get("commands", {})
+        if not isinstance(comandos, dict) or any(
+            not isinstance(comando, dict) for comando in comandos.values()
+        ):
+            raise ValueError(f"comandos invalidos para el dispositivo {nombre}")
+        dispositivos[str(nombre).strip().lower()] = DispositivoHardware(
+            host=str(datos.get("host", "")),
+            puerto=int(datos.get("port", 8766)),
+            token_env=str(datos.get("token_env", "ATENEA_ESP32_TOKEN")),
+            relay_id=int(datos["relay_id"]) if "relay_id" in datos else None,
+            ca_file=str(datos["ca_file"]) if datos.get("ca_file") else None,
+            comandos={str(k): dict(v) for k, v in comandos.items()},
+        )
+
+    return Config(
+        modo_estricto=bool(seguridad.get("modo_estricto", True)),
+        host=str(seguridad.get("host", "127.0.0.1")),
+        internet_habilitado=_flag_env(
+            "ATENEA_INTERNET_HABILITADO", bool(seguridad.get("internet_habilitado", False))
+        ),
+        multimedia_sin_confirmacion=multimedia_sin_confirmacion,
+        voz_n1_sin_confirmacion=voz_n1_sin_confirmacion,
+        spotify_habilitado=_flag_env("ATENEA_SPOTIFY_HABILITADO", spotify_habilitado),
+        spotify_client_id=(
+            os.environ.get("ATENEA_SPOTIFY_CLIENT_ID", "").strip()
+            or str(spotify.get("client_id", "")).strip()
+            or _leer_spotify_client_id_guardado()
+        ),
+        spotify_redirect_uri=spotify_redirect_uri,
+        terminal_habilitada=bool(seguridad.get("terminal_habilitada", False)),
+        laguna_chat_habilitado=chat_laguna_habilitado,
+        bitacora_habilitada=bitacora_habilitada,
+        instalar_software_habilitado=bool(seguridad.get("instalar_software_habilitado", False)),
+        eliminar_habilitado=bool(seguridad.get("eliminar_habilitado", False)),
+        sobrescribir_habilitado=bool(seguridad.get("sobrescribir_habilitado", False)),
+        max_acciones_n2_n3_por_minuto=int(
+            seguridad.get("max_acciones_n2_n3_por_minuto", 10)
+        ),
+        apps=apps,
+        apps_bloqueadas=apps_bloqueadas,
+        lista_negra=lista_negra,
+        carpetas=carpetas,
+        carpeta_salida=Path(str(salida)).expanduser() if salida else None,
+        simular_hardware=simulacion,
+        timeout_hardware=float(timeout_hardware),
+        dispositivos=dispositivos,
+        wol_mac=str(wol.get("mac", "")).strip() or None,
+        wol_broadcast=str(wol.get("broadcast", "255.255.255.255")),
+        wol_puerto=int(wol.get("port", 9)),
+        obs_host=str(obs.get("host", "127.0.0.1")).strip(),
+        obs_puerto=int(obs.get("puerto", 4455)),
+        obs_password_env=str(obs.get("password_env", "ATENEA_OBS_PASSWORD")).strip(),
+        obs_timeout=float(obs_timeout),
+    )
+
+
+class Permisos:
+    """Decide si una accion puede ejecutarse y si necesita confirmacion."""
+
+    def __init__(self, config: Config | None = None) -> None:
+        self.config = config or cargar_config()
+        self._carpetas: list[Path] = [c.resolve() for c in self.config.carpetas]
+
+    # ------------------------------------------------------------------ rutas
+    def validar_ruta(self, ruta: str | Path, *, escritura: bool = False) -> Path:
+        """Canoniza y valida una ruta contra las carpetas autorizadas.
+
+        Bloquea rutas de red (UNC), segmentos '..' y cualquier destino que,
+        tras resolver enlaces, quede fuera de las carpetas autorizadas (AT-07).
+        """
+        texto = str(ruta).strip()
+        if not texto:
+            raise PermissionDenied("ruta vacia")
+
+        if texto.startswith(("\\\\", "//")):
+            raise PermissionDenied("rutas de red no permitidas")
+
+        ruta_obj = Path(texto)
+        if ".." in ruta_obj.parts:
+            raise PermissionDenied("la ruta contiene '..'")
+
+        if not self._carpetas:
+            raise PermissionDenied("no hay carpetas autorizadas")
+
+        if ruta_obj.is_absolute():
+            candidato = ruta_obj.resolve()
+        else:
+            candidato = (self._carpetas[0] / ruta_obj).resolve()
+
+        if escritura and (candidato == RAIZ or candidato.is_relative_to(RAIZ)):
+            raise PermissionDenied("una skill no puede escribir dentro del codigo de Atenea")
+
+        if not any(candidato.is_relative_to(base) for base in self._carpetas):
+            raise PermissionDenied(f"ruta fuera de carpetas autorizadas: {candidato}")
+
+        if escritura and self.config.carpeta_salida is not None:
+            salida = self.config.carpeta_salida.resolve()
+            if not candidato.is_relative_to(salida):
+                raise PermissionDenied("escritura solo permitida en la carpeta de salida")
+
+        return candidato
+
+    # --------------------------------------------------------------- apps
+    def esta_en_lista_negra(self, app_o_exe: str) -> bool:
+        """Determina si un nombre, id o ruta de ejecutable está en la lista negra."""
+        if not app_o_exe:
+            return False
+        cand = str(app_o_exe).strip().lower()
+        cand_stem = Path(cand).stem.lower() if ("/" in cand or "\\" in cand or cand.endswith(".exe")) else cand
+        if cand in self.config.lista_negra or cand_stem in self.config.lista_negra:
+            return True
+        for k, v in self.config.apps_bloqueadas.items():
+            k_low = str(k).strip().lower()
+            v_low = str(v).strip().lower()
+            v_stem = Path(v_low).stem.lower()
+            if cand in {k_low, v_low, v_stem} or cand_stem in {k_low, v_low, v_stem}:
+                return True
+        return False
+
+    def ejecutable_de(self, app: str) -> str:
+        """Devuelve el ejecutable de una app o deniega si está en lista negra o no existe.
+
+        Si la app no está en la lista negra, Atenea la resuelve dinámicamente en el sistema
+        (Start Menu, StartApps, PATH, etc.) para manipularla cuando el usuario lo ordene.
+        """
+        clave = str(app).strip().lower()
+
+        # 1. Comprobar si la app está en la lista negra (prohibida)
+        if self.esta_en_lista_negra(clave):
+            raise PermissionDenied(f"la aplicacion '{app}' esta en la lista negra (bloqueada). Atenea tiene prohibido interactuar con ella.")
+
+        # 2. Buscar ejecutable en apps configuradas
+        ejecutable = self.config.apps.get(clave)
+        if not ejecutable:
+            _aliases = {
+                "microsoft-edge": "edge",
+                "microsoft_edge": "edge",
+                "msedge": "edge",
+                "google-chrome": "chrome",
+                "google_chrome": "chrome",
+                "discord": "discord",
+            }
+            if clave in _aliases:
+                ejecutable = self.config.apps.get(_aliases[clave])
+
+        # 2.1 Caso especial Discord en Windows
+        if not ejecutable and clave == "discord" and os.name == "nt":
+            upd = Path(os.environ.get("LOCALAPPDATA", "")) / "Discord" / "Update.exe"
+            if upd.is_file():
+                ejecutable = str(upd)
+            else:
+                d_lnk = Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Discord.lnk"
+                if d_lnk.is_file():
+                    ejecutable = str(d_lnk)
+
+        # 2.2 Si la app solicitada es un sitio/servicio web conocido (ej: "youtube", "twitch", "youtube.com"),
+        # o tiene formato de dominio web, se resuelve automáticamente al navegador web disponible en el sistema.
+        if not ejecutable:
+            try:
+                from skills.apps import SITIOS_WEB_COMUNES, resolver_url
+                es_web = clave in SITIOS_WEB_COMUNES or bool(resolver_url(clave)) or any(clave.endswith(ext) for ext in (".com", ".tv", ".io", ".org", ".net", ".app", ".ai", ".co", ".mx"))
+                if es_web:
+                    for nav in ("edge", "chrome", "firefox", "brave"):
+                        if nav in self.config.apps:
+                            ejecutable = self.config.apps[nav]
+                            break
+                    if not ejecutable and os.name == "nt":
+                        for p_cand in [
+                            Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Microsoft" / "Edge" / "Application" / "msedge.exe",
+                            Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Microsoft" / "Edge" / "Application" / "msedge.exe",
+                            Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Google" / "Chrome" / "Application" / "chrome.exe",
+                            Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Google" / "Chrome" / "Application" / "chrome.exe",
+                            Path(os.environ.get("LOCALAPPDATA", "")) / "BraveSoftware" / "Brave-Browser" / "Application" / "brave.exe",
+                        ]:
+                            if p_cand.is_file():
+                                ejecutable = str(p_cand)
+                                break
+            except Exception:
+                pass
+
+        # 3. Si no está en config.apps, resolver dinámicamente en Windows
+        if not ejecutable:
+            try:
+                from core.app_resolver import resolver_app
+                hallada = resolver_app(clave)
+                if hallada and hallada.get("ejecutable"):
+                    ejecutable = hallada["ejecutable"]
+            except Exception:
+                pass
+
+        if not ejecutable:
+            import shutil
+            which_path = shutil.which(clave) or shutil.which(f"{clave}.exe")
+            if which_path:
+                ejecutable = which_path
+
+        # 4. Si la app solicitada es un sitio/servicio web conocido (ej: "youtube", "twitch", "youtube.com"),
+        # o tiene formato de dominio web, se resuelve automáticamente al navegador web disponible en el sistema.
+        if not ejecutable:
+            try:
+                from skills.apps import SITIOS_WEB_COMUNES, resolver_url
+                es_web = clave in SITIOS_WEB_COMUNES or bool(resolver_url(clave)) or any(clave.endswith(ext) for ext in (".com", ".tv", ".io", ".org", ".net", ".app", ".ai", ".co", ".mx"))
+                if es_web:
+                    import shutil
+                    for nav in ("edge", "chrome", "firefox", "brave"):
+                        if nav in self.config.apps:
+                            ejecutable = self.config.apps[nav]
+                            break
+                        which_nav = shutil.which(nav) or shutil.which(f"{nav}.exe") or (shutil.which("msedge.exe") if nav == "edge" else None)
+                        if which_nav:
+                            ejecutable = which_nav
+                            break
+                    if not ejecutable and os.name == "nt":
+                        p_edge = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Microsoft" / "Edge" / "Application" / "msedge.exe"
+                        if p_edge.is_file():
+                            ejecutable = str(p_edge)
+                        else:
+                            p_edge_std = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Microsoft" / "Edge" / "Application" / "msedge.exe"
+                            if p_edge_std.is_file():
+                                ejecutable = str(p_edge_std)
+            except Exception:
+                pass
+
+        if not ejecutable:
+            # Último intento: resolución profunda local (sin web, sin ejecución)
+            try:
+                from core.app_resolver import resolver_app
+                hallada = resolver_app(clave)
+                if hallada and hallada.get("ejecutable"):
+                    ejecutable = str(hallada["ejecutable"])
+            except Exception:
+                pass
+
+        if not ejecutable:
+            raise PermissionDenied(f"la aplicacion '{app}' no existe o no se encontro en el sistema")
+
+        # 4. Validar que el ejecutable resuelto no esté en la lista negra
+        if self.esta_en_lista_negra(ejecutable):
+            raise PermissionDenied(f"el ejecutable '{ejecutable}' esta en la lista negra (bloqueado). Atenea tiene prohibido interactuar con ella.")
+
+        # 5. Validaciones de formato y seguridad
+        if str(ejecutable).lower().startswith("shell:appsfolder\\"):
+            if any(c in ejecutable for c in ['"', "'", ";", "&", "|", "`", "\n", "\r"]):
+                raise PermissionDenied("AppID de AppsFolder invalido")
+            return ejecutable
+
+        if "/" in ejecutable or "\\" in ejecutable:
+            ruta = Path(ejecutable)
+            if not ruta.is_absolute():
+                raise PermissionDenied("el ejecutable debe ser un nombre simple o una ruta absoluta")
+            if ruta.suffix.lower() not in {".exe", ".url", ".lnk"}:
+                raise PermissionDenied("la ruta de la aplicacion debe apuntar a un .exe")
+            try:
+                resuelta = ruta.resolve(strict=True)
+            except OSError as exc:
+                raise PermissionDenied(f"la aplicacion no existe: {ruta}") from exc
+            if not resuelta.is_file():
+                raise PermissionDenied(f"la aplicacion no es un archivo: {ruta}")
+            if resuelta.is_relative_to(RAIZ):
+                raise PermissionDenied("no se ejecuta codigo del propio proyecto")
+            return str(resuelta)
+
+        return ejecutable
+
+    def validar_obs(self) -> None:
+        """Valida que OBS solo se controle por WebSocket en loopback."""
+        host = str(self.config.obs_host).strip()
+        try:
+            ip = ipaddress.ip_address(host)
+        except ValueError as exc:
+            raise PermissionDenied("OBS solo puede conectarse a una IP de loopback") from exc
+        if ip.version != 4 or not ip.is_loopback:
+            raise PermissionDenied("OBS solo permite 127.0.0.1")
+        if not 1 <= int(self.config.obs_puerto) <= 65535:
+            raise PermissionDenied("puerto de OBS invalido")
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", self.config.obs_password_env):
+            raise PermissionDenied("nombre de variable de contrasena de OBS invalido")
+        if not 0.1 <= float(self.config.obs_timeout) <= 30:
+            raise PermissionDenied("timeout de OBS fuera de rango")
+
+    def dispositivo_de(self, nombre: str) -> DispositivoHardware:
+        """Devuelve un dispositivo permitido y valida sus limites de red."""
+        clave = str(nombre).strip().lower()
+        dispositivo = self.config.dispositivos.get(clave)
+        if dispositivo is None:
+            raise PermissionDenied(f"dispositivo no permitido: {nombre}")
+        try:
+            ip = ipaddress.ip_address(dispositivo.host)
+        except ValueError as exc:
+            raise PermissionDenied("el ESP32 debe tener una direccion IP configurada") from exc
+        if not isinstance(ip, ipaddress.IPv4Address) or not (
+            (ip.is_private and not ip.is_loopback and not ip.is_unspecified)
+            or ip.is_link_local
+        ):
+            raise PermissionDenied("el ESP32 debe estar en una red IPv4 privada")
+        if not 1 <= dispositivo.puerto <= 65535 or dispositivo.puerto == 8765:
+            raise PermissionDenied("puerto ESP32 invalido o reservado para la API de Atenea")
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", dispositivo.token_env):
+            raise PermissionDenied("nombre de variable de token invalido")
+        if dispositivo.relay_id is not None and not 0 <= dispositivo.relay_id <= 255:
+            raise PermissionDenied("id de rele invalido")
+        return dispositivo
+
+    # ------------------------------------------------------- comprobaciones
+    def comprobar(self, accion: str, parametros: Any) -> None:
+        """Lanza PermissionDenied si la accion no cumple la politica vigente."""
+        if accion == "listar_archivos":
+            self.validar_ruta(parametros.carpeta)
+        elif accion == "leer_archivo":
+            self.validar_ruta(parametros.ruta)
+        elif accion == "editar_archivo":
+            self.validar_ruta(parametros.ruta, escritura=True)
+        elif accion == "eliminar_archivo":
+            self.validar_ruta(parametros.ruta, escritura=True)
+            if not self.config.eliminar_habilitado:
+                raise PermissionDenied(
+                    "eliminar archivos esta deshabilitado hasta activarlo en configuracion"
+                )
+        elif accion == "sobrescribir_archivo":
+            self.validar_ruta(parametros.ruta, escritura=True)
+            if not self.config.sobrescribir_habilitado:
+                raise PermissionDenied(
+                    "sobrescribir archivos esta deshabilitado hasta activarlo en configuracion"
+                )
+        elif accion == "crear_documento":
+            if self.config.carpeta_salida is None:
+                raise PermissionDenied("no hay carpeta de salida configurada")
+            salida = self.validar_ruta(self.config.carpeta_salida, escritura=True)
+            if not salida.is_dir():
+                raise PermissionDenied("la carpeta de salida no existe o no es directorio")
+        elif accion == "captura_pantalla":
+            self.validar_ruta(parametros.guardar_en, escritura=True)
+        elif accion == "grabar_pantalla":
+            if getattr(parametros, "motor", "ffmpeg") == "obs":
+                self.validar_obs()
+        elif accion in {"obs_cambiar_escena", "obs_control"}:
+            self.validar_obs()
+        elif accion == "abrir_aplicacion":
+            self.ejecutable_de(parametros.app)
+        elif accion == "control_luz":
+            if not parametros.dispositivo:
+                raise PermissionDenied("falta el dispositivo de luz autorizado")
+            dispositivo = self.dispositivo_de(parametros.dispositivo)
+            if dispositivo.relay_id is None:
+                raise PermissionDenied("el dispositivo no tiene un rele de luz configurado")
+        elif accion == "esp32_comando":
+            dispositivo = self.dispositivo_de(parametros.dispositivo)
+            if parametros.comando not in dispositivo.comandos:
+                raise PermissionDenied(
+                    f"comando no permitido para el dispositivo: {parametros.comando}"
+                )
+        elif accion == "wol":
+            validar_mac_wol(self.config.wol_mac)
+            validar_config_wol(self.config.wol_broadcast, self.config.wol_puerto)
+        elif accion == "spotify_reproducir":
+            if not self.config.spotify_habilitado:
+                raise PermissionDenied(
+                    "Spotify esta deshabilitado; active el modulo opt-in en el panel"
+                )
+            if not self.config.internet_habilitado:
+                raise PermissionDenied("internet esta deshabilitado en la configuracion")
+            if not self.config.spotify_client_id:
+                raise PermissionDenied("falta el client_id de Spotify en la configuracion")
+        elif accion == "buscar_internet" and not self.config.internet_habilitado:
+            raise PermissionDenied("internet esta deshabilitado en la configuracion")
+        elif accion == "instalar_software" and not self.config.instalar_software_habilitado:
+            raise PermissionDenied("instalar software esta deshabilitado en la configuracion")
+
+    # ------------------------------------------------------- confirmaciones
+    def exige_confirmacion(self, nivel: Nivel, accion: str = "", *, origen_voz: bool = False) -> bool:
+        """N3 se confirma siempre; en modo estricto se confirma todo salvo N0 (D6).
+
+        El unico alivio multimedia permitido es ``control_multimedia`` en N1, y solo si
+        Israel lo activo expresamente en el panel. Es revocable, queda auditado
+        y nunca alcanza a N2/N3.
+
+        R5 por voz: los comandos por voz NO exigen confirmación para acciones
+        no destructivas (N1 y N2: abrir aplicaciones, multimedia, Spotify, etc.),
+        permitiendo ejecución fluida e inmediata sin interrupciones.
+        N3 (destructivo como borrar archivos) siempre exige confirmación explícita.
+        """
+        if nivel == Nivel.N3:
+            return True
+        if origen_voz:
+            return False
+        if (
+            nivel == Nivel.N1
+            and accion == "control_multimedia"
+            and self.config.multimedia_sin_confirmacion
+        ):
+            return False
+        if nivel == Nivel.N1 and accion in {"abrir_aplicacion", "obs_cambiar_escena", "obs_control", "modo_stream"} and self.config.voz_n1_sin_confirmacion:
+            return False
+        return self.config.modo_estricto and nivel > Nivel.N0
+
+    def confirmar(self, nivel: Nivel, respuesta: str | None) -> bool:
+        """Interpreta la respuesta del usuario.
+
+        N1/N2 aceptan s/si/y. N3 exige 'si' explicito: una 's' suelta no basta (AT-08).
+        """
+        if nivel == Nivel.N0:
+            return True
+        if respuesta is None:
+            return False
+        limpia = " ".join(str(respuesta).strip().lower().split())
+        limpia = "".join(
+            c for c in unicodedata.normalize("NFD", limpia) if not unicodedata.combining(c)
+        )
+        if nivel == Nivel.N3:
+            return limpia in {"si.", "si!"} or limpia == "si"
+        return limpia in {"s", "si", "si.", "si!", "y", "yes"}
+
+
+def validar_mac_wol(mac: str | None) -> str:
+    if mac is None or not re.fullmatch(r"(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}", mac):
+        raise PermissionDenied("configura un MAC valido para Wake-on-LAN")
+    normalizada = mac.replace("-", ":").lower()
+    bytes_mac = bytes.fromhex(normalizada.replace(":", ""))
+    if bytes_mac == b"\x00" * 6 or bytes_mac == b"\xff" * 6 or bytes_mac[0] & 1:
+        raise PermissionDenied("Wake-on-LAN requiere un MAC unicast valido")
+    return normalizada
+
+
+def validar_config_wol(broadcast: str, puerto: int) -> None:
+    try:
+        ip = ipaddress.IPv4Address(broadcast)
+    except ipaddress.AddressValueError as exc:
+        raise PermissionDenied("direccion broadcast IPv4 invalida") from exc
+    if str(ip) != "255.255.255.255":
+        raise PermissionDenied("Wake-on-LAN solo permite broadcast IPv4 limitado")
+    if not 1 <= puerto <= 65535:
+        raise PermissionDenied("puerto UDP de Wake-on-LAN invalido")

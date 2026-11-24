@@ -1,0 +1,312 @@
+"""Módulo de automatización de navegador y búsqueda (DEX-inspired).
+
+Proporciona capacidades de:
+1. Búsqueda web directa con DuckDuckGo (ddgs).
+2. Búsqueda en API pública de GitHub para repositorios y código.
+3. Apertura masiva de pestañas en el navegador activo del usuario.
+4. Extracción de contenido DOM e inspección headless con Playwright (Microsoft Edge / Chrome).
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+import urllib.parse
+import urllib.request
+import webbrowser
+from pathlib import Path
+from typing import Any
+
+logger = logging.getLogger("atenea.browser")
+
+DOMINIOS_COMPRAS_FISICAS: set[str] = {
+    "mercadolibre.com",
+    "mercadolibre.com.mx",
+    "homedepot.com",
+    "homedepot.com.mx",
+    "amazon.com",
+    "amazon.com.mx",
+    "walmart.com",
+    "walmart.com.mx",
+    "aliexpress.com",
+    "temu.com",
+    "shein.com",
+    "coppel.com",
+    "liverpool.com.mx",
+    "steren.com.mx",
+    "truper.com",
+    "sodimac.com.mx",
+    "autozone.com.mx",
+    "elpalaciodehierro.com",
+    "sears.com.mx",
+}
+
+_STOP_WORDS_GITHUB: set[str] = {
+    "de", "del", "la", "el", "los", "las", "un", "una", "unos", "unas",
+    "con", "en", "por", "para", "que", "y", "o", "a", "al", "su", "sus",
+    "muchas", "muchos", "buena", "buen", "mejores", "mejor", "cantidad",
+    "populares", "popular", "estrellas", "stars", "star", "github",
+    "repos", "repo", "repositorios", "repositorio", "busca", "buscame",
+    "investiga", "investigame", "encuentra", "dame", "muestra", "muestrame",
+    "abre", "abrelos", "ábrelos", "unas", "algunas", "algunos", "utilidad",
+    "hacer", "mejorar", "ser", "te", "puedan", "mas", "sobre", "unas", "tengan",
+}
+
+_MAPEO_GITHUB: dict[str, str] = {
+    "herramientas": "tools",
+    "herramienta": "tools",
+    "diseño": "design",
+    "diseno": "design",
+    "aplicacion": "app",
+    "aplicación": "app",
+    "aplicaciones": "apps",
+    "agentes": "agents",
+    "agente": "agent",
+    "locales": "local",
+    "interfaz": "ui",
+    "desarrollo": "development",
+    "codigo": "code",
+    "código": "code",
+    "bibliotecas": "libraries",
+    "librerias": "libraries",
+    "libreria": "library",
+}
+
+
+def limpiar_query_github(query: str) -> str:
+    """Extrae términos clave y los normaliza para búsquedas efectivas en GitHub API."""
+    palabras = re.findall(r"[a-zA-Z0-9/áéíóúÁÉÍÓÚñÑ]+", query)
+    filtradas = []
+    for p in palabras:
+        p_low = p.lower()
+        if p_low in _STOP_WORDS_GITHUB:
+            continue
+        filtradas.append(_MAPEO_GITHUB.get(p_low, p))
+    limpia = " ".join(filtradas[:6]).strip()
+    return limpia or query
+
+
+def abrir_pestanas(urls: list[str]) -> int:
+    """Abre una lista de URLs en pestañas del navegador del usuario."""
+    abiertas = 0
+    for u in urls:
+        u_limpia = str(u).strip()
+        if not u_limpia:
+            continue
+        if any(dom in u_limpia.lower() for dom in DOMINIOS_COMPRAS_FISICAS):
+            continue
+        if not (u_limpia.startswith("http://") or u_limpia.startswith("https://")):
+            u_limpia = f"https://{u_limpia}"
+        try:
+            webbrowser.open(u_limpia)
+            abiertas += 1
+        except Exception as exc:
+            logger.warning("No se pudo abrir %s: %s", u_limpia, exc)
+    return abiertas
+
+
+def _consultar_api_github(q: str, max_results: int) -> list[dict[str, Any]]:
+    # Buscar en nombre y descripción para evitar READMEs con spam de palabras clave
+    q_final = q
+    if "in:" not in q_final:
+        q_final = f"{q_final} in:name,description"
+    encoded = urllib.parse.quote(q_final)
+    url = f"https://api.github.com/search/repositories?q={encoded}&sort=stars&order=desc&per_page={max(1, min(max_results * 2, 20))}"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "Atenea-Assistant-Local",
+            "Accept": "application/vnd.github.v3+json",
+        },
+    )
+    resultados: list[dict[str, Any]] = []
+    spam_prefixes = ("cirosantilli/", "gege-circle/", "996icu/")
+    try:
+        with urllib.request.urlopen(req, timeout=6.0) as resp:  # nosec B310
+            data = json.loads(resp.read().decode("utf-8"))
+            for item in data.get("items", []):
+                full_name = str(item.get("full_name", "")).strip()
+                if any(full_name.lower().startswith(p) for p in spam_prefixes):
+                    continue
+                resultados.append(
+                    {
+                        "titulo": full_name,
+                        "url": item.get("html_url", ""),
+                        "estrellas": item.get("stargazers_count", 0),
+                        "descripcion": (item.get("description", "") or "").strip(),
+                        "lenguaje": item.get("language", "") or "General",
+                    }
+                )
+                if len(resultados) >= max_results:
+                    break
+    except Exception as exc:
+        logger.warning("Error buscando en GitHub API con '%s': %s", q, exc)
+    return resultados
+
+
+def buscar_repositorios_github(query: str, max_results: int = 5) -> list[dict[str, Any]]:
+    """Consulta la API pública de GitHub para encontrar repositorios relevantes."""
+    q_limpia = limpiar_query_github(query)
+    resultados = _consultar_api_github(q_limpia, max_results)
+
+    # Si con la consulta limpia completa no hubo resultados, intentar con términos más concisos
+    if not resultados and len(q_limpia.split()) > 2:
+        palabras = q_limpia.split()
+        q_corta = " ".join(palabras[:2])
+        resultados = _consultar_api_github(q_corta, max_results)
+
+    return resultados
+
+
+def buscar_web_ddgs(query: str, max_results: int = 5) -> list[dict[str, Any]]:
+    """Busca en la web usando DuckDuckGo (ddgs), filtrando tiendas de compras físicas."""
+    # Si la consulta parece de software/tecnología pero usa palabras ambiguas como 'herramientas',
+    # reforzar para evitar que el buscador devuelva martillos, taladros o ferreterías.
+    q_busqueda = query
+    from datetime import datetime
+    ano_actual = datetime.now().year
+    if any(p in query.lower() for p in ("partido", "juego", "calendario", "proximo", "próximo", "siguiente")) and str(ano_actual) not in query:
+        q_busqueda = f"{q_busqueda} {ano_actual}"
+    palabras_tec = ("diseño", "diseno", "herramientas", "tools", "aplicacion", "app", "ui", "ux", "codigo", "código")
+    if any(p in query.lower() for p in palabras_tec) and not any(w in query.lower() for w in ("software", "digital", "github", "web")):
+        q_busqueda = f"{query} software digital"
+
+    resultados: list[dict[str, Any]] = []
+    try:
+        from ddgs import DDGS
+
+        ddgs = DDGS()
+        raw = list(ddgs.text(q_busqueda, max_results=max(1, min(max_results * 2, 15))))
+        for r in raw:
+            href = r.get("href", "") or ""
+            # Descartar tiendas de compras físicas (Mercado Libre, Home Depot, etc.)
+            if any(dom in href.lower() for dom in DOMINIOS_COMPRAS_FISICAS):
+                continue
+            resultados.append(
+                {
+                    "titulo": r.get("title", ""),
+                    "url": href,
+                    "descripcion": (r.get("body", "") or "").strip(),
+                }
+            )
+            if len(resultados) >= max_results:
+                break
+    except Exception as exc:
+        logger.warning("Error buscando con ddgs: %s", exc)
+        try:
+            from duckduckgo_search import DDGS as DDGS_old
+
+            raw = list(DDGS_old().text(q_busqueda, max_results=max_results * 2))
+            for r in raw:
+                href = r.get("href", "") or ""
+                if any(dom in href.lower() for dom in DOMINIOS_COMPRAS_FISICAS):
+                    continue
+                resultados.append(
+                    {
+                        "titulo": r.get("title", ""),
+                        "url": href,
+                        "descripcion": (r.get("body", "") or "").strip(),
+                    }
+                )
+                if len(resultados) >= max_results:
+                    break
+        except Exception:
+            pass
+    return resultados
+
+
+def extraer_pagina_playwright(url: str, timeout_ms: int = 8000) -> dict[str, str]:
+    """Extrae el título y texto limpio de una página web usando Playwright con Edge/Chrome."""
+    resultado = {"titulo": "", "texto": "", "url": url}
+    try:
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            # Preferir Microsoft Edge preinstalado en Windows
+            browser = None
+            for canal in ("msedge", "chrome", None):
+                try:
+                    if canal:
+                        browser = p.chromium.launch(channel=canal, headless=True)
+                    else:
+                        browser = p.chromium.launch(headless=True)
+                    break
+                except Exception:
+                    continue
+
+            if browser is None:
+                return _extraer_pagina_fallback(url)
+
+            try:
+                page = browser.new_page()
+                page.goto(url, timeout=timeout_ms, wait_until="domcontentloaded")
+                titulo = page.title()
+                # Extraer texto visible del body
+                body_elem = page.locator("body")
+                texto_crudo = body_elem.inner_text() if body_elem.count() > 0 else ""
+                # Limpiar texto
+                texto_limpio = re.sub(r"\n{3,}", "\n\n", texto_crudo).strip()[:3500]
+                resultado["titulo"] = titulo
+                resultado["texto"] = texto_limpio
+            finally:
+                browser.close()
+    except Exception as exc:
+        logger.warning("Playwright no disponible o falló para %s: %s", url, exc)
+        return _extraer_pagina_fallback(url)
+    return resultado
+
+
+def _extraer_pagina_fallback(url: str) -> dict[str, str]:
+    """Respaldo HTTP estándar cuando Playwright no está disponible."""
+    res = {"titulo": "", "texto": "", "url": url}
+    try:
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"},
+        )
+        with urllib.request.urlopen(req, timeout=5.0) as resp:  # nosec B310
+            html = resp.read().decode("utf-8", errors="ignore")
+            m_title = re.search(r"<title[^>]*>(.*?)</title>", html, re.IGNORECASE | re.DOTALL)
+            if m_title:
+                res["titulo"] = re.sub(r"\s+", " ", m_title.group(1)).strip()
+            # Limpiar etiquetas HTML básicas
+            sin_script = re.sub(r"<(script|style)[^>]*>.*?</\1>", "", html, flags=re.IGNORECASE | re.DOTALL)
+            texto = re.sub(r"<[^>]+>", " ", sin_script)
+            res["texto"] = re.sub(r"\s+", " ", texto).strip()[:2000]
+    except Exception:
+        pass
+    return res
+
+
+def capturar_pagina_playwright(url: str, ruta_salida: str | Path, timeout_ms: int = 10000) -> str | None:
+    """Toma una captura de pantalla de una URL web y la guarda en disco."""
+    ruta = Path(ruta_salida)
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            browser = None
+            for canal in ("msedge", "chrome", None):
+                try:
+                    if canal:
+                        browser = p.chromium.launch(channel=canal, headless=True)
+                    else:
+                        browser = p.chromium.launch(headless=True)
+                    break
+                except Exception:
+                    continue
+
+            if browser is None:
+                return None
+
+            try:
+                page = browser.new_page(viewport={"width": 1280, "height": 800})
+                page.goto(url, timeout=timeout_ms, wait_until="domcontentloaded")
+                page.screenshot(path=str(ruta), full_page=False)
+                return str(ruta)
+            finally:
+                browser.close()
+    except Exception as exc:
+        logger.warning("Fallo al capturar página con Playwright: %s", exc)
+        return None
