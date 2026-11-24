@@ -159,7 +159,7 @@ def capturar_imagen(voz: dict[str, Any]):
         return None
 
 
-def capturar_b64(voz: dict[str, Any], *, max_lado: int = 1280, calidad: int = 70) -> str | None:
+def capturar_b64(voz: dict[str, Any], *, max_lado: int = 768, calidad: int = 65) -> str | None:
     img = capturar_imagen(voz)
     if img is None:
         return None
@@ -383,7 +383,7 @@ def analizar_pantalla_multimodal(
 ) -> str | None:
     """Analiza una captura de pantalla o imagen adjunta usando el modelo multimodal Gemma Vision local en 127.0.0.1:8081."""
     if not b64:
-        b64 = capturar_b64({}, max_lado=1024, calidad=75)
+        b64 = capturar_b64({}, max_lado=768, calidad=65)
     if not b64:
         return None
 
@@ -441,7 +441,7 @@ def analizar_pantalla_multimodal(
                 ],
             },
         ],
-        "max_tokens": 350,
+        "max_tokens": 280,
         "temperature": 0.1,
     }
 
@@ -470,7 +470,7 @@ def obtener_contexto_pantallas(pregunta_usuario: str = "", b64: str | None = Non
     if not monitores:
         return "[VISIÓN DE PANTALLA: No se detectaron monitores activos]"
 
-    visibles = cargar_monitores_visibles()
+    visibles = {i for i in cargar_monitores_visibles() if i < len(monitores)}
     if not visibles:
         return (
             "[ESTADO DE VISIÓN DE MONITORES DE ISRAEL]:\n"
@@ -530,17 +530,19 @@ def obtener_contexto_pantallas(pregunta_usuario: str = "", b64: str | None = Non
                     )
                     lineas.append(f"{prefix}'{w.get('titulo', '')}'")
 
-            # Extracción OCR ultra-rápida de textos, vídeos y elementos en pantalla
-            try:
-                from app.voz import ocr_local
-                bbox_mon = (mon.get("left", 0), mon.get("top", 0), mon.get("right", ancho), mon.get("bottom", alto))
-                textos_ocr = ocr_local.extraer_texto_region(bbox=bbox_mon, max_lineas=25)
-                if textos_ocr:
-                    lineas.append("  - [CONTENIDO VISUAL DETECTADO EN PANTALLA (OCR, VÍDEOS, PESTAÑAS Y TEXTOS)]:")
-                    for to in textos_ocr[:20]:
-                        lineas.append(f"    • {to}")
-            except Exception:
-                pass
+            # Extracción OCR de respaldo si Gemma-Vision no estuvo disponible o si el usuario pide textos/vídeos específicos
+            quiere_texto_especifico = bool(re.search(r"\b(?:qu[eé]\s+v[ií]deos?|t[ií]tulos?|qu[eé]\s+dice|lee|leas?|texto|qu[eé]\s+estoy\s+viendo)\b", pregunta_usuario, re.IGNORECASE))
+            if (not vision_desc) or quiere_texto_especifico:
+                try:
+                    from app.voz import ocr_local
+                    bbox_mon = (mon.get("left", 0), mon.get("top", 0), mon.get("right", ancho), mon.get("bottom", alto))
+                    textos_ocr = ocr_local.extraer_texto_region(bbox=bbox_mon, max_lineas=15)
+                    if textos_ocr:
+                        lineas.append("  - [TEXTO / TÍTULOS DETECTADOS EN PANTALLA (OCR)]:")
+                        for to in textos_ocr[:12]:
+                            lineas.append(f"    • {to}")
+                except Exception:
+                    pass
         else:
             lineas.append(f"* Monitor {idx + 1} ({pos}, resolución {ancho}x{alto}) [PRIVADO / EN ROJO]: Oculto por Israel (no tienes visión ni datos de este monitor).")
 
