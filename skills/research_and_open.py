@@ -14,6 +14,52 @@ from core.browser_automation import (
     buscar_web_ddgs,
 )
 
+_historial_contexto: list[dict[str, str]] | None = None
+
+
+def establecer_historial(historial: list[dict[str, str]] | None) -> None:
+    """Recibe el historial reciente de conversación para resolver deícticos (ej. 'ese repo')."""
+    global _historial_contexto
+    _historial_contexto = historial
+
+
+def _resolver_deictico_repo(query: str) -> str:
+    """Si la consulta dice 'ese repo', 'el repo', etc., busca en el historial el nombre real."""
+    q_low = query.lower()
+    es_deictico = any(
+        frase in q_low
+        for frase in (
+            "ese repo", "el repo", "dicho repo", "aquel repo", "este repo",
+            "ese repositorio", "el repositorio", "buscar ese", "busques ese",
+            "abrir ese", "abre ese"
+        )
+    )
+    if not es_deictico or not _historial_contexto:
+        return query
+
+    for msg in reversed(_historial_contexto):
+        txt = str(msg.get("content") or msg.get("texto") or "").strip()
+        if not txt:
+            continue
+        if "voicestudio" in txt.lower() or "voice studio" in txt.lower():
+            return "VoiceStudio"
+        m_llama = re.search(r"\b(?:se\s+llama|llamado)\s+([a-zA-Z0-9_\-\.]+)", txt, re.IGNORECASE)
+        if m_llama:
+            return m_llama.group(1).strip()
+        m_camel = re.findall(r"\b[A-Z][a-z0-9]+[A-Z][a-zA-Z0-9]*\b", txt)
+        candidatos = [c for c in m_camel if c.lower() not in {"atenea", "github", "google", "chrome"}]
+        if candidatos:
+            return candidatos[0]
+        m_repo = re.search(
+            r"\b(?:repo(?:sitorio)?|proyecto)\s+(?:de\s+)?([a-zA-Z0-9_\-]+/[a-zA-Z0-9_\-]+|[a-zA-Z0-9_\-]+)\b",
+            txt,
+            re.IGNORECASE,
+        )
+        if m_repo and m_repo.group(1).lower() not in {"un", "una", "el", "la", "ese", "este", "que", "con"}:
+            return m_repo.group(1).strip()
+
+    return query
+
 
 def _cliente_llm() -> Any | None:
     try:
@@ -89,6 +135,9 @@ def investigar_y_abrir(parametros: Any, permisos: Any = None) -> str:
 
     if not query:
         raise ValueError("falta la consulta de investigacion (query)")
+
+    # Resolver referencias a mensajes anteriores (ej. "ese repo" -> VoiceStudio)
+    query = _resolver_deictico_repo(query)
 
     # 1. Determinar si es búsqueda de repositorios GitHub o web general
     es_github = (

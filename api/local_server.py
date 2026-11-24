@@ -619,11 +619,33 @@ def crear_app(
             raise HTTPException(status_code=404, detail="chat no encontrado")
         return {"ok": True, "chat_id": chat_id}
 
+    @app.delete("/chats/{chat_id}/mensajes/{mensaje_id}", dependencies=dependencia)
+    def borrar_mensaje_chat(chat_id: str, mensaje_id: str) -> dict[str, Any]:
+        ok = chats.borrar_mensaje(mensaje_id)
+        if not ok:
+            raise HTTPException(status_code=404, detail="mensaje no encontrado")
+        return {"ok": True, "mensaje_id": mensaje_id, "chat_id": chat_id}
+
+    @app.post("/chats/{chat_id}/retroceder", dependencies=dependencia)
+    def retroceder_chat(chat_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        mid = str(payload.get("mensaje_id") or "").strip()
+        incluir = bool(payload.get("incluir_mismo", True))
+        if not mid:
+            raise HTTPException(status_code=400, detail="falta mensaje_id")
+        eliminados = chats.retroceder_desde_mensaje(chat_id, mid, incluir_mismo=incluir)
+        return {"ok": True, "chat_id": chat_id, "eliminados": eliminados}
+
     _audio_diferido: set[str] = set()
     _tts_lock = threading.Lock()
     _cache_ack_audio: dict[tuple[str, str], tuple[str, str]] = {}
 
     def _texto_para_hablar(msg: str, origen_voz: bool) -> str:
+        # Limpieza fonética para TTS: quita emojis de la voz y normaliza siglas/risas sin alterar el texto del chat
+        try:
+            from app.voz.tts_local import limpiar_texto_para_tts
+            msg = limpiar_texto_para_tts(msg)
+        except Exception:
+            pass
         # No cortar a 260 caracteres para que la voz lea la respuesta completa.
         # Solo se limita en caso de salidas gigantescas (> 1500 caracteres, ej. código largo).
         if len(msg) > 1500:

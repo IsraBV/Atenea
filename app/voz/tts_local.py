@@ -35,6 +35,105 @@ VOZ_PREDETERMINADA = "es-MX-DaliaNeural"
 
 VOCES_DIR = Path(__file__).resolve().parent / "voces_personalizadas"
 
+PALABRAS_INGLES: set[str] = {
+    "the", "is", "are", "was", "were", "with", "for", "and", "or", "you", "your",
+    "this", "that", "these", "those", "from", "have", "has", "not", "can", "will",
+    "open", "source", "alternative", "voice", "cloning", "design", "audiobook",
+    "creation", "languages", "speaking", "presentation", "script", "task",
+    "code", "repository", "branch", "pull", "request", "feature", "tool",
+    "frontend", "backend", "roadmap", "developer", "engineering",
+}
+
+PALABRAS_ESPANOL: set[str] = {
+    "el", "la", "los", "las", "un", "una", "de", "del", "en", "por", "para",
+    "que", "y", "o", "es", "son", "fue", "con", "tu", "tus", "mi", "mis",
+    "este", "esta", "estos", "estas", "como", "pero", "mas", "más", "ya",
+    "todo", "toda", "hacer", "puedo", "puedes", "tienes", "claro", "listo",
+}
+
+_PATRON_EMOJIS = re.compile(
+    "["
+    "\U0001F600-\U0001F64F"  # Emoticonos
+    "\U0001F300-\U0001F5FF"  # Símbolos y pictogramas
+    "\U0001F680-\U0001F6FF"  # Transporte y mapas
+    "\U0001F1E0-\U0001F1FF"  # Banderas
+    "\U0001F900-\U0001F9FF"  # Símbolos suplementarios
+    "\U0001FA70-\U0001FAFF"  # Símbolos extendidos
+    "\U00002702-\U000027B0"  # Dingbats
+    "\U000024C2-\U0001F251"  # Varios
+    "\U0001F004-\U0001F0CF"
+    "\U00002600-\U000026FF"  # Símbolos misceláneos
+    "]+",
+    flags=re.UNICODE,
+)
+
+SIGLAS_FONETICAS: dict[str, str] = {
+    "URL": "u-erre-ele",
+    "PDF": "pe-de-efe",
+    "API": "a-pe-i",
+    "OBS": "o-be-ese",
+    "PC": "pe-ce",
+    "TTS": "te-te-ese",
+    "STT": "ese-te-te",
+    "LLM": "ele-ele-eme",
+    "CPU": "ce-pe-u",
+    "GPU": "ge-pe-u",
+    "RAM": "ram",
+    "AI": "a-i",
+    "IA": "i-a",
+    "USB": "u-ese-be",
+    "HTML": "hache-te-eme-ele",
+    "CSS": "ce-ese-ese",
+    "JS": "jota-ese",
+    "VS Code": "Visual Studio Code",
+    "VSCode": "Visual Studio Code",
+    "GitHub": "Git-Hub",
+    "VoiceStudio": "Voice-Studio",
+}
+
+
+def detectar_idioma(oracion: str) -> str:
+    """Detecta si una oración debe sintetizarse con fonética en inglés o español."""
+    tokens = set(re.findall(r"[a-zA-ZáéíóúñÁÉÍÓÚÑ]+", oracion.lower()))
+    en_count = sum(1 for t in tokens if t in PALABRAS_INGLES)
+    es_count = sum(1 for t in tokens if t in PALABRAS_ESPANOL)
+    if en_count > es_count and en_count >= 2:
+        return "en"
+    return "es"
+
+
+def limpiar_texto_para_tts(texto: str) -> str:
+    """Limpia el texto antes de pasarlo al motor TTS sin alterar lo mostrado en el chat."""
+    if not isinstance(texto, str) or not texto.strip():
+        return ""
+    t = texto.strip()
+
+    # 1. Eliminar bloques de código markdown triple backtick
+    t = re.sub(r"```[\s\S]*?```", "", t)
+
+    # 2. Reemplazar URLs completas con dominio simple
+    t = re.sub(r"https?://(?:www\.)?([a-zA-Z0-9\-\.]+)[^\s]*", r"\1", t)
+
+    # 3. Eliminar caracteres Markdown (negritas, cursivas, encabezados, etc.)
+    t = re.sub(r"[\*\_`#>]", "", t)
+
+    # 4. Normalizar risas (ej. jajaja -> ja, ja) para evitar chirridos o distorsiones
+    t = re.sub(r"\b(?:ja){2,}j*a?\b", "ja, ja", t, flags=re.IGNORECASE)
+    t = re.sub(r"\b(?:je){2,}j*e?\b", "je, je", t, flags=re.IGNORECASE)
+
+    # 5. Normalizar iniciales y siglas técnicas
+    for sig, fon in SIGLAS_FONETICAS.items():
+        flags = re.IGNORECASE if sig in ("VS Code", "VSCode", "GitHub", "VoiceStudio") else 0
+        t = re.sub(rf"\b{re.escape(sig)}\b", fon, t, flags=flags)
+
+    # 6. Eliminar emojis de forma absoluta para que el TTS nunca los lea en voz alta
+    t = _PATRON_EMOJIS.sub("", t)
+
+    # 7. Limpiar espacios y saltos de línea redundantes
+    t = re.sub(r"[ \t]+", " ", t)
+    t = re.sub(r"\n{2,}", "\n", t)
+    return t.strip()
+
 VOCES_NEURALES: list[dict[str, str]] = [
     {"id": "es-MX-DaliaNeural", "nombre": "es-MX-DaliaNeural (Neuronal Mexicana - Natural)"},
     {"id": "es-MX-JorgeNeural", "nombre": "es-MX-JorgeNeural (Neuronal Mexicano - Natural)"},
@@ -74,7 +173,10 @@ def voces_clonadas() -> list[dict[str, Any]]:
                 ref_text = txt_path.read_text(encoding="utf-8").strip()
             except Exception:
                 pass
-        if nombre_base == "atenea_referencia":
+        if nombre_base in ("atenea2.0", "atenea_2.0", "atenea2"):
+            voice_id = "atenea2.0"
+            label = "atenea2.0 (Atenea 2.0 - Voz Natural Bilingüe VoiceStudio)"
+        elif nombre_base == "atenea_referencia":
             voice_id = "VoiceLab-Atenea"
             label = "VoiceLab-Atenea (Español Nativo - Voz 1)"
         elif nombre_base == "atenea_voz_2":
@@ -83,7 +185,7 @@ def voces_clonadas() -> list[dict[str, Any]]:
         else:
             nombre_limpio = nombre_base.replace("_", " ").title()
             voice_id = f"VoiceLab-{nombre_base}"
-            label = f"{voice_id} ({nombre_limpio} - Español Nativo)"
+            label = f"{voice_id} ({nombre_limpio} - VoiceStudio / Local)"
         resultado.append({
             "id": voice_id,
             "nombre": label,
@@ -228,17 +330,24 @@ def _sintetizar_xtts(texto: str, voz_solicitada: str = "", velocidad: int = 0) -
         raise ErrorTTS("No hay audios de referencia en app/voz/voces_personalizadas")
 
     elegida = vcs[0]
-    # 1. Coincidencia exacta primero (ej: "VoiceLab-Atenea-Voz2")
+    # 1. Coincidencia exacta primero (ej: "atenea2.0", "VoiceLab-Atenea-Voz2")
     for vc in vcs:
         if vc["id"].lower() == voz_solicitada.lower() or vc["nombre"].lower() == voz_solicitada.lower():
             elegida = vc
             break
     else:
-        # 2. Coincidencia por subcadena ordenada de más específica/larga a más corta
-        for vc in sorted(vcs, key=lambda x: len(x["id"]), reverse=True):
-            if vc["id"].lower() in voz_solicitada.lower() or vc["nombre"].lower() in voz_solicitada.lower():
-                elegida = vc
-                break
+        # Coincidencias específicas para alias de atenea2.0
+        if voz_solicitada.lower() in ("atenea2.0", "atenea 2.0", "atenea2", "atenea 2"):
+            for vc in vcs:
+                if vc["id"].lower() in ("atenea2.0", "voicelab-atenea-voz2"):
+                    elegida = vc
+                    break
+        else:
+            # 2. Coincidencia por subcadena ordenada de más específica/larga a más corta
+            for vc in sorted(vcs, key=lambda x: len(x["id"]), reverse=True):
+                if vc["id"].lower() in voz_solicitada.lower() or vc["nombre"].lower() in voz_solicitada.lower():
+                    elegida = vc
+                    break
 
     ref_audio = elegida["archivo_wav"]
     xtts = _obtener_modelo_xtts()
@@ -267,9 +376,10 @@ def _sintetizar_xtts(texto: str, voz_solicitada: str = "", velocidad: int = 0) -
 
             wav_list: list[np.ndarray] = []
             for oracion in oraciones:
+                idioma_oracion = detectar_idioma(oracion)
                 out = xtts.synthesizer.tts_model.inference(
                     text=oracion,
-                    language="es",
+                    language=idioma_oracion,
                     gpt_cond_latent=gpt_cond_latent,
                     speaker_embedding=speaker_embedding,
                     temperature=0.75,
@@ -299,10 +409,11 @@ def _sintetizar_xtts(texto: str, voz_solicitada: str = "", velocidad: int = 0) -
 
         try:
             with _xtts_lock:
+                idioma_global = detectar_idioma(texto)
                 xtts.tts_to_file(
                     text=texto,
                     speaker_wav=ref_audio,
-                    language="es",
+                    language=idioma_global,
                     file_path=tmp_path,
                     speed=factor_speed,
                     split_sentences=True,
@@ -705,14 +816,20 @@ def hablar(
     """
     if not isinstance(texto, str) or not texto.strip():
         raise ErrorTTS("texto vacio")
-    limpio = texto.strip()[:2000]
+    # Limpieza fonética profunda: remueve emojis y normaliza iniciales/risas para que el TTS nunca distorsione
+    limpio = limpiar_texto_para_tts(texto)[:2000]
+    if not limpio:
+        return {"ok": True, "caracteres": 0, "mensaje": "texto vacio tras limpieza"}
 
     # Resolver voz a usar
     voz_solicitada = (voz_nombre or "").strip()
 
-    # 1. Caso: Voz personalizada VoiceLab local con XTTS-v2 nativo en español (o fallback F5-TTS)
+    # 1. Caso: Voz personalizada atenea2.0 o VoiceLab local con XTTS-v2 nativo bilingüe (o fallback F5-TTS)
     es_clonada = (
-        voz_solicitada.startswith("VoiceLab-")
+        voz_solicitada.lower() in ("atenea2.0", "atenea 2.0", "atenea2", "atenea 2", "voicelab-atenea-2.0")
+        or "atenea2" in voz_solicitada.lower()
+        or "atenea 2" in voz_solicitada.lower()
+        or voz_solicitada.startswith("VoiceLab-")
         or "VoiceLab" in voz_solicitada
         or "voicelab" in voz_solicitada.lower()
         or voz_solicitada.startswith("Clonada-")

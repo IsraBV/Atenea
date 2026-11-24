@@ -678,10 +678,22 @@ class CerebroReglas(Brain):
             )
 
         # --- investigar repositorios / web y abrir pestañas (N1) ---
-        if re.search(r"\b(?:investiga(?:me)?|busca(?:me)?|encuentra(?:me)?)\b.*\b(?:repos?|repositorios?|github)\b", t) or \
-           re.search(r"\b(?:abrir|abre|ábrelos|abrelos)\b.*\b(?:repos?|repositorios?|en\s+(?:una\s+)?pestaña|en\s+pestañas)\b", t):
-            q = re.sub(r"^(?:atenea|oye|por\s+fa(?:vor)?)[,\s]+", "", texto, flags=re.IGNORECASE)
-            q = re.sub(r"\b(?:investiga(?:me)?|busca(?:me)?|ábrelos|abrelos|abre(?:me)?|en\s+una\s+pestaña|en\s+pestañas|de\s+navegador|por\s+fa(?:vor)?)\b", "", q, flags=re.IGNORECASE).strip(" .!?¿¡,")
+        patron_repo = (
+            r"\b(?:investig(?:a|ar|ame|es|amos)?|bus(?:ca|car|came|ques|cas)?|encuentr(?:a|ar|ame|es)?|localiz(?:a|ar|es)?|ocupo|ocupa|necesito|necesita|puedes|podrias|podrías)\b.*\b(?:repos?|repositorios?|github)\b|"
+            r"\b(?:repos?|repositorios?|github)\b.*\b(?:investig(?:a|ar|ame|es|amos)?|bus(?:ca|car|came|ques|cas)?|encuentr(?:a|ar|ame|es)?|abrir|abre|ábrelos|abrelos)\b|"
+            r"\b(?:abrir|abre|ábrelos|abrelos|abrelo|ábrelo)\b.*\b(?:repos?|repositorios?|en\s+(?:una\s+)?pestaña|en\s+pestañas)\b"
+        )
+        if re.search(patron_repo, t):
+            # Extraer entidad concreta si viene en formato "se llama X", "llamado X", "repo de X"
+            m_nom = re.search(r"\b(?:que\s+se\s+llama|llamado|llamada|nombrado|nombre\s+es)\s+([a-zA-Z0-9_\-\.\s]+?)(?:[,\.]|\bpero\b|\by\b|\bque\b|\bcon\b|\btiene\b|\bes\b|$)", texto, re.IGNORECASE)
+            m_repo_directo = re.search(r"\b(?:repo|repositorio)\s+(?:de\s+)?([a-zA-Z0-9_\-]+/[a-zA-Z0-9_\-]+|[a-zA-Z0-9_\-]+)\b", texto, re.IGNORECASE)
+            if m_nom and m_nom.group(1).strip():
+                q = m_nom.group(1).strip()
+            elif m_repo_directo and m_repo_directo.group(1).strip() and m_repo_directo.group(1).lower() not in {"que", "con", "de", "para", "en", "el", "la", "un", "una"}:
+                q = m_repo_directo.group(1).strip()
+            else:
+                q = re.sub(r"^(?:atenea|oye|por\s+fa(?:vor)?)[,\s]+", "", texto, flags=re.IGNORECASE)
+                q = re.sub(r"\b(?:investig(?:a|ar|ame|es)?|bus(?:ca|car|came|ques)?|ábrelos|abrelos|abre(?:me)?|en\s+una\s+pestaña|en\s+pestañas|de\s+navegador|por\s+fa(?:vor)?|puedes|podrias|podrías|ocupo(?:\s+que)?|necesito(?:\s+que)?|me)\b", "", q, flags=re.IGNORECASE).strip(" .!?¿¡,")
             return Propuesta(
                 accion="investigar_y_abrir",
                 parametros={"query": q or texto, "open_results": True, "max_results": 3},

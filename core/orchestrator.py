@@ -699,6 +699,10 @@ class Orquestador:
                 from skills.web_research import establecer_historial
 
                 establecer_historial(historial)
+            elif accion in ("investigar_y_abrir", "research_and_open"):
+                from skills.research_and_open import establecer_historial
+
+                establecer_historial(historial)
             datos = self.ejecutor(accion, parametros, self.permisos)
         except PermissionDenied as exc:
             mensaje = f"Denegado: {exc}"

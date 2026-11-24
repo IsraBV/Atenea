@@ -49,7 +49,14 @@ _STOP_WORDS_GITHUB: set[str] = {
     "repos", "repo", "repositorios", "repositorio", "busca", "buscame",
     "investiga", "investigame", "encuentra", "dame", "muestra", "muestrame",
     "abre", "abrelos", "ábrelos", "unas", "algunas", "algunos", "utilidad",
-    "hacer", "mejorar", "ser", "te", "puedan", "mas", "sobre", "unas", "tengan",
+    "hacer", "mejorar", "ser", "te", "puedan", "mas", "sobre", "tengan",
+    "me", "puedes", "podrias", "podrías", "quiero", "ocupo", "ocupa",
+    "necesito", "necesita", "buscar", "busques", "buscas", "se", "llama",
+    "llamado", "llamada", "llamados", "pero", "es", "son", "medio",
+    "famosillo", "famoso", "famosos", "tiene", "tienen", "debe", "deben",
+    "haber", "varias", "varios", "ese", "esa", "esos", "esas", "este",
+    "esta", "estos", "estas", "aquel", "aquella", "dime", "cuentame",
+    "cual", "cuales", "algo", "favor",
 }
 
 _MAPEO_GITHUB: dict[str, str] = {
@@ -75,15 +82,42 @@ _MAPEO_GITHUB: dict[str, str] = {
 
 def limpiar_query_github(query: str) -> str:
     """Extrae términos clave y los normaliza para búsquedas efectivas en GitHub API."""
-    palabras = re.findall(r"[a-zA-Z0-9/áéíóúÁÉÍÓÚñÑ]+", query)
+    q_str = str(query or "").strip()
+    if not q_str:
+        return ""
+
+    # 1. Patrón explícito de nombre: "que se llama X", "llamado X", etc.
+    m_nom = re.search(
+        r"\b(?:que\s+se\s+llama|llamado|llamada|nombrado|nombre\s+es)\s+([a-zA-Z0-9_\-\.\s]+?)(?:[,\.]|\bpero\b|\by\b|\bque\b|\bcon\b|\btiene\b|\bes\b|$)",
+        q_str,
+        re.IGNORECASE,
+    )
+    if m_nom and m_nom.group(1).strip():
+        candidato = m_nom.group(1).strip()
+        # Si tiene 1 a 4 palabras, es el nombre directo
+        if len(candidato.split()) <= 4:
+            return candidato
+
+    # 2. Si contiene un identificador estilo owner/repo (ej. debpalash/VoiceStudio)
+    m_repo_slug = re.search(r"\b([a-zA-Z0-9_\-]+/[a-zA-Z0-9_\-]+)\b", q_str)
+    if m_repo_slug:
+        return m_repo_slug.group(1)
+
+    # 3. Si contiene una palabra CamelCase o PascalCase de al menos 4 caracteres (ej. VoiceStudio)
+    palabras_camel = re.findall(r"\b[A-Z][a-z0-9]+[A-Z][a-zA-Z0-9]*\b", q_str)
+    if palabras_camel:
+        return palabras_camel[0]
+
+    # 4. Normalización estándar descartando stop words conversacionales
+    palabras = re.findall(r"[a-zA-Z0-9/áéíóúÁÉÍÓÚñÑ]+", q_str)
     filtradas = []
     for p in palabras:
         p_low = p.lower()
         if p_low in _STOP_WORDS_GITHUB:
             continue
         filtradas.append(_MAPEO_GITHUB.get(p_low, p))
-    limpia = " ".join(filtradas[:6]).strip()
-    return limpia or query
+    limpia = " ".join(filtradas[:8]).strip()
+    return limpia or q_str
 
 
 def abrir_pestanas(urls: list[str]) -> int:

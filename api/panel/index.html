@@ -634,8 +634,61 @@
     gap: 12px;
   }
   .msg {
+    position: relative;
     max-width: 82%; padding: 12px 16px; border-radius: 14px;
     font-size: 14px; line-height: 1.55; word-break: break-word; white-space: pre-wrap;
+    margin-bottom: 8px;
+  }
+  .msg .msg-actions {
+    display: none;
+    position: absolute;
+    bottom: -14px;
+    right: 8px;
+    background: var(--surface-card, #1a1d26);
+    border: 1px solid var(--border, #2a2e3d);
+    border-radius: 8px;
+    padding: 2px 4px;
+    gap: 4px;
+    align-items: center;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.35);
+    z-index: 10;
+  }
+  .msg.aten .msg-actions {
+    right: auto;
+    left: 8px;
+  }
+  .msg:hover .msg-actions {
+    display: flex;
+  }
+  .msg-btn {
+    background: transparent;
+    border: none;
+    color: var(--text-secondary, #9ca3af);
+    font-size: 12px;
+    padding: 2px 6px;
+    border-radius: 4px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    transition: background 0.15s, color 0.15s;
+    user-select: none;
+  }
+  .msg-btn:hover {
+    background: rgba(255, 255, 255, 0.12);
+    color: #fff;
+  }
+  .msg-btn.msg-btn-del:hover {
+    background: rgba(239, 98, 98, 0.25);
+    color: #ef6262;
+  }
+  .msg-btn.msg-btn-rewind {
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .msg-btn.msg-btn-rewind:hover {
+    background: rgba(124, 92, 255, 0.25);
+    color: #a78bfa;
   }
   .msg.yo {
     align-self: flex-end;
@@ -2638,7 +2691,7 @@
     return d;
   }
 
-  function mensaje(texto, tipo, pensamiento, imagenes, archivos, pasos) {
+  function mensaje(texto, tipo, pensamiento, imagenes, archivos, pasos, mensajeId) {
     var chat = $("chat");
 
     // Proceso y pensamiento unificados en el dropdown de thinking estilo Antigravity:
@@ -2650,6 +2703,7 @@
 
     var n = document.createElement("div");
     n.className = "msg " + (tipo || "aten");
+    if (mensajeId) n.dataset.mid = mensajeId;
 
     var t = document.createElement("div");
     t.textContent = texto || "";
@@ -2674,6 +2728,82 @@
       });
       n.appendChild(adj);
     }
+
+    // Botones de acción flotantes estilo Antigravity: Regresar lo dicho a la caja para editar, Copiar y Eliminar
+    if (tipo === "yo" || tipo === "aten") {
+      var act = document.createElement("div");
+      act.className = "msg-actions";
+
+      if (tipo === "yo") {
+        var btnRewind = document.createElement("button");
+        btnRewind.className = "msg-btn msg-btn-rewind";
+        btnRewind.title = "Regresar lo que dijiste al chat para editarlo o corregirlo";
+        btnRewind.innerHTML = "<span>↩️</span> Regresar";
+        btnRewind.onclick = async function(e) {
+          e.stopPropagation();
+          var entrada = $("entrada");
+          if (entrada) {
+            entrada.value = texto || "";
+            entrada.focus();
+            entrada.style.height = "auto";
+            entrada.style.height = Math.min(entrada.scrollHeight, 180) + "px";
+          }
+          if (chatActual && chatActual.id && mensajeId) {
+            try {
+              await api("/chats/" + encodeURIComponent(chatActual.id) + "/retroceder", {
+                method: "POST",
+                body: JSON.stringify({ mensaje_id: mensajeId, incluir_mismo: true })
+              });
+              await abrirChat(chatActual.id);
+            } catch(err) {
+              console.warn("Error retrocediendo chat:", err);
+            }
+          }
+        };
+        act.appendChild(btnRewind);
+      }
+
+      var btnCopy = document.createElement("button");
+      btnCopy.className = "msg-btn";
+      btnCopy.title = "Copiar texto";
+      btnCopy.textContent = "📋";
+      btnCopy.onclick = function(e) {
+        e.stopPropagation();
+        try {
+          navigator.clipboard.writeText(texto || "");
+          btnCopy.textContent = "✓";
+          setTimeout(function() { btnCopy.textContent = "📋"; }, 1500);
+        } catch(_e){}
+      };
+      act.appendChild(btnCopy);
+
+      if (mensajeId) {
+        var btnDel = document.createElement("button");
+        btnDel.className = "msg-btn msg-btn-del";
+        btnDel.title = "Eliminar este mensaje";
+        btnDel.textContent = "🗑️";
+        btnDel.onclick = async function(e) {
+          e.stopPropagation();
+          if (chatActual && chatActual.id) {
+            try {
+              await api("/chats/" + encodeURIComponent(chatActual.id) + "/mensajes/" + encodeURIComponent(mensajeId), {
+                method: "DELETE"
+              });
+              n.remove();
+              _ultimoMensajesConteo = Math.max(0, _ultimoMensajesConteo - 1);
+            } catch(err) {
+              console.warn("Error eliminando mensaje:", err);
+            }
+          } else {
+            n.remove();
+          }
+        };
+        act.appendChild(btnDel);
+      }
+
+      n.appendChild(act);
+    }
+
     var chat = $("chat");
     chat.appendChild(n);
     var wrap = $("chat-scroll-wrapper");
@@ -3459,7 +3589,8 @@
           m.pensamiento || "",
           m.meta ? m.meta.imagenes : null,
           m.meta ? m.meta.archivos : null,
-          m.meta ? m.meta.pasos : null
+          m.meta ? m.meta.pasos : null,
+          m.id
         );
       });
       await cargarProyectos(); await cargarChats(proyectoActual ? proyectoActual.id : null);
@@ -3483,7 +3614,8 @@
             m.pensamiento || "",
             m.meta ? m.meta.imagenes : null,
             m.meta ? m.meta.archivos : null,
-            m.meta ? m.meta.pasos : null
+            m.meta ? m.meta.pasos : null,
+            m.id
           );
         });
         await cargarChats(proyectoActual ? proyectoActual.id : null);

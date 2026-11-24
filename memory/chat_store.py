@@ -173,6 +173,35 @@ class ChatStore:
             out.append(d)
         return out
 
+    def borrar_mensaje(self, mensaje_id: str) -> bool:
+        mid = str(mensaje_id or "").strip()
+        if not mid:
+            return False
+        with self._conn:
+            c = self._conn.execute("DELETE FROM mensajes WHERE id=?", (mid,))
+            return c.rowcount > 0
+
+    def retroceder_desde_mensaje(self, chat_id: str, mensaje_id: str, incluir_mismo: bool = True) -> list[str]:
+        cid = str(chat_id or "").strip()
+        mid = str(mensaje_id or "").strip()
+        if not cid or not mid:
+            return []
+        fila = self._conn.execute("SELECT creado FROM mensajes WHERE id=? AND chat_id=?", (mid, cid)).fetchone()
+        if not fila:
+            return []
+        creado_target = fila["creado"]
+        op = ">=" if incluir_mismo else ">"
+        borrar_filas = self._conn.execute(
+            f"SELECT id FROM mensajes WHERE chat_id=? AND creado {op} ?", (cid, creado_target)
+        ).fetchall()
+        ids = [r["id"] for r in borrar_filas]
+        if ids:
+            with self._conn:
+                self._conn.execute(
+                    f"DELETE FROM mensajes WHERE chat_id=? AND creado {op} ?", (cid, creado_target)
+                )
+        return ids
+
     def borrar_chat(self, chat_id: str) -> bool:
         chat_id = str(chat_id)
         with self._conn:
