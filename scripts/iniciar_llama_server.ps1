@@ -59,6 +59,10 @@ if ($es_qwen) {
     "--presence-penalty", "1.5",
     "--repeat-penalty", "1.0"
   )
+  $mmproj_qwen = Join-Path $models "Qwen\mmproj-Qwen_Qwen3.6-35B-A3B-bf16.gguf"
+  if (Test-Path $mmproj_qwen) {
+    $args += @("--mmproj", $mmproj_qwen)
+  }
 } else {
   $args += @("-ngl", "999")
   if ($mmproj -and (Test-Path $mmproj)) { $args += @("--mmproj", $mmproj) }

@@ -120,7 +120,7 @@ _SISTEMA_CONVERSA = (
     "y describe o comenta los vídeos y contenidos detectados con precisión, riqueza de detalle y simpatía.\n"
     "- REGLA DE ORO DE VISIÓN EN TIEMPO REAL (CERO ALUCINACIONES):\n"
     "  * La pantalla de Israel cambia a cada segundo. NUNCA asumas ni repitas aplicaciones de turnos anteriores del chat (ej. NUNCA menciones Spotify, Discord o listas de canciones si no aparecen en la captura visual de este preciso instante).\n"
-    "  * Básate ÚNICA Y EXCLUSIVAMENTE en el reporte de este momento: '[DESCRIPCIÓN VISUAL EXACTA EN TIEMPO REAL - OJO MULTIMODAL GEMMA-VISION]' y los títulos y textos de '[ESTADO VISUAL EN TIEMPO REAL]'. "
+    "  * Básate ÚNICA Y EXCLUSIVAMENTE en el reporte de este momento: '[DESCRIPCIÓN VISUAL EXACTA EN TIEMPO REAL - OJO MULTIMODAL QWEN-VISION]' (o multimodal) y los títulos y textos de '[ESTADO VISUAL EN TIEMPO REAL]'. "
     "Si una aplicación no está en la captura actual, NO está abierta ni visible y NO debes mencionarla bajo ninguna circunstancia.\n"
     "- Si en el contexto se indica que sus monitores están en ROJO (modo privado) en el overlay, explícale de forma amigable y natural "
     "que sus monitores están en rojo en el overlay, y que solo necesita hacer clic sobre el botón de su monitor (Monitor 1, 2 o 3) en el panel de Visión del overlay para ponerlo en VERDE y que puedas ver en vivo lo que está haciendo o enseñando.\n"

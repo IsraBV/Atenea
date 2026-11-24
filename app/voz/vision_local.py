@@ -354,21 +354,22 @@ def obtener_telemetria() -> dict[str, Any]:
 
 
 def asegurar_vision_server() -> bool:
-    """Verifica si el servidor de visión multimodal (Gemma-Vision) está activo en 127.0.0.1:8081.
+    """Verifica si el servidor de visión multimodal está activo en 127.0.0.1:1234 o 127.0.0.1:8081.
 
     Si no, lo inicia directamente en segundo plano con aceleración CUDA.
     """
     import socket
 
-    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    s.settimeout(0.3)
-    try:
-        if s.connect_ex(("127.0.0.1", 8081)) == 0:
-            return True
-    except Exception:
-        pass
-    finally:
-        s.close()
+    for puerto in (1234, 8081):
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.settimeout(0.3)
+        try:
+            if s.connect_ex(("127.0.0.1", puerto)) == 0:
+                return True
+        except Exception:
+            pass
+        finally:
+            s.close()
 
     if sys.platform != "win32":
         return False
@@ -390,42 +391,9 @@ def asegurar_vision_server() -> bool:
             if lm_backend.exists():
                 exe = lm_backend
 
-        model = (
-            Path.home()
-            / ".lmstudio"
-            / "models"
-            / "lmstudio-community"
-            / "gemma-4-E4B-it-GGUF"
-            / "gemma-4-E4B-it-Q6_K.gguf"
-        )
-        mmproj = (
-            Path.home()
-            / ".lmstudio"
-            / "models"
-            / "lmstudio-community"
-            / "gemma-4-E4B-it-GGUF"
-            / "mmproj-gemma-4-E4B-it-BF16.gguf"
-        )
-
-        if not model.exists() or not mmproj.exists():
-            model_12b = (
-                Path.home()
-                / ".lmstudio"
-                / "models"
-                / "lmstudio-community"
-                / "gemma-4-12B-it-QAT-GGUF"
-                / "gemma-4-12B-it-QAT-Q4_0.gguf"
-            )
-            mmproj_12b = (
-                Path.home()
-                / ".lmstudio"
-                / "models"
-                / "lmstudio-community"
-                / "gemma-4-12B-it-QAT-GGUF"
-                / "mmproj-gemma-4-12B-it-QAT-BF16.gguf"
-            )
-            if model_12b.exists() and mmproj_12b.exists():
-                model, mmproj = model_12b, mmproj_12b
+        # Modelo Qwen con mmproj nativo
+        model = Path(r"C:\Users\ifgom\Atenea\models\Qwen\Qwen3.6-35B-A3B-Q4_K_M.gguf")
+        mmproj = Path(r"C:\Users\ifgom\Atenea\models\Qwen\mmproj-Qwen_Qwen3.6-35B-A3B-bf16.gguf")
 
         if not exe.exists() or not model.exists() or not mmproj.exists():
             return False
@@ -452,7 +420,7 @@ def asegurar_vision_server() -> bool:
             "--reasoning-budget",
             "0",
             "--alias",
-            "gemma-vision",
+            "qwen-vision",
         ]
         subprocess.Popen(args, cwd=str(exe.parent), creationflags=creationflags)
         return True
@@ -537,22 +505,24 @@ def analizar_pantalla_multimodal(
         "temperature": 0.1,
     }
 
-    try:
-        req = Request(
-            "http://127.0.0.1:8081/v1/chat/completions",
-            data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-        )
-        with urlopen(req, timeout=25) as resp:
-            datos = json.loads(resp.read().decode("utf-8"))
-            choices = datos.get("choices") or []
-            if choices:
-                msg = choices[0].get("message") or {}
-                res = msg.get("content") or msg.get("reasoning_content") or ""
-                from skills.apps import reemplazar_urls_por_nombre_natural
-                return reemplazar_urls_por_nombre_natural(str(res).strip())
-    except Exception:
-        pass
+    for puerto in (1234, 8081):
+        try:
+            req = Request(
+                f"http://127.0.0.1:{puerto}/v1/chat/completions",
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+            )
+            with urlopen(req, timeout=15) as resp:
+                datos = json.loads(resp.read().decode("utf-8"))
+                choices = datos.get("choices") or []
+                if choices:
+                    msg = choices[0].get("message") or {}
+                    res = msg.get("content") or msg.get("reasoning_content") or ""
+                    if res:
+                        from skills.apps import reemplazar_urls_por_nombre_natural
+                        return reemplazar_urls_por_nombre_natural(str(res).strip())
+        except Exception:
+            continue
     return None
 
 
@@ -579,7 +549,7 @@ def obtener_contexto_pantallas(pregunta_usuario: str = "", b64: str | None = Non
         f"- Monitores físicos detectados: {len(monitores)} | Monitores visibles (VERDE): {len(visibles)} | Monitores privados (ROJO): {len(monitores) - len(visibles)}",
     ]
 
-    # Ojo multimodal de visión en tiempo real (Gemma Vision local)
+    # Ojo multimodal de visión en tiempo real (Qwen-Vision local)
     try:
         b64_activo = b64
         if b64_activo is None:
@@ -588,7 +558,7 @@ def obtener_contexto_pantallas(pregunta_usuario: str = "", b64: str | None = Non
                 b64_activo = keyframe_stream.get("b64")
         vision_desc = analizar_pantalla_multimodal(b64_activo, pregunta_usuario)
         if vision_desc:
-            lineas.append("\n[DESCRIPCIÓN VISUAL EXACTA EN TIEMPO REAL - OJO MULTIMODAL GEMMA-VISION]:")
+            lineas.append("\n[DESCRIPCIÓN VISUAL EXACTA EN TIEMPO REAL - OJO MULTIMODAL QWEN-VISION]:")
             lineas.append(vision_desc)
             lineas.append("")
     except Exception:
