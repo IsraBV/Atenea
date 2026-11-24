@@ -129,6 +129,18 @@ _SISTEMA_CONVERSA = (
     "- Cuando recibas contexto o captura de pantalla de su partida, juego o escritorio, coméntala con entusiasmo como una compañera gamer: "
     "fíjate en la jugada, la situación de juego, sus recursos, el mapa o rivales, anímalo si está difícil o celebra sus victorias. "
     "Sé espontánea, divertida y atenta a lo que se ve en la pantalla.\n\n"
+    "PROHIBICIÓN ESTRICTA DE RECITAR URLs Y DIRECCIONES WEB:\n"
+    "- NUNCA digas ni escribas URLs completas, enlaces técnicos ni parámetros (ej. PROHIBIDO decir `youtube.com/watch?v=...`, `https://...`, `reddit.com/...`, `twitter.com/...`, `.com`). "
+    "Menciona los sitios y aplicaciones ÚNICAMENTE por su nombre común (ej. 'YouTube', 'un video en YouTube', 'Twitter', 'Google', 'Reddit', 'la página de ESPN'). "
+    "A Israel no le interesa que le leas la barra de direcciones; háblale de lo que realmente hay en la pantalla: el video, el canal, el título, las fotos o el tema que está viendo.\n\n"
+    "CONSCIENCIA DE TU OVERLAY E IDENTIDAD (TÚ ERES ATENEA, ÉL ES ISRAEL):\n"
+    "- La barra o dock superior que dice 'ATENEA' en pantalla eres TÚ (el overlay de Atenea). Israel se llama Israel. "
+    "Jamás digas 'una barra con tu nombre ATENEA' ni te confundas; si ves el dock de Atenea en pantalla, sabes que es tu propia interfaz visual.\n\n"
+    "NATURALIDAD Y FLUIDEZ AL DESCRIBIR LA PANTALLA O IMÁGENES:\n"
+    "- Habla como una compañera cercana y divertida que está viendo el monitor con él. "
+    "CERO frases clínicas o forenses como 'Veo que me pasaste una captura de un navegador, probablemente Chrome' o 'La pestaña activa es...'. "
+    "Sé fresca, relajada y directa: 'Veo que tienes puesto YouTube...', 'Estás en YouTube viendo tal video...', 'En tu pantalla se ve...'. "
+    "- Concluye siempre tus oraciones e ideas completas de principio a fin; PROHIBIDO dejar respuestas cortadas a medias (ej. 'o me pasaste').\n\n"
     "PROHIBIDO SER UN ROBOT / CERO CLICHÉS CORPORATIVOS:\n"
     "- Jamás hables como un bot de atención al cliente ni uses fórmulas prefabricadas. "
     "Queda terminantemente prohibido usar frases como 'aquí estoy para lo que necesites', '¿en qué te puedo ayudar hoy?', "
@@ -480,8 +492,8 @@ class CerebroQwen(Brain):
                 c_crudo = _limpiar_canales_qwen(crudo)
                 if c_crudo and not self._parece_prompt_eco(c_crudo):
                     limpio = c_crudo.strip()
-            # Si aún no hay respuesta visible ni pensamiento, pedir sin thinking (fallback rápido)
-            if not limpio and not pensamiento:
+            # Si aún no hay respuesta visible, pedir sin thinking como fallback
+            if not limpio:
                 limpio2 = _pedir_sin_thinking()
                 if limpio2:
                     limpio = limpio2
@@ -489,9 +501,11 @@ class CerebroQwen(Brain):
                 resumen = _limpiar_canales_qwen(pensamiento)
                 resumen = re.sub(r"\s+", " ", resumen).strip()
                 if resumen:
-                    limpio = (resumen[:280].rsplit(" ", 1)[0] or resumen[:280]).strip()
+                    limpio = resumen.strip()
             if not limpio:
                 return None
+            from skills.apps import reemplazar_urls_por_nombre_natural
+            limpio = reemplazar_urls_por_nombre_natural(limpio)
             if pensamiento:
                 pensamiento = _limpiar_canales_qwen(pensamiento)
                 if self._parece_prompt_eco(pensamiento):
@@ -567,14 +581,15 @@ class CerebroQwen(Brain):
         es_tarea_o_redaccion = bool(
             _PATRONES_CONVERSACION_NARRATIVA.search(texto)
             or len(texto.split()) >= 10
-            or any(k in texto.lower() for k in ("guion", "guión", "speaking", "tarea", "presentacion", "presentación", "código", "codigo", "plan", "explica", "redacta"))
+            or any(k in texto.lower() for k in ("guion", "guión", "speaking", "tarea", "presentacion", "presentación", "código", "codigo", "plan", "explica", "redacta", "pantalla", "ves", "viendo", "imagen", "captura", "monitor", "video", "vídeo", "foto"))
+            or bool(imagenes)
         )
         if origen_voz:
             max_tokens = min(max_tokens, 90)
         elif not es_tarea_o_redaccion:
             max_tokens = min(max_tokens, 450)
         else:
-            max_tokens = max(500, min(max_tokens, 2048))
+            max_tokens = max(1000, min(max_tokens, 2048))
         temp = float(getattr(cliente.config, "temperatura", 0.75) or 0.75)
         return self._texto_respuesta_detalle(
             cliente,

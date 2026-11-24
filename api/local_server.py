@@ -758,12 +758,17 @@ def crear_app(
                     b64_in, prompt_usuario=texto, es_imagen_adjunta=True
                 )
                 if analisis_img:
+                    from skills.apps import reemplazar_urls_por_nombre_natural
+                    img_limpia = reemplazar_urls_por_nombre_natural(analisis_img)
                     contexto_pantallas = (
                         "[IMAGEN ADJUNTA/PEGADA POR ISRAEL EN EL CHAT - ANÁLISIS VISUAL DE ALTA FIDELIDAD]:\n"
-                        f"{analisis_img}\n\n"
-                        "[INSTRUCCIÓN ESTRICTA]: Israel acaba de pegar o adjuntar esta imagen directamente en el chat. "
-                        "Describe con total fidelidad lo que se observa en ella y responde directamente a su mensaje basándote en la descripción visual de arriba. "
-                        "NO hables de monitores en rojo ni de compartir pantalla; esta es una imagen de archivo adjunta."
+                        f"{img_limpia}\n\n"
+                        "[INSTRUCCIÓN ESTRICTA PARA ATENEA]: Israel acaba de pegar o adjuntar esta imagen directamente en el chat.\n"
+                        "- Comenta lo que se observa de forma 100% natural, cercana y relajada como su compañera que está viendo el monitor con él (ej. 'Veo que estás en YouTube...', 'Tienes abierto...').\n"
+                        "- PROHIBIDO usar lenguaje robótico o forense como 'Veo que me pasaste una captura de un navegador' o 'La pestaña activa es...'.\n"
+                        "- PROHIBIDO terminantemente recitar URLs, enlaces técnicos o parámetros (como 'youtube.com/watch?...'). Refiérete a las webs y apps solo por su nombre común (YouTube, Discord, Chrome, etc.).\n"
+                        "- IDENTIDAD CLARA: La barra o dock superior que dice 'ATENEA' eres TÚ misma (el overlay de Atenea). Israel se llama Israel; jamás digas 'una barra con tu nombre ATENEA'.\n"
+                        "- Termina siempre tu respuesta con ideas y oraciones completas, sin cortar la frase a medias."
                     )
                 if pid:
                     progreso.registrar_paso(pid, "Gemma-Vision analyzed attached image successfully", "search")
@@ -828,8 +833,10 @@ def crear_app(
                 else:
                     prompt_img = (
                         f"{contexto_pantallas}\n\n"
-                        "[INSTRUCCIÓN ESTRICTA DE VISIÓN EN VIVO]: Describe con fidelidad absoluta lo que se ve en la pantalla en este momento según el reporte visual de arriba. "
-                        "NO inventes aplicaciones ni repitas cosas de mensajes anteriores (como Spotify o Discord si no están visibles ahora en la pantalla).\n\n"
+                        "[INSTRUCCIÓN ESTRICTA DE VISIÓN EN VIVO]: Describe con fidelidad absoluta y lenguaje natural lo que se ve en la pantalla en este momento según el reporte visual de arriba. "
+                        "PROHIBIDO decir URLs completas, enlaces web o parámetros técnicos (como 'youtube.com/watch?...'); nombra las apps o webs por su nombre común (YouTube, etc.). "
+                        "NO inventes aplicaciones ni repitas cosas de mensajes anteriores (como Spotify o Discord si no están visibles ahora en la pantalla). "
+                        "La barra superior 'ATENEA' eres TÚ misma (el overlay de Atenea), no el nombre de Israel.\n\n"
                         f"Pregunta de Israel:\n{prompt_img}"
                     )
             if contexto_proyecto:
@@ -851,6 +858,8 @@ def crear_app(
                 historial=hist_filtrado,
                 origen_voz=peticion.origen_voz,
             )
+            from skills.apps import reemplazar_urls_por_nombre_natural
+            respuesta = reemplazar_urls_por_nombre_natural(respuesta)
             orch.auditar(accion="conversacion", parametros={"chars": len(texto), "imagenes": len(imagenes), "chat_id": chat_id}, nivel=0, decision="aceptada", resultado=respuesta)
             orch.registrar_texto(texto or "[imagen]", "conversacion", "aceptada", 0)
             pasos_hist = progreso.obtener_pasos(pid)

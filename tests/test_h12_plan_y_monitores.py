@@ -111,3 +111,47 @@ def test_obtener_contexto_pantallas_incluye_nombres_hardware(monkeypatch):
     assert "LG TV (Izquierdo)" in ctx
     assert "MSI MAG 244F (Centro / Principal)" in ctx
     assert "IBM L171 (Derecho)" in ctx
+
+
+def test_reemplazar_urls_por_nombre_natural():
+    """Verifica que las URLs técnicas se transformen en nombres comunes y se limpien frases de la URL."""
+    from skills.apps import reemplazar_urls_por_nombre_natural
+    texto_con_url = "La pestaña activa es de YouTube y la URL dice claramente `youtube.com/watch?v=2t8qQdFSH`."
+    limpio = reemplazar_urls_por_nombre_natural(texto_con_url)
+    assert "youtube.com" not in limpio
+    assert "watch?v=" not in limpio
+    assert "YouTube" in limpio
+
+    texto_https = "Abriendo https://www.twitch.tv/streamer y https://discord.com"
+    limpio_https = reemplazar_urls_por_nombre_natural(texto_https)
+    assert "https://" not in limpio_https
+    assert "Twitch" in limpio_https
+    assert "Discord" in limpio_https
+
+
+def test_acuse_abrir_app_dice_solo_nombre():
+    """Verifica que al abrir una web o app, el acuse devuelva directamente el nombre limpio (ej. 'YouTube', 'Discord')."""
+    from core.ack import acuse_para
+    assert acuse_para("abrir_aplicacion", {"app": "chrome", "argumento": "https://youtube.com"}) == "YouTube"
+    assert acuse_para("abrir_aplicacion", {"app": "spotify"}) == "Spotify"
+    assert acuse_para("abrir_aplicacion", {"app": "discord"}) == "Discord"
+
+
+def test_qwen_aumenta_tokens_para_consultas_visuales():
+    """Verifica que consultas de visión ('qué ves', imágenes) reciban presupuesto de tokens alto."""
+    cerebro = CerebroQwen()
+    cliente = MagicMock()
+    cliente.config.habilitado = True
+    cliente.config.max_tokens = 1500
+    cliente.config.temperatura = 0.7
+    cerebro._cliente_activo = MagicMock(return_value=cliente)
+    cerebro._texto_respuesta_detalle = MagicMock(return_value={"texto": "En YouTube tienes puesto un video..."})
+
+    cerebro.conversar_detalle(
+        "Me puedes decir que es lo que ves ahorita.",
+        historial=[],
+    )
+    args = cerebro._texto_respuesta_detalle.call_args[0]
+    tokens_usados = args[3]
+    assert tokens_usados >= 1000, f"Se esperaban >= 1000 tokens para consulta visual, se obtuvo {tokens_usados}"
+

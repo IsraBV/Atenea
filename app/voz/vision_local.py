@@ -481,33 +481,40 @@ def analizar_pantalla_multimodal(
     if es_imagen_adjunta:
         prompt_texto = (
             f"El usuario adjuntó o pegó esta imagen en el chat con el siguiente texto o duda: '{prompt_usuario}'.\n"
-            "Describe de forma detallada, precisa y exacta qué contiene esta imagen (textos legibles, interfaz, diagramas, figuras, fotos o elementos visuales) en español:"
+            "Describe de forma detallada, precisa y exacta qué contiene esta imagen (textos legibles, interfaz, diagramas, figuras, fotos o elementos visuales) en español.\n"
+            "REGLA CRUCIAL: NUNCA transcribas URLs completas ni direcciones web (como 'youtube.com/watch?...', 'https://...', '.com'). "
+            "Nombra la plataforma o app (ej. YouTube, Chrome) y enfócate en el contenido real (título del video, canal, imágenes, textos visibles)."
             if prompt_usuario
             else (
                 "Describe de forma detallada, clara y directa todo lo que contiene esta imagen adjunta "
-                "(textos visibles, secciones, aplicaciones, fotos, menús o elementos visuales) en español:"
+                "(textos visibles, secciones, aplicaciones, fotos, menús o elementos visuales) en español.\n"
+                "REGLA CRUCIAL: NUNCA transcribas URLs completas ni direcciones web (como 'youtube.com/watch?...'). Nombra el sitio o app (ej. YouTube) y describe el contenido real."
             )
         )
         sys_content = (
             "Eres el ojo visual de Atenea. Describe directamente, con exactitud y sin rodeos lo que contiene esta imagen adjunta en el chat "
-            "(textos legibles, diagramas, ventanas, menús, gráficos, fotos). No pongas advertencias ni digas que eres una IA. "
-            "Responde siempre en español."
+            "(textos legibles, diagramas, ventanas, menús, gráficos, fotos). "
+            "PROHIBIDO recitar URLs o enlaces técnicos: nombra el sitio o programa (ej. YouTube) y describe el contenido. "
+            "No pongas advertencias ni digas que eres una IA. Responde siempre en español."
         )
     else:
         prompt_texto = (
             f"El usuario pregunta sobre la pantalla: '{prompt_usuario}'.\n"
             "Describe de forma detallada, precisa y exacta qué ventanas, programas, vídeos (títulos y contenido), "
-            "menús, páginas web o elementos se muestran en esta pantalla compartida en español:"
+            "menús, páginas web o elementos se muestran en esta pantalla compartida en español.\n"
+            "REGLA CRUCIAL: NUNCA transcribas URLs completas ni direcciones web (como 'youtube.com/watch?...'). Nombra la plataforma o app (ej. YouTube, Chrome) y enfócate en el contenido real."
             if prompt_usuario
             else (
                 "Describe de forma clara, directa y exacta todo lo que se ve en esta pantalla compartida "
-                "(ventanas abiertas, vídeos, aplicaciones, páginas web, menús, textos y contenido multimedia) en español:"
+                "(ventanas abiertas, vídeos, aplicaciones, páginas web, menús, textos y contenido multimedia) en español.\n"
+                "REGLA CRUCIAL: NUNCA transcribas URLs completas ni direcciones web. Nombra la app o sitio (ej. YouTube) y describe el contenido."
             )
         )
         sys_content = (
             "Eres el ojo visual de Atenea. Describe directamente, con exactitud y sin rodeos lo que se ve en la pantalla compartida "
-            "(ventanas, programas, vídeos, contenido multimedia, páginas web, pestañas, menús, textos y gráficos). No pongas advertencias ni digas que eres una IA. "
-            "Responde siempre en español."
+            "(ventanas, programas, vídeos, contenido multimedia, páginas web, pestañas, menús, textos y gráficos). "
+            "PROHIBIDO recitar URLs o enlaces técnicos: nombra el sitio o programa y describe qué se ve. "
+            "No pongas advertencias ni digas que eres una IA. Responde siempre en español."
         )
 
     payload = {
@@ -540,7 +547,8 @@ def analizar_pantalla_multimodal(
             if choices:
                 msg = choices[0].get("message") or {}
                 res = msg.get("content") or msg.get("reasoning_content") or ""
-                return str(res).strip()
+                from skills.apps import reemplazar_urls_por_nombre_natural
+                return reemplazar_urls_por_nombre_natural(str(res).strip())
     except Exception:
         pass
     return None

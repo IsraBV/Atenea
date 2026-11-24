@@ -43,9 +43,9 @@ def acuse_para(accion: str, parametros: dict[str, Any] | None) -> str:
         arg = str(p.get("argumento", "") or "").strip()
         from skills.apps import limpiar_nombre_app_o_web
         if app in {"edge", "chrome", "firefox", "brave", "navegador"} and arg:
-            return f"Abriendo {limpiar_nombre_app_o_web(arg)}."
+            return limpiar_nombre_app_o_web(arg)
         nombre_bonito = limpiar_nombre_app_o_web(app)
-        return f"Abriendo {nombre_bonito}."
+        return nombre_bonito
     if accion == "spotify_reproducir":
         return random.choice(_SPOTIFY)  # nosec B311
     if accion in {"leer_archivo", "listar_archivos"}:

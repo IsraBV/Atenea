@@ -82,6 +82,50 @@ def limpiar_nombre_app_o_web(nombre: str) -> str:
     return n.capitalize() if n else "la aplicación"
 
 
+def reemplazar_urls_por_nombre_natural(texto: str) -> str:
+    """Reemplaza URLs y enlaces técnicos (youtube.com/watch?v=..., https://...) por el nombre natural del sitio."""
+    if not isinstance(texto, str) or not texto:
+        return ""
+    mapeo = {
+        "youtube": "YouTube",
+        "twitch": "Twitch",
+        "spotify": "Spotify",
+        "discord": "Discord",
+        "github": "GitHub",
+        "whatsapp": "WhatsApp",
+        "chatgpt": "ChatGPT",
+        "facebook": "Facebook",
+        "instagram": "Instagram",
+        "tiktok": "TikTok",
+        "netflix": "Netflix",
+        "kick": "Kick",
+        "google": "Google",
+        "reddit": "Reddit",
+        "twitter": "Twitter/X",
+        "x": "X",
+        "espn": "ESPN",
+    }
+
+    def _repl(m: re.Match) -> str:
+        sitio = m.group(1).lower()
+        return mapeo.get(sitio, m.group(1).capitalize())
+
+    # Reemplazar URLs completas con o sin protocolo, comillas o backticks
+    patron_url = re.compile(
+        r'[`"\'\\]?(?:https?://)?(?:www\.)?([a-zA-Z0-9-]+)\.(?:com|org|net|tv|io|co|mx|es|app|ai|dev|live)(?:/[^\s`"\'\\]*)?[`"\'\\]?',
+        re.IGNORECASE,
+    )
+    resultado = patron_url.sub(_repl, texto)
+    # Limpiar frases robóticas sobre la URL
+    resultado = re.sub(
+        r'(?:,\s*)?(?:y\s+)?(?:la|tu)?\s*URL\s+(?:es|dice(?:\s+claramente)?)\s*(?:en\s+|de\s+)?\w*',
+        '',
+        resultado,
+        flags=re.IGNORECASE,
+    )
+    return resultado
+
+
 def resolver_url(objetivo: str) -> str:
     obj = (objetivo or "").strip()
     if not obj:
@@ -211,7 +255,7 @@ def abrir_aplicacion(parametros: Any, permisos: Any) -> str:
             subprocess.Popen(cmd, shell=False)
             if "search?q=" in (url_dest or ""):
                 return f"Investigando '{argumento}' en el navegador"
-            return f"Abriendo {limpiar_nombre_app_o_web(argumento or app_id)}"
+            return limpiar_nombre_app_o_web(argumento or app_id)
 
         if url_dest:
             try:
@@ -225,7 +269,7 @@ def abrir_aplicacion(parametros: Any, permisos: Any) -> str:
                 webbrowser.open(url_dest)
             if "search?q=" in url_dest:
                 return f"Investigando '{argumento}' en el navegador"
-            return f"Abriendo {limpiar_nombre_app_o_web(argumento or app_id)}"
+            return limpiar_nombre_app_o_web(argumento or app_id)
 
     ejecutable = permisos.ejecutable_de(app_id)
     nombre = str(getattr(parametros, "app", "") or "").strip() or app_id
@@ -256,8 +300,8 @@ def abrir_aplicacion(parametros: Any, permisos: Any) -> str:
                 subprocess.Popen(cmd, shell=False)  # nosec B603
 
         if url_dest:
-            return f"Abriendo {limpiar_nombre_app_o_web(argumento or url_dest)}"
-        return f"Abriendo {limpiar_nombre_app_o_web(nombre or app_id)}"
+            return limpiar_nombre_app_o_web(argumento or url_dest)
+        return limpiar_nombre_app_o_web(nombre or app_id)
 
     # Accesos directos (.url/.lnk): abrir como doble click
     ruta = Path(ejecutable)
@@ -339,8 +383,8 @@ def abrir_aplicacion(parametros: Any, permisos: Any) -> str:
     subprocess.Popen(cmd, shell=False, cwd=cwd)  # nosec B603
 
     if url_dest:
-        return f"Abriendo {limpiar_nombre_app_o_web(argumento or url_dest)}"
-    return f"Abriendo {limpiar_nombre_app_o_web(nombre or ruta.stem or ejecutable)}"
+        return limpiar_nombre_app_o_web(argumento or url_dest)
+    return limpiar_nombre_app_o_web(nombre or ruta.stem or ejecutable)
 
 
 def abrir_pestanas_skill(parametros: Any, permisos: Any = None) -> str:
