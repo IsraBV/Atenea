@@ -262,7 +262,7 @@ def _buscar_escritorio(nombre: str) -> list[dict[str, str]]:
         Path(os.environ.get("USERPROFILE", "")) / "Desktop",
         Path(os.environ.get("PUBLIC", "")) / "Desktop",
     ]
-    tokens = [t for t in re.split(r"[,o\s_]+", consulta) if len(t) >= 3 and t not in ("para", "este", "esta", "con", "juego", "abrir")]
+    tokens = [t for t in re.split(r"[,\s_]+", consulta) if len(t) >= 4 and t not in ("para", "este", "esta", "con", "juego", "abrir", "apps", "programa", "aplicacion")]
     candidatos: list[dict[str, str]] = []
     for d in desktops:
         if not d.is_dir():
@@ -377,7 +377,7 @@ def resolver_app(nombre: str) -> dict[str, Any] | None:
     if limpio and limpio not in terminos:
         terminos.append(limpio)
     # Extraer palabras/tokens clave para juegos o apps compuestas (ej. 'batman', 'arkham', 'god of war', 'cs2')
-    sub_tokens = [t for t in re.split(r"[,o\s_]+", limpio) if len(t) >= 4 and t not in ("juego", "abrir", "podrias", "este", "para", "silum")]
+    sub_tokens = [t for t in re.split(r"[,\s_]+", limpio) if len(t) >= 4 and t not in ("juego", "abrir", "podrias", "este", "para", "silum", "apps", "programa", "aplicacion")]
     for st in sub_tokens:
         if st not in terminos:
             terminos.append(st)

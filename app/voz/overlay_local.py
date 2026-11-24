@@ -364,11 +364,15 @@ class OverlayLocal:
         self._vision_expandido = False
         self._base_height = 54
         self._obs_height = 160
-        self._vision_height = 136
+        self._vision_height = 148
         self._vision_subframe: Any = None
         self._lbl_vision_resumen: Any = None
         self._mon_cards_frame: Any = None
         self._mon_card_btns: list[Any] = []
+        self._vision_modo_en_vivo = False
+        self._btn_modo_stream: Any = None
+        self._hilo_stream_activo = False
+        self._btn_chat_lg: Any = None
         self._dock_target_alpha = 0.97
         self._base = os.environ.get("ATENEA_API_URL", "http://127.0.0.1:8765").strip()
         self._token = _leer_token()
@@ -831,6 +835,84 @@ class OverlayLocal:
 
         threading.Thread(target=_hilo_comentar, daemon=True, name="atenea-comentar-pantallas").start()
 
+    def _toggle_modo_stream(self) -> None:
+        """Alterna entre Modo Captura Manual y Modo Transmisión En Vivo adaptativo."""
+        self._vision_modo_en_vivo = not getattr(self, "_vision_modo_en_vivo", False)
+        if self._vision_modo_en_vivo:
+            if self._btn_modo_stream is not None:
+                self._btn_modo_stream.config(
+                    text="🔴 Modo: En Vivo",
+                    bg="#B91C1C",
+                    fg="#FFFFFF",
+                    activebackground="#DC2626",
+                )
+            self.mostrar("🔴 Transmisión en vivo activada: Atenea ve tus pantallas en tiempo real", color="#34D399")
+            self._iniciar_bucle_stream_en_vivo()
+        else:
+            if self._btn_modo_stream is not None:
+                self._btn_modo_stream.config(
+                    text="📸 Modo: Captura",
+                    bg="#1E1B2E",
+                    fg="#A78BFA",
+                    activebackground=PURPLE,
+                )
+            self.mostrar("📸 Modo Captura Manual activado (Atenea solo captura cuando lo solicites)", color="#C4B5FD")
+
+    def _iniciar_bucle_stream_en_vivo(self) -> None:
+        """Mantiene un bucle en segundo plano que actualiza fotogramas adaptativos de las pantallas verdes."""
+        if getattr(self, "_hilo_stream_activo", False):
+            return
+        self._hilo_stream_activo = True
+
+        def _bucle() -> None:
+            from app.voz import vision_local
+            while getattr(self, "_vision_modo_en_vivo", False) and not self._stop.is_set():
+                try:
+                    visibles = vision_local.cargar_monitores_visibles()
+                    if visibles:
+                        vision_local.actualizar_stream_keyframe(self.config.get("voz", {}))
+                except Exception:
+                    pass
+                time.sleep(4.0)
+            self._hilo_stream_activo = False
+
+        threading.Thread(target=_bucle, daemon=True, name="atenea-stream-en-vivo").start()
+
+    def _hablar_con_seguidores_lg(self) -> None:
+        """Captura el chat en el monitor LG y pide a Atenea saludar y conversar con los seguidores."""
+        self.mostrar("💬 Leyendo el chat de tus seguidores en la pantalla LG...", color="#38BDF8")
+
+        def _hilo() -> None:
+            token = self._token or _leer_token()
+            try:
+                from app.voz import vision_local
+                datos_lg = vision_local.capturar_chat_pantalla_lg()
+                lineas_ocr = datos_lg.get("lineas_ocr", [])
+                texto_chat = "\n".join(f"- {l}" for l in lineas_ocr[:15]) if lineas_ocr else "No se detectó texto claro en la pantalla LG en este instante."
+                b64_lg = datos_lg.get("b64")
+
+                prompt = (
+                    f"[CHAT DE SEGUIDORES EN LA PANTALLA LG]:\n"
+                    f"Mensajes visibles en pantalla:\n{texto_chat}\n\n"
+                    f"Comenta el chat con tu estilo amigable, saluda a los seguidores y cotorrea con ellos sobre el directo."
+                )
+                pid = f"lg{uuid.uuid4().hex[:10]}"
+                payload: dict[str, Any] = {
+                    "texto": prompt,
+                    "origen_voz": True,
+                    "progreso_id": pid,
+                    "es_chat_seguidores": True,
+                }
+                if b64_lg:
+                    payload["imagenes"] = [f"data:image/jpeg;base64,{b64_lg}"]
+                res = _api_post(self._base, "/chat", token, payload, timeout=60.0)
+                msg = res.get("mensaje") or "¡Un saludo a todos los seguidores en el stream!" if res else "Atenea tardó en responder."
+                self._animar_subtitulo("✨ Atenea al chat: ", f'"{msg}"', color="#38BDF8", velocidad_ms=16)
+            except Exception as exc:
+                self.mostrar(f"Error al leer chat LG: {exc}", color="#EF6262")
+
+        threading.Thread(target=_hilo, daemon=True, name="atenea-chat-lg").start()
+
     def _toggle_obs_panel(self) -> None:
         self._obs_expandido = not self._obs_expandido
         if self._obs_expandido and self._vision_expandido:
@@ -1211,8 +1293,58 @@ class OverlayLocal:
 
         tk.Button(
             v_act,
-            text="🔄 Refrescar Monitores",
+            text="🔄 Refrescar",
             command=self._actualizar_ui_monitores,
+            bg=BG_HOVER,
+            fg=TEXT,
+            relief="flat",
+            bd=0,
+            padx=6,
+            pady=2,
+            cursor="hand2",
+            font=("Segoe UI", 8),
+        ).pack(side="left", padx=2)
+
+        btn_stream_mode = tk.Button(
+            v_act,
+            text="📸 Modo: Captura",
+            command=self._toggle_modo_stream,
+            bg="#1E1B2E",
+            fg="#A78BFA",
+            activebackground=PURPLE,
+            activeforeground="#FFFFFF",
+            relief="flat",
+            bd=0,
+            padx=7,
+            pady=2,
+            cursor="hand2",
+            font=("Segoe UI", 8, "bold"),
+        )
+        btn_stream_mode.pack(side="left", padx=2)
+        self._btn_modo_stream = btn_stream_mode
+
+        btn_chat_lg = tk.Button(
+            v_act,
+            text="💬 Chat Seguidores (LG)",
+            command=self._hablar_con_seguidores_lg,
+            bg=BG_HOVER,
+            fg="#38BDF8",
+            activebackground="#0284C7",
+            activeforeground="#FFFFFF",
+            relief="flat",
+            bd=0,
+            padx=7,
+            pady=2,
+            cursor="hand2",
+            font=("Segoe UI", 8, "bold"),
+        )
+        btn_chat_lg.pack(side="left", padx=2)
+        self._btn_chat_lg = btn_chat_lg
+
+        tk.Button(
+            v_act,
+            text="👁️ Comentar Ahora",
+            command=self._comentar_partida_directo,
             bg=BG_HOVER,
             fg=TEXT,
             relief="flat",

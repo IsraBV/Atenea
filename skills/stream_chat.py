@@ -135,7 +135,29 @@ def conectar_chat(canal: str) -> bool:
 
 
 def leer_chat_stream(parametros: Any, permisos: Any) -> str:
-    """Lee y comenta los mensajes recientes del chat de transmisión."""
+    """Lee y comenta los mensajes recientes del chat de transmisión en la pantalla LG o por WebSocket."""
+    monitor_pedido = str(getattr(parametros, "monitor", "") or "").upper()
+    mensajes = obtener_mensajes_recientes(limite=5)
+
+    # 1. Si no hay mensajes en el búfer WebSocket o si se solicita explícitamente LG, capturar de pantalla LG
+    if not mensajes or monitor_pedido == "LG":
+        try:
+            from app.voz import vision_local
+            datos_lg = vision_local.capturar_chat_pantalla_lg()
+            lineas_ocr = datos_lg.get("lineas_ocr", [])
+            if lineas_ocr:
+                comentarios = [l for l in lineas_ocr if len(l) > 3 and not l.startswith("http")][:6]
+                if comentarios:
+                    resumen_lg = "; ".join(f"'{c}'" for c in comentarios)
+                    opciones = [
+                        f"Leyendo el chat en tu pantalla LG: {resumen_lg}. ¡Un saludo enorme a todos en el directo!",
+                        f"En el chat de la pantalla LG veo que comentan: {resumen_lg}. ¡Qué buena onda la gente en el stream!",
+                        f"Esto es lo que están poniendo en el chat de la LG: {resumen_lg}. ¡Saludos a todos los seguidores!",
+                    ]
+                    return random.choice(opciones)
+        except Exception:
+            pass
+
     canal = str(getattr(parametros, "canal", "") or "").strip()
     if not canal:
         canal = os.environ.get("ATENEA_TWITCH_CANAL", "") or os.environ.get("STREAM_CANAL", "")
@@ -152,8 +174,8 @@ def leer_chat_stream(parametros: Any, permisos: Any) -> str:
                 f"El chat de #{canal} está muy tranquilo por ahora, no han llegado mensajes nuevos recientemente."
             )
         return (
-            "No tengo ningún canal de stream conectado. Puedes decirme: "
-            "'conectar al chat de [tu_canal]' o configurar la variable ATENEA_TWITCH_CANAL."
+            "El chat en tu pantalla LG está tranquilito por ahora, no veo mensajes nuevos en este momento. "
+            "¡Un saludo enorme a todos los seguidores que andan en el directo!"
         )
 
     # Formatear el resumen de mensajes para Atenea

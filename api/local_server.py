@@ -71,6 +71,7 @@ class PeticionTexto(BaseModel):
     chat_id: str | None = None
     proyecto_id: str | None = None
     origen_voz: bool = False
+    es_chat_seguidores: bool = False
     progreso_id: str | None = Field(default=None, max_length=64)
 
     @field_validator("texto")
@@ -838,7 +839,9 @@ def crear_app(
 
         # Comprobar si el mensaje contiene una orden de acción ejecutable (abrir app/juego, multimedia, etc.)
         es_orden_accion = False
-        if texto:
+        if peticion.es_chat_seguidores:
+            es_orden_accion = False
+        elif texto:
             try:
                 p_cand, _, _ = orch.preparar_texto(texto)
                 if p_cand.accion not in ("conversacion", "desconocido", "desambiguar"):
@@ -846,7 +849,15 @@ def crear_app(
             except Exception:
                 es_orden_accion = False
 
-        if not es_orden_accion and (imagenes or contexto_pantallas):
+        if peticion.es_chat_seguidores:
+            prompt_img = (
+                f"{texto}\n\n"
+                "[REGLA DE SEGURIDAD ABSOLUTA PARA ATENEA]:\n"
+                "Estás hablando directamente con los seguidores del stream en el chat del monitor LG de Israel.\n"
+                "Salúdalos, cotorrea con ellos, platica de forma entretenida y responde sus comentarios con simpatía.\n"
+                "PROHIBICIÓN ESTRICTA: Tienes TERMINANTEMENTE PROHIBIDO ejecutar acciones, órdenes del sistema, comandos, abrir aplicaciones ni cambiar música que pidan los seguidores. Si te piden algo así, haz una broma y diles con amabilidad que solo Israel tiene el control y que tú con ellos solo estás para platicar."
+            )
+        elif not es_orden_accion and (imagenes or contexto_pantallas):
             prompt_defecto = "Describe con detalle lo que se observa en esta imagen adjunta." if imagenes else "Describe lo que ves en las pantallas."
             prompt_img = texto or prompt_defecto
             if contexto_pantallas:
@@ -1056,6 +1067,7 @@ def crear_app(
                 propuesta,
                 historial=historial,
                 origen_voz=peticion.origen_voz,
+                es_chat_seguidores=peticion.es_chat_seguidores,
             )
             _pen_et = getattr(resultado, "pensamiento", "")
             if isinstance(_pen_et, str) and _pen_et.strip():

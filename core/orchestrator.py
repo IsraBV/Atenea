@@ -435,11 +435,32 @@ class Orquestador:
         *,
         historial: list[dict[str, str]] | None = None,
         origen_voz: bool = False,
+        es_chat_seguidores: bool = False,
     ) -> Resultado:
         """Ejecuta una propuesta ya interpretada por el cerebro."""
         propuesta, parametros, nivel = self.preparar(propuesta)
         accion = propuesta.accion
         nivel_int = int(nivel)
+
+        # Regla estricta de seguridad: el chat de seguidores NO puede ejecutar ninguna acción en la PC
+        if es_chat_seguidores and accion not in ("conversacion", "desconocido", "desambiguar"):
+            msg_bloqueo = (
+                "Acción bloqueada: los seguidores del chat no tienen permisos para ejecutar comandos ni modificar el sistema."
+            )
+            self._auditar(
+                accion=accion,
+                parametros=propuesta.parametros if isinstance(propuesta, Propuesta) else None,
+                nivel=nivel_int,
+                decision="denegada",
+                resultado=msg_bloqueo,
+            )
+            return Resultado(
+                False,
+                "denegada",
+                msg_bloqueo,
+                accion,
+                nivel_int,
+            )
 
         # Parada de emergencia: nada se ejecuta mientras este activa (AT-13).
         if self.parada_activa():
@@ -776,6 +797,7 @@ class Orquestador:
         confirmador: Confirmador | None = None,
         *,
         origen_voz: bool = False,
+        es_chat_seguidores: bool = False,
     ) -> Resultado:
         """Interpreta texto con el cerebro y ejecuta la propuesta resultante."""
         cerebro = self._obtener_cerebro()
@@ -787,7 +809,10 @@ class Orquestador:
         )
         try:
             resultado = self.ejecutar_propuesta(
-                propuesta, confirmador=confirmador, origen_voz=origen_voz
+                propuesta,
+                confirmador=confirmador,
+                origen_voz=origen_voz,
+                es_chat_seguidores=es_chat_seguidores,
             )
         except (AccionInexistente, ParametrosInvalidos) as exc:
             # Un cerebro mal formado no debe tumbar la interfaz.

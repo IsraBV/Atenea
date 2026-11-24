@@ -10,6 +10,8 @@ import json
 import os
 import re
 import sys
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -579,7 +581,12 @@ def obtener_contexto_pantallas(pregunta_usuario: str = "", b64: str | None = Non
 
     # Ojo multimodal de visión en tiempo real (Gemma Vision local)
     try:
-        vision_desc = analizar_pantalla_multimodal(b64, pregunta_usuario)
+        b64_activo = b64
+        if b64_activo is None:
+            keyframe_stream = obtener_ultimo_stream_keyframe()
+            if keyframe_stream:
+                b64_activo = keyframe_stream.get("b64")
+        vision_desc = analizar_pantalla_multimodal(b64_activo, pregunta_usuario)
         if vision_desc:
             lineas.append("\n[DESCRIPCIÓN VISUAL EXACTA EN TIEMPO REAL - OJO MULTIMODAL GEMMA-VISION]:")
             lineas.append(vision_desc)
@@ -640,4 +647,104 @@ def obtener_contexto_pantallas(pregunta_usuario: str = "", b64: str | None = Non
             lineas.append(f"* {etiqueta_mon} [resolución {ancho}x{alto}] [PRIVADO / EN ROJO]: Oculto por Israel (no tienes visión ni datos de este monitor).")
 
     return "\n".join(lineas)
+
+
+# ---------------------------------------------------------------------------
+# Modo Streaming En Vivo & Chat de Seguidores en Monitor LG
+# ---------------------------------------------------------------------------
+_STREAM_CACHE: dict[str, Any] = {
+    "b64": None,
+    "timestamp": 0.0,
+    "monitores": [],
+}
+_STREAM_LOCK = threading.Lock()
+
+
+def actualizar_stream_keyframe(voz: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """Captura un fotograma adaptativo liviano de las pantallas verdes activas para transmisión en vivo."""
+    cfg_voz = voz or {}
+    b64 = capturar_b64(cfg_voz, max_lado=640, calidad=50)
+    if not b64:
+        return None
+    visibles = list(cargar_monitores_visibles())
+    entry = {
+        "b64": b64,
+        "timestamp": time.time(),
+        "monitores": visibles,
+    }
+    with _STREAM_LOCK:
+        _STREAM_CACHE.update(entry)
+    return entry
+
+
+def obtener_ultimo_stream_keyframe(max_antiguedad_seg: float = 12.0) -> dict[str, Any] | None:
+    """Obtiene el último fotograma transmitido en vivo si no ha expirado."""
+    with _STREAM_LOCK:
+        ts = float(_STREAM_CACHE.get("timestamp") or 0.0)
+        b64 = _STREAM_CACHE.get("b64")
+        if b64 and (time.time() - ts) <= max_antiguedad_seg:
+            return dict(_STREAM_CACHE)
+    return None
+
+
+def capturar_chat_pantalla_lg(pregunta_chat: str = "Lee los comentarios visibles del chat") -> dict[str, Any]:
+    """Captura específicamente la pantalla LG (donde Israel ubica el chat de seguidores) y extrae sus mensajes."""
+    if not disponible():
+        return {"encontrado": False, "motivo": "visión no disponible", "lineas_ocr": [], "b64": None}
+    _asegurar_desktop_interactivo()
+
+    tel = obtener_telemetria()
+    monitores = tel.get("monitores", [])
+    if not monitores:
+        return {"encontrado": False, "motivo": "sin monitores detectados", "lineas_ocr": [], "b64": None}
+
+    # Localizar el monitor LG
+    mon_lg = None
+    for m in monitores:
+        nombre = str(m.get("nombre") or "").upper()
+        device = str(m.get("device") or "").upper()
+        if "LG" in nombre or "LG" in device:
+            mon_lg = m
+            break
+    if mon_lg is None:
+        # Fallback al primer monitor (en el setup de Israel es LG TV a la izquierda)
+        mon_lg = monitores[0]
+
+    bbox = (mon_lg.get("left", 0), mon_lg.get("top", 0), mon_lg.get("right", 1920), mon_lg.get("bottom", 1080))
+    lineas_ocr: list[str] = []
+    try:
+        from app.voz import ocr_local
+        lineas_ocr = ocr_local.extraer_texto_region(bbox=bbox, max_lineas=25)
+    except Exception:
+        lineas_ocr = []
+
+    # Captura b64 de la pantalla LG
+    b64_lg = None
+    try:
+        if ImageGrab is not None:
+            img = ImageGrab.grab(bbox=bbox, all_screens=True)
+            if img is not None:
+                w, h = img.size
+                lado = max(w, h)
+                if lado > 768:
+                    escala = 768 / float(lado)
+                    nuevo = (max(1, int(w * escala)), max(1, int(h * escala)))
+                    resample = getattr(getattr(__import__("PIL").Image, "Resampling", __import__("PIL").Image), "LANCZOS", 1)
+                    img = img.resize(nuevo, resample)
+                if img.mode not in ("RGB", "L"):
+                    img = img.convert("RGB")
+                buf = io.BytesIO()
+                img.save(buf, format="JPEG", quality=65, optimize=True)
+                b64_lg = base64.b64encode(buf.getvalue()).decode("ascii")
+    except Exception:
+        pass
+
+    return {
+        "encontrado": True,
+        "monitor": mon_lg.get("nombre", "LG"),
+        "bbox": bbox,
+        "lineas_ocr": lineas_ocr,
+        "b64": b64_lg,
+    }
+
 

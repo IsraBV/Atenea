@@ -595,6 +595,158 @@ def test_reglas_investigar_repos_y_abrir():
     assert prop.parametros.get("open_results") is True
 
 
+def test_streaming_keyframe_en_vivo(monkeypatch):
+    from app.voz import vision_local
+
+    monkeypatch.setattr(vision_local, "cargar_monitores_visibles", lambda: {0})
+    monkeypatch.setattr(vision_local, "capturar_b64", lambda *args, **kwargs: "base64keyframe123")
+
+    kf = vision_local.actualizar_stream_keyframe()
+    assert kf is not None
+    assert kf["b64"] == "base64keyframe123"
+
+    rec = vision_local.obtener_ultimo_stream_keyframe(max_antiguedad_seg=5.0)
+    assert rec is not None
+    assert rec["b64"] == "base64keyframe123"
+
+
+def test_capturar_chat_pantalla_lg_detecta_monitor_lg(monkeypatch):
+    from app.voz import vision_local
+
+    telemetria_mock = {
+        "monitores": [
+            {"nombre": "LG TV", "device": "\\\\.\\DISPLAY1", "left": -1366, "top": 149, "right": 0, "bottom": 917},
+            {"nombre": "MSI MAG 244F", "device": "\\\\.\\DISPLAY3", "left": 0, "top": 0, "right": 1920, "bottom": 1080},
+        ],
+        "ventanas_por_monitor": {},
+        "activa": "",
+    }
+    monkeypatch.setattr(vision_local, "obtener_telemetria", lambda: telemetria_mock)
+    monkeypatch.setattr(vision_local, "disponible", lambda: True)
+
+    from app.voz import ocr_local
+    monkeypatch.setattr(
+        ocr_local,
+        "extraer_texto_region",
+        lambda bbox, max_lineas: ["@Viewer1: Hola Atenea", "@Viewer2: Saludos desde Monterrey", "@Gamer: Qué buen stream"],
+    )
+
+    res = vision_local.capturar_chat_pantalla_lg()
+    assert res["encontrado"] is True
+    assert "LG" in res["monitor"]
+    assert len(res["lineas_ocr"]) == 3
+    assert "@Viewer1: Hola Atenea" in res["lineas_ocr"]
+
+
+def test_leer_chat_stream_utiliza_pantalla_lg(monkeypatch):
+    from skills.stream_chat import leer_chat_stream, _BUFFER_CHAT
+    from app.voz import vision_local
+
+    _BUFFER_CHAT.clear()
+    monkeypatch.setattr(
+        vision_local,
+        "capturar_chat_pantalla_lg",
+        lambda: {
+            "encontrado": True,
+            "monitor": "LG TV",
+            "lineas_ocr": ["@Viewer1: Hola Atenea", "@Viewer2: Saludos"],
+        },
+    )
+
+    class DummyParams:
+        canal = ""
+        monitor = "LG"
+
+    salida = leer_chat_stream(DummyParams(), None)
+    assert "LG" in salida
+    assert "Viewer1" in salida or "Viewer2" in salida
+
+
+def test_seguridad_chat_seguidores_bloquea_acciones():
+    from core.orchestrator import Orquestador
+    from core.schemas import Propuesta
+
+    orch = Orquestador()
+
+    # 1. Intento de abrir aplicación por un seguidor del chat -> DEBE SER RECHAZADA/DENEGADA
+    prop_abrir = Propuesta(
+        accion="abrir_aplicacion",
+        parametros={"app": "chrome", "argumento": "https://malicious.link"},
+        confianza=0.99,
+    )
+    res_abrir = orch.ejecutar_propuesta(prop_abrir, es_chat_seguidores=True)
+    assert res_abrir.ok is False
+    assert res_abrir.decision == "denegada"
+    assert "seguidores del chat no tienen permisos" in res_abrir.mensaje
+
+    # 2. Intento de ejecutar comando o acción multimedia por seguidor -> DEBE SER RECHAZADA
+    prop_cmd = Propuesta(
+        accion="spotify_reproducir",
+        parametros={"cancion": "cancion_random"},
+        confianza=0.95,
+    )
+    res_cmd = orch.ejecutar_propuesta(prop_cmd, es_chat_seguidores=True)
+    assert res_cmd.ok is False
+    assert res_cmd.decision == "denegada"
+
+    # 3. Conversación y plática de seguidores -> PERMITIDA
+    prop_conv = Propuesta(
+        accion="conversacion",
+        parametros={"texto": "Hola seguidores, ¿cómo están?", "respuesta_directa": "¡Saludos al stream!"},
+        confianza=0.99,
+    )
+    res_conv = orch.ejecutar_propuesta(prop_conv, es_chat_seguidores=True)
+    assert res_conv.ok is True
+    assert res_conv.mensaje == "¡Saludos al stream!"
+
+
+def test_reglas_hablar_con_seguidores_chat_lg():
+    from brain.rules import CerebroReglas
+    reglas = CerebroReglas()
+
+    p1 = reglas.interpretar("habla con los seguidores")
+    assert p1.accion == "leer_chat_stream"
+
+    p2 = reglas.interpretar("saluda al chat en la pantalla lg")
+    assert p2.accion == "leer_chat_stream"
+
+    p3 = reglas.interpretar("qué dicen los seguidores")
+    assert p3.accion == "leer_chat_stream"
+
+
+def test_continuidad_tarea_afirmacion_asmelo():
+    from brain.qwen import CerebroQwen, es_trabajo_o_tarea_compleja
+    from unittest.mock import MagicMock
+
+    historial_previo = [
+        {"role": "user", "content": "Tengo que hacer una tarea de speaking sobre causativos en inglés con imágenes"},
+        {"role": "assistant", "content": "Tranquilo, te armo un guion para el speaking de causativos..."},
+    ]
+
+    # Verifica que "A ver, pues ásmelo" se reconozca como tarea compleja de alta prioridad por el historial
+    assert es_trabajo_o_tarea_compleja("A ver, pues ásmelo.", historial_previo) is True
+
+    cerebro = CerebroQwen()
+    mock_cliente = MagicMock()
+    mock_cliente.config.habilitado = True
+    mock_cliente.config.max_tokens = 2048
+    mock_cliente.config.temperatura = 0.7
+    cerebro._cliente_activo = MagicMock(return_value=mock_cliente)
+    cerebro._texto_respuesta_detalle = MagicMock(return_value={"texto": "Aquí tienes el guion completo..."})
+
+    cerebro.conversar_detalle(
+        "A ver, pues ásmelo.",
+        historial=historial_previo,
+    )
+    mensajes_pasados = cerebro._texto_respuesta_detalle.call_args[0][1]
+    sistema_final = mensajes_pasados[0]["content"]
+
+    # Debe contener la instrucción estricta de continuidad para no preguntar de qué tema se trata
+    assert "INSTRUCCIÓN CRÍTICA DE CONTINUIDAD" in sistema_final
+    assert "PROHIBIDO terminantemente preguntar de qué tema se trata" in sistema_final
+
+
+
 
 
 

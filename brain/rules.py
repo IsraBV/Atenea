@@ -741,13 +741,19 @@ class CerebroReglas(Brain):
                 confianza=0.95,
             )
 
-        # --- leer chat del stream (N0) ---
-        if re.search(r"\b(?:lee(?:r)?|revisa(?:r)?|que\s+dice|comenta(?:r)?|saluda\s+al|habla\s+con\s+el)\s+(?:el\s+)?chat(?:\s+del?\s+stream|\s+de\s+twitch)?\b", t):
+        # --- leer chat del stream / hablar con seguidores en LG (N0) ---
+        if re.search(
+            r"\b(?:lee(?:r)?|revisa(?:r)?|qu[eé]\s+dice|comenta(?:r)?|saluda\s+(?:a\s+los|al)|habla\s+con\s+(?:los|el)|platica\s+con\s+(?:los|el))\s+"
+            r"(?:el\s+)?(?:chat|seguidores?|directo|stream)(?:\s+(?:del?\s+stream|de\s+twitch|en\s+(?:la\s+)?(?:pantalla\s+)?lg))?\b|"
+            r"\b(?:qu[eé]\s+dicen\s+los\s+seguidores|chat\s+(?:de\s+)?seguidores|chat\s+en\s+lg)\b",
+            t,
+            re.IGNORECASE,
+        ):
             m_canal = re.search(r"\bchat\s+(?:de\s+|del\s+canal\s+)([a-zA-Z0-9_]+)\b", t)
             canal_param = m_canal.group(1) if m_canal else ""
             return Propuesta(
                 accion="leer_chat_stream",
-                parametros={"canal": canal_param, "accion": "leer"},
+                parametros={"canal": canal_param, "accion": "leer", "monitor": "LG"},
                 confianza=0.95,
             )
 
