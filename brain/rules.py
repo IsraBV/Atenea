@@ -151,6 +151,120 @@ SITIOS_WEB_APERTURA = {
 
 
 _CONSULTA_PARTIDOS_PENDIENTE: dict[str, str] = {"consulta": ""}
+_DOCUMENTO_PENDIENTE: dict[str, Any] = {"tema": "", "cant": 1, "detalles": ""}
+
+
+def interpretar_documentos(texto: str) -> Propuesta | None:
+    """Interpreta solicitudes para crear o redactar documentos Word o LaTeX/PDF con desambiguación."""
+    t = normalizar(texto)
+    t = re.sub(r"[,¿?¡!.]+", " ", t).strip()
+
+    # Si hay una pregunta pendiente sobre el formato del documento (Word o LaTeX/PDF)
+    if _DOCUMENTO_PENDIENTE.get("tema"):
+        tema_prev = _DOCUMENTO_PENDIENTE["tema"]
+        cant_prev = _DOCUMENTO_PENDIENTE.get("cant", 1)
+        detalles_prev = _DOCUMENTO_PENDIENTE.get("detalles", "")
+        # Caso A: El usuario prefiere Word
+        if re.search(r"\b(?:word|docx|en word|en docx|el de word|hazlo en word|hazlos en word)\b", t, re.IGNORECASE):
+            _DOCUMENTO_PENDIENTE["tema"] = ""
+            if cant_prev > 1:
+                docs = [
+                    {"tipo": "word", "titulo": f"{tema_prev}_{i+1}", "contenido": f"Documento {i+1} sobre {tema_prev}.\n\n{detalles_prev}"}
+                    for i in range(cant_prev)
+                ]
+                return Propuesta(accion="crear_documento", parametros={"tipo": "word", "titulo": tema_prev, "documentos": docs}, confianza=1.0)
+            return Propuesta(accion="crear_documento", parametros={"tipo": "word", "titulo": tema_prev, "contenido": f"Documento sobre {tema_prev}.\n\n{detalles_prev}"}, confianza=1.0)
+
+        # Caso B: El usuario prefiere LaTeX o PDF
+        if re.search(r"\b(?:latex|tex|en latex|en tex|pdf|en pdf|el de latex|el de pdf|hazlo en latex|hazlo en pdf)\b", t, re.IGNORECASE):
+            _DOCUMENTO_PENDIENTE["tema"] = ""
+            tipo_sel = "pdf" if "pdf" in t.lower() else "latex"
+            if cant_prev > 1:
+                docs = [
+                    {"tipo": tipo_sel, "titulo": f"{tema_prev}_{i+1}", "contenido": f"Documento {i+1} sobre {tema_prev}.\n\n{detalles_prev}"}
+                    for i in range(cant_prev)
+                ]
+                return Propuesta(accion="crear_documento", parametros={"tipo": tipo_sel, "titulo": tema_prev, "documentos": docs}, confianza=1.0)
+            return Propuesta(accion="crear_documento", parametros={"tipo": tipo_sel, "titulo": tema_prev, "contenido": f"Documento sobre {tema_prev}.\n\n{detalles_prev}"}, confianza=1.0)
+
+    # Detectar si el usuario pide crear, redactar o hacer documentos
+    es_peticion_doc = bool(
+        re.search(
+            r"\b(?:hazme|haz|crea|crear|genera|generar|redacta|redactar|elabora|elaborar|prepara|preparar)\b.*?\b(?:documentos?|archivos?\s+(?:word|docx|latex|tex|pdf))\b",
+            t,
+            re.IGNORECASE,
+        )
+        or re.search(
+            r"\b(?:ocupo|necesito|quiero)\b.*?\b(?:haciendo|hacer|crear|generar|redactar)?\s+(?:el|un|los|dos|2)?\s*documentos?\b",
+            t,
+            re.IGNORECASE,
+        )
+        or re.search(
+            r"\b(?:documentos?)\b.*?\b(?:en\s+word|en\s+latex|en\s+pdf|con\s+puras\s+imagenes|guion|guión)\b",
+            t,
+            re.IGNORECASE,
+        )
+    )
+    if not es_peticion_doc:
+        return None
+
+    # Detectar cantidad
+    m_cant = re.search(r"\b(?:(\d+)|dos|tres|cuatro)\s+documentos?\b", t, re.IGNORECASE)
+    cant = 1
+    if m_cant:
+        val = m_cant.group(1) or m_cant.group(0).split()[0]
+        mapa = {"dos": 2, "tres": 3, "cuatro": 4}
+        cant = int(val) if val.isdigit() else mapa.get(val.lower(), 1)
+    elif "dos" in t or "2" in t:
+        cant = 2
+
+    tema = "documento_tarea"
+    m_tema = re.search(r"(?:sobre|de|tema|titulado|llamado)\s+([a-zA-Z0-9_\- ]{3,50})", texto, re.IGNORECASE)
+    if m_tema:
+        tema = re.sub(r"[^a-zA-Z0-9_\-]+", "_", m_tema.group(1).strip()).strip("_") or "documento"
+
+    # Si especificó Word explícitamente
+    if re.search(r"\b(?:word|docx)\b", t, re.IGNORECASE):
+        if cant > 1:
+            docs = [
+                {"tipo": "word", "titulo": f"{tema}_{i+1}", "contenido": f"Documento {i+1} sobre {tema}.\n\nGenerado por Atenea para: {texto}"}
+                for i in range(cant)
+            ]
+            return Propuesta(accion="crear_documento", parametros={"tipo": "word", "titulo": tema, "documentos": docs}, confianza=0.98)
+        return Propuesta(accion="crear_documento", parametros={"tipo": "word", "titulo": tema, "contenido": f"Documento sobre {tema}.\n\nGenerado por Atenea para: {texto}"}, confianza=0.98)
+
+    # Si especificó LaTeX explícitamente
+    if re.search(r"\b(?:latex|tex)\b", t, re.IGNORECASE):
+        if cant > 1:
+            docs = [
+                {"tipo": "latex", "titulo": f"{tema}_{i+1}", "contenido": f"Documento {i+1} sobre {tema}.\n\nGenerado por Atenea para: {texto}"}
+                for i in range(cant)
+            ]
+            return Propuesta(accion="crear_documento", parametros={"tipo": "latex", "titulo": tema, "documentos": docs}, confianza=0.98)
+        return Propuesta(accion="crear_documento", parametros={"tipo": "latex", "titulo": tema, "contenido": f"Documento sobre {tema}.\n\nGenerado por Atenea para: {texto}"}, confianza=0.98)
+
+    # Si especificó PDF directamente
+    if re.search(r"\b(?:pdf)\b", t, re.IGNORECASE):
+        if cant > 1:
+            docs = [
+                {"tipo": "pdf", "titulo": f"{tema}_{i+1}", "contenido": f"Documento {i+1} sobre {tema}.\n\nGenerado por Atenea para: {texto}"}
+                for i in range(cant)
+            ]
+            return Propuesta(accion="crear_documento", parametros={"tipo": "pdf", "titulo": tema, "documentos": docs}, confianza=0.98)
+        return Propuesta(accion="crear_documento", parametros={"tipo": "pdf", "titulo": tema, "contenido": f"Documento sobre {tema}.\n\nGenerado por Atenea para: {texto}"}, confianza=0.98)
+
+    # Si NO especificó formato -> Preguntar Word o LaTeX
+    _DOCUMENTO_PENDIENTE["tema"] = tema
+    _DOCUMENTO_PENDIENTE["cant"] = cant
+    _DOCUMENTO_PENDIENTE["detalles"] = texto
+    pregunta = (
+        f"¿Prefieres que te haga {'los ' + str(cant) + ' documentos' if cant > 1 else 'el documento'} en Word (.docx) o en LaTeX (.tex / .pdf)?"
+    )
+    return Propuesta(
+        accion="desambiguar",
+        parametros={"pregunta": pregunta, "texto": texto},
+        confianza=0.99,
+    )
 
 
 def interpretar_apertura_app(texto: str) -> Propuesta | None:
@@ -655,6 +769,11 @@ class CerebroReglas(Brain):
         nuevo = interpretar_medios(texto)
         if nuevo is not None:
             return nuevo
+
+        # --- documentos: crear, redactar o desambiguar Word vs LaTeX/PDF ---
+        prop_doc = interpretar_documentos(texto)
+        if prop_doc is not None:
+            return prop_doc
 
         # --- preguntas o comentarios sobre ver/mirar monitor o pantalla -> siempre conversacion ---
         if re.search(

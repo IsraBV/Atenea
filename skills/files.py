@@ -96,13 +96,42 @@ def crear_documento(parametros: Any, permisos: Any) -> str:
     if permisos.config.carpeta_salida is None:
         raise PermissionDenied("no hay carpeta de salida configurada")
     salida = permisos.validar_ruta(permisos.config.carpeta_salida, escritura=True)
+    if not salida.exists():
+        try:
+            salida.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
     if not salida.is_dir():
         raise PermissionDenied("la carpeta de salida no existe o no es directorio")
-    if len(parametros.contenido.encode("utf-8")) > _LIMITE_LECTURA:
+
+    # Soporte para múltiples documentos en una sola llamada
+    docs = getattr(parametros, "documentos", None)
+    if docs and isinstance(docs, list):
+        creados = []
+        for d in docs:
+            if isinstance(d, dict):
+                t_tipo = str(d.get("tipo", "word")).lower()
+                t_tit = str(d.get("titulo", "documento")).strip() or "documento"
+                t_cont = str(d.get("contenido", ""))
+                if len(t_cont.encode("utf-8")) > _LIMITE_LECTURA:
+                    creados.append(f"Error en '{t_tit}': contenido supera 1 MiB")
+                    continue
+                if t_tipo in ("latex", "pdf"):
+                    creados.append(_crear_latex(t_tit, t_cont, salida, permisos))
+                else:
+                    creados.append(_crear_word(t_tit, t_cont, salida))
+        if creados:
+            return "\n".join(creados)
+
+    # Documento individual
+    cont = getattr(parametros, "contenido", "") or ""
+    if len(cont.encode("utf-8")) > _LIMITE_LECTURA:
         raise ValueError("el contenido del documento supera el limite de 1 MiB")
-    if parametros.tipo == "word":
-        return _crear_word(parametros.titulo, parametros.contenido, salida)
-    return _crear_latex(parametros.titulo, parametros.contenido, salida, permisos)
+    tipo = getattr(parametros, "tipo", "word")
+    titulo = getattr(parametros, "titulo", "documento") or "documento"
+    if tipo in ("latex", "pdf"):
+        return _crear_latex(titulo, cont, salida, permisos)
+    return _crear_word(titulo, cont, salida)
 
 
 def _crear_word(titulo: str, contenido: str, salida: Path) -> str:

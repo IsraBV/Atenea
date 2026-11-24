@@ -2805,7 +2805,7 @@
 
     var t = document.createElement("div");
     t.className = "msg-text";
-    t.textContent = texto || "";
+    t.textContent = (texto !== undefined && texto !== null && String(texto).trim()) ? texto : (tipo === "yo" ? "[Mensaje]" : "Listo.");
     n.appendChild(t);
 
     if ((imagenes && imagenes.length) || (archivos && archivos.length)) {
@@ -3222,13 +3222,16 @@
       pendiente = null;
       var chat = $("chat");
       var ult = chat ? chat.lastElementChild : null;
-      var textoRespuesta = (r.mensaje || r.datos || JSON.stringify(r) || "").trim();
+      var textoRespuesta = (r.mensaje || (r.datos ? JSON.stringify(r.datos) : "") || "").trim();
+      if (!textoRespuesta && r.ok) {
+        textoRespuesta = "Operación completada exitosamente.";
+      }
       if (ult && ult.classList.contains("aten") && ult.textContent.trim() === textoRespuesta) {
         return;
       }
       var pasosRender = yaTienePasosVivo ? null : (r.pasos || null);
       var penRender = yaTienePasosVivo ? "" : (r.pensamiento || "");
-      mensaje(r.mensaje || r.datos || JSON.stringify(r), r.ok ? "aten" : "sis", penRender, null, null, pasosRender);
+      mensaje(textoRespuesta || (r.ok ? "Listo." : "No se pudo completar la respuesta."), r.ok ? "aten" : "sis", penRender, null, null, pasosRender);
     }
   }
 

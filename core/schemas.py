@@ -139,9 +139,10 @@ class ParamRuta(_Parametros):
 
 
 class ParamCrearDocumento(_Parametros):
-    tipo: Literal["word", "latex"]
-    titulo: str = Field(min_length=1, max_length=200)
+    tipo: Literal["word", "latex", "pdf"] = "word"
+    titulo: str = Field(default="documento", min_length=1, max_length=200)
     contenido: str = ""
+    documentos: list[dict[str, Any]] | None = None
 
 
 class ParamEditarArchivo(_Parametros):

@@ -1065,6 +1065,15 @@ def crear_app(
             elif propuesta.accion in {"guardar_nota", "save_note"}:
                 tit = str((propuesta.parametros or {}).get("titulo", "la nota"))
                 msg_conf = f"Voy a guardar la nota '{tit}'. ¿Confirmas?"
+            elif propuesta.accion == "crear_documento":
+                p_doc = propuesta.parametros or {}
+                docs = p_doc.get("documentos")
+                if docs and isinstance(docs, list):
+                    msg_conf = f"Voy a crear los {len(docs)} documentos solicitados en disco. ¿Confirmas?"
+                else:
+                    tit = str(p_doc.get("titulo", "documento"))
+                    tipo = str(p_doc.get("tipo", "word")).upper()
+                    msg_conf = f"Voy a crear el documento '{tit}' en formato {tipo}. ¿Confirmas?"
             elif propuesta.accion == "eliminar_archivo":
                 msg_conf = f"Voy a eliminar el archivo permanentemente. ¿Confirmas? (nivel {nivel.name})"
             else:
@@ -1111,6 +1120,7 @@ def crear_app(
             "save_note": f"Saving note '{_params.get('titulo', '')}'",
             "abrir_pestanas": f"Opening {len(_params.get('urls', []))} browser tabs",
             "open_tabs": f"Opening {len(_params.get('urls', []))} browser tabs",
+            "crear_documento": f"Creating document {_params.get('titulo', 'documento')}",
             "conversacion": "Thinking conversational response",
             "desconocido": "Thinking conversational response",
         }
@@ -1130,6 +1140,8 @@ def crear_app(
         d = resultado.to_dict()
         from skills.apps import sanitizar_texto_salida
         msg = sanitizar_texto_salida(str(d.get("mensaje") or ""))
+        if not msg:
+            msg = "Operación completada exitosamente."
         d["mensaje"] = msg
         pen = str(d.get("pensamiento") or "") if isinstance(d.get("pensamiento"), str) else ""
         pasos_hist = progreso.obtener_pasos(pid)

@@ -526,6 +526,11 @@ class Permisos:
             if self.config.carpeta_salida is None:
                 raise PermissionDenied("no hay carpeta de salida configurada")
             salida = self.validar_ruta(self.config.carpeta_salida, escritura=True)
+            if not salida.exists():
+                try:
+                    salida.mkdir(parents=True, exist_ok=True)
+                except OSError:
+                    pass
             if not salida.is_dir():
                 raise PermissionDenied("la carpeta de salida no existe o no es directorio")
         elif accion == "captura_pantalla":
