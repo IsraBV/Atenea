@@ -18,9 +18,11 @@ sin_confirmacion = true
 [voz]
 n1_sin_confirmacion = true
 stt_habilitado = true
-stt_idioma = "auto"
+stt_idioma = "es"
 tts_habilitado = true
 overlay_habilitado = true
+curiosidad_proactiva = true
+intervalo_curiosidad_minutos = 6
 ocr_habilitado = true
 ocr_fps_habilitado = true
 ocr_chat_habilitado = false

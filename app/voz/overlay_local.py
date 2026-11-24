@@ -383,6 +383,10 @@ class OverlayLocal:
         self._btn_vision: Any = None
         self._subtitulo_anim_id = 0
         self._ui_thread: threading.Thread | None = None
+        self._obs_sc_row: Any = None
+        self._ultimo_evento_usuario: float = time.time()
+        self._ultima_curiosidad: float = time.time()
+        self._curiosidad_en_curso: bool = False
 
     def disponible(self) -> bool:
         return tk is not None
@@ -843,11 +847,86 @@ class OverlayLocal:
 
     def _actualizar_escenas_obs(self) -> None:
         token = self._token or _leer_token()
-        estado = _api_get(self._base, "/obs/estado", token) if token else None
-        if isinstance(estado, dict):
+        if not token:
+            return
+
+        def tarea() -> None:
+            estado = _api_get(self._base, "/obs/estado", token)
+            if not isinstance(estado, dict):
+                return
             self._obs_estado = estado
+            escenas = estado.get("escenas") or []
+            escena_actual = str(estado.get("escena_actual", "") or "")
+            conectado = bool(estado.get("conectado", False))
+
+            if self._root is None:
+                return
+
+            def actualizar_ui() -> None:
+                if self._obs_sc_row is None:
+                    return
+                for w in self._obs_sc_row.winfo_children():
+                    try:
+                        w.destroy()
+                    except Exception:
+                        pass
+
+                lbl_color = TEXT_MUTED if conectado else "#EF4444"
+                lbl_txt = "Escenas (OBS):" if conectado else "Escenas (OBS cerrado):"
+                tk.Label(
+                    self._obs_sc_row,
+                    text=lbl_txt,
+                    bg=BG_CARD,
+                    fg=lbl_color,
+                    font=("Segoe UI", 8, "bold"),
+                ).pack(side="left", padx=(0, 6))
+
+                for sc in escenas:
+                    es_activa = (sc == escena_actual) and conectado
+                    btn_bg = PURPLE if es_activa else BG_PANEL
+                    btn_fg = "#FFFFFF" if es_activa else TEXT
+                    b = tk.Button(
+                        self._obs_sc_row,
+                        text=f"● {sc}" if es_activa else sc,
+                        command=lambda s=sc: self._ejecutar_accion_obs("escena", s),
+                        bg=btn_bg,
+                        fg=btn_fg,
+                        activebackground=PURPLE_SOFT,
+                        activeforeground="#FFFFFF",
+                        relief="flat",
+                        bd=0,
+                        padx=6,
+                        pady=2,
+                        cursor="hand2",
+                        font=("Segoe UI", 8, "bold" if es_activa else "normal"),
+                    )
+                    b.pack(side="left", padx=2)
+
+                tk.Button(
+                    self._obs_sc_row,
+                    text="🔄",
+                    command=self._actualizar_escenas_obs,
+                    bg=BG_CARD,
+                    fg=TEXT_MUTED,
+                    activebackground=BG_HOVER,
+                    activeforeground=TEXT,
+                    relief="flat",
+                    bd=0,
+                    padx=3,
+                    pady=2,
+                    cursor="hand2",
+                    font=("Segoe UI", 8),
+                ).pack(side="left", padx=2)
+
+            try:
+                self._root.after(0, actualizar_ui)
+            except Exception:
+                pass
+
+        threading.Thread(target=tarea, daemon=True).start()
 
     def _ejecutar_accion_obs(self, tipo: str, param: str = "") -> None:
+        self._registrar_actividad_usuario()
         token = self._token or _leer_token()
         if not token:
             self.mostrar("Atenea: falta token local.")
@@ -875,6 +954,8 @@ class OverlayLocal:
                 res = _api_post(self._base, "/obs/escena", token, {"escena": param})
                 msg = res.get("mensaje", f"Escena {param}") if res else "Error al cambiar escena"
                 self.mostrar(f"OBS: {msg}")
+                time.sleep(0.4)
+                self._actualizar_escenas_obs()
 
         threading.Thread(target=tarea, daemon=True).start()
 
@@ -1188,27 +1269,14 @@ class OverlayLocal:
             font=("Segoe UI", 8),
         ).pack(side="left", padx=2)
 
-        # Sub-panel fila escenas
+        # Sub-panel fila escenas (dinámicas desde OBS)
         sc_row = tk.Frame(obs_sub, bg=BG_CARD)
         sc_row.pack(fill="x")
-        tk.Label(sc_row, text="Escenas:", bg=BG_CARD, fg=TEXT_MUTED, font=("Segoe UI", 8, "bold")).pack(side="left", padx=(0, 6))
-
-        escenas_default = ["Principal", "Juego", "Charla / BRB", "Cámara grande", "Final"]
-        for sc in escenas_default:
-            btn_sc = tk.Button(
-                sc_row,
-                text=sc,
-                command=lambda s=sc: self._ejecutar_accion_obs("escena", s),
-                bg=BG_PANEL,
-                fg=TEXT,
-                relief="flat",
-                bd=0,
-                padx=6,
-                pady=1,
-                cursor="hand2",
-                font=("Segoe UI", 8),
-            )
-            btn_sc.pack(side="left", padx=2)
+        self._obs_sc_row = sc_row
+        try:
+            self._actualizar_escenas_obs()
+        except Exception:
+            pass
 
         self._posicionar_dock(dock, oculto=True)
         dock.withdraw()
@@ -1507,6 +1575,8 @@ class OverlayLocal:
 
         # Iniciar escucha de tecla PTT global en Windows
         threading.Thread(target=self._loop_hotkey_ptt, daemon=True, name="atenea-overlay-ptt").start()
+        # Iniciar bucle de curiosidad proactiva
+        threading.Thread(target=self._loop_curiosidad_proactiva, daemon=True, name="atenea-curiosidad-proactiva").start()
 
         # Mostrar el dock de forma inicial por 4.5 segundos para confirmar visualmente su posición
         self._ultimo_tiempo_dentro = time.time() + 4.5
@@ -1726,6 +1796,121 @@ class OverlayLocal:
                 lbl.config(text=msg, fg=col)
             except Exception:
                 pass
+
+    def _registrar_actividad_usuario(self) -> None:
+        """Reinicia el temporizador de inactividad cuando el usuario interactúa."""
+        self._ultimo_evento_usuario = time.time()
+
+    def _loop_curiosidad_proactiva(self) -> None:
+        """Hilo de fondo que despierta la curiosidad de Atenea tras minutos de silencio."""
+        while not self._stop.is_set():
+            time.sleep(25)
+            if self._stop.is_set():
+                break
+            try:
+                from core import config_panel
+                voz = config_panel.leer_voz()
+                if not bool(voz.get("curiosidad_proactiva", True)):
+                    continue
+                minutos_limite = float(voz.get("intervalo_curiosidad_minutos", 6) or 6)
+                segundos_inactividad = max(60.0, minutos_limite * 60.0)
+
+                ahora = time.time()
+                inactivo_desde = ahora - self._ultimo_evento_usuario
+                desde_ultima_curiosidad = ahora - self._ultima_curiosidad
+
+                if inactivo_desde >= segundos_inactividad and desde_ultima_curiosidad >= segundos_inactividad:
+                    self._disparar_curiosidad_proactiva()
+            except Exception:
+                pass
+
+    def _disparar_curiosidad_proactiva(self) -> None:
+        if self._curiosidad_en_curso:
+            return
+        self._curiosidad_en_curso = True
+        self._ultima_curiosidad = time.time()
+        self._ultimo_evento_usuario = time.time()
+
+        def tarea() -> None:
+            try:
+                from app.voz import vision_local
+                tel = vision_local.obtener_telemetria()
+                activa = str(tel.get("activa", "")).strip()
+                visibles = bool(vision_local.cargar_monitores_visibles())
+
+                pregunta = self._generar_pregunta_curiosidad(activa, visibles)
+                if not pregunta:
+                    return
+
+                # Mostrar sutilmente en subtítulo del overlay
+                self.mostrar(f"Atenea: {pregunta}")
+
+                # Registrar en el chat activo del panel
+                token = self._token or _leer_token()
+                if token:
+                    _api_post(
+                        self._base,
+                        "/chat/mensaje_asistente",
+                        token,
+                        {"mensaje": pregunta},
+                        timeout=3.0,
+                    )
+
+                # Hablar por TTS si está habilitado
+                try:
+                    from core import config_panel
+                    voz = config_panel.leer_voz()
+                    if bool(voz.get("tts_habilitado")):
+                        from app.voz import tts_local
+                        tts_local.hablar(
+                            pregunta,
+                            voz_nombre=str(voz.get("tts_voz") or ""),
+                            velocidad=int(voz.get("tts_velocidad") or 0),
+                            reproducir_local=True,
+                        )
+                except Exception:
+                    pass
+            finally:
+                self._curiosidad_en_curso = False
+
+        threading.Thread(target=tarea, daemon=True, name="atenea-disparo-curiosidad").start()
+
+    def _generar_pregunta_curiosidad(self, activa: str, monitores_verdes: bool) -> str:
+        import random
+        act_lower = activa.lower()
+        if any(k in act_lower for k in ("visual studio", "code", "terminal", "powershell", "python", "git", "sublime", "pycharm")):
+            opciones = [
+                "Oye Israel, ¿cómo vas con el código? ¿Se dejó compilar o te está dando lata?",
+                "¿Qué onda Israel? ¿Cómo va esa función? ¿Ocupas que te ayude a revisar algo de la lógica?",
+                "Israel, te veo bien concentrado programando. ¿Todo jalando bien con el proyecto?",
+            ]
+        elif any(k in act_lower for k in ("batman", "arkham", "counter", "cs2", "god of war", "steam", "valorant", "minecraft", "fortnite", "game", "juego", "deadpool")):
+            opciones = [
+                "¡Qué onda Israel! Te veo bien metido en la partida. ¿Cómo vas, vas ganando o está pesado el juego?",
+                "¡Esa partida se ve intensa! ¿Cómo vas en esa misión, Israel?",
+                "Oye Israel, ¿qué tal te está pareciendo la partida? ¡Rómpela!",
+            ]
+        elif any(k in act_lower for k in ("youtube", "twitch", "netflix", "video", "kick")):
+            opciones = [
+                "Oye Israel, ¿qué estás viendo de bueno? ¿Está entretenido el video?",
+                "¿Qué tal ese video, Israel? ¿Andas descansando un ratito o aprendiendo algo nuevo?",
+            ]
+        elif any(k in act_lower for k in ("discord", "whatsapp", "telegram")):
+            opciones = [
+                "Oye Israel, ¿con quién platicas tan entretenido o qué cuentan de bueno en el chat?",
+            ]
+        elif any(k in act_lower for k in ("word", "excel", "powerpoint", "docs", "classroom", "tareas")):
+            opciones = [
+                "Israel, ¿cómo vas con esa tarea o presentación? Si ocupas que te redacte algo o te revise el guion me dices, ¿va?",
+                "Oye Israel, ¿cómo va ese documento? ¿Ya casi terminas o quieres una mano?",
+            ]
+        else:
+            opciones = [
+                "Oye Israel, andas muy calladito... ¿En qué andas trabajando ahorita?",
+                "¡Qué onda Israel! ¿Cómo vas con lo tuyo hoy?",
+                "Oye Israel, ¿todo bien por allá? Cuéntame cómo vas.",
+            ]
+        return random.choice(opciones)
 
     def detener(self) -> None:
         self._stop.set()

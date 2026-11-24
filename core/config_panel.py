@@ -261,9 +261,11 @@ def actualizar_str(
 _VOZ_DEFAULTS: dict[str, Any] = {
     "n1_sin_confirmacion": True,
     "stt_habilitado": False,
-    "stt_idioma": "auto",
+    "stt_idioma": "es",
     "tts_habilitado": False,
     "overlay_habilitado": False,
+    "curiosidad_proactiva": True,
+    "intervalo_curiosidad_minutos": 6,
     "ocr_habilitado": False,
     "ocr_fps_habilitado": False,
     "ocr_chat_habilitado": False,

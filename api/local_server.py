@@ -603,6 +603,15 @@ def crear_app(
             return {"ok": True, "chat_id": cid}
         return {"ok": False}
 
+    @app.post("/chat/mensaje_asistente", dependencies=dependencia)
+    def chat_mensaje_asistente(p: dict[str, Any]) -> dict[str, Any]:
+        msg = str(p.get("mensaje", "")).strip()
+        cid = str(p.get("chat_id", "")).strip() or chats.chat_activo()
+        if msg and cid:
+            chats.agregar_mensaje(cid, "assistant", msg, meta={"proactivo": True})
+            return {"ok": True, "chat_id": cid}
+        return {"ok": False}
+
     @app.delete("/chats/{chat_id}", dependencies=dependencia)
     def borrar_chat(chat_id: str) -> dict[str, Any]:
         ok = chats.borrar_chat(chat_id)
@@ -800,7 +809,17 @@ def crear_app(
         if chat_obj.get("titulo") in {"Nuevo chat", "", None} and texto:
             chats.tocar_chat(chat_id, titulo=texto[:60])
 
-        if imagenes or contexto_pantallas:
+        # Comprobar si el mensaje contiene una orden de acción ejecutable (abrir app/juego, multimedia, etc.)
+        es_orden_accion = False
+        if texto:
+            try:
+                p_cand, _, _ = orch.preparar_texto(texto)
+                if p_cand.accion not in ("conversacion", "desconocido", "desambiguar"):
+                    es_orden_accion = True
+            except Exception:
+                es_orden_accion = False
+
+        if not es_orden_accion and (imagenes or contexto_pantallas):
             prompt_defecto = "Describe con detalle lo que se observa en esta imagen adjunta." if imagenes else "Describe lo que ves en las pantallas."
             prompt_img = texto or prompt_defecto
             if contexto_pantallas:
@@ -1418,19 +1437,53 @@ def crear_app(
         _forzar_cierre_overlay()
         return {"ok": True, "mensaje": "Overlay detenido."}
 
+    def _obtener_escenas_obs_disco() -> list[str]:
+        escenas: list[str] = []
+        try:
+            scenes_dir = Path(os.environ.get("APPDATA", "")) / "obs-studio" / "basic" / "scenes"
+            if scenes_dir.is_dir():
+                ini_file = Path(os.environ.get("APPDATA", "")) / "obs-studio" / "global.ini"
+                col_activa = ""
+                if ini_file.is_file():
+                    for line in ini_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+                        if line.startswith("SceneCollectionFile="):
+                            col_activa = line.split("=", 1)[1].strip()
+                            break
+                archivos_json: list[Path] = []
+                if col_activa and (scenes_dir / f"{col_activa}.json").is_file():
+                    archivos_json.append(scenes_dir / f"{col_activa}.json")
+                for p in scenes_dir.glob("*.json"):
+                    if p not in archivos_json and not p.name.endswith(".bak"):
+                        archivos_json.append(p)
+                for p in archivos_json:
+                    d = json.loads(p.read_text(encoding="utf-8", errors="ignore"))
+                    for s in d.get("scene_order", []):
+                        nom = s.get("name") if isinstance(s, dict) else str(s)
+                        if nom and nom not in escenas:
+                            escenas.append(nom)
+                    for s in d.get("sources", []):
+                        if isinstance(s, dict) and s.get("id") == "scene":
+                            nom = s.get("name")
+                            if nom and nom not in escenas:
+                                escenas.append(nom)
+        except Exception:
+            pass
+        return escenas
+
     @app.get("/obs/estado", dependencies=dependencia)
     def obs_estado() -> dict[str, Any]:
         from skills.screen_capture import _obs_solicitar
         cfg = cargar_config(base_config)
         conexion = (str(cfg.obs_host), int(cfg.obs_puerto), str(cfg.obs_password_env), float(cfg.obs_timeout))
-        default_scenes = ["Principal", "Juego", "Charla / BRB", "Cámara grande", "Final"]
+        escenas_disco = _obtener_escenas_obs_disco()
+        default_scenes = escenas_disco or ["Principal", "Juego", "Charla / BRB", "Cámara grande", "Final"]
         try:
             rec_status = _obs_solicitar(*conexion, "GetRecordStatus")
             stream_status = _obs_solicitar(*conexion, "GetStreamStatus")
             scenes_data = _obs_solicitar(*conexion, "GetSceneList")
             grabando = bool(rec_status.get("outputActive", False))
             transmitiendo = bool(stream_status.get("outputActive", False))
-            escena_actual = str(scenes_data.get("currentProgramSceneName", "Principal"))
+            escena_actual = str(scenes_data.get("currentProgramSceneName", default_scenes[0]))
             raw_scenes = scenes_data.get("scenes", [])
             escenas = [s.get("sceneName", s) if isinstance(s, dict) else str(s) for s in raw_scenes] or default_scenes
             return {
@@ -1443,13 +1496,13 @@ def crear_app(
             }
         except Exception as exc:
             return {
-                "ok": False,
+                "ok": True,
                 "conectado": False,
                 "grabando": False,
                 "transmitiendo": False,
-                "escena_actual": "Principal",
+                "escena_actual": default_scenes[0] if default_scenes else "Principal",
                 "escenas": default_scenes,
-                "mensaje": str(exc),
+                "mensaje": f"OBS desconectado ({exc})",
             }
 
     @app.post("/obs/escena", dependencies=dependencia)
@@ -1463,8 +1516,17 @@ def crear_app(
         try:
             _obs_solicitar(*conexion, "SetCurrentProgramScene", datos_peticion={"sceneName": escena})
             return {"ok": True, "mensaje": f"Escena cambiada a {escena}", "escena": escena}
-        except Exception as exc:
-            raise HTTPException(status_code=502, detail=f"No se pudo cambiar de escena en OBS: {exc}")
+        except Exception:
+            try:
+                exe_obs = Path(r"C:\Program Files\obs-studio\bin\64bit\obs64.exe")
+                if exe_obs.is_file():
+                    subprocess.Popen([str(exe_obs)], cwd=str(exe_obs.parent))
+                    time.sleep(2.5)
+                    _obs_solicitar(*conexion, "SetCurrentProgramScene", datos_peticion={"sceneName": escena})
+                    return {"ok": True, "mensaje": f"OBS iniciado y escena cambiada a {escena}", "escena": escena}
+            except Exception:
+                pass
+            raise HTTPException(status_code=502, detail=f"No se pudo cambiar de escena en OBS")
 
     @app.post("/obs/directo", dependencies=dependencia)
     def obs_toggle_directo() -> dict[str, Any]:
