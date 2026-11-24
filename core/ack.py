@@ -28,6 +28,16 @@ _ARCHIVOS_EDITAR = (
     "Vale, deja edito ese archivo.",
     "Va, aplicando los cambios.",
 )
+_RELLENO_PENSAMIENTO = (
+    "Hmm... deja lo checo.",
+    "A ver, déjame checarlo con calma.",
+    "Mmm... deja reviso esto bien.",
+    "A ver, dame un segundito.",
+    "Hmm... deja lo analizo y te digo.",
+    "A ver, deja me pongo a planearlo.",
+    "Mmm, déjame pensarlo bien.",
+    "Va, déjame revisar los detalles.",
+)
 _GENERICO = ("Vale, dame un segundo.", "Va, en eso estoy.", "Vale, ya me pongo a ello.")
 
 
@@ -75,4 +85,14 @@ def acuse_para(accion: str, parametros: dict[str, Any] | None) -> str:
         return "Vale, guardando tu nota."
     if accion in {"abrir_pestanas", "open_tabs"}:
         return "Vale, abriendo las pestañas en el navegador."
+    if accion in {"conversacion", "desconocido"}:
+        txt = str(p.get("texto", "") or "").strip()
+        try:
+            from brain.qwen import es_trabajo_o_tarea_compleja
+            if es_trabajo_o_tarea_compleja(txt):
+                return random.choice(_RELLENO_PENSAMIENTO)  # nosec B311
+        except Exception:
+            if len(txt) > 80:
+                return random.choice(_RELLENO_PENSAMIENTO)  # nosec B311
+        return ""
     return ""

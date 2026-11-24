@@ -3026,6 +3026,19 @@
             }
           } else if (ev.tipo === "audio") {
             if (!(ev.ack && ctx.respondido)) encolarAudio(ev.audio_b64, ev.formato);
+          } else if (ev.tipo === "chunk") {
+            if (!ctx.msgStreaming) {
+              ctx.msgStreaming = mensaje("", "aten");
+              try { $("chat").appendChild(ctx.msgStreaming); } catch (_e) {}
+            }
+            if (ctx.msgStreaming) {
+              ctx.textoAcumulado = (ctx.textoAcumulado || "") + (ev.delta || "");
+              var divTxt = ctx.msgStreaming.querySelector("div");
+              if (divTxt) divTxt.textContent = ctx.textoAcumulado;
+              var wrap = $("chat-scroll-wrapper");
+              if (wrap) wrap.scrollTop = wrap.scrollHeight;
+              else $("chat").scrollTop = $("chat").scrollHeight;
+            }
           } else if (ev.tipo === "etapa") {
             _pasoAplicar(ctx, ev);
           }

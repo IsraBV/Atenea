@@ -378,6 +378,66 @@ class ClienteLLMLocal:
             raise ErrorLLM("respuesta inesperada del LLM local")
         return dato
 
+    def _peticion_stream(
+        self,
+        sufijo: str,
+        cuerpo: dict[str, Any],
+        callback_chunk: Any = None,
+        callback_reasoning: Any = None,
+        *,
+        base: str = "/v1",
+    ) -> dict[str, str]:
+        """Petición con Server-Sent Events (SSE) para streaming en vivo token a token."""
+        cuerpo = dict(cuerpo)
+        cuerpo["stream"] = True
+        datos = json.dumps(cuerpo).encode("utf-8")
+        cabeceras = {"Content-Type": "application/json", "Accept": "text/event-stream"}
+        chunks_contenido: list[str] = []
+        chunks_pensamiento: list[str] = []
+        try:
+            conexion = HTTPConnection(self._host, self._puerto, timeout=float(self.config.timeout))
+            try:
+                conexion.request("POST", f"{base}{sufijo}", body=datos, headers=cabeceras)
+                respuesta = conexion.getresponse()
+                if respuesta.status != 200:
+                    raise ErrorLLM(f"el LLM local respondio HTTP {respuesta.status}")
+                while True:
+                    linea = respuesta.readline()
+                    if not linea:
+                        break
+                    linea_str = linea.decode("utf-8", errors="replace").strip()
+                    if not linea_str or not linea_str.startswith("data: "):
+                        continue
+                    crudo_chunk = linea_str[6:].strip()
+                    if crudo_chunk == "[DONE]":
+                        break
+                    try:
+                        d = json.loads(crudo_chunk)
+                        choices = d.get("choices") or []
+                        if choices:
+                            delta = choices[0].get("delta") or {}
+                            rc = delta.get("reasoning_content") or delta.get("reasoning")
+                            if rc and isinstance(rc, str):
+                                chunks_pensamiento.append(rc)
+                                if callback_reasoning:
+                                    callback_reasoning(rc)
+                            c = delta.get("content")
+                            if c and isinstance(c, str):
+                                chunks_contenido.append(c)
+                                if callback_chunk:
+                                    callback_chunk(c)
+                    except Exception:
+                        continue
+            finally:
+                conexion.close()
+        except (OSError, HTTPException) as exc:
+            raise ErrorLLM(f"sin respuesta del LLM local: {exc}") from exc
+
+        return {
+            "texto": "".join(chunks_contenido).strip(),
+            "pensamiento": "".join(chunks_pensamiento).strip(),
+        }
+
     def modelos(self) -> list[str]:
         """Modelos anunciados por el servidor local (``GET /models``)."""
         datos = self._peticion("/models", None)

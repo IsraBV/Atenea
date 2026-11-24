@@ -280,6 +280,35 @@ def es_claramente_conversacion(texto: str) -> bool:
     return False
 
 
+PATRON_TAREA_COMPLEJA = re.compile(
+    r"\b(?:tarea|trabajo|proyecto|presentaci[oó]n|gui[oó]n|c[oó]digo|programa|script|plan|planea(?:r|me|lo)?|diseñ[ao]|ensayo|resumen|analiza(?:r|me|lo)?|an[aá]lisis|explica(?:r|me|lo)?|speaking|ingl[eé]s|matem[aá]ticas?|calcula(?:r)?|debug|error|resuelve|soluci[oó]n|arquitectura|pdf|documento|redacta(?:r|me)?|investiga(?:r|me)?|desarrolla(?:r|me)?)\b",
+    re.IGNORECASE,
+)
+PATRON_AFIRMACION_ACCION = re.compile(
+    r"\b(?:hazlo|h[aá]zmelo|h[aá]smelo|[aá]smelo|[aá]zmelo|armalo|[aá]r[m|b]alo|procede|continua|adelante|dale|ejecuta(?:lo)?)\b",
+    re.IGNORECASE,
+)
+
+
+def es_trabajo_o_tarea_compleja(texto: str, historial: list[dict[str, Any]] | None = None) -> bool:
+    """Identifica si una solicitud requiere razonamiento profundo (thinking) para no perder calidad."""
+    t = (texto or "").strip()
+    if not t:
+        return False
+    if len(t) > 180:
+        return True
+    if any(k in t for k in ("```", "def ", "class ", "import ", "function ", "SELECT ", "CREATE ")):
+        return True
+    if PATRON_TAREA_COMPLEJA.search(t):
+        return True
+    if PATRON_AFIRMACION_ACCION.search(t) and historial:
+        for m in reversed(historial[-4:]):
+            c = str(m.get("content") or "")
+            if PATRON_TAREA_COMPLEJA.search(c):
+                return True
+    return False
+
+
 class CerebroQwen(Brain):
     """Interpreta texto con Qwen 35B local y lo convierte en Propuesta."""
 
@@ -424,16 +453,24 @@ class CerebroQwen(Brain):
 
     def _texto_respuesta_detalle(self, cliente: ClienteLLMLocal, mensajes: list[dict[str, str]], temperatura: float, max_tokens: int, *, origen_voz: bool = False) -> dict[str, str] | None:
         try:
+            ultimo_user = next(
+                (str(m.get("content") or "") for m in reversed(mensajes) if m.get("role") == "user"),
+                "",
+            )
+            es_complejo = es_trabajo_o_tarea_compleja(ultimo_user, mensajes)
+            config_thinking = bool(getattr(cliente.config, "thinking_habilitado", True))
+
+            # Thinking selectivo de alta fidelidad:
+            # - Tareas importantes, tareas escolares, código, proyectos, guiones, análisis: SIEMPRE piensa con máxima calidad.
+            # - Saludos, plática casual, confirmaciones o preguntas simples: responde directo en 1-2s sin tokens innecesarios.
+            thinking = config_thinking and es_complejo
+
             cuerpo: dict[str, Any] = {
                 "messages": mensajes,
                 "temperature": temperatura,
                 "max_tokens": max_tokens,
                 "stream": False,
             }
-            thinking = bool(getattr(cliente.config, "thinking_habilitado", False))
-            # Voz prioriza latencia; chat puede mostrar pensamiento.
-            if origen_voz:
-                thinking = False
             if not thinking:
                 cuerpo["chat_template_kwargs"] = {"enable_thinking": False}
                 cuerpo["extra_body"] = {"chat_template_kwargs": {"enable_thinking": False}}
@@ -447,6 +484,33 @@ class CerebroQwen(Brain):
                     return None
                 modelo = str(disponibles[0])
             cuerpo["model"] = modelo
+
+            # Streaming de tokens en vivo hacia el chat (visualización inmediata en <1s)
+            from core import progreso
+            pid_actual = progreso.actual()
+            if pid_actual and hasattr(cliente, "_peticion_stream") and not origen_voz:
+                def _on_chunk(delta_texto: str) -> None:
+                    progreso.emitir("chunk", delta=delta_texto)
+
+                def _on_reasoning(delta_rc: str) -> None:
+                    progreso.emitir("reasoning_chunk", delta=delta_rc)
+
+                try:
+                    res_stream = cliente._peticion_stream(
+                        "/chat/completions",
+                        cuerpo,
+                        callback_chunk=_on_chunk,
+                        callback_reasoning=_on_reasoning,
+                    )
+                    limpio_stream = res_stream.get("texto", "")
+                    pensamiento_stream = res_stream.get("pensamiento", "")
+                    if limpio_stream:
+                        from skills.apps import reemplazar_urls_por_nombre_natural
+                        limpio_stream = reemplazar_urls_por_nombre_natural(limpio_stream)
+                        return {"texto": limpio_stream.strip(), "pensamiento": (pensamiento_stream or "")[:4000]}
+                except Exception:
+                    pass
+
             datos = cliente._peticion("/chat/completions", cuerpo)
             opciones = datos.get("choices") or []
             if not opciones or not isinstance(opciones[0], dict):
