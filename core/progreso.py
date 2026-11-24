@@ -122,6 +122,32 @@ def finalizar(pid: str | None = None) -> None:
             canal["fin"] = True
 
 
+def cancelar_todo() -> None:
+    """Cancela todos los canales activos inmediatamente."""
+    with _LOCK:
+        for canal in _CANALES.values():
+            canal["fin"] = True
+            canal["cancelado"] = True
+
+
+def cancelar(pid: str | None = None) -> None:
+    pid = pid or _ACTUAL.get()
+    if not pid:
+        return
+    with _LOCK:
+        canal = _CANALES.get(pid)
+        if canal is not None:
+            canal["fin"] = True
+            canal["cancelado"] = True
+
+
+def cancelado(pid: str | None = None) -> bool:
+    pid = pid or _ACTUAL.get()
+    with _LOCK:
+        canal = _CANALES.get(pid or "")
+        return bool(canal.get("cancelado")) if canal is not None else False
+
+
 def terminada(pid: str | None = None) -> bool:
     pid = pid or _ACTUAL.get()
     with _LOCK:

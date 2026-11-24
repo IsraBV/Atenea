@@ -631,10 +631,46 @@ def crear_app(
     def retroceder_chat(chat_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         mid = str(payload.get("mensaje_id") or "").strip()
         incluir = bool(payload.get("incluir_mismo", True))
+        revertir_archivos = bool(payload.get("revertir_archivos", True))
         if not mid:
             raise HTTPException(status_code=400, detail="falta mensaje_id")
+
+        # Interrumpir audio y progreso activo en el backend
+        from core import progreso, snapshots
+        progreso.cancelar_todo()
+        try:
+            from app.voz import tts_local
+            tts_local.detener_audio()
+        except Exception:
+            pass
+
         eliminados = chats.retroceder_desde_mensaje(chat_id, mid, incluir_mismo=incluir)
-        return {"ok": True, "chat_id": chat_id, "eliminados": eliminados}
+        archivos_revertidos: list[str] = []
+        if revertir_archivos and eliminados:
+            archivos_revertidos = snapshots.revertir_mensajes(eliminados)
+            chat_obj = chats.obtener_chat(chat_id)
+            if chat_obj and chat_obj.get("proyecto_id"):
+                proj = chats.obtener_proyecto(chat_obj["proyecto_id"])
+                if proj and proj.get("carpeta"):
+                    archivos_revertidos.extend(snapshots.revertir_git_si_aplica(proj["carpeta"]))
+
+        return {
+            "ok": True,
+            "chat_id": chat_id,
+            "eliminados": eliminados,
+            "archivos_revertidos": list(dict.fromkeys(archivos_revertidos)),
+        }
+
+    @app.post("/progreso/cancelar", dependencies=dependencia)
+    def cancelar_progreso() -> dict[str, Any]:
+        from core import progreso
+        progreso.cancelar_todo()
+        try:
+            from app.voz import tts_local
+            tts_local.detener_audio()
+        except Exception:
+            pass
+        return {"ok": True}
 
     _audio_diferido: set[str] = set()
     _tts_lock = threading.Lock()
@@ -819,6 +855,8 @@ def crear_app(
             meta_u["imagenes"] = len(imagenes)
         m_u = chats.agregar_mensaje(chat_id, "user", texto or ("[imagen]" if imagenes else ""), meta=meta_u)
         msg_u_id = str(m_u.get("id") or "") if isinstance(m_u, dict) else ""
+        from core import snapshots
+        snapshots.fijar_mensaje_activo(msg_u_id)
         if chat_obj.get("titulo") in {"Nuevo chat", "", None} and texto:
             chats.tocar_chat(chat_id, titulo=texto[:60])
 
@@ -863,6 +901,16 @@ def crear_app(
                 progreso.registrar_paso(pid, f"Analyzed user prompt ({len(texto)} chars)", "search")
                 progreso.registrar_paso(pid, "Reading visual screen capture (all monitors)", "reading")
                 progreso.registrar_paso(pid, "Thinking conversational response", "think")
+                try:
+                    from core.ack import _RELLENO_PENSAMIENTO
+                    import random
+                    frase_relleno = random.choice(_RELLENO_PENSAMIENTO)
+                    progreso.emitir("ack", frase_relleno)
+                    orch._ultimo_mensaje_overlay = frase_relleno
+                    debe_reproducir_local = bool(peticion.origen_voz)
+                    _acuse_en_segundo_plano(pid, frase_relleno, reproducir_local=debe_reproducir_local)
+                except Exception:
+                    pass
             hist_filtrado = historial
             if (es_consulta_pantalla or imagenes) and historial:
                 hist_filtrado = [

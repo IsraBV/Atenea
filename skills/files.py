@@ -22,6 +22,7 @@ from brain.documentos import (
     extraer_texto,
 )
 from core.permissions import RAIZ, PermissionDenied
+from core.snapshots import guardar_snapshot_archivo
 
 _LIMITE_LECTURA = LIMITE_ARCHIVO_BYTES
 _CARPETAS_INTERNAS_ATENEA = {"brain", "skills", "core", "api", "config", "memory", "monitoring", ".venv", ".git"}
@@ -44,6 +45,7 @@ def _bloquear_codigo(destino: Path, accion: str = "escribir dentro de") -> None:
 def escribir_texto(ruta: str | Path, contenido: str, permisos: Any) -> str:
     destino = permisos.validar_ruta(ruta, escritura=True)
     _bloquear_codigo(Path(destino))
+    guardar_snapshot_archivo(destino)
     Path(destino).parent.mkdir(parents=True, exist_ok=True)
     Path(destino).write_text(contenido, encoding="utf-8")
     return f"Escrito: {destino}"
@@ -105,6 +107,7 @@ def crear_documento(parametros: Any, permisos: Any) -> str:
 
 def _crear_word(titulo: str, contenido: str, salida: Path) -> str:
     destino = salida / _nombre_seguro(titulo, "docx")
+    guardar_snapshot_archivo(destino)
     documento = Document()
     documento.add_heading(titulo, level=1)
     for linea in contenido.splitlines():
@@ -184,6 +187,7 @@ def editar_archivo(parametros: Any, permisos: Any) -> str:
     ruta = permisos.validar_ruta(parametros.ruta, escritura=True)
     if not ruta.is_file():
         raise PermissionDenied(f"no existe el archivo a editar: {ruta}")
+    guardar_snapshot_archivo(ruta)
     with progreso.Etapa("Editando archivo", detalle=str(ruta.name or ruta)):
         with ruta.open("a", encoding="utf-8") as fh:
             fh.write(parametros.cambios)
@@ -196,6 +200,7 @@ def eliminar_archivo(parametros: Any, permisos: Any) -> str:
     ruta = permisos.validar_ruta(parametros.ruta, escritura=True)
     if not ruta.is_file():
         raise PermissionDenied(f"no existe el archivo a eliminar: {ruta}")
+    guardar_snapshot_archivo(ruta)
     with progreso.Etapa("Eliminando archivo", detalle=str(ruta.name or ruta)):
         ruta.unlink()
     return f"Eliminado: {ruta}"

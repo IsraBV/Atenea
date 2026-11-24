@@ -6,26 +6,15 @@ from core.schemas import ParamConversacion
 def test_flujo_partidos_pregunta_y_opciones():
     cerebro = CerebroReglas()
 
-    # 1. Pregunta inicial sobre partidos de fútbol americano hoy
+    # 1. Pregunta sobre partidos de fútbol americano hoy abre e investiga directo
     p1 = cerebro.interpretar("que partidos de futbol americano hay hoy")
-    assert p1.accion == "conversacion"
-    assert "abro la pestaña en el navegador" in p1.parametros.get("respuesta_directa", "")
+    assert p1.accion == "investigar_y_abrir"
+    assert "futbol americano" in p1.parametros.get("query", "").lower()
 
-    # 2. El usuario elige abrir la pestaña
-    p2 = cerebro.interpretar("abre la pestaña")
-    assert p2.accion == "abrir_aplicacion"
-    assert p2.parametros.get("app") == "edge"
-    assert "futbol americano" in p2.parametros.get("argumento", "")
-
-    # 3. Otra consulta sobre fútbol soccer
-    p3 = cerebro.interpretar("partidos de futbol de hoy")
-    assert p3.accion == "conversacion"
-    assert "abro la pestaña en el navegador" in p3.parametros.get("respuesta_directa", "")
-
-    # 4. El usuario elige que se los diga por voz
-    p4 = cerebro.interpretar("dimelos tu")
-    assert p4.accion == "buscar_internet"
-    assert "partidos de futbol de hoy" in p4.parametros.get("consulta", "")
+    # 2. El usuario pide investigar partidos de la nfl
+    p2 = cerebro.interpretar("investigame los partidos de hoy de la nfl")
+    assert p2.accion == "investigar_y_abrir"
+    assert "nfl" in p2.parametros.get("query", "").lower()
 
 
 def test_schema_conversacion_respuesta_directa():

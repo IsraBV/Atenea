@@ -188,23 +188,23 @@ class ChatStore:
             return []
         if not mid or mid.lower() in ("ultimo", "last"):
             fila = self._conn.execute(
-                "SELECT id, creado FROM mensajes WHERE chat_id=? AND rol='user' ORDER BY creado DESC LIMIT 1",
+                "SELECT id, rowid FROM mensajes WHERE chat_id=? AND rol='user' ORDER BY rowid DESC LIMIT 1",
                 (cid,),
             ).fetchone()
         else:
-            fila = self._conn.execute("SELECT id, creado FROM mensajes WHERE id=? AND chat_id=?", (mid, cid)).fetchone()
+            fila = self._conn.execute("SELECT id, rowid FROM mensajes WHERE id=? AND chat_id=?", (mid, cid)).fetchone()
         if not fila:
             return []
-        creado_target = fila["creado"]
+        target_rowid = fila["rowid"]
         op = ">=" if incluir_mismo else ">"
         borrar_filas = self._conn.execute(
-            f"SELECT id FROM mensajes WHERE chat_id=? AND creado {op} ?", (cid, creado_target)
+            f"SELECT id FROM mensajes WHERE chat_id=? AND rowid {op} ?", (cid, target_rowid)
         ).fetchall()
         ids = [r["id"] for r in borrar_filas]
         if ids:
             with self._conn:
                 self._conn.execute(
-                    f"DELETE FROM mensajes WHERE chat_id=? AND creado {op} ?", (cid, creado_target)
+                    f"DELETE FROM mensajes WHERE chat_id=? AND rowid {op} ?", (cid, target_rowid)
                 )
         return ids
 
