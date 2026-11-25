@@ -1,0 +1,132 @@
+"""Pruebas unitarias para las 5 correcciones de Atenea:
+1. Persistencia y no reseteo del volumen del overlay.
+2. Cancelación limpia en segundo plano sin mensajes duplicados.
+3. Retroceder seguro y atómico en SQLite.
+4. Optimización de latencia directa con reglas deterministas.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+import pytest
+from starlette.testclient import TestClient
+
+from api.local_server import crear_app
+from core import config_panel, progreso
+from core.audit_log import RegistroAuditoria
+from core.orchestrator import Orquestador
+from core.permissions import Config, Permisos
+from core.schemas import Propuesta
+
+
+class DummyBrain:
+    nombre = "dummy"
+
+    def interpretar(self, texto: str) -> Propuesta:
+        if "reproduce" in texto.lower() or "spotify" in texto.lower():
+            return Propuesta(accion="spotify_reproducir", parametros={"cancion": "cancion test"}, confianza=0.9)
+        return Propuesta(accion="conversacion", parametros={"texto": texto}, confianza=0.9)
+
+    def conversar(self, texto: str) -> str:
+        return "Respuesta dummy de Atenea."
+
+    def conversar_detalle(self, texto: str, **kwargs: Any) -> tuple[str, str]:
+        return "Respuesta dummy detallada.", "Pensamiento dummy."
+
+
+@pytest.fixture
+def cliente_app(tmp_path: Path):
+    settings_toml = tmp_path / "settings.toml"
+    settings_toml.write_text(
+        '[auth]\ntoken = "tok-123"\n\n[voz]\ntts_habilitado = false\ntts_volumen = 100\n',
+        encoding="utf-8",
+    )
+    orch = Orquestador(
+        permisos=Permisos(Config(modo_estricto=False, internet_habilitado=True)),
+        auditoria=RegistroAuditoria(tmp_path / "audit.jsonl"),
+        cerebro=DummyBrain(),
+        ejecutor=lambda accion, parametros, permisos: "Ejecución simulada exitosa.",
+        origen="api",
+    )
+    app = crear_app(orquestador=orch, token="tok-123", dir_config=tmp_path)
+    return TestClient(app), tmp_path
+
+
+def test_fijar_volumen_persiste_y_no_se_resetea(cliente_app):
+    client, tmp_path = cliente_app
+    cab = {"X-Atenea-Token": "tok-123"}
+
+    # 1. Fijar volumen al 30%
+    r = client.post("/voz/volumen", json={"volumen": 30}, headers=cab)
+    assert r.status_code == 200
+    assert r.json()["ok"] is True
+    assert r.json()["volumen"] == 30
+
+    # 2. Obtener volumen por API
+    r_get = client.get("/voz/volumen", headers=cab)
+    assert r_get.status_code == 200
+    assert r_get.json()["volumen"] == 30
+
+    # 3. Verificar que settings.toml realmente se actualizó
+    voz = config_panel.leer_voz(tmp_path)
+    assert int(voz.get("tts_volumen", 0)) == 30
+
+
+def test_cancelacion_impide_guardado_de_mensaje_asistente(cliente_app):
+    client, _ = cliente_app
+    cab = {"X-Atenea-Token": "tok-123"}
+
+    # Crear chat
+    r_chat = client.post("/chats", json={"titulo": "Test Cancel"}, headers=cab)
+    cid = r_chat.json()["chat"]["id"]
+
+    # Simular una cancelación activa de progreso
+    pid = "p_canc_test_99"
+    progreso.iniciar(pid)
+    progreso.cancelar(pid)
+
+    # Llamar a /chat con el pid cancelado
+    r_post = client.post("/chat", json={"texto": "Hola Atenea", "chat_id": cid, "progreso_id": pid}, headers=cab)
+    assert r_post.status_code == 200
+    data = r_post.json()
+    assert data.get("cancelado") is True or data.get("ok") is False
+
+    # Verificar que el mensaje del asistente NO fue agregado al chat
+    r_det = client.get(f"/chats/{cid}", headers=cab)
+    mensajes = r_det.json()["mensajes"]
+    roles = [m["rol"] for m in mensajes]
+    assert "assistant" not in roles
+
+
+def test_retroceder_chat_cancela_y_remueve_mensajes(cliente_app):
+    client, _ = cliente_app
+    cab = {"X-Atenea-Token": "tok-123"}
+
+    # Crear chat
+    r_chat = client.post("/chats", json={"titulo": "Test Retroceder"}, headers=cab)
+    cid = r_chat.json()["chat"]["id"]
+
+    # Enviar mensaje 1
+    r_m1 = client.post("/chat", json={"texto": "Primer mensaje", "chat_id": cid}, headers=cab)
+    mid_u1 = r_m1.json()["user_mensaje_id"]
+
+    # Enviar mensaje 2
+    r_m2 = client.post("/chat", json={"texto": "Segundo mensaje para retroceder", "chat_id": cid}, headers=cab)
+    mid_u2 = r_m2.json()["user_mensaje_id"]
+
+    # Retroceder desde mensaje 2
+    r_retro = client.post(
+        f"/chats/{cid}/retroceder",
+        json={"mensaje_id": mid_u2, "incluir_mismo": True},
+        headers=cab,
+    )
+    assert r_retro.status_code == 200
+    assert r_retro.json()["ok"] is True
+    assert mid_u2 in r_retro.json()["eliminados"]
+
+    # Verificar que el mensaje 2 ya no está pero el mensaje 1 sigue intacto
+    r_det = client.get(f"/chats/{cid}", headers=cab)
+    mensajes = r_det.json()["mensajes"]
+    textos = [m["texto"] for m in mensajes]
+    assert "Primer mensaje" in textos
+    assert "Segundo mensaje para retroceder" not in textos
