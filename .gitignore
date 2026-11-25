@@ -23,3 +23,5 @@ data/atenea.db-shm
 data/atenea.db-wal
 .pid_overlay
 data/notas/*.md
+
+test_llama.log
