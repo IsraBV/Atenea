@@ -32,8 +32,8 @@ $args = @(
   "--port", "1234",
   "-c", "$ctx",
   "--parallel", "1",
-  "-b", "2048",
-  "-ub", "512",
+  "-b", "512",
+  "-ub", "128",
   "--flash-attn", "on",
   "--threads", "8",
   "--threads-batch", "16",
@@ -44,10 +44,11 @@ $args = @(
 )
 
 if ($es_qwen) {
-  # Optimización MoE acelerada: fit dinámico en VRAM y margen para juegos
+  # Optimización MoE: capas base en VRAM (<=4GB) y expertos en 64GB RAM
   $args += @(
-    "--fit", "on",
-    "--fit-target", "4096",
+    "-ngl", "99",
+    "--cpu-moe",
+    "--moe-cache-mib", "0",
     "--cache-type-k", "q8_0",
     "--cache-type-v", "q8_0",
     "--jinja",
