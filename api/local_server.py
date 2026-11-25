@@ -840,7 +840,7 @@ def crear_app(
                 return acum or partes[0]
         return msg
 
-    def _sintetizar(texto: str, reproducir_local: bool = False) -> tuple[str, str]:
+    def _sintetizar(texto: str, reproducir_local: bool = False, emocion: str | None = None) -> tuple[str, str]:
         """Devuelve (audio_b64, formato) o ('', '') si TTS apagado/falla."""
         voz = config_panel.leer_voz(base_config)
         if not (bool(voz.get("tts_habilitado")) and texto):
@@ -853,6 +853,7 @@ def crear_app(
                 voz_nombre=str(voz.get("tts_voz") or ""),
                 velocidad=int(voz.get("tts_velocidad") or 0),
                 reproducir_local=reproducir_local,
+                emocion=emocion,
             )
         return str(res.get("audio_b64") or ""), str(res.get("formato", "wav"))
 
@@ -862,7 +863,7 @@ def crear_app(
             try:
                 clave = (texto, str(config_panel.leer_voz(base_config).get("tts_voz") or ""))
                 if clave not in _cache_ack_audio:
-                    _cache_ack_audio[clave] = _sintetizar(texto, reproducir_local=reproducir_local)
+                    _cache_ack_audio[clave] = _sintetizar(texto, reproducir_local=reproducir_local, emocion="serena")
                 else:
                     if reproducir_local:
                         from app.voz.tts_local import reproducir_audio_local
@@ -877,7 +878,7 @@ def crear_app(
 
         threading.Thread(target=_t, daemon=True, name="atenea-ack-tts").start()
 
-    def _respuesta_en_segundo_plano(pid: str, texto: str, reproducir_local: bool = False) -> None:
+    def _respuesta_en_segundo_plano(pid: str, texto: str, reproducir_local: bool = False, emocion: str | None = None) -> None:
         """Sintetiza la respuesta oración por oración en streaming para reproducción instantánea sin lag."""
         _audio_diferido.add(pid)
 
@@ -894,7 +895,7 @@ def crear_app(
                 for oracion in oraciones:
                     if progreso.cancelado(pid):
                         break
-                    b64, fmt = _sintetizar(oracion, reproducir_local=reproducir_local)
+                    b64, fmt = _sintetizar(oracion, reproducir_local=reproducir_local, emocion=emocion)
                     if b64 and not progreso.cancelado(pid):
                         progreso.emitir("audio", "", pid=pid, audio_b64=b64, formato=fmt, ack=False)
             except Exception:
@@ -1165,11 +1166,13 @@ def crear_app(
                 try:
                     from app.voz import tts_local
                     texto_hablar = _texto_para_hablar(respuesta, peticion.origen_voz)
+                    emo_resp = detectar_emocion_texto(respuesta)
                     tts_res = tts_local.hablar(
                         texto_hablar,
                         voz_nombre=str(voz.get("tts_voz") or ""),
                         velocidad=int(voz.get("tts_velocidad") or 0),
                         reproducir_local=False,
+                        emocion=emo_resp,
                     )
                     if tts_res.get("audio_b64"):
                         r["audio_b64"] = tts_res["audio_b64"]
@@ -1223,6 +1226,7 @@ def crear_app(
                             voz_nombre=str(voz.get("tts_voz") or ""),
                             velocidad=int(voz.get("tts_velocidad") or 0),
                             reproducir_local=False,
+                            emocion=d.get("emocion"),
                         )
                         if tts_res.get("audio_b64"):
                             d["audio_b64"] = tts_res["audio_b64"]
@@ -1388,15 +1392,21 @@ def crear_app(
         d["user_mensaje_id"] = msg_u_id
         voz = config_panel.leer_voz(base_config)
         debe_reproducir_local = bool(peticion.origen_voz)
+        emo_msg = d.get("emocion") or detectar_emocion_texto(msg)
         if pid and msg and bool(voz.get("tts_habilitado")):
             # El texto sale ya; el audio llega por el canal de progreso y suena localmente si es comando por voz
             _respuesta_en_segundo_plano(
-                pid, _texto_para_hablar(msg, peticion.origen_voz), reproducir_local=debe_reproducir_local
+                pid,
+                _texto_para_hablar(msg, peticion.origen_voz),
+                reproducir_local=debe_reproducir_local,
+                emocion=emo_msg,
             )
         elif bool(voz.get("tts_habilitado")) and msg:
             try:
                 b64, fmt = _sintetizar(
-                    _texto_para_hablar(msg, peticion.origen_voz), reproducir_local=debe_reproducir_local
+                    _texto_para_hablar(msg, peticion.origen_voz),
+                    reproducir_local=debe_reproducir_local,
+                    emocion=emo_msg,
                 )
                 if b64:
                     d["audio_b64"] = b64
@@ -1641,6 +1651,7 @@ def crear_app(
                 voz_nombre=voz_nombre,
                 velocidad=vel,
                 reproducir_local=reproducir,
+                emocion=p.get("emocion"),
             )
             return {"ok": True, **r}
         except Exception as exc:

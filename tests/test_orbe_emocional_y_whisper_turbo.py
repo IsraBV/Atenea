@@ -142,3 +142,99 @@ def test_orbe_html_y_css_estilo_jarvis() -> None:
     assert "orbHablandoSutil" in contenido
     assert "orbAuraRespiroSutil" in contenido
     assert ".jarvis-orb.orbe-inmersivo" in contenido
+
+
+def test_perfiles_emocionales_prosodia_dexter() -> None:
+    """Verifica que los perfiles emocionales sigan con precisión los valores de la arquitectura de Dexter."""
+    from app.voz.tts_local import obtener_perfil_emocional
+
+    # neutral / serena -> velocidad 1.00, tono 0, energía 0.55
+    p_serena = obtener_perfil_emocional("serena")
+    assert p_serena["emocion"] == "serena"
+    assert p_serena["velocidad"] == 1.00
+    assert p_serena["pitch"] == 0
+    assert p_serena["energia"] == 0.55
+
+    p_neutral = obtener_perfil_emocional("neutral")
+    assert p_neutral["emocion"] == "serena"
+    assert p_neutral["velocidad"] == 1.00
+
+    # feliz / alegre -> velocidad 1.05, tono +2, energía 0.75
+    p_alegre = obtener_perfil_emocional("alegre")
+    assert p_alegre["emocion"] == "alegre"
+    assert p_alegre["velocidad"] == 1.05
+    assert p_alegre["pitch"] == 2
+    assert p_alegre["energia"] == 0.75
+
+    p_feliz = obtener_perfil_emocional("feliz")
+    assert p_feliz["emocion"] == "alegre"
+    assert p_feliz["velocidad"] == 1.05
+
+    # triste -> velocidad 0.88, tono -2, energía 0.35
+    p_triste = obtener_perfil_emocional("triste")
+    assert p_triste["emocion"] == "triste"
+    assert p_triste["velocidad"] == 0.88
+    assert p_triste["pitch"] == -2
+    assert p_triste["energia"] == 0.35
+
+    # molesta / enojada -> velocidad 0.94, tono -1, energía 0.90
+    p_enojada = obtener_perfil_emocional("enojada")
+    assert p_enojada["emocion"] == "enojada"
+    assert p_enojada["velocidad"] == 0.94
+    assert p_enojada["pitch"] == -1
+    assert p_enojada["energia"] == 0.90
+
+    p_molesta = obtener_perfil_emocional("molesta")
+    assert p_molesta["emocion"] == "enojada"
+    assert p_molesta["velocidad"] == 0.94
+
+    # sorpresa -> velocidad 1.08, tono +3, energía 0.85
+    p_sorpresa = obtener_perfil_emocional("sorpresa")
+    assert p_sorpresa["emocion"] == "sorpresa"
+    assert p_sorpresa["velocidad"] == 1.08
+    assert p_sorpresa["pitch"] == 3
+    assert p_sorpresa["energia"] == 0.85
+
+    # Con etiqueta explícita [emocion: ...]
+    p_tag = obtener_perfil_emocional("[emocion: feliz] Qué gran día")
+    assert p_tag["emocion"] == "alegre"
+    assert p_tag["velocidad"] == 1.05
+
+
+def test_preprocesar_prosodia_expresiva() -> None:
+    """Verifica el moldeado de puntuación, pausas y prosodia por emoción sin alterar el mensaje."""
+    from app.voz.tts_local import preprocesar_prosodia_expresiva
+
+    # Serena: suaviza exclamaciones agitadas
+    t_serena = preprocesar_prosodia_expresiva("¡Hola Israel! Todo listo.", emocion="serena")
+    assert "¡" not in t_serena
+    assert "Hola Israel. Todo listo." in t_serena or "Hola Israel" in t_serena
+
+    # Triste: pausas más lentas con puntos suspensivos
+    t_triste = preprocesar_prosodia_expresiva("Lo siento, no pude encontrarlo.", emocion="triste")
+    assert "..." in t_triste
+
+    # Enojada: cortes limpios y tajantes
+    t_enojada = preprocesar_prosodia_expresiva("Alto..... comando denegado.", emocion="enojada")
+    assert "....." not in t_enojada
+    assert "Alto. comando denegado." in t_enojada or "." in t_enojada
+
+
+def test_tts_hablar_prosodia_metadata(monkeypatch) -> None:
+    """Verifica que tts_local.hablar reporte los metadatos de emoción y prosodia en el resultado."""
+    from app.voz import tts_local
+
+    # Mock de _sintetizar_edge_tts para ejecutar la prueba sin depender de conexión a internet
+    monkeypatch.setattr(tts_local, "_sintetizar_edge_tts", lambda *args, **kwargs: b"RIFFFAKEWAV")
+
+    res = tts_local.hablar(
+        "Israel, todo el despliegue concluyó con éxito.",
+        voz_nombre="es-MX-DaliaNeural",
+        emocion="feliz",
+    )
+    assert res["ok"] is True
+    assert res["emocion"] == "alegre"
+    assert "prosodia" in res
+    assert res["prosodia"]["velocidad"] == 1.05
+    assert res["prosodia"]["pitch"] == 2
+    assert res["prosodia"]["energia"] == 0.75

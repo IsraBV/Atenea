@@ -91,12 +91,145 @@ SIGLAS_FONETICAS: dict[str, str] = {
     "VoiceStudio": "Voice-Studio",
 }
 
+# Perfiles acústicos emocionales (Arquitectura Dexter: emoción -> prosodia -> TTS)
+PERFILES_EMOCIONALES: dict[str, dict[str, Any]] = {
+    "serena": {
+        "velocidad": 1.00,
+        "pitch": 0,
+        "pitch_hz": "+0Hz",
+        "energia": 0.55,
+        "temperatura": 0.65,  # Tono suave, sedoso, estable y sereno
+        "pausa_sec": 0.15,
+        "volumen_gain": 0.95,
+    },
+    "alegre": {
+        "velocidad": 1.05,
+        "pitch": 2,
+        "pitch_hz": "+2Hz",
+        "energia": 0.75,
+        "temperatura": 0.82,  # Tono vivaz, brillante y animado
+        "pausa_sec": 0.10,
+        "volumen_gain": 1.05,
+    },
+    "triste": {
+        "velocidad": 0.88,
+        "pitch": -2,
+        "pitch_hz": "-2Hz",
+        "energia": 0.35,
+        "temperatura": 0.55,  # Tono pausado, tenue, melancólico
+        "pausa_sec": 0.35,
+        "volumen_gain": 0.80,
+    },
+    "enojada": {
+        "velocidad": 0.94,
+        "pitch": -1,
+        "pitch_hz": "-1Hz",
+        "energia": 0.90,
+        "temperatura": 0.76,  # Tono firme, autoritario, articulación tajante
+        "pausa_sec": 0.20,
+        "volumen_gain": 1.10,
+    },
+    "pensativa": {
+        "velocidad": 1.04,
+        "pitch": 1,
+        "pitch_hz": "+1Hz",
+        "energia": 0.70,
+        "temperatura": 0.70,  # Tono curioso, contemplativo, reflexivo
+        "pausa_sec": 0.25,
+        "volumen_gain": 0.95,
+    },
+    "sorpresa": {
+        "velocidad": 1.08,
+        "pitch": 3,
+        "pitch_hz": "+3Hz",
+        "energia": 0.85,
+        "temperatura": 0.85,  # Tono enérgico, asombro, entonación elevada
+        "pausa_sec": 0.10,
+        "volumen_gain": 1.08,
+    },
+}
 
-def preprocesar_prosodia_expresiva(texto: str, backend: str = "chatterbox") -> str:
-    """Modela prosodia, interjecciones y eventos emocionales para evitar fonética robótica."""
+
+def obtener_perfil_emocional(emocion_o_texto: str | None = None) -> dict[str, Any]:
+    """Devuelve el perfil acústico (velocidad, tono, energía, temperatura y pausa) según la emoción."""
+    if not emocion_o_texto:
+        return dict(PERFILES_EMOCIONALES["serena"], emocion="serena")
+
+    t = str(emocion_o_texto).strip().lower()
+    # 1. Si contiene etiqueta explícita [emocion: <estado>]
+    m = re.search(r"\[emocion:\s*([a-zA-ZáéíóúÁÉÍÓÚñÑ]+)\]", t)
+    if m:
+        tag = m.group(1).lower()
+        if tag in {"serena", "neutral", "calmada", "lista"}:
+            return dict(PERFILES_EMOCIONALES["serena"], emocion="serena")
+        if tag in {"alegre", "feliz", "entusiasta", "oro", "dorado"}:
+            return dict(PERFILES_EMOCIONALES["alegre"], emocion="alegre")
+        if tag in {"triste", "melancolica", "melancólica", "azul"}:
+            return dict(PERFILES_EMOCIONALES["triste"], emocion="triste")
+        if tag in {"enojada", "molesta", "firme", "alerta", "rojo"}:
+            return dict(PERFILES_EMOCIONALES["enojada"], emocion="enojada")
+        if tag in {"sorpresa", "asombro"}:
+            return dict(PERFILES_EMOCIONALES["sorpresa"], emocion="sorpresa")
+        if tag in {"pensativa", "duda", "hmm", "morado"}:
+            return dict(PERFILES_EMOCIONALES["pensativa"], emocion="pensativa")
+
+    # 2. Si es clave directa o sinónimo
+    if t in PERFILES_EMOCIONALES:
+        return dict(PERFILES_EMOCIONALES[t], emocion=t)
+    if t in {"neutral", "calma", "calmada", "tranquila", "normal"}:
+        return dict(PERFILES_EMOCIONALES["serena"], emocion="serena")
+    if t in {"feliz", "entusiasta", "animada", "contenta"}:
+        return dict(PERFILES_EMOCIONALES["alegre"], emocion="alegre")
+    if t in {"melancolica", "melancólica", "deprimida", "desanimada"}:
+        return dict(PERFILES_EMOCIONALES["triste"], emocion="triste")
+    if t in {"molesta", "firme", "brava", "furiosa", "estricta"}:
+        return dict(PERFILES_EMOCIONALES["enojada"], emocion="enojada")
+    if t in {"sorpresa", "asombro"}:
+        return dict(PERFILES_EMOCIONALES["sorpresa"], emocion="sorpresa")
+    if t in {"duda", "curiosa", "reflexiva"}:
+        return dict(PERFILES_EMOCIONALES["pensativa"], emocion="pensativa")
+
+    # 3. Fallback a clasificador de emoción por texto
+    try:
+        from api.local_server import detectar_emocion_texto
+        clas = detectar_emocion_texto(t)
+        if clas in PERFILES_EMOCIONALES:
+            return dict(PERFILES_EMOCIONALES[clas], emocion=clas)
+    except Exception:
+        pass
+
+    return dict(PERFILES_EMOCIONALES["serena"], emocion="serena")
+
+
+def preprocesar_prosodia_expresiva(texto: str, backend: str = "chatterbox", emocion: str | None = None) -> str:
+    """Modela prosodia, pausas, interjecciones y eventos emocionales para evitar fonética robótica."""
     if not isinstance(texto, str) or not texto.strip():
         return ""
     t = texto.strip()
+
+    # Retirar cualquier etiqueta de emoción residual
+    t = re.sub(r"\[emocion:\s*[^\]]+\]", "", t, flags=re.IGNORECASE).strip()
+
+    perfil = obtener_perfil_emocional(emocion or t)
+    emo = perfil["emocion"]
+
+    # Modelado de pausas y entonación por emoción
+    if emo == "serena":
+        # Entonación serena y calmada: suavizar signos de exclamación para evitar agitación
+        t = re.sub(r"!{2,}", "!", t)
+        t = re.sub(r"¡\s*", "", t)
+        t = re.sub(r"\s*!", ".", t)
+    elif emo == "triste":
+        # Entonación melancólica: pausas más lentas con puntos suspensivos
+        t = re.sub(r"[!¡]", "", t)
+        t = re.sub(r",\s*", "... ", t)
+    elif emo == "enojada":
+        # Firme y tajante: pausas limpias y cortes secos
+        t = re.sub(r"\.{3,}", ".", t)
+    elif emo == "pensativa":
+        # Curiosa y contemplativa: mantener o insinuar puntos de reflexión
+        if not t.endswith("...") and not t.endswith("?"):
+            t = t + "..."
 
     if backend == "chatterbox":
         # Eventos emocionales soportados por Chatterbox: [laugh], [chuckle], [sigh]
@@ -374,8 +507,10 @@ def dividir_en_oraciones(texto: str, max_chars: int = 220) -> list[str]:
     return [o for o in oraciones if o.strip()]
 
 
-def _sintetizar_xtts(texto: str, voz_solicitada: str = "", velocidad: int = 0) -> tuple[bytes, str]:
-    """Sintetiza audio con XTTS-v2 nativo en español reproduciendo el timbre clonado ultra-rápido en memoria."""
+def _sintetizar_xtts(
+    texto: str, voz_solicitada: str = "", velocidad: int = 0, emocion: str | None = None
+) -> tuple[bytes, str]:
+    """Sintetiza audio con XTTS-v2 nativo adaptando prosodia, velocidad y energía según el perfil emocional."""
     vcs = voces_clonadas()
     if not vcs:
         raise ErrorTTS("No hay audios de referencia en app/voz/voces_personalizadas")
@@ -402,8 +537,13 @@ def _sintetizar_xtts(texto: str, voz_solicitada: str = "", velocidad: int = 0) -
 
     ref_audio = elegida["archivo_wav"]
     xtts = _obtener_modelo_xtts()
-    factor_speed = _calcular_speed_factor(velocidad)
-    texto_procesado = preprocesar_prosodia_expresiva(texto, backend="xtts")
+
+    perfil = obtener_perfil_emocional(emocion or texto)
+    factor_speed = _calcular_speed_factor(velocidad) * perfil.get("velocidad", 1.0)
+    temperatura = float(perfil.get("temperatura", 0.75))
+    volumen_gain = float(perfil.get("volumen_gain", 1.0))
+
+    texto_procesado = preprocesar_prosodia_expresiva(texto, backend="xtts", emocion=emocion)
     if not texto_procesado:
         texto_procesado = texto
 
@@ -436,7 +576,7 @@ def _sintetizar_xtts(texto: str, voz_solicitada: str = "", velocidad: int = 0) -
                     language=idioma_oracion,
                     gpt_cond_latent=gpt_cond_latent,
                     speaker_embedding=speaker_embedding,
-                    temperature=0.75,
+                    temperature=temperatura,
                     repetition_penalty=3.0,
                     speed=factor_speed,
                     enable_text_splitting=False,
@@ -447,6 +587,10 @@ def _sintetizar_xtts(texto: str, voz_solicitada: str = "", velocidad: int = 0) -
                 wav_arr = wav_list[0]
             else:
                 wav_arr = np.concatenate(wav_list, axis=0)
+
+            # Dinámica de energía acústica: modulación de amplitud según perfil emocional
+            if abs(volumen_gain - 1.0) > 0.01:
+                wav_arr = np.clip(wav_arr * volumen_gain, -1.0, 1.0)
 
             buf = io.BytesIO()
             sf.write(buf, wav_arr, 24000, format="WAV")
@@ -463,15 +607,15 @@ def _sintetizar_xtts(texto: str, voz_solicitada: str = "", velocidad: int = 0) -
 
         try:
             with _xtts_lock:
-                idioma_global = detectar_idioma(texto)
+                idioma_global = detectar_idioma(texto_procesado)
                 xtts.tts_to_file(
-                    text=texto,
+                    text=texto_procesado,
                     speaker_wav=ref_audio,
                     language=idioma_global,
                     file_path=tmp_path,
                     speed=factor_speed,
                     split_sentences=True,
-                    temperature=0.75,
+                    temperature=temperatura,
                     repetition_penalty=3.0,
                 )
                 import torch
@@ -485,6 +629,8 @@ def _sintetizar_xtts(texto: str, voz_solicitada: str = "", velocidad: int = 0) -
                 Path(tmp_path).unlink(missing_ok=True)
             except Exception:
                 pass
+
+        return audio_bytes, elegida["id"]
 
         return audio_bytes, elegida["id"]
 
@@ -503,7 +649,9 @@ def _obtener_modelo_chatterbox() -> Any:
         return _chatterbox_model
 
 
-def _sintetizar_chatterbox(texto: str, voz_solicitada: str = "", velocidad: int = 0) -> tuple[bytes, str]:
+def _sintetizar_chatterbox(
+    texto: str, voz_solicitada: str = "", velocidad: int = 0, emocion: str | None = None
+) -> tuple[bytes, str]:
     """Sintetiza audio con Chatterbox Turbo ultra-expresivo con clonación de voz y eventos emocionales."""
     vcs = voces_clonadas()
     if not vcs:
@@ -527,11 +675,14 @@ def _sintetizar_chatterbox(texto: str, voz_solicitada: str = "", velocidad: int 
                     break
 
     ref_audio = elegida["archivo_wav"]
-    texto_expresivo = preprocesar_prosodia_expresiva(texto, backend="chatterbox")
+    perfil = obtener_perfil_emocional(emocion or texto)
+    texto_expresivo = preprocesar_prosodia_expresiva(texto, backend="chatterbox", emocion=emocion)
     if not texto_expresivo:
         texto_expresivo = texto
 
     model = _obtener_modelo_chatterbox()
+    temperatura = float(perfil.get("temperatura", 0.8))
+    energia = float(perfil.get("energia", 0.6))
 
     with _chatterbox_lock:
         import io
@@ -541,8 +692,8 @@ def _sintetizar_chatterbox(texto: str, voz_solicitada: str = "", velocidad: int 
         wav = model.generate(
             texto_expresivo,
             audio_prompt_path=ref_audio,
-            exaggeration=0.6,
-            temperature=0.8,
+            exaggeration=energia,
+            temperature=temperatura,
             repetition_penalty=1.2,
         )
 
@@ -563,22 +714,24 @@ def _sintetizar_chatterbox(texto: str, voz_solicitada: str = "", velocidad: int 
     return audio_bytes, elegida["id"]
 
 
-def _sintetizar_clonada(texto: str, voz_solicitada: str = "", velocidad: int = 0) -> tuple[bytes, str]:
-    """Sintetiza voz clonada ultra-rápida (XTTS-v2 / F5-TTS) sin saturar la GPU, dejando recursos libres para juegos."""
+def _sintetizar_clonada(
+    texto: str, voz_solicitada: str = "", velocidad: int = 0, emocion: str | None = None
+) -> tuple[bytes, str]:
+    """Sintetiza voz clonada ultra-rápida (XTTS-v2 / F5-TTS) sin saturar la GPU, adaptando prosodia emocional."""
     # Solo invocar Chatterbox si el usuario configuró explícitamente la voz 'chatterbox'
     if "chatterbox" in (voz_solicitada or "").lower():
         try:
-            return _sintetizar_chatterbox(texto, voz_solicitada, velocidad=velocidad)
+            return _sintetizar_chatterbox(texto, voz_solicitada, velocidad=velocidad, emocion=emocion)
         except Exception:
             pass
 
     # 1. Intentar XTTS-v2 nativo bilingüe ultra-rápido (~1.5s) con latentes cacheados sin bloqueo de GPU
     try:
-        return _sintetizar_xtts(texto, voz_solicitada, velocidad=velocidad)
+        return _sintetizar_xtts(texto, voz_solicitada, velocidad=velocidad, emocion=emocion)
     except Exception as exc_xtts:
         # 2. Fallback a F5-TTS si XTTS no está disponible
         try:
-            return _sintetizar_f5_tts_cpu(texto, voz_solicitada, velocidad=velocidad)
+            return _sintetizar_f5_tts_cpu(texto, voz_solicitada, velocidad=velocidad, emocion=emocion)
         except Exception as exc_f5:
             raise ErrorTTS(f"Error sintetizando voz clonada (XTTS: {exc_xtts}, F5: {exc_f5})") from exc_xtts
 
@@ -597,8 +750,10 @@ def _obtener_modelo_f5() -> Any:
         return _f5_model
 
 
-def _sintetizar_f5_tts_cpu(texto: str, voz_solicitada: str = "", velocidad: int = 0) -> tuple[bytes, str]:
-    """Sintetiza audio con F5-TTS ultra-rápido en GPU CUDA (~2s) o CPU."""
+def _sintetizar_f5_tts_cpu(
+    texto: str, voz_solicitada: str = "", velocidad: int = 0, emocion: str | None = None
+) -> tuple[bytes, str]:
+    """Sintetiza audio con F5-TTS ultra-rápido en GPU CUDA (~2s) o CPU modulando velocidad según perfil emocional."""
     vcs = voces_clonadas()
     if not vcs:
         raise ErrorTTS("No hay audios de referencia en app/voz/voces_personalizadas")
@@ -618,7 +773,8 @@ def _sintetizar_f5_tts_cpu(texto: str, voz_solicitada: str = "", velocidad: int 
 
     ref_audio = elegida["archivo_wav"]
     ref_text = elegida.get("ref_text") or "Bienvenido a VoiceLab. Escribe cualquier texto aquí y conviértelo en voz natural y realista."
-    factor_speed = _calcular_speed_factor(velocidad)
+    perfil = obtener_perfil_emocional(emocion or texto)
+    factor_speed = _calcular_speed_factor(velocidad) * perfil.get("velocidad", 1.0)
 
     try:
         f5 = _obtener_modelo_f5()
@@ -716,10 +872,22 @@ def voces() -> list[str]:
     return resultado
 
 
-async def _sintetizar_edge_tts_async(texto: str, voz_id: str, rate_str: str) -> bytes:
+async def _sintetizar_edge_tts_async(
+    texto: str,
+    voz_id: str,
+    rate_str: str = "+0%",
+    pitch_str: str = "+0Hz",
+    volume_str: str = "+0%",
+) -> bytes:
     import edge_tts
 
-    communicate = edge_tts.Communicate(texto, voz_id, rate=rate_str)
+    communicate = edge_tts.Communicate(
+        texto,
+        voz_id,
+        rate=rate_str,
+        pitch=pitch_str,
+        volume=volume_str,
+    )
     chunks: list[bytes] = []
     async for chunk in communicate.stream():
         if chunk.get("type") == "audio":
@@ -727,9 +895,26 @@ async def _sintetizar_edge_tts_async(texto: str, voz_id: str, rate_str: str) -> 
     return b"".join(chunks)
 
 
-def _sintetizar_edge_tts(texto: str, voz_id: str, velocidad: int = 0) -> bytes:
+def _sintetizar_edge_tts(
+    texto: str,
+    voz_id: str,
+    velocidad: int = 0,
+    emocion: str | None = None,
+) -> bytes:
+    perfil = obtener_perfil_emocional(emocion or texto)
     vel_int = max(-10, min(10, int(velocidad)))
-    rate_str = f"{vel_int * 8:+d}%" if vel_int != 0 else "+0%"
+    vel_factor = float(perfil.get("velocidad", 1.0))
+    rate_pct = int((vel_factor - 1.0) * 100) + (vel_int * 8)
+    rate_str = f"{rate_pct:+d}%"
+
+    pitch_str = str(perfil.get("pitch_hz", "+0Hz"))
+    energia = float(perfil.get("energia", 0.55))
+    vol_pct = int((energia - 0.55) * 40)
+    volume_str = f"{vol_pct:+d}%"
+
+    texto_procesado = preprocesar_prosodia_expresiva(texto, backend="edge_tts", emocion=emocion)
+    if not texto_procesado:
+        texto_procesado = texto
 
     try:
         loop = asyncio.get_running_loop()
@@ -739,9 +924,25 @@ def _sintetizar_edge_tts(texto: str, voz_id: str, velocidad: int = 0) -> bytes:
     if loop and loop.is_running():
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
             return pool.submit(
-                lambda: asyncio.run(_sintetizar_edge_tts_async(texto, voz_id, rate_str))
+                lambda: asyncio.run(
+                    _sintetizar_edge_tts_async(
+                        texto_procesado,
+                        voz_id,
+                        rate_str=rate_str,
+                        pitch_str=pitch_str,
+                        volume_str=volume_str,
+                    )
+                )
             ).result(timeout=20)
-    return asyncio.run(_sintetizar_edge_tts_async(texto, voz_id, rate_str))
+    return asyncio.run(
+        _sintetizar_edge_tts_async(
+            texto_procesado,
+            voz_id,
+            rate_str=rate_str,
+            pitch_str=pitch_str,
+            volume_str=volume_str,
+        )
+    )
 
 
 _cola_audio_local: queue.Queue[bytes | None] = queue.Queue()
@@ -941,11 +1142,12 @@ def hablar(
     voz_nombre: str = "",
     velocidad: int = 0,
     reproducir_local: bool = False,
+    emocion: str | None = None,
 ) -> dict[str, Any]:
-    """Sintetiza texto a voz.
+    """Sintetiza texto a voz modulando prosodia, tono, velocidad y energía según el perfil emocional.
 
     Soporta:
-    1. Voces clonadas en local (100% CPU / RAM) con F5-TTS zero-shot.
+    1. Voces clonadas en local (100% CPU / RAM o GPU) con XTTS-v2 / Chatterbox / F5-TTS.
     2. Voces neuronales naturales vía edge-tts (es-MX-DaliaNeural, etc.).
     3. Fallback a voces locales SAPI de Windows.
     """
@@ -955,6 +1157,10 @@ def hablar(
     limpio = limpiar_texto_para_tts(texto)[:2000]
     if not limpio:
         return {"ok": True, "caracteres": 0, "mensaje": "texto vacio tras limpieza"}
+
+    # Resolver emoción y perfil de prosodia
+    perfil = obtener_perfil_emocional(emocion or texto)
+    emo_nombre = perfil["emocion"]
 
     # Resolver voz a usar
     voz_solicitada = (voz_nombre or "").strip()
@@ -974,7 +1180,7 @@ def hablar(
     if es_clonada:
         try:
             try:
-                audio_bytes, voz_id = _sintetizar_clonada(limpio, voz_solicitada, velocidad=velocidad)
+                audio_bytes, voz_id = _sintetizar_clonada(limpio, voz_solicitada, velocidad=velocidad, emocion=emocion)
             except TypeError:
                 audio_bytes, voz_id = _sintetizar_clonada(limpio, voz_solicitada)
             audio_b64 = base64.b64encode(audio_bytes).decode("ascii")
@@ -990,6 +1196,12 @@ def hablar(
                 "caracteres": len(limpio),
                 "audio_b64": audio_b64,
                 "formato": "wav",
+                "emocion": emo_nombre,
+                "prosodia": {
+                    "velocidad": perfil.get("velocidad", 1.0),
+                    "pitch": perfil.get("pitch", 0),
+                    "energia": perfil.get("energia", 0.55),
+                },
             }
         except Exception as exc:
             # Si no hay edge-tts disponible, fallar con error descriptivo
@@ -1014,7 +1226,7 @@ def hablar(
             voz_id = voz_solicitada.split()[0]
 
         try:
-            audio_bytes = _sintetizar_edge_tts(limpio, voz_id, velocidad)
+            audio_bytes = _sintetizar_edge_tts(limpio, voz_id, velocidad=velocidad, emocion=emocion)
             audio_b64 = base64.b64encode(audio_bytes).decode("ascii")
 
             if reproducir_local:
@@ -1027,9 +1239,22 @@ def hablar(
                 "caracteres": len(limpio),
                 "audio_b64": audio_b64,
                 "formato": "mp3",
+                "emocion": emo_nombre,
+                "prosodia": {
+                    "velocidad": perfil.get("velocidad", 1.0),
+                    "pitch": perfil.get("pitch", 0),
+                    "energia": perfil.get("energia", 0.55),
+                },
             }
         except Exception:
             # Fallback transparente a SAPI si edge-tts no tiene red
             pass
 
-    return _hablar_sapi(limpio, voz_solicitada, velocidad)
+    res_sapi = _hablar_sapi(limpio, voz_solicitada, velocidad)
+    res_sapi["emocion"] = emo_nombre
+    res_sapi["prosodia"] = {
+        "velocidad": perfil.get("velocidad", 1.0),
+        "pitch": perfil.get("pitch", 0),
+        "energia": perfil.get("energia", 0.55),
+    }
+    return res_sapi
