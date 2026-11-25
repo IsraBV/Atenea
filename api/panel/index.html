@@ -2931,21 +2931,17 @@
 
     var cabTexto = "";
     if (listaPasos.length > 1) {
-      cabTexto = "Trabajó · " + listaPasos.length + " pasos";
+      cabTexto = "Thought for " + durTxt + " · " + listaPasos.length + " steps";
     } else if (listaPasos.length === 1) {
-      cabTexto = listaPasos[0].texto || "Trabajó · 1 paso";
-      if (/\b(?:thought for|pensó durante|pensado durante)\b/i.test(cabTexto)) {
-        cabTexto = "Pensó";
-      }
+      cabTexto = "Thought for " + durTxt + " · 1 step";
     } else {
-      cabTexto = "Pensó";
+      cabTexto = "Thought for " + durTxt;
     }
 
     var d = document.createElement("div");
     d.className = "pasos fin";
     d.innerHTML = '<div class="pasos-cab">' +
       '<span class="pasos-tit">' + escapeHtml(cabTexto) + '</span>' +
-      '<span class="pasos-t">' + durTxt + '</span>' +
       '<span class="pasos-flecha">▸</span></div>' +
       '<div class="pasos-lista"></div>';
 
@@ -3475,23 +3471,21 @@
     }
     var cabTexto = "";
     if (cant > 1) {
-      cabTexto = "Trabajó · " + cant + " pasos";
-    } else if (cant === 1) {
-      cabTexto = "Trabajó · 1 paso";
+      cabTexto = "Thought for " + durTxt + " · " + cant + " steps";
     } else {
-      cabTexto = "Pensó";
+      cabTexto = "Thought for " + durTxt;
     }
     ctx.bloque.querySelector(".pasos-tit").textContent = cabTexto;
-    ctx.bloque.querySelector(".pasos-t").textContent = durTxt;
+    var tElFin = ctx.bloque.querySelector(".pasos-t");
+    if (tElFin) tElFin.textContent = "";
     ctx.bloque.classList.remove("abierto");
     var hayError = ctx.bloque.querySelector(".paso.error");
     if (hayError) ctx.bloque.classList.add("abierto");
   }
 
   function iniciarSeguimiento(pid, textoUsuario) {
-    var accionInicial = detectarAccionInicial(textoUsuario);
     var ctx = { pid: pid, desde: 0, activo: true, respondido: false, cerrado: false,
-                pasos: 0, t0: Date.now(), bloque: crearBloquePasos(accionInicial), timerInterval: null };
+                pasos: 0, t0: Date.now(), bloque: crearBloquePasos("Thinking…"), timerInterval: null };
     ctx.timerInterval = setInterval(function () {
       if (!ctx.activo || ctx.cerrado) {
         clearInterval(ctx.timerInterval);
@@ -3499,7 +3493,7 @@
       }
       var tEl = ctx.bloque.querySelector(".pasos-t");
       if (tEl) tEl.textContent = formatearDuracion(Date.now() - ctx.t0);
-    }, 1000);
+    }, 500);
 
     async function tick() {
       if (!ctx.activo) return;

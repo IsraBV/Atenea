@@ -394,6 +394,9 @@ def _sintetizar_xtts(texto: str, voz_solicitada: str = "", velocidad: int = 0) -
     ref_audio = elegida["archivo_wav"]
     xtts = _obtener_modelo_xtts()
     factor_speed = _calcular_speed_factor(velocidad)
+    texto_procesado = preprocesar_prosodia_expresiva(texto, backend="xtts")
+    if not texto_procesado:
+        texto_procesado = texto
 
     try:
         import io
@@ -409,12 +412,12 @@ def _sintetizar_xtts(texto: str, voz_solicitada: str = "", velocidad: int = 0) -
 
             gpt_cond_latent, speaker_embedding = _xtts_latents_cache[ref_audio]
 
-            if len(texto) < 250:
-                oraciones = [texto]
+            if len(texto_procesado) < 250:
+                oraciones = [texto_procesado]
             else:
-                oraciones = dividir_en_oraciones(texto, max_chars=220)
+                oraciones = dividir_en_oraciones(texto_procesado, max_chars=220)
                 if not oraciones:
-                    oraciones = [texto]
+                    oraciones = [texto_procesado]
 
             wav_list: list[np.ndarray] = []
             for oracion in oraciones:
@@ -552,22 +555,23 @@ def _sintetizar_chatterbox(texto: str, voz_solicitada: str = "", velocidad: int 
 
 
 def _sintetizar_clonada(texto: str, voz_solicitada: str = "", velocidad: int = 0) -> tuple[bytes, str]:
-    """Sintetiza voz clonada priorizando Chatterbox Turbo de alta expresividad con fallback a XTTS-v2 y F5-TTS."""
-    # 1. Intentar Chatterbox Turbo (expresividad emocional, risas [laugh], suspiros [sigh], eventos vocales)
-    try:
-        return _sintetizar_chatterbox(texto, voz_solicitada, velocidad=velocidad)
-    except Exception as exc_chatter:
-        pass
+    """Sintetiza voz clonada ultra-rápida (XTTS-v2 / F5-TTS) sin saturar la GPU, dejando recursos libres para juegos."""
+    # Solo invocar Chatterbox si el usuario configuró explícitamente la voz 'chatterbox'
+    if "chatterbox" in (voz_solicitada or "").lower():
+        try:
+            return _sintetizar_chatterbox(texto, voz_solicitada, velocidad=velocidad)
+        except Exception:
+            pass
 
-    # 2. Intentar XTTS-v2 (español nativo sin acento extranjero)
+    # 1. Intentar XTTS-v2 nativo bilingüe ultra-rápido (~1.5s) con latentes cacheados sin bloqueo de GPU
     try:
         return _sintetizar_xtts(texto, voz_solicitada, velocidad=velocidad)
     except Exception as exc_xtts:
-        # 3. Fallback a F5-TTS si XTTS no está disponible
+        # 2. Fallback a F5-TTS si XTTS no está disponible
         try:
             return _sintetizar_f5_tts_cpu(texto, voz_solicitada, velocidad=velocidad)
         except Exception as exc_f5:
-            raise ErrorTTS(f"Error sintetizando voz clonada (Chatterbox: {exc_chatter if 'exc_chatter' in locals() else 'N/A'}, XTTS: {exc_xtts}, F5: {exc_f5})") from exc_xtts
+            raise ErrorTTS(f"Error sintetizando voz clonada (XTTS: {exc_xtts}, F5: {exc_f5})") from exc_xtts
 
 
 def _obtener_modelo_f5() -> Any:
@@ -969,9 +973,10 @@ def hablar(
             if reproducir_local:
                 reproducir_audio_local(audio_bytes)
 
+            backend_usado = "chatterbox_turbo" if "chatterbox" in voz_solicitada.lower() else "xtts_v2"
             return {
                 "ok": True,
-                "backend": "chatterbox_turbo",
+                "backend": backend_usado,
                 "voz": voz_id,
                 "caracteres": len(limpio),
                 "audio_b64": audio_b64,
