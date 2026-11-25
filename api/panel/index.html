@@ -1348,6 +1348,88 @@
     box-shadow: 0 0 0 2px rgba(124, 92, 255, 0.25);
     background: rgba(124, 92, 255, 0.08);
   }
+
+  /* ============================================================
+     ANIMACIONES REACTIVAS & HUD ESTILO JARVIS MOD (Gzsun4/jarvis-ai-mod)
+     ============================================================ */
+  .jarvis-orb {
+    position: relative;
+    width: 32px;
+    height: 32px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .jarvis-orb:hover {
+    transform: scale(1.08);
+  }
+  .orb-core {
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 35% 35%, #00e5ff 0%, #7c5cff 65%, #4f46e5 100%);
+    box-shadow: 0 0 14px rgba(124, 92, 255, 0.8), 0 0 26px rgba(0, 229, 255, 0.4);
+    animation: orbPulse 3s ease-in-out infinite;
+    z-index: 2;
+  }
+  .orb-ring {
+    position: absolute;
+    border-radius: 50%;
+    border: 1.5px solid transparent;
+    pointer-events: none;
+  }
+  .orb-ring.ring-1 {
+    width: 24px;
+    height: 24px;
+    border-top-color: rgba(0, 229, 255, 0.7);
+    border-bottom-color: rgba(124, 92, 255, 0.7);
+    animation: orbSpin 3.5s linear infinite;
+  }
+  .orb-ring.ring-2 {
+    width: 30px;
+    height: 30px;
+    border-left-color: rgba(124, 92, 255, 0.5);
+    border-right-color: rgba(16, 185, 129, 0.5);
+    animation: orbSpinReverse 5s linear infinite;
+  }
+  .jarvis-orb.pensando .orb-core {
+    background: radial-gradient(circle, #ff007f 0%, #7c5cff 100%);
+    box-shadow: 0 0 20px rgba(255, 0, 127, 0.9), 0 0 35px rgba(124, 92, 255, 0.6);
+    animation: orbPulseRapid 0.8s ease-in-out infinite alternate;
+  }
+  .jarvis-orb.pensando .orb-ring.ring-1 {
+    animation-duration: 1.2s;
+    border-top-color: #ff007f;
+  }
+  .jarvis-orb.hablando .orb-core {
+    background: radial-gradient(circle, #00e5ff 0%, #10b981 100%);
+    box-shadow: 0 0 22px rgba(0, 229, 255, 0.95);
+    animation: orbScaleAudio 0.6s ease-in-out infinite alternate;
+  }
+  @keyframes orbPulse {
+    0%, 100% { transform: scale(0.92); opacity: 0.85; filter: brightness(0.95); }
+    50% { transform: scale(1.08); opacity: 1; filter: brightness(1.2); }
+  }
+  @keyframes orbPulseRapid {
+    0% { transform: scale(0.85); filter: brightness(1); }
+    100% { transform: scale(1.2); filter: brightness(1.4); }
+  }
+  @keyframes orbScaleAudio {
+    0% { transform: scale(0.9); }
+    100% { transform: scale(1.25); }
+  }
+  @keyframes orbSpin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+  }
+  @keyframes orbSpinReverse {
+    from { transform: rotate(360deg); }
+    to { transform: rotate(0deg); }
+  }
   .key-badge {
     background: #2A3040;
     color: #F4F6FB;
@@ -1710,9 +1792,16 @@
 
     <!-- Topbar superior del contenido -->
     <div class="stage-topbar">
-      <div>
-        <h1 class="stage-title" id="stage-main-title">Chat principal</h1>
-        <div class="stage-subtitle" id="contexto-chat">Conversar</div>
+      <div style="display:flex;align-items:center;gap:12px;">
+        <div class="jarvis-orb" id="jarvis-orb" title="Atenea - Núcleo Reactivo Local">
+          <div class="orb-core"></div>
+          <div class="orb-ring ring-1"></div>
+          <div class="orb-ring ring-2"></div>
+        </div>
+        <div>
+          <h1 class="stage-title" id="stage-main-title">Chat principal</h1>
+          <div class="stage-subtitle" id="contexto-chat">Conversar</div>
+        </div>
       </div>
       <div class="stage-pills">
         <span class="status-pill online" id="topbar-status-modelo">Qwen 35B Local</span>
@@ -2721,11 +2810,14 @@
 
     var cabTexto = "";
     if (listaPasos.length > 1) {
-      cabTexto = "Worked for " + durTxt + " · " + listaPasos.length + " steps";
+      cabTexto = "Trabajó · " + listaPasos.length + " pasos";
     } else if (listaPasos.length === 1) {
-      cabTexto = listaPasos[0].texto || ("Thought for " + durTxt);
+      cabTexto = listaPasos[0].texto || "Trabajó · 1 paso";
+      if (/\b(?:thought for|pensó durante|pensado durante)\b/i.test(cabTexto)) {
+        cabTexto = "Pensó";
+      }
     } else {
-      cabTexto = "Thought for " + durTxt;
+      cabTexto = "Pensó";
     }
 
     var d = document.createElement("div");
@@ -2984,6 +3076,11 @@
   function actualizarBotonParada(activo) {
     var btnEnviar = $("enviar");
     var btnStop = $("btn-stop");
+    var orb = $("jarvis-orb");
+    if (orb) {
+      if (activo) orb.classList.add("pensando");
+      else orb.classList.remove("pensando");
+    }
     if (!btnEnviar || !btnStop) return;
     if (activo) {
       btnEnviar.classList.add("oculto");
@@ -2997,6 +3094,8 @@
   function detenerTodoAudio() {
     _audioCola = [];
     _audioSonando = false;
+    var orb = $("jarvis-orb");
+    if (orb) orb.classList.remove("hablando");
     if (_sndActual) {
       try { _sndActual.pause(); _sndActual.currentTime = 0; } catch(_e) {}
       _sndActual = null;
@@ -3009,18 +3108,6 @@
 
   async function interrumpirGeneracion() {
     detenerTodoAudio();
-    try {
-      fetch("/voz/detener", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Atenea-Token": token }
-      }).catch(function(){});
-    } catch (_e) {}
-    try {
-      fetch("/progreso/cancelar", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Atenea-Token": token }
-      }).catch(function(){});
-    } catch (_e) {}
     if (_controladorAbortActual) {
       try { _controladorAbortActual.abort(); } catch(_e){}
       _controladorAbortActual = null;
@@ -3029,22 +3116,40 @@
       _seguimientoActual.activo = false;
       _seguimientoActual.respondido = true;
       _pasosCerrar(_seguimientoActual);
+      if (_seguimientoActual.bloque && _seguimientoActual.bloque.parentNode) {
+        _seguimientoActual.bloque.remove();
+      }
       _seguimientoActual = null;
     }
     enviandoMensaje = false;
     actualizarBotonParada(false);
+    try {
+      await fetch("/voz/detener", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Atenea-Token": token }
+      });
+    } catch (_e) {}
+    try {
+      await fetch("/progreso/cancelar", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Atenea-Token": token }
+      });
+    } catch (_e) {}
   }
   window.interrumpirGeneracion = interrumpirGeneracion;
 
   function _siguienteAudio() {
+    var orb = $("jarvis-orb");
     var it = _audioCola.shift();
     if (!it) {
       _audioSonando = false;
       _sndActual = null;
+      if (orb) orb.classList.remove("hablando");
       if (!enviandoMensaje) actualizarBotonParada(false);
       return;
     }
     _audioSonando = true;
+    if (orb) orb.classList.add("hablando");
     actualizarBotonParada(true);
     try {
       var mime = (it.formato === "wav") ? "audio/wav" : "audio/mp3";
@@ -3055,10 +3160,10 @@
         var sinkId = selSal.options[selSal.selectedIndex].getAttribute("data-device-id");
         if (sinkId) { snd.setSinkId(sinkId).catch(function(){}); }
       }
-      snd.onended = function() { _sndActual = null; _siguienteAudio(); };
-      snd.onerror = function() { _sndActual = null; _siguienteAudio(); };
-      snd.play().catch(function() { _sndActual = null; _siguienteAudio(); });
-    } catch (_e) { _sndActual = null; _siguienteAudio(); }
+      snd.onended = function() { _sndActual = null; if (orb) orb.classList.remove("hablando"); _siguienteAudio(); };
+      snd.onerror = function() { _sndActual = null; if (orb) orb.classList.remove("hablando"); _siguienteAudio(); };
+      snd.play().catch(function() { _sndActual = null; if (orb) orb.classList.remove("hablando"); _siguienteAudio(); });
+    } catch (_e) { _sndActual = null; if (orb) orb.classList.remove("hablando"); _siguienteAudio(); }
   }
   function encolarAudio(b64, formato) {
     if (!b64) return;
@@ -3067,11 +3172,26 @@
   }
 
   /* Pasos del proceso en el chat (estilo "thinking" Antigravity) */
-  function crearBloquePasos() {
+  function detectarAccionInicial(txt) {
+    var s = (txt || "").toLowerCase();
+    if (/\b(?:planea(?:r|me|lo)?|plan|planeando|estrategia|arquitectura|diseña|diseño|esquema)\b/i.test(s)) {
+      return "Planeando…";
+    }
+    if (/\b(?:escribe|redacta|código|codigo|script|programa|ensayo|resumen|documento|guion|guión|speaking)\b/i.test(s)) {
+      return "Escribiendo…";
+    }
+    if (/\b(?:investiga|busca|buscar|googlea|noticias|web)\b/i.test(s)) {
+      return "Investigando…";
+    }
+    return "Pensando…";
+  }
+
+  function crearBloquePasos(textoInicial) {
+    var tit = textoInicial || "Pensando…";
     var d = document.createElement("div");
     d.className = "pasos";
     d.innerHTML = '<div class="pasos-cab"><span class="pasos-spin"></span>' +
-      '<span class="pasos-tit">Thinking…</span><span class="pasos-t">0s</span>' +
+      '<span class="pasos-tit">' + escapeHtml(tit) + '</span><span class="pasos-t">0s</span>' +
       '<span class="pasos-flecha">▸</span></div><div class="pasos-lista"></div>';
     d.querySelector(".pasos-cab").onclick = function () { d.classList.toggle("abierto"); };
     var chat = $("chat");
@@ -3138,12 +3258,21 @@
         lista.appendChild(th);
       }
     }
-    var cant = ctx.pasos || 1;
+    var cant = ctx.pasos || 0;
+    // Si no hubo pasos ni pensamiento, remover bloque huérfano para no mostrar contenedor vacío
+    if (cant === 0 && !tienePen) {
+      if (ctx.bloque && ctx.bloque.parentNode) {
+        ctx.bloque.remove();
+      }
+      return;
+    }
     var cabTexto = "";
     if (cant > 1) {
-      cabTexto = "Worked for " + durTxt + " · " + cant + " steps";
+      cabTexto = "Trabajó · " + cant + " pasos";
+    } else if (cant === 1) {
+      cabTexto = "Trabajó · 1 paso";
     } else {
-      cabTexto = "Thought for " + durTxt;
+      cabTexto = "Pensó";
     }
     ctx.bloque.querySelector(".pasos-tit").textContent = cabTexto;
     ctx.bloque.querySelector(".pasos-t").textContent = durTxt;
@@ -3152,9 +3281,10 @@
     if (hayError) ctx.bloque.classList.add("abierto");
   }
 
-  function iniciarSeguimiento(pid) {
+  function iniciarSeguimiento(pid, textoUsuario) {
+    var accionInicial = detectarAccionInicial(textoUsuario);
     var ctx = { pid: pid, desde: 0, activo: true, respondido: false, cerrado: false,
-                pasos: 0, t0: Date.now(), bloque: crearBloquePasos(), timerInterval: null };
+                pasos: 0, t0: Date.now(), bloque: crearBloquePasos(accionInicial), timerInterval: null };
     ctx.timerInterval = setInterval(function () {
       if (!ctx.activo || ctx.cerrado) {
         clearInterval(ctx.timerInterval);
@@ -3178,10 +3308,26 @@
             }
           } else if (ev.tipo === "audio") {
             if (!(ev.ack && ctx.respondido)) encolarAudio(ev.audio_b64, ev.formato);
+          } else if (ev.tipo === "reasoning_chunk") {
+            if (ctx.bloque) {
+              var listaTh = ctx.bloque.querySelector(".pasos-lista");
+              var exTh = listaTh ? listaTh.querySelector(".paso-thought") : null;
+              if (!exTh && listaTh) {
+                exTh = document.createElement("div");
+                exTh.className = "paso-thought";
+                exTh.innerHTML = '<div class="paso-thought-tit">💭 Razonamiento</div><div class="paso-thought-body"></div>';
+                listaTh.appendChild(exTh);
+              }
+              if (exTh) {
+                var bodyTh = exTh.querySelector(".paso-thought-body");
+                if (bodyTh) {
+                  bodyTh.textContent = (bodyTh.textContent || "") + (ev.delta || "");
+                }
+              }
+            }
           } else if (ev.tipo === "chunk") {
             if (!ctx.msgStreaming) {
               ctx.msgStreaming = mensaje("", "aten");
-              try { $("chat").appendChild(ctx.msgStreaming); } catch (_e) {}
             }
             if (ctx.msgStreaming) {
               ctx.textoAcumulado = (ctx.textoAcumulado || "") + (ev.delta || "");
@@ -4055,7 +4201,7 @@
       var payload = { texto: tEnvio, imagenes: imgs, origen_voz: !!origenVoz };
       var pidProgreso = "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
       payload.progreso_id = pidProgreso;
-      seguimiento = iniciarSeguimiento(pidProgreso);
+      seguimiento = iniciarSeguimiento(pidProgreso, t);
       _seguimientoActual = seguimiento;
       if (chatActual && chatActual.id) payload.chat_id = chatActual.id;
       if (proyectoActual && proyectoActual.id) payload.proyecto_id = proyectoActual.id;
