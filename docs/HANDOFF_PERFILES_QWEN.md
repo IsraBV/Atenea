@@ -1,0 +1,450 @@
+# Handoff — Perfiles automáticos de Qwen (trabajo / juego)
+
+Fecha: 2026-11-25
+Directorio: `C:\Users\ifgom\Desktop\Atenea\Atenea`
+Rama: `main` (2 commits locales adelante; cambios sin commitear, sin push)
+
+## 1. Objetivo y decisiones ya aprobadas
+
+Mantener Atenea 100 % local con Qwen 3.6 35B-A3B como cerebro/voz, con el
+orquestador validando todo, y añadir dos perfiles automáticos sin romper visión,
+personalidad ni el techo de VRAM acordado.
+
+- **Perfil trabajo:** caché MoE `2048 MiB`, batch `1024/512`.
+  Medido: ~37.4 t/s, prefill ~466 t/s, ~5.4 GB VRAM.
+- **Perfil juego:** caché MoE `0`, batch `512/128`.
+  Medido: ~30.2 t/s, prefill ~168 t/s, ~3.1–3.3 GB VRAM (techo de 4 GB).
+- Mismo GGUF en ambos:
+  `models\Qwen\Qwen3.6-35B-A3B-Q4_K_M-oficial.gguf`.
+- `mmproj` intacto:
+  `models\Qwen\mmproj-Qwen_Qwen3.6-35B-A3B-bf16.gguf`.
+- Muestreo sin cambios: temp 0.7, top-p 0.8, top-k 20, min-p 0,
+  presence 1.5, repeat 1.0, reasoning off/0.
+- Decenas de pruebas de personalidad/identidad y visión ya pasaron con este
+  GGUF; las diferencias de hash por caché/batch son numéricas, no de estilo.
+- Descartados: caché 768 MiB (baja a ~26 t/s) y 4096 MiB (~7 GB VRAM).
+
+Registrado también en `docs/decisiones.md` como **D29**.
+
+## 2. Qué quedó implementado
+
+### Configuración
+- `config\settings.toml`
+  - `ruta_modelo` apunta al GGUF oficial.
+  - Valores base del perfil trabajo: `moe_cache_mib = 2048`,
+    `batch_size = 1024`, `ubatch_size = 512`.
+  - Comentario actualizado: en juego se aplican 0/512/128 en memoria.
+- `core\config_panel.py`
+  - Nueva clave `ruta_modelo` en los defaults de `[llm_local]`.
+  - Normalización estricta: solo ruta absoluta `.gguf` (≤256 caracteres);
+    si no, vuelve al default.
+- `api\local_server.py`
+  - `_CLAVES_SERVIDOR_LLAMA` incluye `ruta_modelo`.
+  - `/estado/modelo` devuelve además `perfil` y `modo_juego`.
+  - `/voz/overlay` devuelve además `perfil` para que el overlay (otro proceso)
+    pinte la insignia correcta sin consultar otro endpoint.
+  - `GET /perfil-qwen/estado` (token) devuelve perfil, banderas y debounce.
+  - `POST /perfil-qwen/cambiar` (token) exige `confirmar: true` y un perfil
+    de la lista cerrada `trabajo`/`juego`; todo queda auditado.
+  - Arranque lanza el gestor de perfiles en hilo daemon; apagado lo detiene.
+
+### Motor y conmutación
+- `core\perfiles_qwen.py` (nuevo)
+  - `TRABAJO`/`JUEGO` con los tres overrides medidos.
+  - `aplicar()` reinicia `llama-server` con overrides **en memoria**, sin
+    escribir la configuración del usuario; si falla, conserva el perfil
+    anterior y audita el rechazo.
+  - `notar_muestra()` exige 3 muestras consecutivas y ≥45 s entre cambios.
+  - `_ciclo()` muestrea `ResourceGuard` cada 3 s; si falla la telemetría,
+    entra en juego (R5) y no tumba la conversación.
+  - `iniciar()` es idempotente y no cambia nada bajo pytest.
+- `app\desktop_app.py`
+  - `asegurar_llama_server()` acepta `overrides` y usa `ruta_modelo`
+    configurada si existe; si no, fallback al GGUF oficial.
+  - `reiniciar_llama_server()` propaga `overrides`.
+  - `detener_llama_server()` ahora **solo** mata `llama-server` del puerto
+    1234 (psutil + PowerShell con `-State Listen`); el servidor de visión
+    del puerto 8081 queda intacto.
+  - El `mmproj` sigue fijo; no se tocó ningún peso ni el encoder visual.
+- `scripts\iniciar_llama_server.ps1`
+  - Fallback usa el GGUF oficial y lee `ruta_modelo` desde `config_panel`.
+  - Banderas por defecto alineadas con trabajo: 2048 / 1024 / 512.
+- `app\voz\vision_local.py`
+  - El servidor de visión de reserva (8081) usa el mismo GGUF oficial y
+    respeta `ruta_modelo`; `mmproj` queda fijo.
+  - No se activó captura de pantalla: `config\monitores_vision.json` sigue
+    en `[]`. Las imágenes adjuntas siguen siendo consentimiento explícito.
+- `app\voz\overlay_local.py`
+  - El dock muestra una insignia `⚙️ Trabajo` o `🎮 Juego` junto a la marca.
+  - El overlay corre en otro proceso, así que recibe el perfil desde
+    `GET /voz/overlay` (campo `perfil`) en el sondeo que ya hacía cada 0,8 s.
+  - El hilo de UI solo lee el valor recibido cada segundo y actualiza la
+    etiqueta; si la API no responde, conserva la última etiqueta.
+
+### Pruebas
+- `tests\test_perfiles_qwen.py` (nuevo, 11 pruebas)
+  - Overrides correctos y sin claves de personalidad/muestreo/mmproj.
+  - Sin iniciar no hay overrides (las pruebas no cambian de perfil).
+  - Reinicio recibe los overrides; fallo de reinicio conserva el perfil.
+  - Perfil desconocido se rechaza.
+  - Debounce de 3 muestras y reset con muestra estable.
+  - `ruta_modelo` solo acepta `.gguf` absoluto y el default es el GGUF oficial.
+  - `detener_llama_server()` no mata el proceso del puerto 8081.
+  - La etiqueta del overlay refleja `trabajo` y `juego` e ignora valores
+    desconocidos que pueda devolver la API.
+
+### Integridad
+- `config\integridad.json` regenerado con `core.integrity generar`.
+- `python -m core.integrity verificar` → **Integridad del nucleo: OK.**
+
+## 3. Donde me quedé
+
+Código terminado y verificado con pruebas automatizadas. Estado actual:
+
+- `pytest -ra`: **445 passed**, 1 fallo preexistente, 2 skips.
+  - Fallo preexistente de latencia en `tests\test_obs_vision_chat.py`
+    (`assert 160 <= 90`).
+  - Skips: PDF maestro ausente (`test_h11_documentos.py`).
+- Los 11 tests de perfiles, 28 de intención por voz (3 de ellos de integración
+  con `/chat`) y 9 del motor de iniciativa pasan solos y en la suite completa.
+- Ruff y mypy sobre los módulos nuevos (`core/perfiles_qwen.py`,
+  `core/intencion_perfil.py`, `core/iniciativa.py` y sus tests): **limpios**.
+  Globales: ruff 764 hallazgos y mypy 42 errores en 9 archivos,
+  todos preexistentes (ninguno en las líneas nuevas). Bandit ya corre con
+  `PYTHONIOENCODING=utf-8`: 328 hallazgos (323 LOW / 5 MEDIUM), 0 errores de
+  ejecución; las líneas best-effort nuevas llevan `# nosec B110` y bajaron el
+  total de 330 a 328. `pip_audit` reporta 60 vulnerabilidades en 4 dependencias
+  ya instaladas (`diffusers`, `filelock`, `setuptools`, `transformers`;
+  `torch +cu126` no es auditable). Ninguna deuda nueva fue introducida.
+- Panel revalidado con Edge/Playwright tras todos los cambios: `/panel` HTTP
+  200, `pageerrors=[]`, modelo `qwen3.6-35b-a3b` y chat visibles.
+
+### Cancelación aparente y retraso de voz (reporte de Israel, 2026-11-25)
+- El log de la API muestra **dos** interrupciones reales, ninguna espontánea:
+  1. `POST /chats/…/retroceder` precedido de `/voz/detener` y
+     `/progreso/cancelar`: fue el botón «Editar y retroceder» de un mensaje.
+  2. `POST /voz/detener` + `/progreso/cancelar` desde la pestaña del panel:
+     fue el botón Detener (o un `Enter` con ese botón todavía enfocado).
+- `api\panel\index.html` ahora hace `blur()` del botón Detener al pulsarlo y al
+  ocultarlo, y devuelve el foco a la entrada; el botón «Editar y retroceder»
+  también pierde el foco. Así un `Enter` posterior no vuelve a interrumpir.
+- Retraso medido: la **primera** transcripción tardó **7.7 s** por cargar
+  Whisper large-v3-turbo y verificar CUDA; las siguientes, **266 ms**. El TTS
+  tardó 1.8 s la primera vez y ~0.65 s después.
+- `app\voz\stt_local.py` expone `precargar_modelo()` y
+  `api\local_server.py` lo llama en el preload de arranque, junto a XTTS.
+  Tras reiniciar, la primera transcripción por `/voz/transcribir` bajó a
+  **650 ms**. Sigue siendo 100 % local y en el mismo `large-v3-turbo`.
+
+### Regla nueva de voz (decisión de Israel del 2026-11-25)
+- La voz **ejecuta directo**: no pasa por N0–N3 ni pide confirmación cuando hay
+  intención real de cambio de perfil. Ya no se usa el Documento Maestro ni el
+  contrato viejo del orquestador como fuente de verdad para este caso.
+- No hay frase rígida. `core\intencion_perfil.py` acepta peticiones naturales
+  ("me voy a jugar un rato", "voy a jugar valorant", "necesito más VRAM",
+  "ya terminé de jugar") y rechaza menciones sueltas ("¿qué juego estás viendo?",
+  "hablamos del juego"). Normaliza tildes y puntuación para tolerar el STT.
+- El prompt de `brain\qwen.py` le hace saber a Atenea que **puede** cambiar de
+  perfil cuando lo sienta natural. Si decide hacerlo, escribe
+  `[[PERFIL:juego]]` o `[[PERFIL:trabajo]]` al final de su respuesta. La marca
+  se elimina siempre antes de mostrarla o leérsela a Israel y **nunca autoriza
+  por sí sola**: debe coincidir con la compuerta local del texto de voz.
+- `api\local_server.py` aplica el cambio en segundo plano después de generar la
+  respuesta (para no cortar la generación) y audita `_perfil_qwen_voz`. El
+  overlay actualiza la insignia porque ya lee `perfil` de `/voz/overlay`.
+- Sigue siendo 100 % local, con el mismo GGUF oficial y el mismo `mmproj`.
+
+### Atenea Curiosity Engine
+- `core\iniciativa.py`: `MotorIniciativa` decide con silencio real (12 min),
+  cooldown de 30 min, confianza ≥ 0.75, control de repetición y sin
+  interrupciones en modo juego. Tipos: curiosidad, seguimiento y ayuda.
+- `app\voz\overlay_local.py` usa el motor en su bucle; la frase la genera Qwen
+  local desde un evento contextual (`crear_cerebro_qwen()`) con una sola frase,
+  sin saludo genérico. Si el modelo no responde, mantiene las frases de respaldo.
+- Defaults nuevos en `[voz]`: `iniciativa_confianza_minima`,
+  `iniciativa_cooldown_minutos` e `iniciativa_no_interrumpir_juego`;
+  `intervalo_curiosidad_minutos` subió de 6 a 12.
+
+- **Arranque reparado:** el panel web moría con `SyntaxError: Unexpected token
+  ')'` porque al eliminar el bloque de permisos de micrófono se borró también el
+  `}` que cerraba `cargarDispositivosAudio()` en `api\panel\index.html`. Se
+  restañó ese cierre. Verificado con Edge/Playwright: `/panel` carga sin
+  excepciones y, con el token inyectado, muestra la interfaz completa.
+- **`git status`:** 14 archivos modificados + 7 nuevos, sin commit ni push.
+
+## 4. Lo que falta
+
+1. **Validación real en vivo (completada salvo visión/personalidad):**
+   - ✅ Arrancar la API y comprobar `/app/estado_carga` al 100%,
+     `/estado/modelo` y `/perfil-qwen/estado` con token.
+   - ✅ Confirmar que al iniciar se aplica el perfil trabajo con caché 2048 y
+     que `/voz/overlay` devuelve `perfil=trabajo`.
+   - ✅ Probar el cambio por voz con frases naturales y comprobar que una
+     mención suelta no cambia nada:
+     - `¿qué juego estás viendo?` → `perfil_qwen=""`, estado `trabajo`.
+     - `me voy a jugar un rato` → `perfil_qwen="juego"`, sin confirmación,
+       overrides `0 / 512 / 128`, `/health` ok en el puerto **1234**.
+     - `ya terminé de jugar, volvemos al trabajo` → `perfil_qwen="trabajo"`,
+       overrides `2048 / 1024 / 512`, `/health` ok.
+     - En los tres casos la respuesta mostrada no contiene `[[PERFIL:…]]`.
+   - ✅ VRAM: con el perfil juego, Atenea añade **≈2.6 GB** (total del equipo
+     4.65 GB; los otros ≈2.0 GB son de apps ya abiertas: Edge, Steam, WhatsApp,
+     etc., que no se cerraron). Al volver a trabajo el total sube a 6.74 GB.
+     Medición: total sin llama-server 2.06 GB → con juego 4.65 GB → con trabajo
+     6.74 GB. El techo de 4 GB se cumple para el consumo propio de Atenea.
+   - ✅ No aparecieron procesos `llama-server` duplicados; se reutilizó el mismo
+     GGUF oficial y el mismo `mmproj` (`--no-mmproj-offload`). El puerto 8081
+     pertenece al servidor de visión y no se tocó.
+   - ⬜ Repetir una prueba de visión con imagen adjunta y una de personalidad
+     en ambos perfiles.
+2. Opcional: añadir el perfil activo también en `api\panel\index.html`
+   (el overlay y la API ya lo muestran; el panel web todavía no).
+3. En esta reparación no se tocó `brain\conversacion\llm_local.py` (las
+   modificaciones previas del otro agente siguen presentes), pesos GGUF,
+   `mmproj`, N0–N3, permisos ni confirmaciones.
+4. No se hizo commit, push, merge ni tag: requiere aprobación explícita.
+
+## 5. Comandos útiles
+
+```powershell
+cd C:\Users\ifgom\Desktop\Atenea\Atenea
+.\.venv\Scripts\python.exe -m pytest -ra
+.\.venv\Scripts\python.exe -m pytest -ra tests/test_perfiles_qwen.py
+.\.venv\Scripts\python.exe -m ruff check core/perfiles_qwen.py tests/test_perfiles_qwen.py
+.\.venv\Scripts\python.exe -m core.integrity verificar
+git status --short
+```
+
+## 6. Salvedad documental
+
+El archivo `docs\Proyecto_Atenea_V5_Documento_Maestro.pdf` y el texto extraído
+`%TEMP%\opencode\atenea_full.txt` no existen en este entorno. Se cumplieron los
+pasos de continuidad leyendo completos `docs\HANDOFF.md` y
+`docs\decisiones.md`, más `AGENTS.md`. Este archivo sustituye al documento
+ausente para la continuación de este hito.
+
+## 7. Auditoría completa de capacidades y límites (2026-11-25)
+
+Solicitada por Israel («Revisa todo bien»). Siete auditorías de solo lectura en
+paralelo + verificación directa de los hallazgos críticos. **No se cambió código;
+este handoff es el único documento nuevo.** No hay PDF maestro ni texto extraído
+en este entorno.
+
+### 7.1 Qué es Atenea en realidad
+
+Un modelo local que **propone texto**, un orquestador que **decide y ejecuta** y
+un conjunto de skills confinadas. No es un agente autónomo de código:
+
+- Cerebro operativo: **Qwen 3.6 35B-A3B** (D29, `docs\decisiones.md:62`), GGUF
+  oficial en `C:\Users\ifgom\Atenea\models\Qwen\...oficial.gguf`, mismo `mmproj`,
+  `llama-server` en `127.0.0.1:1234`, API en `8765`.
+- La fuente de verdad del cerebro es `config\settings.toml` + el código (D29).
+- `brain\qwen.py:1-10` y `brain\conversacion\llm_local.py:15-24`: sin
+  `tools`/`tool_calls`/`functions`, solo `127.0.0.1:<puerto>/v1`.
+- `core\orchestrator.py:437-769` es el único punto que llama a una skill
+  (`self.ejecutor(...)` en `:723-733`). Antes: esquema Pydantic, niveles,
+  permisos, confirmaciones, cuota y parada de emergencia; después: auditoría.
+
+### 7.2 Codificación: qué hay detrás de las «skills de programación»
+
+- `brain\programacion\{frontend_wizard,gsap_skills,gamedev_skills}.py` son
+  **constantes de texto** inyectadas al prompt por
+  `obtener_contexto_programacion()` (`brain\programacion\__init__.py:31-69`),
+  solo en la ruta conversacional (`brain\qwen.py:763-769`). No ejecutan nada.
+- `reality_checker.auditar_codigo()` (`reality_checker.py:27-44`) son dos regex
+  (TODO / función vacía) y **no está conectado al flujo**; solo se usa en tests.
+- El prompt de programación pide código limpio y explicaciones concisas
+  (`brain\qwen.py:116-118`, `:763-769`).
+- Atenea **puede** analizar código pegado o adjunto: el panel lee texto plano
+  localmente (<10 MiB) y trunca a 120.000 caracteres para el prompt
+  (`api\panel\index.html:4686-4713, 5409-5418`); admite hasta 100 imágenes de
+  6.000.000 caracteres (`api\local_server.py:71, 87-97`); contexto 8192 y
+  `max_tokens=3500` en trabajo (`config\settings.toml:132, 105`).
+- Atenea **puede materializar** código como texto en
+  `C:/Users/ifgom/Documents/Atenea-Pruebas` (`config\allowed_folders.toml:3-4`):
+  `crear_documento` y `editar_archivo` son N2; `editar_archivo` **solo agrega al
+  final** (`skills\files.py:213-223`), con snapshot previo y rollback.
+- Atenea **no puede** ejecutar ese código: no hay `ejecutar_terminal` en el
+  catálogo (`core\schemas.py:23-63`, `tests\test_schemas.py:21-22`);
+  `cmd.exe`/`powershell.exe` están en lista negra; no hay commit, push, pip ni
+  escritura en su propio repo (`skills\files.py:28-42`, AT-09). Sobrescribir y
+  borrar están deshabilitados por flag (N3, doble `si`).
+- La única compilación externa es `pdflatex` para documentos, con
+  `shell=False` y timeout 30 s (`skills\files.py:164-210`); no compila código
+  del usuario.
+
+### 7.3 Tareas pesadas y concurrencia
+
+- Un solo `llama-server` con `parallel=1`: chat, visión, iniciativa y cambio de
+  perfil compiten por el mismo motor. `timeout=120 s` por petición
+  (`config\settings.toml:104`). El servidor de reserva de visión en `8081` usa
+  el mismo GGUF/`mmproj`; **hoy no está escuchando** (solo 1234 y 8765).
+- Perfiles en memoria, mismo GGUF: trabajo `2048 MiB / 1024 / 512` (~37,4 t/s,
+  ~4,7 GB propios) y juego `0 / 512 / 128` (~30,2 t/s, ~2,6 GB propios, techo
+  4 GB). 3 muestras consecutivas, ≥45 s entre cambios, reinicio con espera de
+  `/health` de 25 s, auditoría y conservación del perfil anterior si falla.
+- `pausar_en_gaming=false` y `descargar_en_gaming=false`: en juego **no se calla
+  la voz ni se expulsa el modelo**; solo se conmuta el perfil.
+- STT: faster-whisper `large-v3-turbo` en CUDA `int8_float16` con fallback CPU
+  (`app\voz\stt_local.py:101-128`); precargado en API y escritorio. TTS: XTTS-v2
+  local en CUDA con aparcado a RAM (`tts_local.py:406-445, 618-670`). Matiz:
+  en el arranque del 2026-11-25 el coqui TTS hub descargó 9 archivos del modelo a
+  `%LOCALAPPDATA%\tts` (primer uso); la **inferencia** es local, pero la
+  adquisición inicial del modelo sí usó red. Visión
+  local por `PIL.ImageGrab` + mismo GGUF/`mmproj`; OCR `winocr`/`spa+eng` sin
+  VRAM. `config\monitores_vision.json = []`: sin monitores compartidos, Atenea
+  no describe la pantalla.
+- Superficie: **70 rutas HTTP** (27 GET / 40 POST / 3 DELETE), token
+  `X-Atenea-Token`, loopback forzado, docs desactivados. Sin token solo
+  `/salud`, `/panel`, PWA, `/app/estado_carga` y el callback GET de Spotify.
+- Cuota de 10 acciones N2/N3 por minuto; progreso con 40 canales y TTL 300 s;
+  `/chats/{id}/retroceder` cancela generación y TTS y revierte snapshots/git
+  solo si se pide (`revertir_archivos=false` por defecto).
+- `POST /alto` congela el orquestador y borra confirmaciones, pero **no detiene
+  TTS ni canales de progreso**: para eso existen `/voz/detener` y
+  `/progreso/cancelar`.
+
+### 7.4 Excepciones y riesgos verificados (no corregidos en esta auditoría)
+
+| Prioridad | Hallazgo | Evidencia |
+|---|---|---|
+| Alta | El historial de chat recupera los **mensajes más antiguos**, no los recientes: `ORDER BY creado ASC LIMIT 12` y `/chat` pide exactamente 12. En chats largos Atenea pierde el hilo. | `memory\chat_store.py:164-169`; `api\local_server.py:1020-1028` |
+| Alta | La relajación por voz alcanza **N1 y N2** (cualquier nivel < N3), aunque `settings.toml:16-17` y el docstring digan «solo N1». Por voz, `editar_archivo`, `crear_documento`, `spotify_reproducir`, `grabar_pantalla`, `buscar_internet` y `mcp_ejecutar_herramienta` **no piden confirmación** (sí permisos y cuota). | `core\permissions.py:575-599` |
+| Alta (latente) | El puente MCP ignora `Permisos` (`_ = permisos`) y no aplica whitelist de herramientas. Hoy los 3 servidores están `enabled=false`; si se activan, el perímetro crece sin validación propia. | `skills\mcp_bridge.py:16,41-65`; `config\mcp_servers.json:11,20,28` |
+| Media | `/chat` llama a `orch.permisos.nivel_accion(...)`, método que no existe; la rama con `p_cand` y sin contexto de proyecto puede levantar `AttributeError` (no es un bypass). | `api\local_server.py:1347-1351`; `core\permissions.py` |
+| Media | Fallback de `/obs/escena` usa `subprocess.Popen` sin import; los únicos imports son locales al overlay. Nunca abre OBS y cae en 502. | `api\local_server.py:2082-2091` vs `:1917,1959,1972,1986` |
+| Media | El fallback de `iniciar_llama_server.ps1:61-63` encendía `--reasoning on`/budget `-1` contra `thinking_habilitado=false` (ya corregido en la sección 8). | `config\settings.toml:120-122` |
+| Media | Historial y retención de memoria son decorativos: `guardar_historial=false` y `retencion_dias=30` no se leen en código; el historial se persiste igual en `ChatStore`. | `config\settings.toml:146-147`; búsqueda global |
+| Baja | Doble precarga de STT/XTTS (API + escritorio) y dos motores con el mismo GGUF si se activa el de visión; escribe en la misma GPU. | `api\local_server.py:1868-1879`; `app\desktop_app.py:801-815` |
+| Baja | `editar_archivo` solo agrega; no hay sustitución de bloques sin N3 deshabilitado. No hay OCR en chat (`ocr_chat_habilitado=false`). | `skills\files.py:213-223`; `config\settings.toml:32` |
+
+### 7.5 Calidad y cobertura
+
+- 445 tests pasados, 1 fallo preexistente de latencia en
+  `test_obs_vision_chat.py`, 2 skips; integridad del núcleo OK sobre 135
+  archivos `.py` (no cubre `settings.toml`).
+- 44 archivos de tests / 370 funciones; **0 tests directos** para `tools/*`,
+  `scripts/*.ps1`, `construir_args_llama_server` ni el puente MCP activo.
+- Deuda global sin cambios: ruff 764 hallazgos, mypy 42 errores en 9 archivos,
+  bandit 328 hallazgos, pip_audit 60 vulnerabilidades.
+- Bitácora de aprendizaje activa y redactada (644 entradas), sin entrenamiento
+  automático; recuerdos explícitos: 2; chats: 2 / 17 mensajes.
+
+### 7.6 Corrección a la respuesta anterior
+
+Mi resumen anterior decía «no puede escribir archivos ni ejecutar nada por su
+cuenta», lo cual era incompleto. El alcance cambió por decisión de Israel el
+2026-11-25 y quedó descrito en la **sección 8**. Las «skills de programación»
+siguen siendo prompts, no ejecutores.
+
+Estado al cerrar la auditoría: integridad OK, sin commit, push, merge ni tag.
+Durante la revisión el perfil era **trabajo** y la API respondía; al terminar ya
+no escucha en `8765` (el cierre pudo hacerlo Israel) y solo queda `llama-server`
+en `1234`. No se reinició nada sin pedirlo.
+
+## 8. Ampliación de capacidades (decisión de Israel, 2026-11-25)
+
+Respuesta a la auditoría de la sección 7. Tres decisiones explícitas:
+
+1. Terminal con shell completo, instalación de paquetes y archivos editables
+   fuera del repositorio de Atenea.
+2. La potencia se usa en el perfil de trabajo, que queda siempre con la
+   configuración alta; el juego sigue con techo de 4 GB. No se añadió un modo
+   alternativo ni se toca la voz.
+3. Acercarse a un asistente de desarrollo: el modelo **sigue sin herramientas**;
+   la capacidad real está en skills nuevas detrás del orquestador.
+
+### 8.1 Dos modos de confirmación, conmutables desde el chat
+
+- `core\modo_confirmacion.py`: `por_comando` (defecto: N1/N2/N3 piden
+  confirmación, N3 con `sí` literal y doble para borrar/sobrescribir) y
+  `desarrollador` (sin confirmaciones durante 30 min por defecto, máx. 60;
+  caduca sola; vive en RAM y se reinicia al arrancar).
+- La acción N3 `configurar_confirmacion(modo, duracion_minutos?)` se propone
+  desde el chat con frases como «modo desarrollador» o «modo por comando» y
+  queda auditada. El mensaje de confirmación avisa de lo que se relaja.
+- `Permisos.exige_confirmacion()` consulta el modo **antes** del nivel. El modo
+  desarrollador **no** desactiva permisos, rutas protegidas, cuota ni parada de
+  emergencia; todo sigue pasando por `Orquestador.ejecutar_propuesta()`.
+- La excepción de voz para N1/N2 se conserva; se corrigió el comentario de
+  `settings.toml` que decía «solo N1».
+
+### 8.2 Terminal, paquetes y archivos
+
+- `ejecutar_terminal(comando, cwd?, timeout?)`: N3, `shell=True` (cmd o
+  PowerShell según el comando), salida recortada a 20 000 caracteres y timeout
+  1..600 s. El `cwd` se valida y el comando se rechaza si apunta al código
+  propio; se exceptúa el intérprete de `.venv` para poder instalar paquetes.
+- **Visibilidad en el chat (petición de Israel):** antes de ejecutar se publica
+  un paso `Terminal: <comando>` en el bus de progreso. Su detalle contiene el
+  comando completo (`$ ...`), el `cwd` y, al terminar, el código de salida o el
+  error. Así se ve en el bloque «Thought» **mientras corre** y queda guardado en
+  los `pasos` del mensaje. Si el comando falla o expira, el paso se marca `error`
+  pero el comando sigue visible. `/chat` también nombra la acción con el comando
+  para terminal, el paquete/gestor para instalación y el modo elegido para
+  confirmaciones.
+- `instalar_paquete(paquete, gestor='pip'|'winget'|'npm', extra?)`: N3, construye
+  el comando con `list2cmdline`, valida el nombre contra inyección de shell y
+  usa el intérprete local de Atenea para `pip`. El comando construido se muestra
+  en el mismo paso del «Thought».
+- `Permisos.validar_ruta()` ahora permite leer y escribir en **cualquier ruta
+  local**, menos el código de Atenea y `%LOCALAPPDATA%\Atenea`. UNC y `..`
+  siguen prohibidos. Las rutas relativas se resuelven contra la carpeta base.
+- `editar_archivo()` gana `modo='reemplazar'` (archivo completo) y
+  `modo='buscar'` (bloque literal, `todo=False` para solo la primera aparición),
+  ambos con snapshot previo. `agregar` sigue siendo el defecto.
+- `eliminar_habilitado` y `sobrescribir_habilitado` pasan a `true`; siguen siendo
+  N3 con doble confirmación y snapshot. La fuente de verdad es el código +
+  `settings.toml`.
+
+### 8.3 Trabajo pesado sin frenar la voz ni el juego
+
+- Trabajo: `moe_cache_mib=2048`, batch `1024/512`; juego: `0`, batch `512/128`,
+  mismo GGUF oficial y mismo `mmproj`, sin descargas ni cambio de pesos.
+- `parallel=1`: una sola generación a la vez. El terminal corre en el pool de
+  hilos de FastAPI y emite progreso, así que no bloquea el bucle de la API ni
+  el overlay de voz.
+- El puente MCP permanece apagado (`enabled=false` en los 3 servidores) y sin
+  whitelist de herramientas: no se habilitó en esta ampliación.
+- **Tok/s en la respuesta (petición de Israel):** el cliente SSE pide
+  `stream_options.include_usage`; llama.cpp entrega `timings.predicted_per_second`
+  en el último chunk. `_metricas_llm()` normaliza el valor y el orquestador lo
+  expone por `ContextVar` (un chat no mezcla las métricas de otro). `/chat`
+  devuelve `tokens_por_segundo`, lo guarda en `meta` del mensaje y el panel lo
+  muestra como `NN.N tok/s` junto a la hora de la burbuja. Es solo visual:
+  **no se lee en voz**.
+
+### 8.4 Correcciones de auditoría aplicadas
+
+- Historial: subconsulta `ORDER BY creado DESC LIMIT ?` y reordenamiento
+  `ASC` al devolverlo; `/chat` ya recibe los 12 mensajes **recientes** en orden.
+- `/chat`: `orch.permisos.nivel_accion(...)` (inexistente) sustituido por
+  `core.schemas.nivel_de(...)`.
+- `/obs/escena`: `import subprocess` movido al nivel del módulo (antes daba
+  `NameError` y caía en 502).
+- `scripts\iniciar_llama_server.ps1`: fallback con `--reasoning off` y budget
+  `0`, coherente con `thinking_habilitado=false`.
+- `scripts\iniciar_atenea.ps1`: la creación del token usa `python` (consola) en
+  vez de `pythonw`; este último no devuelve `$LASTEXITCODE` y hacía que el
+  lanzador abortara aunque el token ya existiera. API reiniciada con el código
+  nuevo: `8765` arriba y `llama-server` intacto en `1234`.
+- La doble precarga de STT/XTTS (API + escritorio) se dejó como está: ambas
+  llamadas usan el mismo módulo en caché, no duplican memoria.
+
+### 8.5 Verificación
+
+- `compileall` sobre `core`, `skills`, `brain`, `api`, `memory` y `tests`: 0.
+- ruff y mypy sobre los archivos tocados: **ningún hallazgo nuevo**. La deuda
+  global preexistente no se tocó.
+- Pruebas nuevas: 11 en `tests\test_terminal_y_confirmacion.py` (dos verifican
+  que el comando aparece en el «Thought», también al fallar) y 4 en
+  `tests\test_tokens_por_segundo.py`; se ajustaron `test_schemas.py`,
+  `test_at_07_ruta_fuera_de_carpeta.py` y `test_h7_screen_capture.py` a la nueva
+  política de rutas. 88 pruebas dirigidas pasan tras los cambios de tok/s.
+- Última suite completa antes del ajuste de H7: **453 passed, 2 failed, 2
+  skipped**. Un fallo es el preexistente de latencia; el otro era la prueba de
+  ruta no autorizada, corregida después y verificada sola (31/31). La corrida
+  final de confirmación la detuvo Israel al 63 % (solo el fallo preexistente).
+- `config\integridad.json` regenerado; `core.integrity verificar` → **OK**.
+- Todo el trabajo queda registrado en seis commits locales agrupados por tema;
+  sin push, merge ni tag.
