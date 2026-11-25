@@ -20,6 +20,7 @@ from skills.files import (
     sobrescribir_archivo,
 )
 from skills.hardware import apagar, control_luz, esp32_comando, suspender, wol
+from skills.mcp_bridge import mcp_ejecutar_herramienta, mcp_listar_herramientas
 from skills.memory import consultar_memoria_usuario, olvidar, recordar
 from skills.multimedia import control_multimedia
 from skills.notes import guardar_nota
@@ -45,6 +46,7 @@ REGISTRO: dict[str, Skill] = {
     "consultar_ram": consultar_ram,
     "consultar_recursos": consultar_recursos,
     "leer_chat_stream": leer_chat_stream,
+    "mcp_listar_herramientas": mcp_listar_herramientas,
     # N0 (solo propone; no escribe configuracion)
     "proponer_app": proponer_app,
     # N1
@@ -74,6 +76,7 @@ REGISTRO: dict[str, Skill] = {
     "grabar_pantalla": grabar_pantalla,
     "spotify_reproducir": spotify_reproducir,
     "buscar_internet": buscar_internet,
+    "mcp_ejecutar_herramienta": mcp_ejecutar_herramienta,
     # N3
     "eliminar_archivo": eliminar_archivo,
     "sobrescribir_archivo": sobrescribir_archivo,

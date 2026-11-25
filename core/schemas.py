@@ -53,6 +53,8 @@ ACCIONES: dict[str, Nivel] = {
     "abrir_pestanas": Nivel.N1,
     "open_tabs": Nivel.N1,
     "desambiguar": Nivel.N0,
+    "mcp_listar_herramientas": Nivel.N0,
+    "mcp_ejecutar_herramienta": Nivel.N2,
     "eliminar_archivo": Nivel.N3,
     "sobrescribir_archivo": Nivel.N3,
     "suspender": Nivel.N3,
@@ -248,6 +250,16 @@ class ParamDesambiguar(_Parametros):
     pregunta: str = Field(default="¿Es un comando para la PC o solo me estás platicando?")
 
 
+class ParamMcpListarHerramientas(_Parametros):
+    servidor: str = Field(default="")
+
+
+class ParamMcpEjecutarHerramienta(_Parametros):
+    herramienta: str = Field(min_length=1, max_length=120)
+    servidor: str = Field(default="")
+    argumentos: dict[str, Any] = Field(default_factory=dict)
+
+
 # Accion -> modelo de parametros. Mantener sincronizado con ACCIONES.
 MODELOS: dict[str, type[_Parametros]] = {
     "consultar_hora": SinParametros,
@@ -282,6 +294,8 @@ MODELOS: dict[str, type[_Parametros]] = {
     "save_note": ParamGuardarNota,
     "abrir_pestanas": ParamAbrirPestanas,
     "open_tabs": ParamAbrirPestanas,
+    "mcp_listar_herramientas": ParamMcpListarHerramientas,
+    "mcp_ejecutar_herramienta": ParamMcpEjecutarHerramienta,
     "eliminar_archivo": ParamRuta,
     "sobrescribir_archivo": ParamEditarArchivo,
     "suspender": SinParametros,

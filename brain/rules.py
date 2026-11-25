@@ -832,6 +832,15 @@ class CerebroReglas(Brain):
                 confianza=0.95,
             )
 
+        # --- Model Context Protocol (MCP) (N0 / N2) ---
+        if re.search(r"\b(?:listar?|muestra|que|cuales|ver)\s+(?:las\s+)?herramientas\s+mcp\b|\bherramientas\s+mcp\b|\bservidores\s+mcp\b", t):
+            return Propuesta(accion="mcp_listar_herramientas", parametros={}, confianza=0.98)
+
+        m_ejecutar_mcp = re.search(r"\b(?:ejecuta(?:r)?|corre|usar?)\s+(?:la\s+)?herramienta\s+mcp\s+([a-zA-Z0-9_\-]+)\b", texto, re.IGNORECASE)
+        if m_ejecutar_mcp:
+            h_nombre = m_ejecutar_mcp.group(1).strip()
+            return Propuesta(accion="mcp_ejecutar_herramienta", parametros={"herramienta": h_nombre, "argumentos": {}}, confianza=0.95)
+
         # --- guardar nota local (N1) ---
         m_nota = re.search(r"\b(?:guarda(?:me)?\s+(?:una\s+)?nota|anota\s+que|apunta\s+(?:en\s+notas\s+)?que)\b\s*(.*)", texto, re.IGNORECASE)
         if m_nota:
