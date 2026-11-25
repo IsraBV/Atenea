@@ -14,6 +14,7 @@ import logging
 import os
 import re
 import secrets
+import subprocess  # nosec B404 - usado por el fallback de /obs/escena y el overlay
 import tempfile
 import threading
 import sys
@@ -1342,7 +1343,14 @@ def crear_app(
             with progreso.Etapa(f"Analyzed prompt and intent ({len(texto)} chars)"):
                 if p_cand is not None and not contexto_proyecto:
                     propuesta = p_cand
-                    nivel = nivel_cand if nivel_cand is not None else orch.permisos.nivel_accion(propuesta.accion)
+                    if nivel_cand is not None:
+                        nivel = nivel_cand
+                    else:
+                        # Permisos no expone nivel_accion: la fuente unica de
+                        # verdad es core.schemas (antes daba AttributeError).
+                        from core.schemas import nivel_de as _nivel_de
+
+                        nivel = _nivel_de(propuesta.accion)
                 else:
                     propuesta, _, nivel = orch.preparar_texto(texto_modelo)
         except (AccionInexistente, ParametrosInvalidos) as exc:
@@ -1393,6 +1401,29 @@ def crear_app(
                     msg_conf = f"Voy a crear el documento '{tit}' en formato {tipo}. ¿Confirmas?"
             elif propuesta.accion == "eliminar_archivo":
                 msg_conf = f"Voy a eliminar el archivo permanentemente. ¿Confirmas? (nivel {nivel.name})"
+            elif propuesta.accion == "ejecutar_terminal":
+                cmd = str((propuesta.parametros or {}).get("comando", ""))
+                msg_conf = (
+                    f"Voy a ejecutar en el terminal: {cmd[:300]}. "
+                    f"¿Confirmas? (nivel {nivel.name})"
+                )
+            elif propuesta.accion == "instalar_paquete":
+                paq = propuesta.parametros or {}
+                msg_conf = (
+                    f"Voy a instalar {paq.get('paquete', 'el paquete')} "
+                    f"con {paq.get('gestor', 'pip')}. ¿Confirmas? (nivel {nivel.name})"
+                )
+            elif propuesta.accion == "configurar_confirmacion":
+                modo = str((propuesta.parametros or {}).get("modo", ""))
+                aviso = (
+                    " (quitará confirmaciones por un tiempo limitado; permisos y auditoría siguen)"
+                    if modo == "desarrollador"
+                    else ""
+                )
+                msg_conf = (
+                    f"Voy a cambiar el modo de confirmación a '{modo}'{aviso}. "
+                    f"¿Confirmas? (nivel {nivel.name})"
+                )
             else:
                 msg_conf = f"Voy a {propuesta.accion.replace('_', ' ')}. ¿Confirmas? (nivel {nivel.name})"
             return {
@@ -1438,6 +1469,14 @@ def crear_app(
             "abrir_pestanas": f"Opening {len(_params.get('urls', []))} browser tabs",
             "open_tabs": f"Opening {len(_params.get('urls', []))} browser tabs",
             "crear_documento": f"Creating document {_params.get('titulo', 'documento')}",
+            "ejecutar_terminal": f"Ran terminal: {str(_params.get('comando', ''))[:300]}",
+            "instalar_paquete": (
+                f"Installing {_params.get('paquete', 'paquete')} "
+                f"with {_params.get('gestor', 'pip')}"
+            ),
+            "configurar_confirmacion": (
+                f"Changing confirmation mode to {_params.get('modo', '')}"
+            ),
             "conversacion": "Thinking conversational response",
             "desconocido": "Thinking conversational response",
         }

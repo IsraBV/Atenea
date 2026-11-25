@@ -211,15 +211,41 @@ def _crear_latex(titulo: str, contenido: str, salida: Path, permisos: Any) -> st
 
 
 def editar_archivo(parametros: Any, permisos: Any) -> str:
+    """Agrega, reemplaza el archivo completo o sustituye un bloque literal."""
     from core import progreso
 
     ruta = permisos.validar_ruta(parametros.ruta, escritura=True)
     if not ruta.is_file():
         raise PermissionDenied(f"no existe el archivo a editar: {ruta}")
+    modo = str(getattr(parametros, "modo", "agregar") or "agregar").strip().lower()
+
+    if modo == "reemplazar":
+        return escribir_texto(str(ruta), getattr(parametros, "cambios", "") or "", permisos)
+
+    if modo == "buscar":
+        buscado = str(getattr(parametros, "buscar", "") or "")
+        if not buscado:
+            raise PermissionDenied("el modo 'buscar' necesita el parametro 'buscar'")
+        texto = ruta.read_text(encoding="utf-8")
+        if buscado not in texto:
+            raise PermissionDenied("el bloque a reemplazar no aparece en el archivo")
+        reemplazo = str(getattr(parametros, "reemplazar", "") or "")
+        if bool(getattr(parametros, "todo", True)):
+            nuevo = texto.replace(buscado, reemplazo)
+        else:
+            nuevo = texto.replace(buscado, reemplazo, 1)
+        _bloquear_codigo(ruta)
+        guardar_snapshot_archivo(ruta)
+        with progreso.Etapa("Editando archivo", detalle=str(ruta.name or ruta)):
+            ruta.write_text(nuevo, encoding="utf-8")
+        return f"Editado (bloque reemplazado): {ruta}"
+
     guardar_snapshot_archivo(ruta)
-    with progreso.Etapa("Editando archivo", detalle=str(ruta.name or ruta)):
-        with ruta.open("a", encoding="utf-8") as fh:
-            fh.write(parametros.cambios)
+    with (
+        progreso.Etapa("Editando archivo", detalle=str(ruta.name or ruta)),
+        ruta.open("a", encoding="utf-8") as fh,
+    ):
+        fh.write(parametros.cambios)
     return f"Editado: {ruta}"
 
 

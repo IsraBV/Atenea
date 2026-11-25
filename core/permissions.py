@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from core.modo_confirmacion import esta_activo as _modo_desarrollador_activo
 from core.schemas import Nivel
 
 try:
@@ -263,10 +264,12 @@ class Permisos:
 
     # ------------------------------------------------------------------ rutas
     def validar_ruta(self, ruta: str | Path, *, escritura: bool = False) -> Path:
-        """Canoniza y valida una ruta contra las carpetas autorizadas.
+        """Canoniza y valida una ruta local (decisión de Israel, 2026-11-25).
 
-        Bloquea rutas de red (UNC), segmentos '..' y cualquier destino que,
-        tras resolver enlaces, quede fuera de las carpetas autorizadas (AT-07).
+        Se permite leer y escribir en cualquier ruta local, salvo el código de
+        Atenea y su estado en ``%LOCALAPPDATA%\\Atenea`` para escrituras.
+        Siguen bloqueadas las rutas UNC y los segmentos '..' (AT-07). Las rutas
+        relativas se resuelven contra la primera carpeta configurada.
         """
         texto = str(ruta).strip()
         if not texto:
@@ -287,18 +290,79 @@ class Permisos:
         else:
             candidato = (self._carpetas[0] / ruta_obj).resolve()
 
-        if escritura and (candidato == RAIZ or candidato.is_relative_to(RAIZ)):
-            raise PermissionDenied("una skill no puede escribir dentro del codigo de Atenea")
-
-        if not any(candidato.is_relative_to(base) for base in self._carpetas):
-            raise PermissionDenied(f"ruta fuera de carpetas autorizadas: {candidato}")
-
-        if escritura and self.config.carpeta_salida is not None:
-            salida = self.config.carpeta_salida.resolve()
-            if not candidato.is_relative_to(salida):
-                raise PermissionDenied("escritura solo permitida en la carpeta de salida")
+        if escritura and self._es_ruta_protegida(candidato):
+            raise PermissionDenied(
+                "Atenea tiene prohibido escribir en su propio codigo o estado: "
+                f"{candidato}"
+            )
 
         return candidato
+
+    @staticmethod
+    def _es_ruta_protegida(candidato: Path) -> bool:
+        if candidato == RAIZ or candidato.is_relative_to(RAIZ):
+            return True
+        estado = Path(os.environ.get("LOCALAPPDATA", "")) / "Atenea"
+        if estado.exists() or str(estado).strip(os.sep):
+            try:
+                return candidato == estado.resolve() or candidato.is_relative_to(estado.resolve())
+            except OSError:
+                return False
+        return False
+
+    def validar_cwd_terminal(self, ruta: str = "") -> Path:
+        """Carpeta de trabajo del terminal: nunca el código propio."""
+        if not str(ruta).strip():
+            base = self.config.carpeta_salida or (
+                self._carpetas[0] if self._carpetas else Path.home()
+            )
+            return Path(base).resolve()
+        candidato = self.validar_ruta(ruta)
+        if candidato == RAIZ or candidato.is_relative_to(RAIZ):
+            raise PermissionDenied("el terminal no puede trabajar dentro del codigo de Atenea")
+        if not candidato.is_dir():
+            raise PermissionDenied(f"la carpeta de trabajo no existe: {candidato}")
+        return candidato
+
+    def validar_comando_terminal(self, comando: str) -> str:
+        """Acepta shell completo pero rechaza apuntar al código propio.
+
+        Se revisan los tokens absolutos del comando. Se exceptúa el intérprete
+        del entorno virtual (``.venv``) para poder instalar paquetes con
+        ``python -m pip`` sin prohibir el propio ejecutable de Atenea.
+        """
+        texto = str(comando or "").strip()
+        if not texto:
+            raise PermissionDenied("comando vacio")
+        for token in re.split(r"[\s\"'&|;]+", texto):
+            limpio = token.strip().strip("\"'")
+            if not limpio:
+                continue
+            try:
+                candidato = Path(limpio)
+                if not candidato.is_absolute():
+                    continue
+                resuelta = candidato.resolve()
+            except (OSError, ValueError):
+                continue
+            if (
+                resuelta == RAIZ or resuelta.is_relative_to(RAIZ)
+            ) and ".venv" not in resuelta.parts:
+                raise PermissionDenied(
+                    "el terminal no puede ejecutar comandos sobre el codigo de Atenea"
+                )
+        return texto
+
+    def validar_paquete(self, paquete: str, gestor: str = "pip") -> str:
+        """Nombre de paquete sin caracteres de shell (inyección)."""
+        nombre = str(paquete or "").strip()
+        if not nombre or len(nombre) > 200:
+            raise PermissionDenied("nombre de paquete invalido")
+        if gestor not in {"pip", "winget", "npm"}:
+            raise PermissionDenied(f"gestor de paquetes no soportado: {gestor}")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._@/+=\-]*", nombre):
+            raise PermissionDenied("nombre de paquete con caracteres no permitidos")
+        return nombre
 
     # --------------------------------------------------------------- apps
     def esta_en_lista_negra(self, app_o_exe: str) -> bool:
@@ -570,6 +634,24 @@ class Permisos:
             raise PermissionDenied("internet esta deshabilitado en la configuracion")
         elif accion == "instalar_software" and not self.config.instalar_software_habilitado:
             raise PermissionDenied("instalar software esta deshabilitado en la configuracion")
+        elif accion == "ejecutar_terminal":
+            if not self.config.terminal_habilitada:
+                raise PermissionDenied("el terminal esta deshabilitado en la configuracion")
+            self.validar_comando_terminal(getattr(parametros, "comando", ""))
+            self.validar_cwd_terminal(getattr(parametros, "cwd", ""))
+        elif accion == "instalar_paquete":
+            if not self.config.instalar_software_habilitado:
+                raise PermissionDenied("instalar paquetes esta deshabilitado en la configuracion")
+            self.validar_paquete(
+                getattr(parametros, "paquete", ""),
+                str(getattr(parametros, "gestor", "pip")).strip().lower(),
+            )
+        elif accion == "configurar_confirmacion":
+            if str(getattr(parametros, "modo", "")).strip().lower() not in {
+                "por_comando",
+                "desarrollador",
+            }:
+                raise PermissionDenied("modo de confirmacion desconocido")
 
     # ------------------------------------------------------- confirmaciones
     def exige_confirmacion(self, nivel: Nivel, accion: str = "", *, origen_voz: bool = False) -> bool:
@@ -584,6 +666,10 @@ class Permisos:
         permitiendo ejecución fluida e inmediata sin interrupciones.
         N3 (destructivo como borrar archivos) siempre exige confirmación explícita.
         """
+        # Modo desarrollador (N3, con caducidad): no pide confirmación, pero
+        # permisos, cuotas, rutas protegidas y auditoría siguen igual.
+        if _modo_desarrollador_activo():
+            return False
         if nivel == Nivel.N3:
             return True
         if origen_voz:

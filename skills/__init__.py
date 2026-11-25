@@ -32,10 +32,12 @@ from skills.screen_capture import (
     grabar_pantalla,
     instalar_software,
 )
+from skills.seguridad import configurar_confirmacion
 from skills.spotify import reproducir as spotify_reproducir
 from skills.stream_chat import leer_chat_stream
 from skills.stream_mode import modo_stream
 from skills.system_info import consultar_hora, consultar_ram, consultar_recursos
+from skills.terminal import ejecutar_terminal, instalar_paquete
 from skills.web_research import buscar_internet
 
 Skill = Callable[[Any, Any], Any]
@@ -83,6 +85,9 @@ REGISTRO: dict[str, Skill] = {
     "apagar": apagar,
     "suspender": suspender,
     "instalar_software": instalar_software,
+    "ejecutar_terminal": ejecutar_terminal,
+    "instalar_paquete": instalar_paquete,
+    "configurar_confirmacion": configurar_confirmacion,
 }
 
 

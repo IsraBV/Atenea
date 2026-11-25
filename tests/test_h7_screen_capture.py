@@ -76,8 +76,9 @@ class TestCapturaPantalla:
         assert destino.read_bytes() == b"captura"
         assert str(destino) in resultado
 
-    def test_captura_falla_ruta_no_autorizada(self, permisos, tmp_path):
-        destino = tmp_path / "no_autorizada" / "captura.png"
+    def test_captura_falla_ruta_en_codigo_de_atenea(self, permisos, tmp_path):
+        """El límite ya no es la carpeta de pruebas, sino el código propio."""
+        destino = RAIZ / "core" / "captura_prohibida.png"
         parametros = SimpleNamespace(guardar_en=str(destino))
         with pytest.raises(PermissionDenied):
             screen_capture.captura_pantalla(parametros, permisos)

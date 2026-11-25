@@ -2,10 +2,14 @@
 modo_estricto = true          # confirmar todo excepto N0
 host = "127.0.0.1"
 internet_habilitado = true
-terminal_habilitada = false
-instalar_software_habilitado = false
-eliminar_habilitado = false     # N3: deshabilitado hasta activarlo
-sobrescribir_habilitado = false # N3: deshabilitado hasta activarlo
+# Decisión de Israel 2026-11-25: shell completo, instalación de paquetes y
+# escritura/borrado en cualquier ruta local salvo el código/estado de Atenea.
+# Todo sigue siendo N3: confirmación (o modo desarrollador con caducidad),
+# permisos, cuota y auditoría. Nunca se habilita el automata de confirmación.
+terminal_habilitada = true
+instalar_software_habilitado = true
+eliminar_habilitado = true      # N3: doble confirmación; snapshot previo
+sobrescribir_habilitado = true  # N3: doble confirmación; snapshot previo
 max_acciones_n2_n3_por_minuto = 10
 
 # Control multimedia local (N1). Israel puede activar la excepcion de

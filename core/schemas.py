@@ -60,6 +60,9 @@ ACCIONES: dict[str, Nivel] = {
     "suspender": Nivel.N3,
     "apagar": Nivel.N3,
     "instalar_software": Nivel.N3,
+    "ejecutar_terminal": Nivel.N3,
+    "instalar_paquete": Nivel.N3,
+    "configurar_confirmacion": Nivel.N3,
 }
 
 
@@ -149,7 +152,14 @@ class ParamCrearDocumento(_Parametros):
 
 class ParamEditarArchivo(_Parametros):
     ruta: str = Field(min_length=1)
-    cambios: str
+    cambios: str = ""
+    # agregar conserva el comportamiento histórico; reemplazar sustituye el
+    # archivo completo y buscar sustituye un bloque literal (todo=False: solo
+    # la primera aparición). Siempre con snapshot previo.
+    modo: Literal["agregar", "reemplazar", "buscar"] = "agregar"
+    buscar: str = ""
+    reemplazar: str = ""
+    todo: bool = True
 
 
 class ParamControlLuz(_Parametros):
@@ -168,6 +178,23 @@ class ParamEnergia(_Parametros):
 
 class ParamInstalarSoftware(_Parametros):
     id_winget: str = Field(min_length=1)
+
+
+class ParamEjecutarTerminal(_Parametros):
+    comando: str = Field(min_length=1, max_length=8000)
+    cwd: str = ""
+    timeout: int = Field(default=120, ge=1, le=600)
+
+
+class ParamInstalarPaquete(_Parametros):
+    paquete: str = Field(min_length=1, max_length=200)
+    gestor: Literal["pip", "winget", "npm"] = "pip"
+    extra: str = Field(default="", max_length=300)
+
+
+class ParamConfigurarConfirmacion(_Parametros):
+    modo: Literal["por_comando", "desarrollador"]
+    duracion_minutos: int = Field(default=30, ge=1, le=60)
 
 
 class ParamBuscarInternet(_Parametros):
@@ -301,6 +328,9 @@ MODELOS: dict[str, type[_Parametros]] = {
     "suspender": SinParametros,
     "apagar": SinParametros,
     "instalar_software": ParamInstalarSoftware,
+    "ejecutar_terminal": ParamEjecutarTerminal,
+    "instalar_paquete": ParamInstalarPaquete,
+    "configurar_confirmacion": ParamConfigurarConfirmacion,
     # No es una accion ejecutable: se responde "no entendi" (AT-04).
     "desconocido": SinParametros,
 }
