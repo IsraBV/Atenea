@@ -67,6 +67,11 @@ _PATRON_EMOJIS = re.compile(
     flags=re.UNICODE,
 )
 
+# Solo letras: no se tocan "...." ni otros signos, que tienen significado de pausa.
+_RE_LETRAS_REPETIDAS = re.compile(r"([A-Za-zÁÉÍÓÚÜÑáéíóúüñ])\1{3,}")
+# Reglas horizontales Markdown (---, ***, ___) que el TTS no debe deletrear.
+_RE_SEPARADORES_MD = re.compile(r"(?m)^[ \t]*(?:[-*_][ \t]*){3,}$")
+
 SIGLAS_FONETICAS: dict[str, str] = {
     "URL": "u-erre-ele",
     "PDF": "pe-de-efe",
@@ -205,7 +210,7 @@ def preprocesar_prosodia_expresiva(texto: str, backend: str = "chatterbox", emoc
     """Modela prosodia, pausas, interjecciones y eventos emocionales para evitar fonética robótica."""
     if not isinstance(texto, str) or not texto.strip():
         return ""
-    t = texto.strip()
+    t = normalizar_expresiones(texto)
 
     # Retirar cualquier etiqueta de emoción residual
     t = re.sub(r"\[emocion:\s*[^\]]+\]", "", t, flags=re.IGNORECASE).strip()
@@ -255,6 +260,9 @@ def preprocesar_prosodia_expresiva(texto: str, backend: str = "chatterbox", emoc
         t = re.sub(r"(?<=[.!?,\n])\s*(?:h+m+|m{2,})\.{1,3}\s*", " a ver, ", t, flags=re.IGNORECASE)
         t = re.sub(r"\b(?:h+m+|m{3,})\b", "...", t, flags=re.IGNORECASE)
 
+    # Pausas largas: nunca más de tres puntos, para no alargar la pronunciación
+    t = re.sub(r"\.{4,}", "...", t)
+
     return t.strip()
 
 
@@ -268,6 +276,34 @@ def detectar_idioma(oracion: str) -> str:
     return "es"
 
 
+def normalizar_expresiones(texto: str) -> str:
+    """Acorta fonemas alargados y risas SOLO en la representación para voz.
+
+    Se aplica antes de dividir en fragmentos para que nunca se corte una palabra
+    alargada o una risa por la mitad. Es idempotente: puede ejecutarse tanto en
+    el límite de la API como dentro de ``hablar`` sin efectos acumulados.
+    El texto que se muestra en el chat no se toca.
+    """
+    if not isinstance(texto, str) or not texto.strip():
+        return ""
+    t = texto
+
+    # holaaaaaa -> holaa ; siiiiiiii -> sii ; holiisssss -> holiiss
+    t = _RE_LETRAS_REPETIDAS.sub(lambda m: m.group(1) * 2, t)
+
+    # Risas exageradas -> forma corta. Cada backend decide si usa [laugh] o "ja, ja".
+    t = re.sub(r"\b(?:ja){2,}j*a?\b", "jaja", t, flags=re.IGNORECASE)
+    t = re.sub(r"\b(?:je){2,}j*e?\b", "jeje", t, flags=re.IGNORECASE)
+    t = re.sub(r"\b(?:ji){2,}j*i?\b", "jiji", t, flags=re.IGNORECASE)
+
+    # Interjecciones: hmmmmmmmm -> hmm ; mmmmmm -> mm ; uuuuh -> uh
+    t = re.sub(r"\bh+m+\b", "hmm", t, flags=re.IGNORECASE)
+    t = re.sub(r"\bm{3,}\b", "mm", t, flags=re.IGNORECASE)
+    t = re.sub(r"\bu{3,}\b", "uh", t, flags=re.IGNORECASE)
+
+    return t
+
+
 def limpiar_texto_para_tts(texto: str) -> str:
     """Limpia el texto antes de pasarlo al motor TTS sin alterar lo mostrado en el chat."""
     if not isinstance(texto, str) or not texto.strip():
@@ -277,7 +313,11 @@ def limpiar_texto_para_tts(texto: str) -> str:
     # 0. Limpiar etiquetas de emoción interna (ej: [emocion: alegre])
     t = re.sub(r"\[emocion:\s*[^\]]+\]", "", t, flags=re.IGNORECASE).strip()
 
-    # 0.1 Limpiar jerga prohibida (compa, bro, carnal, socio) de la voz
+    # 0.1 Normalizar fonemas alargados ANTES de dividir en oraciones: así una risa
+    # o una palabra exagerada nunca se parte por la mitad entre fragmentos.
+    t = normalizar_expresiones(t)
+
+    # 0.2 Limpiar jerga prohibida (compa, bro, carnal, socio) de la voz
     try:
         from skills.apps import limpiar_jerga_prohibida
         t = limpiar_jerga_prohibida(t)
@@ -296,7 +336,9 @@ def limpiar_texto_para_tts(texto: str) -> str:
     # 3. Reemplazar URLs completas con dominio simple
     t = re.sub(r"https?://(?:www\.)?([a-zA-Z0-9\-\.]+)[^\s]*", r"\1", t)
 
-    # 4. Eliminar caracteres Markdown (negritas, cursivas, encabezados, etc.)
+    # 4. Eliminar reglas horizontales (---, ***, ___), guiones de separación y caracteres Markdown
+    t = _RE_SEPARADORES_MD.sub("", t)
+    t = re.sub(r"-{3,}", " ", t)
     t = re.sub(r"[\*\_`#>]", "", t)
 
     # 5. Normalizar risas (ej. jajaja -> ja, ja) para evitar chirridos o distorsiones
@@ -1319,7 +1361,9 @@ def hablar(
             # Fallback transparente a SAPI si edge-tts no tiene red
             pass
 
-    res_sapi = _hablar_sapi(limpio, voz_solicitada, velocidad)
+    # SAPI no entiende los tags de Chatterbox: convertirlos a palabras antes de enviarlos.
+    texto_sapi = preprocesar_prosodia_expresiva(limpio, backend="sapi", emocion=emo_nombre) or limpio
+    res_sapi = _hablar_sapi(texto_sapi, voz_solicitada, velocidad)
     res_sapi["emocion"] = emo_nombre
     res_sapi["prosodia"] = {
         "velocidad": perfil.get("velocidad", 1.0),
