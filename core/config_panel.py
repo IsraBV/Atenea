@@ -518,23 +518,108 @@ _LLM_DEFAULTS: dict[str, Any] = {
     "habilitado": True,
     "url": "http://127.0.0.1:1234/v1",
     "modelo": "qwen3.6-35b-a3b",
+    # GGUF del cerebro. Los perfiles solo cambian el Tamano de la cache MoE.
+    "ruta_modelo": r"C:\Users\ifgom\Atenea\models\Qwen\Qwen3.6-35B-A3B-Q4_K_M-oficial.gguf",
+    # Muestreo y personalidad en tiempo real
     "temperatura": 0.70,
     "top_p": 0.80,
     "top_k": 20,
     "min_p": 0.0,
+    "typical_p": 1.0,
     "presence_penalty": 1.5,
+    "frequency_penalty": 0.0,
     "repeat_penalty": 1.0,
+    "repeat_last_n": 64,
+    "dynatemp_range": 0.0,
+    "dry_multiplier": 0.0,
+    "seed": -1,
+    # Razonamiento, extension y memoria conversacional
+    "thinking_habilitado": False,
+    "thinking_en_voz": False,
+    "reasoning_budget": 0,
     "max_tokens": 3500,
-    "max_historial": 10,
-    "thinking_habilitado": True,
+    "max_tokens_voz": 160,
+    "max_historial": 12,
+    "timeout_segundos": 120.0,
+    # Hardware RAM (64 GB) vs VRAM (RTX 3080) y motor llama-server
+    "cpu_moe": True,
+    "n_cpu_moe": 0,
+    "moe_cache_mib": 0,
+    "ngl": 99,
+    "mmproj_offload": False,
+    "kv_offload": True,
+    "fit_habilitado": False,
     "fit_target": 4096,
     "ctx_size": 8192,
-    "batch_size": 2048,
-    "ubatch_size": 512,
+    "batch_size": 512,
+    "ubatch_size": 128,
     "flash_attn": True,
     "cache_type_k": "q8_0",
     "cache_type_v": "q8_0",
+    "threads": 8,
+    "threads_batch": 16,
+    "parallel": 1,
+    "load_mode": "auto",
 }
+
+_CACHE_TYPES_VALIDOS = frozenset({"q4_0", "q8_0", "f16"})
+_LOAD_MODES_VALIDOS = frozenset({"auto", "none", "mmap", "mlock", "mmap+mlock", "dio"})
+
+
+def _normalizar_valor_llm(clave: str, valor: Any, defecto: Any) -> Any:
+    """Valida y acota los parametros de Qwen y llama-server antes de guardarlos."""
+    if isinstance(defecto, bool):
+        return bool(valor)
+    if isinstance(defecto, int) and not isinstance(defecto, bool):
+        n = int(valor)
+        rangos_int: dict[str, tuple[int, int]] = {
+            "top_k": (0, 200),
+            "repeat_last_n": (0, 2048),
+            "seed": (-1, 2_147_483_647),
+            "reasoning_budget": (-1, 16384),
+            "max_tokens": (128, 16384),
+            "max_tokens_voz": (32, 1024),
+            "max_historial": (1, 32),
+            "n_cpu_moe": (0, 64),
+            "moe_cache_mib": (0, 8192),
+            "ngl": (0, 99),
+            "fit_target": (512, 8192),
+            "ctx_size": (2048, 65536),
+            "batch_size": (128, 4096),
+            "ubatch_size": (64, 2048),
+            "threads": (1, 32),
+            "threads_batch": (1, 64),
+            "parallel": (1, 8),
+        }
+        lo, hi = rangos_int.get(clave, (-1_000_000, 1_000_000))
+        return max(lo, min(hi, n))
+    if isinstance(defecto, float):
+        x = float(valor)
+        rangos_float: dict[str, tuple[float, float]] = {
+            "temperatura": (0.0, 2.0),
+            "top_p": (0.05, 1.0),
+            "min_p": (0.0, 1.0),
+            "typical_p": (0.05, 1.0),
+            "presence_penalty": (0.0, 2.0),
+            "frequency_penalty": (0.0, 2.0),
+            "repeat_penalty": (0.8, 2.0),
+            "dynatemp_range": (0.0, 1.5),
+            "dry_multiplier": (0.0, 2.0),
+            "timeout_segundos": (10.0, 600.0),
+        }
+        lo_f, hi_f = rangos_float.get(clave, (0.0, 10_000.0))
+        return round(max(lo_f, min(hi_f, x)), 4)
+    texto = str(valor).strip()
+    if clave == "ruta_modelo":
+        candidato = Path(texto).expanduser()
+        if candidato.is_absolute() and candidato.suffix.lower() == ".gguf" and len(texto) <= 256:
+            return str(candidato)
+        return str(defecto)
+    if clave in {"cache_type_k", "cache_type_v"}:
+        return texto if texto in _CACHE_TYPES_VALIDOS else str(defecto)
+    if clave == "load_mode":
+        return texto if texto in _LOAD_MODES_VALIDOS else str(defecto)
+    return texto[:256]
 
 
 def leer_llm(dir_config: Path | None = None) -> dict[str, Any]:
@@ -572,19 +657,19 @@ def guardar_llm(valores: dict[str, Any], dir_config: Path | None = None) -> dict
     for k, defecto in _LLM_DEFAULTS.items():
         if k not in valores:
             continue
-        v = valores[k]
         try:
+            norm = _normalizar_valor_llm(k, valores[k], defecto)
             if isinstance(defecto, bool):
-                actual[k] = bool(v)
+                actual[k] = bool(norm)
                 actualizar_bool("llm_local", k, actual[k], base)
             elif isinstance(defecto, int) and not isinstance(defecto, bool):
-                actual[k] = int(v)
+                actual[k] = int(norm)
                 actualizar_int("llm_local", k, actual[k], base)
             elif isinstance(defecto, float):
-                actual[k] = float(v)
+                actual[k] = float(norm)
                 actualizar_float("llm_local", k, actual[k], base)
             elif isinstance(defecto, str):
-                actual[k] = str(v)
+                actual[k] = str(norm)
                 actualizar_str("llm_local", k, actual[k], base)
         except Exception:
             pass

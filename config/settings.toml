@@ -89,20 +89,54 @@ timeout_segundos = 3.0
 habilitado = false
 
 # Qwen local es el cerebro y voz declarados (Qwen 3.6 35B-A3B MoE).
-# Corre en LM Studio / llama-server con MoE en CPU/RAM (64GB) dejando la GPU libre para juegos.
-# Sin conmutación ni modo juego: Qwen se usa universalmente.
+# Corre en llama-server con MoE en CPU/RAM (64GB). Perfil de trabajo: cache
+# MoE 2048 MiB y batch 1024/512. Perfil de juego: cache 0 y batch 512/128 para
+# no pasar de 4 GB de VRAM. Mismo GGUF y mismo mmproj en ambos.
 [llm_local]
 habilitado = true
 url = "http://127.0.0.1:1234/v1"
 modelo = "qwen3.6-35b-a3b"      # Cerebro universal Qwen 35B MoE
+ruta_modelo = "C:\\Users\\ifgom\\Atenea\\models\\Qwen\\Qwen3.6-35B-A3B-Q4_K_M-oficial.gguf"
 timeout_segundos = 120.0
-max_historial = 10
+max_historial = 12
 max_tokens = 3500
-temperatura = 0.70
-thinking_habilitado = true      # true: muestra pensamiento/proceso en chat
+max_tokens_voz = 160
+temperatura = 0.7
+top_p = 0.80
+top_k = 20
+min_p = 0.0
+typical_p = 1.0
+presence_penalty = 1.5
+frequency_penalty = 0.0
+repeat_penalty = 1.0
+repeat_last_n = 64
+dynatemp_range = 0.0
+dry_multiplier = 0.0
+seed = -1
+thinking_habilitado = false     # Perfil Instruct del repo: razonamiento apagado para menor latencia
+thinking_en_voz = false
+reasoning_budget = 0
 pausar_en_gaming = false         # activo universalmente, no se pausa en juego
 servidor = "llama_cpp_router"    # llama.cpp llama-server local (OpenAI-compatible)
 descargar_en_gaming = false      # nunca descargar ni cambiar modelo
+cpu_moe = true
+n_cpu_moe = 0
+moe_cache_mib = 2048        # Perfil trabajo; en juego se aplica 0 en memoria
+ngl = 99
+mmproj_offload = false
+kv_offload = true
+fit_habilitado = false
+fit_target = 4096
+ctx_size = 8192
+batch_size = 1024           # Perfil trabajo; en juego se aplica 512 en memoria
+ubatch_size = 512           # Perfil trabajo; en juego se aplica 128 en memoria
+flash_attn = true
+cache_type_k = "q8_0"
+cache_type_v = "q8_0"
+threads = 8
+threads_batch = 16
+parallel = 1
+load_mode = "auto"
 
 [memoria]
 guardar_historial = false

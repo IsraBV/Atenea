@@ -178,6 +178,20 @@ class ConfigLLM:
     pausar_en_gaming: bool = True
     servidor: str = SERVIDOR_LM_STUDIO
     descargar_en_gaming: bool = True
+    top_p: float = 0.80
+    top_k: int = 20
+    min_p: float = 0.0
+    typical_p: float = 1.0
+    presence_penalty: float = 1.5
+    frequency_penalty: float = 0.0
+    repeat_penalty: float = 1.0
+    repeat_last_n: int = 64
+    dynatemp_range: float = 0.0
+    dry_multiplier: float = 0.0
+    seed: int = -1
+    thinking_en_voz: bool = False
+    reasoning_budget: int = -1
+    max_tokens_voz: int = 160
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "url", validar_url(self.url))
@@ -208,9 +222,9 @@ class ConfigLLM:
         if (
             isinstance(self.max_tokens, bool)
             or not isinstance(self.max_tokens, int)
-            or not 1 <= self.max_tokens <= 4096
+            or not 1 <= self.max_tokens <= 16384
         ):
-            raise ValueError("llm_local.max_tokens debe estar entre 1 y 4096")
+            raise ValueError("llm_local.max_tokens debe estar entre 1 y 16384")
         if (
             isinstance(self.temperatura, bool)
             or not isinstance(self.temperatura, (int, float))
@@ -282,6 +296,20 @@ def config_desde_entorno(ruta: Path | None = None) -> ConfigLLM:
         pausar_en_gaming=pausa,
         servidor=servidor,
         descargar_en_gaming=descarga,
+        top_p=float(seccion.get("top_p", 0.80)),
+        top_k=int(seccion.get("top_k", 20)),
+        min_p=float(seccion.get("min_p", 0.0)),
+        typical_p=float(seccion.get("typical_p", 1.0)),
+        presence_penalty=float(seccion.get("presence_penalty", 1.5)),
+        frequency_penalty=float(seccion.get("frequency_penalty", 0.0)),
+        repeat_penalty=float(seccion.get("repeat_penalty", 1.0)),
+        repeat_last_n=int(seccion.get("repeat_last_n", 64)),
+        dynatemp_range=float(seccion.get("dynatemp_range", 0.0)),
+        dry_multiplier=float(seccion.get("dry_multiplier", 0.0)),
+        seed=int(seccion.get("seed", -1)),
+        thinking_en_voz=bool(seccion.get("thinking_en_voz", False)),
+        reasoning_budget=int(seccion.get("reasoning_budget", -1)),
+        max_tokens_voz=int(seccion.get("max_tokens_voz", 160)),
     )
 
 

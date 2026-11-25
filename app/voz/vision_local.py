@@ -391,8 +391,17 @@ def asegurar_vision_server() -> bool:
             if lm_backend.exists():
                 exe = lm_backend
 
-        # Modelo Qwen con mmproj nativo
-        model = Path(r"C:\Users\ifgom\Atenea\models\Qwen\Qwen3.6-35B-A3B-Q4_K_M.gguf")
+        # Mismo GGUF oficial que el cerebro; el mmproj queda fijo.
+        model = Path(r"C:\Users\ifgom\Atenea\models\Qwen\Qwen3.6-35B-A3B-Q4_K_M-oficial.gguf")
+        try:
+            from core import config_panel
+
+            configurado = str(config_panel.leer_llm().get("ruta_modelo") or "").strip()
+            candidato = Path(configurado) if configurado else None
+            if candidato is not None and candidato.is_file():
+                model = candidato
+        except Exception:  # noqa: BLE001, S110 - el fallback oficial sigue siendo valido
+            pass
         mmproj = Path(r"C:\Users\ifgom\Atenea\models\Qwen\mmproj-Qwen_Qwen3.6-35B-A3B-bf16.gguf")
 
         if not exe.exists() or not model.exists() or not mmproj.exists():

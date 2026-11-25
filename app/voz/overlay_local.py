@@ -38,6 +38,9 @@ RAIZ = _RAIZ
 if str(_RAIZ) not in sys.path:
     sys.path.insert(0, str(_RAIZ))
 
+from core import perfiles_qwen
+from core.iniciativa import DecisionIniciativa, EstadoIniciativa, MotorIniciativa
+
 try:
     import tkinter as tk
 except Exception:  # pragma: no cover
@@ -352,6 +355,8 @@ class OverlayLocal:
         self._obs_subframe: Any = None
         self._status_label: Any = None
         self._status_dot: Any = None
+        self._lbl_perfil: Any = None
+        self._perfil_solicitado = perfiles_qwen.nombre_activo()
         self._onda_canvas: Any = None
         self._stop = threading.Event()
         self._dock_visible = False
@@ -407,6 +412,16 @@ class OverlayLocal:
 
     def _cfg(self, clave: str, defecto: Any) -> Any:
         return self.config.get(clave, defecto)
+
+    def _texto_perfil(self, perfil: str | None = None) -> str:
+        """Etiqueta corta del perfil Qwen vigente para el dock."""
+        activo = perfil or self._perfil_solicitado
+        return "🎮 Juego" if activo == perfiles_qwen.JUEGO else "⚙️ Trabajo"
+
+    def registrar_perfil(self, perfil: str | None) -> None:
+        """Recibe el perfil que informa la API; el overlay corre en otro proceso."""
+        if perfil in (perfiles_qwen.TRABAJO, perfiles_qwen.JUEGO):
+            self._perfil_solicitado = perfil
 
     def _aplicar_config(self, cfg: dict[str, Any] | None = None) -> None:
         if cfg is not None:
@@ -1102,6 +1117,19 @@ class OverlayLocal:
         )
         title.pack(side="left")
 
+        # Perfil activo del cerebro (trabajo / juego)
+        perfil_lbl = tk.Label(
+            main_row,
+            text=self._texto_perfil(),
+            bg=BG_CARD,
+            fg=SUCCESS if self._perfil_solicitado == perfiles_qwen.JUEGO else PURPLE_SOFT,
+            font=("Segoe UI", 8, "bold"),
+            padx=6,
+            pady=4,
+        )
+        perfil_lbl.pack(side="left", padx=(0, 8))
+        self._lbl_perfil = perfil_lbl
+
         # Visualizador de onda de voz animada (Equalizador reactivo)
         wave_canvas = tk.Canvas(main_row, width=76, height=24, bg=BG_PANEL, highlightthickness=0)
         wave_canvas.pack(side="left", padx=(0, 8))
@@ -1794,6 +1822,25 @@ class OverlayLocal:
 
         root.after(30, tick_onda)
 
+        def tick_perfil() -> None:
+            if self._stop.is_set():
+                return
+            lbl = self._lbl_perfil
+            if lbl is not None:
+                try:
+                    en_juego = self._perfil_solicitado == perfiles_qwen.JUEGO
+                    texto = self._texto_perfil()
+                    if lbl.cget("text") != texto:
+                        lbl.config(text=texto, fg=SUCCESS if en_juego else PURPLE_SOFT)
+                except Exception:  # noqa: BLE001, S110  # nosec B110 - la etiqueta nunca tumba el overlay
+                    pass
+            try:
+                root.after(1000, tick_perfil)
+            except Exception:  # noqa: BLE001, S110  # nosec B110
+                pass
+
+        root.after(500, tick_perfil)
+
         def tick() -> None:
             if self._stop.is_set():
                 try:
@@ -2226,6 +2273,7 @@ def main() -> int:
                 continue
 
             overlay.config = voz
+            overlay.registrar_perfil(estado.get("perfil"))
             overlay._base = base
             overlay._token = token
             if not visible:

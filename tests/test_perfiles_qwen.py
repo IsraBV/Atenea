@@ -1,0 +1,154 @@
+"""Perfiles trabajo/juego de Qwen: mismo GGUF y mmproj, solo banderas del motor."""
+
+from __future__ import annotations
+
+import sys
+
+import pytest
+
+from core import config_panel
+from core import perfiles_qwen as pq
+
+
+@pytest.fixture(autouse=True)
+def estado_limpio(monkeypatch: pytest.MonkeyPatch):
+    pq._reset()
+    monkeypatch.setattr(pq, "_auditar", lambda *args, **kwargs: None)
+    yield
+    pq._reset()
+
+
+def test_overrides_son_distintos_y_no_alteran_personalidad() -> None:
+    trabajo = pq._OVERRIDES[pq.TRABAJO]
+    juego = pq._OVERRIDES[pq.JUEGO]
+    assert trabajo == {"moe_cache_mib": 2048, "batch_size": 1024, "ubatch_size": 512}
+    assert juego == {"moe_cache_mib": 0, "batch_size": 512, "ubatch_size": 128}
+    claves = set(trabajo) | set(juego)
+    assert "temperatura" not in claves
+    assert "top_p" not in claves
+    assert "mmproj" not in claves
+
+
+def test_sin_iniciar_no_hay_overrides() -> None:
+    assert pq.nombre_activo() == pq.TRABAJO
+    assert pq.overrides_activos() == {}
+
+
+def test_aplicar_pasa_overrides_al_reinicio(monkeypatch: pytest.MonkeyPatch) -> None:
+    vistos: list[dict] = []
+
+    def falso_reinicio(**kwargs):
+        vistos.append(kwargs)
+        return True
+
+    monkeypatch.setattr("app.desktop_app.reiniciar_llama_server", falso_reinicio)
+    assert pq.aplicar(pq.JUEGO, motivo="prueba") is True
+    assert vistos[0]["overrides"] == pq._OVERRIDES[pq.JUEGO]
+    assert pq.nombre_activo() == pq.JUEGO
+    assert pq.overrides_activos()["moe_cache_mib"] == 0
+
+
+def test_reinicio_fallido_conserva_el_perfil(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("app.desktop_app.reiniciar_llama_server", lambda **kwargs: False)
+    assert pq.aplicar(pq.JUEGO) is False
+    assert pq.nombre_activo() == pq.TRABAJO
+    assert pq.overrides_activos() == {}
+
+
+def test_perfil_desconocido_se_rechaza() -> None:
+    with pytest.raises(ValueError):
+        pq.aplicar("otro")
+
+
+def test_debounce_exige_tres_muestras(monkeypatch: pytest.MonkeyPatch) -> None:
+    aplicados: list[str] = []
+
+    def falso_aplicar(perfil: str, **kwargs: object) -> bool:
+        aplicados.append(perfil)
+        return True
+
+    monkeypatch.setattr(pq, "aplicar", falso_aplicar)
+    pq.notar_muestra(True)
+    pq.notar_muestra(True)
+    assert aplicados == []
+    pq.notar_muestra(True)
+    assert aplicados == [pq.JUEGO]
+
+
+def test_muestra_estable_resetea_el_contador() -> None:
+    pq.notar_muestra(True)
+    pq.notar_muestra(False)
+    assert pq.estado()["muestras"] == 0
+
+
+def test_ruta_modelo_solo_acepta_gguf_absoluto() -> None:
+    defecto = config_panel._LLM_DEFAULTS["ruta_modelo"]
+    valida = config_panel._normalizar_valor_llm("ruta_modelo", r"C:\modelos\qwen.gguf", defecto)
+    assert valida == r"C:\modelos\qwen.gguf"
+    assert config_panel._normalizar_valor_llm("ruta_modelo", "qwen.gguf", defecto) == defecto
+    assert config_panel._normalizar_valor_llm("ruta_modelo", r"C:\modelos\qwen.bin", defecto) == defecto
+
+
+def test_default_ruta_modelo_es_el_gguf_oficial() -> None:
+    ruta = config_panel._LLM_DEFAULTS["ruta_modelo"]
+    assert ruta.endswith("Qwen3.6-35B-A3B-Q4_K_M-oficial.gguf")
+
+
+def test_overlay_muestra_el_perfil_que_informa_la_api() -> None:
+    from app.voz import overlay_local
+
+    overlay = overlay_local.OverlayLocal()
+    overlay.registrar_perfil(pq.TRABAJO)
+    assert overlay._texto_perfil() == "⚙️ Trabajo"
+    overlay.registrar_perfil(pq.JUEGO)
+    assert overlay._texto_perfil() == "🎮 Juego"
+    overlay.registrar_perfil("desconocido")
+    assert overlay._texto_perfil() == "🎮 Juego"
+
+
+def test_detener_no_mata_el_servidor_de_vision(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app import desktop_app
+
+    matados: list[int] = []
+
+    class Proceso:
+        def __init__(self, pid: int, puerto: str) -> None:
+            self.pid = pid
+            self.info = {"name": "llama-server.exe", "exe": "llama-server.exe"}
+            self._cmd = ["llama-server.exe", "--port", puerto]
+
+        def cmdline(self) -> list[str]:
+            return self._cmd
+
+        def kill(self) -> None:
+            matados.append(self.pid)
+
+    class Procesos:
+        def __init__(self, pid: int) -> None:
+            self._pid = pid
+
+        def kill(self) -> None:
+            matados.append(self._pid)
+
+    class PsutilFalso:
+        class NoSuchProcess(Exception):
+            pass
+
+        class AccessDenied(Exception):
+            pass
+
+        @staticmethod
+        def net_connections(kind: str) -> list:
+            return []
+
+        @staticmethod
+        def Process(pid: int) -> Procesos:
+            return Procesos(pid)
+
+    procesos = [Proceso(111, "1234"), Proceso(222, "8081")]
+    PsutilFalso.process_iter = staticmethod(lambda attrs: procesos)  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "psutil", PsutilFalso)
+    monkeypatch.setattr(desktop_app.sys, "platform", "linux")
+
+    desktop_app.detener_llama_server()
+    assert matados == [111]

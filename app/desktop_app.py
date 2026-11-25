@@ -127,7 +127,7 @@ def matar_procesos_servidor() -> None:
 
 
 def detener_llama_server() -> None:
-    """Detiene cualquier proceso de llama-server activo para liberar VRAM y memoria."""
+    """Detiene el llama-server del puerto 1234 sin tocar el de vision (8081)."""
     pids_a_matar = set()
     try:
         import psutil
@@ -140,12 +140,20 @@ def detener_llama_server() -> None:
         except Exception:
             pass
 
-        # 2. Por nombre de ejecutable llama-server
+        # 2. Solo los llama-server que escuchan el puerto 1234. El servidor de
+        #    vision (8081) usa el mismo ejecutable y debe quedar intacto:
+        #    matarlo recargaria el mmproj/encoder en cada cambio de perfil.
         for p in psutil.process_iter(["pid", "name", "exe"]):
             try:
                 n = (p.info.get("name") or "").lower()
                 exe = (p.info.get("exe") or "").lower()
-                if n in ("llama-server.exe", "llama-server") or "llama-server.exe" in exe:
+                if not (
+                    n in ("llama-server.exe", "llama-server")
+                    or "llama-server.exe" in exe
+                ):
+                    continue
+                cmd = [str(x) for x in (p.cmdline() or [])]
+                if "1234" in cmd and any(x.startswith("--port") for x in cmd):
                     pids_a_matar.add(p.pid)
             except Exception:
                 pass
@@ -165,7 +173,7 @@ def detener_llama_server() -> None:
             import subprocess
 
             ps_cmd = (
-                "Get-NetTCPConnection -LocalPort 1234 -ErrorAction SilentlyContinue | "
+                "Get-NetTCPConnection -LocalPort 1234 -State Listen -ErrorAction SilentlyContinue | "
                 "ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }"
             )
             subprocess.run(
@@ -178,8 +186,92 @@ def detener_llama_server() -> None:
             pass
 
 
-def asegurar_llama_server() -> bool:
-    """Verifica si llama-server está activo en 127.0.0.1:1234; si no, lo inicia directamente sin consola."""
+def construir_args_llama_server(
+    exe: Path,
+    model_qwen: Path,
+    mmproj_qwen: Path | None,
+    llm_cfg: dict[str, Any],
+) -> list[str]:
+    """Construye los argumentos completos de llama-server desde config/settings.toml."""
+    cpu_moe = bool(llm_cfg.get("cpu_moe", True))
+    n_cpu_moe = max(0, int(llm_cfg.get("n_cpu_moe", 0) or 0))
+    moe_cache_mib = max(0, int(llm_cfg.get("moe_cache_mib", 0) or 0))
+    ngl = max(0, min(99, int(llm_cfg.get("ngl", 99) if llm_cfg.get("ngl") is not None else 99)))
+    mmproj_offload = bool(llm_cfg.get("mmproj_offload", False))
+    kv_offload = bool(llm_cfg.get("kv_offload", True))
+    fit_habilitado = bool(llm_cfg.get("fit_habilitado", False))
+    fit_target = max(512, int(llm_cfg.get("fit_target", 4096) or 4096))
+    ctx_size = max(2048, int(llm_cfg.get("ctx_size", 8192) or 8192))
+    batch_size = max(128, int(llm_cfg.get("batch_size", 512) or 512))
+    ubatch_size = max(64, int(llm_cfg.get("ubatch_size", 128) or 128))
+    flash_attn = "on" if bool(llm_cfg.get("flash_attn", True)) else "off"
+    cache_k = str(llm_cfg.get("cache_type_k", "q8_0") or "q8_0")
+    cache_v = str(llm_cfg.get("cache_type_v", "q8_0") or "q8_0")
+    threads = max(1, int(llm_cfg.get("threads", 8) or 8))
+    threads_batch = max(1, int(llm_cfg.get("threads_batch", 16) or 16))
+    parallel = max(1, int(llm_cfg.get("parallel", 1) or 1))
+    load_mode = str(llm_cfg.get("load_mode", "auto") or "auto").strip()
+    thinking_hab = bool(llm_cfg.get("thinking_habilitado", True))
+    reasoning_budget = int(llm_cfg.get("reasoning_budget", -1) if llm_cfg.get("reasoning_budget") is not None else -1)
+
+    args = [
+        str(exe),
+        "-m", str(model_qwen),
+        "--device", "CUDA0",
+        "--split-mode", "none",
+        "-ngl", str(ngl),
+        "--host", "127.0.0.1",
+        "--port", "1234",
+        "-c", str(ctx_size),
+        "--parallel", str(parallel),
+        "-b", str(batch_size),
+        "-ub", str(ubatch_size),
+        "--flash-attn", flash_attn,
+        "--threads", str(threads),
+        "--threads-batch", str(threads_batch),
+        "--alias", "qwen3.6-35b-a3b",
+        "--reasoning-format", "deepseek",
+        "--reasoning", "on" if thinking_hab else "off",
+        "--reasoning-budget", str(reasoning_budget if thinking_hab else 0),
+        "--cache-type-k", cache_k,
+        "--cache-type-v", cache_v,
+        "--jinja",
+        "--temp", str(float(llm_cfg.get("temperatura", 0.70))),
+        "--top-p", str(float(llm_cfg.get("top_p", 0.80))),
+        "--top-k", str(int(llm_cfg.get("top_k", 20))),
+        "--min-p", str(float(llm_cfg.get("min_p", 0.0))),
+        "--presence-penalty", str(float(llm_cfg.get("presence_penalty", 1.5))),
+        "--repeat-penalty", str(float(llm_cfg.get("repeat_penalty", 1.0))),
+    ]
+    if fit_habilitado:
+        args.extend(["--fit", "on", "--fit-target", str(fit_target)])
+    else:
+        args.extend(["--fit", "off"])
+    if cpu_moe:
+        args.append("--cpu-moe")
+    elif n_cpu_moe > 0:
+        args.extend(["--n-cpu-moe", str(n_cpu_moe)])
+    args.extend(["--moe-cache-mib", str(moe_cache_mib)])
+    if not kv_offload:
+        args.append("--no-kv-offload")
+    if load_mode and load_mode != "auto":
+        args.extend(["--load-mode", load_mode])
+    if mmproj_qwen is not None and mmproj_qwen.exists():
+        args.extend(["--mmproj", str(mmproj_qwen)])
+        if not mmproj_offload:
+            args.append("--no-mmproj-offload")
+    return args
+
+
+def asegurar_llama_server(
+    dir_config: Path | None = None,
+    overrides: dict[str, Any] | None = None,
+) -> bool:
+    """Verifica si llama-server está activo en 127.0.0.1:1234; si no, lo inicia.
+
+    ``overrides`` permite al gestor de perfiles cambiar la cache MoE y el batch
+    sin escribir la configuracion del usuario ni crear carpetas duplicadas.
+    """
     import socket
 
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -200,42 +292,29 @@ def asegurar_llama_server() -> bool:
             localappdata = Path(os.environ.get("LOCALAPPDATA", ""))
             exe = localappdata / "Atenea" / "llama.cpp" / "bin" / "llama-server.exe"
             model_qwen = Path(r"C:\Users\ifgom\Atenea\models\Qwen\Qwen3.6-35B-A3B-Q4_K_M.gguf")
+            mmproj_qwen = Path(r"C:\Users\ifgom\Atenea\models\Qwen\mmproj-Qwen_Qwen3.6-35B-A3B-bf16.gguf")
 
             creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
 
             # 1. Si existe el binario y el modelo Qwen 35B, lanzar directamente sin intermediarios de consola
-            if exe.exists() and model_qwen.exists():
-                args = [
-                    str(exe),
-                    "-m", str(model_qwen),
-                    "--host", "127.0.0.1",
-                    "--port", "1234",
-                    "-c", "8192",
-                    "--parallel", "1",
-                    "-b", "2048",
-                    "-ub", "512",
-                    "--flash-attn", "on",
-                    "--threads", "8",
-                    "--threads-batch", "16",
-                    "--alias", "qwen3.6-35b-a3b",
-                    "--reasoning-format", "deepseek",
-                    "--reasoning", "off",
-                    "--reasoning-budget", "0",
-                    "--fit", "on",
-                    "--fit-target", "4096",
-                    "--cache-type-k", "q8_0",
-                    "--cache-type-v", "q8_0",
-                    "--jinja",
-                    "--temp", "0.7",
-                    "--top-p", "0.80",
-                    "--top-k", "20",
-                    "--min-p", "0",
-                    "--presence-penalty", "1.5",
-                    "--repeat-penalty", "1.0",
-                ]
-                mmproj_qwen = Path(r"C:\Users\ifgom\Atenea\models\Qwen\mmproj-Qwen_Qwen3.6-35B-A3B-bf16.gguf")
-                if mmproj_qwen.exists():
-                    args.extend(["--mmproj", str(mmproj_qwen)])
+            if exe.exists():
+                llm_cfg = config_panel.leer_llm(dir_config)
+                try:
+                    configurado = str(llm_cfg.get("ruta_modelo") or "").strip()
+                    candidato = Path(configurado) if configurado else None
+                    if candidato is not None and candidato.is_file():
+                        model_qwen = candidato
+                except Exception:
+                    pass
+                if overrides is not None:
+                    llm_cfg.update(overrides)
+                elif dir_config is None:
+                    # Solo despues de iniciar(): las pruebas no cambian de perfil.
+                    from core import perfiles_qwen
+
+                    llm_cfg.update(perfiles_qwen.overrides_activos())
+                if model_qwen.is_file():
+                    args = construir_args_llama_server(exe, model_qwen, mmproj_qwen, llm_cfg)
                 subprocess.Popen(
                     args,
                     cwd=str(exe.parent),
@@ -254,6 +333,30 @@ def asegurar_llama_server() -> bool:
                 return True
         except Exception:
             pass
+    return False
+
+
+def reiniciar_llama_server(
+    dir_config: Path | None = None,
+    esperar_segundos: float = 20.0,
+    overrides: dict[str, Any] | None = None,
+) -> bool:
+    """Reinicia llama-server con la configuración actualizada y espera /health ok."""
+    detener_llama_server()
+    time.sleep(0.6)
+    if not asegurar_llama_server(dir_config=dir_config, overrides=overrides):
+        return False
+    limite = time.monotonic() + max(2.0, float(esperar_segundos))
+    while time.monotonic() < limite:
+        try:
+            req = Request("http://127.0.0.1:1234/health")
+            with urlopen(req, timeout=1.5) as resp:  # nosec B310
+                datos = json.loads(resp.read().decode("utf-8", errors="replace"))
+                if isinstance(datos, dict) and datos.get("status") == "ok":
+                    return True
+        except Exception:
+            pass
+        time.sleep(0.5)
     return False
 
 

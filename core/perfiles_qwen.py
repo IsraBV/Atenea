@@ -1,0 +1,214 @@
+"""Dos perfiles del cerebro Qwen local: trabajo (rapido) y juego (VRAM acotada).
+
+El perfil de trabajo usa la cache MoE de 2048 MiB y batch 1024/512. El de juego
+apaga esa cache y vuelve al batch 512/128 para no pasar de 4 GB de VRAM. En
+ambos se usa el mismo GGUF oficial y el mismo ``mmproj``; solo cambian tres
+banderas del motor, nunca los pesos, el encoder visual ni la personalidad.
+
+La conmutacion es best-effort: si el servidor no levanta se conserva el perfil
+anterior y se deja constancia en la auditoria. El cambio requiere tres muestras
+consecutivas y un minimo de tiempo entre transiciones para no reiniciar el motor
+por telemetria erratica (H10/D25).
+"""
+from __future__ import annotations
+
+import logging
+import os
+import threading
+import time
+from typing import Any
+
+from core.audit_log import RegistroAuditoria
+
+TRABAJO = "trabajo"
+JUEGO = "juego"
+_PERFILES_VALIDOS = frozenset({TRABAJO, JUEGO})
+
+# Medidos en este equipo con el GGUF oficial y reasoning off:
+#   trabajo: 37.4 t/s, prefill 466 t/s, ~4.7 GB VRAM de Atenea
+#   juego:   30.2 t/s, prefill 168 t/s, ~2.6 GB VRAM de Atenea (techo de 4 GB)
+# El total de la tarjeta incluye ~2.0 GB de otras apps ya abiertas.
+_OVERRIDES: dict[str, dict[str, int]] = {
+    TRABAJO: {"moe_cache_mib": 2048, "batch_size": 1024, "ubatch_size": 512},
+    JUEGO: {"moe_cache_mib": 0, "batch_size": 512, "ubatch_size": 128},
+}
+
+_INTERVALO_SEGUNDOS = 3.0
+_MUESTRAS_DEBOUNCE = 3
+_MINIMO_ENTRE_CAMBIOS_SEGUNDOS = 45.0
+
+_log = logging.getLogger(__name__)
+_bloqueo = threading.RLock()
+_perfil = TRABAJO
+_en_juego = False
+_iniciado = False
+_muestras = 0
+_ultimo_cambio = 0.0
+_parada = threading.Event()
+_hilo: threading.Thread | None = None
+_auditoria = RegistroAuditoria()
+
+
+def _auditar(perfil: str, motivo: str, exito: bool) -> None:
+    try:
+        _auditoria.registrar(
+            origen="sistema",
+            accion="_perfil_qwen",
+            parametros={
+                "perfil": perfil,
+                "motivo": motivo,
+                "muestras_debounce": _MUESTRAS_DEBOUNCE,
+            },
+            nivel=1,
+            decision="aceptada" if exito else "rechazada",
+            resultado=(
+                f"perfil Qwen {perfil} aplicado"
+                if exito
+                else f"no se pudo aplicar el perfil Qwen {perfil}; se conserva el anterior"
+            ),
+        )
+    except Exception:  # noqa: BLE001 - la auditoria nunca tumba el cambio
+        _log.warning("No se pudo auditar el cambio de perfil Qwen", exc_info=True)
+
+
+def overrides_activos() -> dict[str, int]:
+    """Devuelve una copia de las banderas del perfil vigente."""
+    with _bloqueo:
+        if not _iniciado:
+            return {}
+        return dict(_OVERRIDES[_perfil])
+
+
+def nombre_activo() -> str:
+    with _bloqueo:
+        return _perfil
+
+
+def estado() -> dict[str, Any]:
+    with _bloqueo:
+        return {
+            "perfil": _perfil,
+            "en_juego": _en_juego,
+            "iniciado": _iniciado,
+            "muestras": _muestras,
+            "overrides": dict(_OVERRIDES[_perfil]),
+        }
+
+
+def aplicar(perfil: str, *, forzar: bool = False, motivo: str = "manual") -> bool:
+    """Aplica un perfil reiniciando el motor. Devuelve True si quedo activo."""
+    if perfil not in _PERFILES_VALIDOS:
+        raise ValueError(f"perfil Qwen desconocido: {perfil}")
+    with _bloqueo:
+        if perfil == _perfil and not forzar:
+            return False
+        anterior = _perfil
+    exito = False
+    try:
+        from app.desktop_app import reiniciar_llama_server
+
+        exito = bool(
+            reiniciar_llama_server(
+                overrides=dict(_OVERRIDES[perfil]), esperar_segundos=25.0
+            )
+        )
+    except Exception:  # noqa: BLE001 - best-effort, nunca tumban la conversacion
+        _log.warning("Fallo al reiniciar llama-server para el perfil %s", perfil, exc_info=True)
+    with _bloqueo:
+        if exito:
+            globals()["_perfil"] = perfil
+            globals()["_iniciado"] = True
+            _ultimo_cambio = time.monotonic()
+        else:
+            _muestras = 0
+    _auditar(perfil, motivo, exito)
+    if not exito:
+        _log.warning("Perfil %s no aplicado; se conserva %s", perfil, anterior)
+    return exito
+
+
+def notar_muestra(en_juego: bool) -> None:
+    """Cuenta muestras consecutivas antes de conmutar (R5: ante la duda, esperar)."""
+    global _en_juego, _muestras
+    with _bloqueo:
+        if bool(en_juego) == _en_juego:
+            _muestras = 0
+            return
+        _muestras += 1
+        if _muestras < _MUESTRAS_DEBOUNCE:
+            return
+        if time.monotonic() - _ultimo_cambio < _MINIMO_ENTRE_CAMBIOS_SEGUNDOS:
+            _muestras = 0
+            return
+        objetivo = JUEGO if en_juego else TRABAJO
+        if objetivo == _perfil:
+            _en_juego = bool(en_juego)
+            _muestras = 0
+            return
+        _muestras = _MUESTRAS_DEBOUNCE - 1  # reintenta si el reinicio falla
+    if aplicar(objetivo, motivo="gaming"):
+        with _bloqueo:
+            _en_juego = bool(en_juego)
+            _muestras = 0
+
+
+def _ciclo(guard: Any) -> None:
+    while not _parada.wait(_INTERVALO_SEGUNDOS):
+        try:
+            activo = bool(guard.muestrear().modo_gaming)
+        except Exception:  # noqa: BLE001 - telemetria rota => modo juego (R5)
+            activo = True
+        notar_muestra(activo)
+
+
+def iniciar() -> None:
+    """Arranca el gestor de perfiles. Es idempotente."""
+    global _iniciado, _en_juego, _hilo
+    with _bloqueo:
+        if _iniciado:
+            return
+        _iniciado = True
+    if "PYTEST_CURRENT_TEST" in os.environ:
+        return
+
+    try:
+        from monitoring.resource_guard import ResourceGuard
+
+        guard = ResourceGuard.desde_config()
+        activo = bool(guard.muestrear().modo_gaming)
+    except Exception:  # noqa: BLE001 - ante duda, perfil de juego (R5)
+        guard = None
+        activo = True
+    with _bloqueo:
+        _en_juego = activo
+    aplicar(JUEGO if activo else TRABAJO, forzar=True, motivo="arranque")
+
+    if guard is None:
+        try:
+            from monitoring.resource_guard import ResourceGuard
+
+            guard = ResourceGuard.desde_config()
+        except Exception:  # noqa: BLE001 - sin telemetria no hay conmutacion automatica
+            return
+    _parada.clear()
+    _hilo = threading.Thread(
+        target=_ciclo, args=(guard,), name="atenea-perfiles-qwen", daemon=True
+    )
+    _hilo.start()
+
+
+def detener() -> None:
+    _parada.set()
+
+
+def _reset() -> None:
+    """Reinicia el estado del modulo. Uso exclusivo de pruebas."""
+    global _perfil, _en_juego, _iniciado, _muestras, _ultimo_cambio, _hilo
+    detener()
+    with _bloqueo:
+        _perfil = TRABAJO
+        _en_juego = False
+        _iniciado = False
+        _muestras = 0
+        _ultimo_cambio = 0.0
+        _hilo = None

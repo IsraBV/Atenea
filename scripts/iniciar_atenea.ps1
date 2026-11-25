@@ -46,7 +46,7 @@ if (Test-Path $archivoEntorno) {
 # La clave se crea si falta: se configura una sola vez y nunca se imprime.
 Push-Location $raiz
 try {
-    & $python -c "from core.config_panel import crear_token_local; crear_token_local()"
+    & $pythonConsola -c "from core.config_panel import crear_token_local; crear_token_local()"
     if ($LASTEXITCODE -ne 0) { throw "No pude preparar la clave local." }
 } finally {
     Pop-Location

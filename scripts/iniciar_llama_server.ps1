@@ -11,7 +11,7 @@ $exe = Get-ChildItem -Path $base -Recurse -Filter "llama-server.exe" -ErrorActio
 if (-not $exe) { throw "No se encontró llama-server.exe en $base" }
 
 $models = "C:\Users\ifgom\Atenea\models"
-$model_qwen = Join-Path $models "Qwen\Qwen3.6-35B-A3B-Q4_K_M.gguf"
+$model_qwen = Join-Path $models "Qwen\Qwen3.6-35B-A3B-Q4_K_M-oficial.gguf"
 $es_qwen = $true
 $model = $model_qwen
 $mmproj = $null
@@ -26,28 +26,41 @@ Get-NetTCPConnection -LocalPort 1234 -ErrorAction SilentlyContinue | ForEach-Obj
 }
 Start-Sleep -Milliseconds 500
 
-$args = @(
-  "-m", $model,
-  "--host", "127.0.0.1",
-  "--port", "1234",
-  "-c", "$ctx",
-  "--parallel", "1",
-  "-b", "2048",
-  "-ub", "512",
-  "--flash-attn", "on",
-  "--threads", "8",
-  "--threads-batch", "16",
-  "--alias", $alias,
-  "--reasoning-format", "deepseek",
-  "--reasoning", "off",
-  "--reasoning-budget", "0"
-)
+$raiz = Split-Path -Parent $PSScriptRoot
+$pyVenv = Join-Path $raiz ".venv\Scripts\python.exe"
+$llamaArgs = $null
 
-if ($es_qwen) {
-  # Optimización MoE acelerada: fit dinámico en VRAM y margen para juegos
-  $args += @(
-    "--fit", "on",
-    "--fit-target", "4096",
+if (Test-Path $pyVenv) {
+  try {
+    $jsonArgs = & $pyVenv -c "import json, sys; from pathlib import Path; sys.path.insert(0, r'$raiz'); from core import config_panel; from app.desktop_app import construir_args_llama_server; cfg = config_panel.leer_llm(); mm = Path(r'C:\Users\ifgom\Atenea\models\Qwen\mmproj-Qwen_Qwen3.6-35B-A3B-bf16.gguf'); ruta = str(cfg.get('ruta_modelo') or ''); modelo = Path(ruta) if ruta and Path(ruta).is_file() else Path(r'$model_qwen'); print(json.dumps(construir_args_llama_server(Path(r'$exe'), modelo, mm, cfg)[1:]))" 2>$null
+    if ($LASTEXITCODE -eq 0 -and $jsonArgs) {
+      $llamaArgs = ($jsonArgs | ConvertFrom-Json)
+    }
+  } catch {}
+}
+
+if (-not $llamaArgs) {
+  $llamaArgs = @(
+    "-m", $model,
+    "--device", "CUDA0",
+    "--split-mode", "none",
+    "-ngl", "99",
+    "--fit", "off",
+    "--cpu-moe",
+    "--moe-cache-mib", "2048",
+    "--host", "127.0.0.1",
+    "--port", "1234",
+    "-c", "$ctx",
+    "--parallel", "1",
+    "-b", "1024",
+    "-ub", "512",
+    "--flash-attn", "on",
+    "--threads", "8",
+    "--threads-batch", "16",
+    "--alias", $alias,
+    "--reasoning-format", "deepseek",
+    "--reasoning", "off",
+    "--reasoning-budget", "0",
     "--cache-type-k", "q8_0",
     "--cache-type-v", "q8_0",
     "--jinja",
@@ -60,13 +73,10 @@ if ($es_qwen) {
   )
   $mmproj_qwen = Join-Path $models "Qwen\mmproj-Qwen_Qwen3.6-35B-A3B-bf16.gguf"
   if (Test-Path $mmproj_qwen) {
-    $args += @("--mmproj", $mmproj_qwen)
+    $llamaArgs += @("--mmproj", $mmproj_qwen, "--no-mmproj-offload")
   }
-} else {
-  $args += @("-ngl", "999")
-  if ($mmproj -and (Test-Path $mmproj)) { $args += @("--mmproj", $mmproj) }
 }
 
 Write-Host "Iniciando llama-server: $alias"
 Write-Host $exe
-Start-Process -FilePath $exe -ArgumentList $args -WorkingDirectory (Split-Path $exe) -WindowStyle Hidden
+Start-Process -FilePath $exe -ArgumentList $llamaArgs -WorkingDirectory (Split-Path $exe) -WindowStyle Hidden

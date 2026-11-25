@@ -382,6 +382,14 @@ def crear_app(
             else:
                 activo = cargados[0]
 
+        try:
+            from core import perfiles_qwen
+
+            perfil_qwen = perfiles_qwen.nombre_activo()
+            modo_juego = bool(perfiles_qwen.estado()["en_juego"])
+        except Exception:
+            perfil_qwen, modo_juego = "trabajo", False
+
         return {
             "servidor_ok": servidor_ok,
             "configurado": cfg.modelo,
@@ -389,7 +397,39 @@ def crear_app(
             "cargados": cargados,
             "activo": activo,
             "servidor": getattr(cfg, "servidor", ""),
+            "perfil": perfil_qwen,
+            "modo_juego": modo_juego,
         }
+
+    @app.get("/perfil-qwen/estado", dependencies=dependencia)
+    def estado_perfil_qwen() -> dict[str, Any]:
+        """Perfil Qwen vigente y banderas del motor (sin ejecutar acciones)."""
+        try:
+            from core import perfiles_qwen
+
+            return {"ok": True, **perfiles_qwen.estado()}
+        except Exception as exc:  # noqa: BLE001 - estado best-effort
+            return {"ok": False, "error": str(exc)}
+
+    @app.post("/perfil-qwen/cambiar", dependencies=dependencia)
+    def cambiar_perfil_qwen(p: dict[str, Any]) -> dict[str, Any]:
+        """Cambia de perfil solo por decision humana explicita del panel."""
+        if not bool(p.get("confirmar")):
+            raise HTTPException(status_code=400, detail="falta la confirmacion explicita")
+        perfil = str(p.get("perfil") or "")
+        if perfil not in {"trabajo", "juego"}:
+            raise HTTPException(status_code=400, detail="perfil Qwen desconocido")
+        from core import perfiles_qwen
+
+        listo = bool(perfiles_qwen.aplicar(perfil, motivo="panel"))
+        orch.auditar(
+            accion="_perfil_qwen_panel",
+            parametros={"perfil": perfil, "servidor_listo": listo},
+            nivel=1,
+            decision="aceptada" if listo else "rechazada",
+            resultado="perfil Qwen solicitado desde el panel",
+        )
+        return {"ok": listo, "perfil": perfiles_qwen.nombre_activo()}
 
     @app.get("/memoria", dependencies=dependencia)
     def listar_memoria() -> dict[str, Any]:
@@ -819,6 +859,49 @@ def crear_app(
     _tts_lock = threading.Lock()
     _cache_ack_audio: dict[tuple[str, str], tuple[str, str]] = {}
 
+    def _preparar_respuesta_voz(
+        texto_usuario: str, respuesta: str, origen_voz: bool
+    ) -> tuple[str, str]:
+        """Cambia el perfil directo por voz. Sin orquestador ni confirmación.
+
+        La compuerta local exige una petición real: un "juego" suelto en la
+        plática no hace nada. La marca del modelo se limpia siempre y nunca
+        autoriza por sí sola. El reinicio va en segundo plano para no cortar
+        la generación que acaba de terminar.
+        """
+        from core import intencion_perfil, perfiles_qwen
+
+        marca = intencion_perfil.extraer_marcador(respuesta)
+        limpia = intencion_perfil.limpiar_marcadores(respuesta)
+        if not origen_voz:
+            return limpia, ""
+        perfil = intencion_perfil.detectar_intencion(texto_usuario)
+        if perfil is None or (marca is not None and marca != perfil):
+            return limpia, ""
+        if perfiles_qwen.nombre_activo() == perfil:
+            return limpia, ""
+        try:
+            orch.auditar(
+                accion="_perfil_qwen_voz",
+                parametros={"perfil": perfil, "texto": str(texto_usuario)[:200]},
+                nivel=1,
+                decision="aceptada",
+                resultado="cambio de perfil por voz",
+            )
+        except Exception:  # noqa: BLE001, S110  # nosec B110 - la auditoria nunca tumba el cambio
+            pass
+
+        def tarea() -> None:
+            try:
+                perfiles_qwen.aplicar(perfil, forzar=True, motivo="voz")
+            except Exception:  # noqa: BLE001, S110  # nosec B110 - best-effort, nunca tumba el chat
+                pass
+
+        threading.Thread(
+            target=tarea, daemon=True, name="atenea-perfil-por-voz"
+        ).start()
+        return limpia, perfil
+
     def _texto_para_hablar(msg: str, origen_voz: bool) -> str:
         # Limpieza fonética para TTS: quita emojis de la voz y normaliza siglas/risas sin alterar el texto del chat
         try:
@@ -1147,6 +1230,9 @@ def crear_app(
             )
             from skills.apps import sanitizar_texto_salida
             respuesta = sanitizar_texto_salida(respuesta)
+            respuesta, perfil_voz = _preparar_respuesta_voz(
+                str(peticion.texto_usuario or texto), respuesta, peticion.origen_voz
+            )
             if pid and progreso.cancelado(pid):
                 return {"ok": False, "cancelado": True, "mensaje": "Generación cancelada."}
             orch.auditar(accion="conversacion", parametros={"chars": len(texto), "imagenes": len(imagenes), "chat_id": chat_id}, nivel=0, decision="aceptada", resultado=respuesta)
@@ -1561,29 +1647,79 @@ def crear_app(
     def configuracion_cerebro() -> dict[str, Any]:
         return {"ok": True, "cerebro": config_panel.leer_llm(base_config)}
 
+    _CLAVES_SERVIDOR_LLAMA = frozenset({
+        "ruta_modelo", "cpu_moe", "n_cpu_moe", "moe_cache_mib", "ngl", "mmproj_offload",
+        "kv_offload", "fit_habilitado", "fit_target", "ctx_size", "batch_size",
+        "ubatch_size", "flash_attn", "cache_type_k", "cache_type_v", "threads",
+        "threads_batch", "parallel", "load_mode", "thinking_habilitado",
+        "reasoning_budget",
+    })
+
     @app.post("/configuracion/cerebro", dependencies=dependencia)
     def configurar_cerebro(p: dict[str, Any]) -> dict[str, Any]:
         if not bool(p.get("confirmar")):
             raise HTTPException(status_code=400, detail="falta la confirmacion explicita")
+        antes = config_panel.leer_llm(base_config)
         valores = {k: v for k, v in p.items() if k != "confirmar"}
         nuevo = config_panel.guardar_llm(valores, base_config)
-        cerebro = getattr(orch, "cerebro", None)
-        if cerebro:
-            cliente = getattr(cerebro, "_cliente", None) or getattr(cerebro, "cliente", None)
-            if cliente and hasattr(cliente, "config"):
-                for k, v in valores.items():
+
+        # Sincronizar ConfigLLM (dataclass frozen) en todos los cerebros/clientes vivos
+        import dataclasses
+        candidatos_cliente: list[Any] = []
+        for obj in (
+            getattr(orch, "cerebro", None),
+            getattr(orch, "_cerebro_default", None),
+            getattr(getattr(orch, "_conversador", None), "_voz", None),
+        ):
+            if obj is not None:
+                cli = getattr(obj, "_cliente", None) or getattr(obj, "cliente", None)
+                if cli is not None:
+                    candidatos_cliente.append(cli)
+        for cliente in candidatos_cliente:
+            cfg_actual = getattr(cliente, "config", None)
+            if cfg_actual is not None and dataclasses.is_dataclass(cfg_actual):
+                campos_validos = {f.name for f in dataclasses.fields(cfg_actual)}
+                reemplazos: dict[str, Any] = {}
+                for k, v in nuevo.items():
+                    if k in campos_validos:
+                        reemplazos[k] = v
+                if "timeout_segundos" in nuevo and "timeout" in campos_validos:
+                    reemplazos["timeout"] = float(nuevo["timeout_segundos"])
+                if reemplazos:
                     try:
-                        setattr(cliente.config, k, v)
+                        cliente.config = dataclasses.replace(cfg_actual, **reemplazos)
                     except Exception:
                         pass
+
+        cambio_hardware = any(antes.get(k) != nuevo.get(k) for k in _CLAVES_SERVIDOR_LLAMA)
+        servidor_reiniciado = False
+        servidor_listo = True
+        if cambio_hardware and "PYTEST_CURRENT_TEST" not in os.environ:
+            try:
+                from app.desktop_app import reiniciar_llama_server
+                servidor_reiniciado = True
+                servidor_listo = bool(reiniciar_llama_server(dir_config=base_config, esperar_segundos=25.0))
+            except Exception:
+                servidor_listo = False
+
         orch.auditar(
             accion="_configuracion_cerebro",
-            parametros={"claves": sorted(valores.keys()), "origen": "panel", "confirmada": True},
+            parametros={
+                "claves": sorted(valores.keys()),
+                "servidor_reiniciado": servidor_reiniciado,
+                "origen": "panel",
+                "confirmada": True,
+            },
             nivel=1,
             decision="aceptada",
             resultado="configuracion cerebro Qwen actualizada",
         )
-        return {"ok": True, "cerebro": nuevo}
+        return {
+            "ok": True,
+            "cerebro": nuevo,
+            "servidor_reiniciado": servidor_reiniciado,
+            "servidor_listo": servidor_listo,
+        }
 
     @app.get("/voz/voces", dependencies=dependencia)
     def voz_listar_voces() -> dict[str, Any]:
@@ -1688,15 +1824,34 @@ def crear_app(
             pass
         voz_activa = (time.time() - ultimo_evento_voz[0] < 4.5)
         proceso_activo = bool(proceso_overlay[0] is not None and proceso_overlay[0].poll() is None)
+        try:
+            from core import perfiles_qwen
+
+            perfil_actual = perfiles_qwen.nombre_activo()
+        except Exception:  # noqa: BLE001 - el overlay conserva la ultima etiqueta
+            perfil_actual = ""
         return {
             "voz": voz,
             "mensaje": msg,
             "voz_activa": voz_activa,
             "proceso_activo": proceso_activo,
+            "perfil": perfil_actual,
         }
 
     @app.on_event("startup")
     def al_iniciar() -> None:
+        def _gestionar_perfiles_qwen() -> None:
+            try:
+                from core import perfiles_qwen
+
+                perfiles_qwen.iniciar()
+            except Exception:  # noqa: BLE001 - el panel debe seguir disponible
+                pass
+
+        threading.Thread(
+            target=_gestionar_perfiles_qwen, daemon=True, name="atenea-perfiles-qwen-api"
+        ).start()
+
         def _auto_lanzar_overlay() -> None:
             time.sleep(1.0)
             try:
@@ -1711,18 +1866,29 @@ def crear_app(
             try:
                 from app.voz import tts_local
                 tts_local.precargar_xtts()
-            except Exception:
+            except Exception:  # noqa: BLE001, S110  # nosec B110 - preload best-effort
+                pass
+            try:
+                from app.voz import stt_local
+                stt_local.precargar_modelo()
+            except Exception:  # noqa: BLE001, S110  # nosec B110 - preload best-effort
                 pass
 
         threading.Thread(
             target=_auto_lanzar_overlay, daemon=True, name="atenea-startup-overlay"
         ).start()
         threading.Thread(
-            target=_precargar_recursos, daemon=True, name="atenea-preload-xtts"
+            target=_precargar_recursos, daemon=True, name="atenea-preload-voz"
         ).start()
 
     @app.on_event("shutdown")
     def al_apagar() -> None:
+        try:
+            from core import perfiles_qwen
+
+            perfiles_qwen.detener()
+        except Exception:
+            pass
         try:
             from app.voz import tts_local
 

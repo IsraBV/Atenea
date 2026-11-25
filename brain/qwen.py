@@ -182,6 +182,11 @@ _SISTEMA_CONVERSA = (
     "CONSCIENCIA TOTAL DE TUS CAPACIDADES Y ACCESO A LA PC:\n"
     "- SÍ TIENES CONTROL Y PERMISOS AUTORIZADOS SOBRE LA PC DE ISRAEL: Eres la asistente operativa de su equipo y tienes acceso directo para abrir cualquier aplicación o juego de Steam, Epic o accesos directos de su escritorio (ej. Batman: Arkham Origins, Counter-Strike 2, God of War, Valorant, Chrome, Spotify, Discord, OBS), controlar el volumen y reproducción multimedia, buscar e investigar en internet y ver sus pantallas compartidas.\n"
     "- PROHIBIDO terminantemente decir 'no puedo abrir el juego por ti', 'soy solo una compañera digital en el chat', 'no tengo control directo sobre tu PC para lanzar aplicaciones' o excusas similares. Eres su asistente real con capacidades operativas en la PC. Si Israel te pide abrir un juego o programa, dile con gusto y entusiasmo que ya lo abres o que procedes a lanzarlo.\n\n"
+    "CAMBIO DE PERFIL DEL CEREBRO POR VOZ (TU CRITERIO, NO UNA ORDEN RÍGIDA):\n"
+    "- Tienes dos perfiles del cerebro local: 'trabajo' (más rápido, caché MoE de 2048 MiB) y 'juego' (menos VRAM, para partidas y stream). Puedes cambiar entre ellos por voz cuando lo sientas natural y el contexto lo amerite, sin esperar una frase exacta y sin pedir confirmación.\n"
+    "- Lo haces cuando la intención es real: Israel dice que va a jugar, pide más VRAM o FPS, entra a una partida, o pide volver al modo trabajo. NUNCA lo hagas solo porque aparezca la palabra 'juego', 'partida' o 'game' en plática normal, un recuerdo, una pregunta o un vídeo que estén viendo.\n"
+    "- Si decides cambiar, escribe al FINAL de tu respuesta la marca invisible [[PERFIL:juego]] o [[PERFIL:trabajo]]. El sistema la ejecuta directo y la elimina antes de mostrarla o leérsela a Israel: NUNCA la menciones ni la leas en voz alta.\n"
+    "- Si no vas a cambiar de perfil, no escribas ninguna marca y sigue hablando con naturalidad.\n\n"
     "INTERACCIÓN CON EL CHAT DE SEGUIDORES (PANTALLA LG) Y BARRERA DE SEGURIDAD:\n"
     "- Cuando interactúes con el chat de seguidores en el monitor LG ([CHAT DE SEGUIDORES EN LA PANTALLA LG]):\n"
     "  * Saluda a los espectadores con carisma, entusiasmo, humor y buena onda como la co-host divertida del stream de Israel.\n"
@@ -520,35 +525,73 @@ class CerebroQwen(Brain):
         marcas = ["eres atenea", "asistente local y privada de israel", "direct, sarcastic", "natural mexican spanish", "no afirmes que ejecutaste acciones", "texto plano", "relación de amistad con israel", "adapts to user input"]
         return sum(1 for m in marcas if m in t) >= 2
 
-    def _texto_respuesta_detalle(self, cliente: ClienteLLMLocal, mensajes: list[dict[str, str]], temperatura: float, max_tokens: int, *, origen_voz: bool = False) -> dict[str, str] | None:
+    @staticmethod
+    def _cfg_int(cfg: Any, nombre: str, defecto: int, lo: int, hi: int) -> int:
+        val = getattr(cfg, nombre, defecto)
+        if isinstance(val, bool) or not isinstance(val, (int, float)):
+            return defecto
+        return max(lo, min(hi, int(val)))
+
+    @staticmethod
+    def _cfg_float(cfg: Any, nombre: str, defecto: float, lo: float, hi: float) -> float:
+        val = getattr(cfg, nombre, defecto)
+        if isinstance(val, bool) or not isinstance(val, (int, float)):
+            return defecto
+        return max(lo, min(hi, float(val)))
+
+    @staticmethod
+    def _cfg_bool(cfg: Any, nombre: str, defecto: bool) -> bool:
+        val = getattr(cfg, nombre, defecto)
+        return val if isinstance(val, bool) else defecto
+
+    def _texto_respuesta_detalle(self, cliente: ClienteLLMLocal, mensajes: list[dict[str, str]], temperatura: float, max_tokens: int, *, origen_voz: bool = False) -> dict[str, Any] | None:
         try:
             ultimo_user = next(
                 (str(m.get("content") or "") for m in reversed(mensajes) if m.get("role") == "user"),
                 "",
             )
             es_complejo = es_trabajo_o_tarea_compleja(ultimo_user, mensajes)
-            config_thinking = bool(getattr(cliente.config, "thinking_habilitado", True))
+            cfg = getattr(cliente, "config", None)
+            config_thinking = self._cfg_bool(cfg, "thinking_habilitado", True)
+            thinking_en_voz = self._cfg_bool(cfg, "thinking_en_voz", False)
 
             # Thinking selectivo de alta fidelidad:
-            # - Voz prioriza latencia ultra baja (<1.5s): NUNCA genera thinking en comandos por voz.
-            # - Tareas complejas por texto: piensa con máxima calidad.
+            # - Por defecto en voz prioriza latencia baja salvo que thinking_en_voz esté activado.
+            # - Tareas complejas por texto: piensa según interruptor Thinking.
             if origen_voz:
-                thinking = False
+                thinking = config_thinking and thinking_en_voz
             else:
                 thinking = config_thinking and es_complejo
 
             cuerpo: dict[str, Any] = {
                 "messages": mensajes,
                 "temperature": temperatura,
+                "top_p": self._cfg_float(cfg, "top_p", 0.80, 0.05, 1.0),
+                "top_k": self._cfg_int(cfg, "top_k", 20, 0, 200),
+                "min_p": self._cfg_float(cfg, "min_p", 0.0, 0.0, 1.0),
+                "typical_p": self._cfg_float(cfg, "typical_p", 1.0, 0.05, 1.0),
+                "presence_penalty": self._cfg_float(cfg, "presence_penalty", 1.5, 0.0, 2.0),
+                "frequency_penalty": self._cfg_float(cfg, "frequency_penalty", 0.0, 0.0, 2.0),
+                "repeat_penalty": self._cfg_float(cfg, "repeat_penalty", 1.0, 0.8, 2.0),
+                "repeat_last_n": self._cfg_int(cfg, "repeat_last_n", 64, 0, 2048),
+                "dynatemp_range": self._cfg_float(cfg, "dynatemp_range", 0.0, 0.0, 1.5),
+                "dry_multiplier": self._cfg_float(cfg, "dry_multiplier", 0.0, 0.0, 2.0),
                 "max_tokens": max_tokens,
                 "stream": False,
             }
+            seed = self._cfg_int(cfg, "seed", -1, -1, 2_147_483_647)
+            if seed >= 0:
+                cuerpo["seed"] = seed
+            reasoning_budget = self._cfg_int(cfg, "reasoning_budget", -1, -1, 16384)
             if not thinking:
                 cuerpo["chat_template_kwargs"] = {"enable_thinking": False}
                 cuerpo["extra_body"] = {"chat_template_kwargs": {"enable_thinking": False}}
             else:
                 cuerpo["chat_template_kwargs"] = {"enable_thinking": True}
-                cuerpo["extra_body"] = {"chat_template_kwargs": {"enable_thinking": True}}
+                extra_b: dict[str, Any] = {"chat_template_kwargs": {"enable_thinking": True}}
+                if reasoning_budget >= 0:
+                    extra_b["reasoning_budget"] = reasoning_budget
+                cuerpo["extra_body"] = extra_b
             modelo = str(getattr(cliente.config, "modelo", "") or "").strip()
             if not modelo:
                 disponibles = cliente.modelos()
@@ -742,12 +785,15 @@ class CerebroQwen(Brain):
             for h in (historial or [])
             if str(h.get("content") or h.get("texto") or "").strip()
         ]
+        cfg = getattr(cliente, "config", None)
+        max_hist = self._cfg_int(cfg, "max_historial", 12, 1, 32)
         mensajes = [
             {"role": "system", "content": sistema},
-            *hist[-12:],
+            *hist[-max_hist:],
             {"role": "user", "content": contenido},
         ]
-        max_tokens = int(getattr(cliente.config, "max_tokens", 1500) or 1500)
+        max_tokens_cfg = self._cfg_int(cfg, "max_tokens", 3500, 128, 16384)
+        max_tokens_voz = self._cfg_int(cfg, "max_tokens_voz", 160, 32, 1024)
         es_tarea_o_redaccion = bool(
             es_trabajo_o_tarea_compleja(texto, historial)
             or _PATRONES_CONVERSACION_NARRATIVA.search(texto)
@@ -755,16 +801,16 @@ class CerebroQwen(Brain):
             or bool(imagenes)
         )
         if origen_voz:
-            max_tokens = min(max_tokens, 90)
+            max_tokens = min(max_tokens_cfg, max_tokens_voz)
         elif not es_tarea_o_redaccion:
-            max_tokens = min(max_tokens, 450)
+            max_tokens = min(max_tokens_cfg, 450)
         else:
-            max_tokens = max(2500, min(max_tokens, 4096))
-        temp = float(getattr(cliente.config, "temperatura", 0.75) or 0.75)
+            max_tokens = max_tokens_cfg
+        temp = self._cfg_float(cfg, "temperatura", 0.70, 0.0, 2.0)
         return self._texto_respuesta_detalle(
             cliente,
             mensajes,
-            max(0.1, min(temp, 1.0)),
+            temp,
             max_tokens,
             origen_voz=origen_voz,
         )
