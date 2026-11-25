@@ -32,7 +32,7 @@ _RELLENO_PENSAMIENTO = (
     "A ver, déjame checarlo con calma.",
     "A ver, dame un segundito.",
     "A ver, deja me pongo a planearlo.",
-    "Mmm, déjame pensarlo bien.",
+    "A ver, déjame pensarlo bien.",
     "Va, en eso estoy.",
 )
 _RELLENO_PANTALLA = (

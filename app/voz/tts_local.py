@@ -148,28 +148,34 @@ def limpiar_texto_para_tts(texto: str) -> str:
     except Exception:
         pass
 
-    # 1. Eliminar bloques de código markdown triple backtick
+    # 1. Preprocesar y erradicar interjecciones que provocan chirridos robóticos (hmm, mmm, um, etc.)
+    t = re.sub(r"^\s*(?:h+m+|m{2,}|u+m+)\.{0,3}\s*,?\s*", "A ver, ", t, flags=re.IGNORECASE)
+    t = re.sub(r"(?<=[.!?,\n])\s*(?:h+m+|m{2,}|u+m+)\.{0,3}\s*,?\s*", " a ver, ", t, flags=re.IGNORECASE)
+    t = re.sub(r"\b(?:h+m+|m{2,}|u+m+|umm+)\b", "...", t, flags=re.IGNORECASE)
+    t = re.sub(r",\s*,+", ",", t)
+
+    # 2. Eliminar bloques de código markdown triple backtick
     t = re.sub(r"```[\s\S]*?```", "", t)
 
-    # 2. Reemplazar URLs completas con dominio simple
+    # 3. Reemplazar URLs completas con dominio simple
     t = re.sub(r"https?://(?:www\.)?([a-zA-Z0-9\-\.]+)[^\s]*", r"\1", t)
 
-    # 3. Eliminar caracteres Markdown (negritas, cursivas, encabezados, etc.)
+    # 4. Eliminar caracteres Markdown (negritas, cursivas, encabezados, etc.)
     t = re.sub(r"[\*\_`#>]", "", t)
 
-    # 4. Normalizar risas (ej. jajaja -> ja, ja) para evitar chirridos o distorsiones
+    # 5. Normalizar risas (ej. jajaja -> ja, ja) para evitar chirridos o distorsiones
     t = re.sub(r"\b(?:ja){2,}j*a?\b", "ja, ja", t, flags=re.IGNORECASE)
     t = re.sub(r"\b(?:je){2,}j*e?\b", "je, je", t, flags=re.IGNORECASE)
 
-    # 5. Normalizar iniciales y siglas técnicas
+    # 6. Normalizar iniciales y siglas técnicas
     for sig, fon in SIGLAS_FONETICAS.items():
         flags = re.IGNORECASE if sig in ("VS Code", "VSCode", "GitHub", "VoiceStudio") else 0
         t = re.sub(rf"\b{re.escape(sig)}\b", fon, t, flags=flags)
 
-    # 6. Eliminar emojis de forma absoluta para que el TTS nunca los lea en voz alta
+    # 7. Eliminar emojis de forma absoluta para que el TTS nunca los lea en voz alta
     t = _PATRON_EMOJIS.sub("", t)
 
-    # 7. Limpiar espacios y saltos de línea redundantes
+    # 8. Limpiar espacios y saltos de línea redundantes
     t = re.sub(r"[ \t]+", " ", t)
     t = re.sub(r"\n{2,}", "\n", t)
     return t.strip()

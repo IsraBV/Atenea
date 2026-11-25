@@ -2923,7 +2923,6 @@
   function renderizarBloquePasosEstatico(pasos, pensamiento) {
     var listaPasos = Array.isArray(pasos) ? pasos.slice() : [];
     var tienePen = pensamiento && String(pensamiento).trim();
-    if (!listaPasos.length && !tienePen) return null;
 
     var totalMs = 0;
     listaPasos.forEach(function(p){ totalMs += (p.ms || 0); });
@@ -2932,8 +2931,6 @@
     var cabTexto = "";
     if (listaPasos.length > 1) {
       cabTexto = "Thought for " + durTxt + " · " + listaPasos.length + " steps";
-    } else if (listaPasos.length === 1) {
-      cabTexto = "Thought for " + durTxt + " · 1 step";
     } else {
       cabTexto = "Thought for " + durTxt;
     }
@@ -2971,6 +2968,11 @@
       var th = document.createElement("div");
       th.className = "paso-thought";
       th.innerHTML = '<div class="paso-thought-tit">💭 Razonamiento</div><div class="paso-thought-body">' + escapeHtml(String(pensamiento).trim()) + '</div>';
+      lista.appendChild(th);
+    } else if (!listaPasos.length) {
+      var th = document.createElement("div");
+      th.className = "paso-thought";
+      th.innerHTML = '<div class="paso-thought-tit">💭 Pensamiento</div><div class="paso-thought-body">Respuesta local generada por Atenea (Qwen 35B) en ' + durTxt + '.</div>';
       lista.appendChild(th);
     }
     return d;
@@ -3063,12 +3065,12 @@
     } catch(_e) {}
   };
 
-  function mensaje(texto, tipo, pensamiento, imagenes, archivos, pasos, mensajeId, timestamp) {
+  function mensaje(texto, tipo, pensamiento, imagenes, archivos, pasos, mensajeId, timestamp, yaTienePasosVivo) {
     var chat = $("chat");
 
     // Proceso y pensamiento unificados en el dropdown de thinking estilo Antigravity:
     // FUERA de la burbuja o rectángulo de conversación donde responde Atenea.
-    if (tipo !== "yo" && (pasos || pensamiento)) {
+    if (tipo === "aten" && !yaTienePasosVivo) {
       var pb = renderizarBloquePasosEstatico(pasos, pensamiento);
       if (pb) chat.appendChild(pb);
     }
@@ -3462,12 +3464,15 @@
       }
     }
     var cant = ctx.pasos || 0;
-    // Si no hubo pasos ni pensamiento, remover bloque huérfano para no mostrar contenedor vacío
-    if (cant === 0 && !tienePen) {
-      if (ctx.bloque && ctx.bloque.parentNode) {
-        ctx.bloque.remove();
+    if (!tienePen && cant === 0) {
+      var listaDef = ctx.bloque.querySelector(".pasos-lista");
+      var exDef = listaDef ? listaDef.querySelector(".paso-thought") : null;
+      if (!exDef && listaDef) {
+        var thDef = document.createElement("div");
+        thDef.className = "paso-thought";
+        thDef.innerHTML = '<div class="paso-thought-tit">💭 Pensamiento</div><div class="paso-thought-body">Respuesta local generada por Atenea (Qwen 35B) en ' + durTxt + '.</div>';
+        listaDef.appendChild(thDef);
       }
-      return;
     }
     var cabTexto = "";
     if (cant > 1) {
@@ -3504,7 +3509,7 @@
         (r.eventos || []).forEach(function (ev) {
           if (ev.tipo === "ack") {
             if (!ctx.respondido) {
-              var b = mensaje(ev.texto, "aten");
+              var b = mensaje(ev.texto, "aten", null, null, null, null, null, null, true);
               try { $("chat").insertBefore(b, ctx.bloque); } catch (_e) {}
             }
           } else if (ev.tipo === "audio") {
@@ -3528,7 +3533,7 @@
             }
           } else if (ev.tipo === "chunk") {
             if (!ctx.msgStreaming) {
-              ctx.msgStreaming = mensaje("", "aten");
+              ctx.msgStreaming = mensaje("", "aten", null, null, null, null, null, null, true);
             }
             if (ctx.msgStreaming) {
               ctx.textoAcumulado = (ctx.textoAcumulado || "") + (ev.delta || "");
@@ -3578,7 +3583,17 @@
       }
       var pasosRender = yaTienePasosVivo ? null : (r.pasos || null);
       var penRender = yaTienePasosVivo ? "" : (r.pensamiento || "");
-      mensaje(textoRespuesta || (r.ok ? "Listo." : "No se pudo completar la respuesta."), r.ok ? "aten" : "sis", penRender, null, null, pasosRender);
+      mensaje(
+        textoRespuesta || (r.ok ? "Listo." : "No se pudo completar la respuesta."),
+        r.ok ? "aten" : "sis",
+        penRender,
+        null,
+        null,
+        pasosRender,
+        r.mensaje_id || r.id || null,
+        Date.now(),
+        yaTienePasosVivo
+      );
     }
   }
 
@@ -4267,7 +4282,7 @@
         await cargarChats(pid);
         await abrirChat(r.chat.id);
         $("chat").textContent = "";
-        mensaje("✨ Nuevo chat iniciado. ¿En qué te puedo ayudar hoy?", "aten");
+        mensaje("✨ Nuevo chat iniciado. ¿En qué te puedo ayudar hoy?", "aten", null, null, null, null, null, null, true);
         var inp = $("texto"); if (inp) { inp.value = ""; inp.focus(); }
         mostrarAlerta("Nuevo chat creado con éxito", "exito");
       }
@@ -6245,7 +6260,7 @@
     if (logEl) logEl.classList.add("oculto");
     cargarTodo();
   }
-  mensaje("Atenea lista. Escribe o usa los controles para interactuar.", "aten");
+  mensaje("Atenea lista. Escribe o usa los controles para interactuar.", "aten", null, null, null, null, null, null, true);
 })();
 </script>
 </body>
