@@ -578,7 +578,7 @@
     overflow: hidden;
   }
   .stage-topbar {
-    height: 60px;
+    height: 70px;
     padding: 0 24px;
     display: flex;
     align-items: center;
@@ -1488,77 +1488,268 @@
   }
 
   /* ============================================================
-     ANIMACIONES REACTIVAS & HUD ESTILO JARVIS MOD (Gzsun4/jarvis-ai-mod)
+     ORBE EMOCIONAL REACTIVO & HUD ESTILO JARVIS (Atenea 2.0)
      ============================================================ */
   .jarvis-orb {
     position: relative;
-    width: 32px;
-    height: 32px;
+    width: 52px;
+    height: 52px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     border-radius: 50%;
     cursor: pointer;
     flex-shrink: 0;
-    transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+    transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.3s ease;
+    user-select: none;
   }
   .jarvis-orb:hover {
-    transform: scale(1.08);
+    transform: scale(1.14);
   }
-  .orb-core {
-    width: 13px;
-    height: 13px;
+  .jarvis-orb:active {
+    transform: scale(0.96);
+  }
+
+  /* Aura resplandeciente exterior */
+  .orb-aura {
+    position: absolute;
+    width: 60px;
+    height: 60px;
     border-radius: 50%;
-    background: radial-gradient(circle at 35% 35%, #00e5ff 0%, #7c5cff 65%, #4f46e5 100%);
-    box-shadow: 0 0 14px rgba(124, 92, 255, 0.8), 0 0 26px rgba(0, 229, 255, 0.4);
-    animation: orbPulse 3s ease-in-out infinite;
-    z-index: 2;
+    pointer-events: none;
+    opacity: 0.55;
+    transition: all 0.5s ease;
+    filter: blur(8px);
+    z-index: 1;
   }
+
+  /* Núcleo de la esfera (ampliado y con profundidad 3D) */
+  .orb-core {
+    position: relative;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    z-index: 3;
+    transition: background 0.6s ease, box-shadow 0.6s ease;
+  }
+
+  /* Anillos orbitales concéntricos */
   .orb-ring {
     position: absolute;
     border-radius: 50%;
-    border: 1.5px solid transparent;
     pointer-events: none;
+    z-index: 2;
+    transition: border-color 0.5s ease, opacity 0.5s ease, transform 0.5s ease;
   }
   .orb-ring.ring-1 {
-    width: 24px;
-    height: 24px;
-    border-top-color: rgba(0, 229, 255, 0.7);
-    border-bottom-color: rgba(124, 92, 255, 0.7);
-    animation: orbSpin 3.5s linear infinite;
+    width: 36px;
+    height: 36px;
+    border: 2px solid transparent;
   }
   .orb-ring.ring-2 {
-    width: 30px;
-    height: 30px;
-    border-left-color: rgba(124, 92, 255, 0.5);
-    border-right-color: rgba(16, 185, 129, 0.5);
-    animation: orbSpinReverse 5s linear infinite;
+    width: 44px;
+    height: 44px;
+    border: 2px solid transparent;
   }
-  .jarvis-orb.pensando .orb-core {
-    background: radial-gradient(circle, #ff007f 0%, #7c5cff 100%);
-    box-shadow: 0 0 20px rgba(255, 0, 127, 0.9), 0 0 35px rgba(124, 92, 255, 0.6);
-    animation: orbPulseRapid 0.8s ease-in-out infinite alternate;
+  .orb-ring.ring-3 {
+    width: 52px;
+    height: 52px;
+    border: 1.5px dotted transparent;
   }
-  .jarvis-orb.pensando .orb-ring.ring-1 {
-    animation-duration: 1.2s;
-    border-top-color: #ff007f;
+  .orb-ring.ring-afilado {
+    width: 46px;
+    height: 46px;
+    border: 2.5px dashed transparent;
+    opacity: 0;
   }
+
+  /* ------------------------------------------------------------
+     1. 🟢 SERENA / LISTA (Cian y púrpura armónico habitual)
+     ------------------------------------------------------------ */
+  .jarvis-orb.serena .orb-aura,
+  .jarvis-orb:not(.pensando):not(.alegre):not(.triste):not(.enojada) .orb-aura {
+    background: radial-gradient(circle, rgba(124, 92, 255, 0.45) 0%, rgba(0, 229, 255, 0.2) 70%, transparent 100%);
+  }
+  .jarvis-orb.serena .orb-core,
+  .jarvis-orb:not(.pensando):not(.alegre):not(.triste):not(.enojada) .orb-core {
+    background: radial-gradient(circle at 35% 35%, #00e5ff 0%, #7c5cff 60%, #4338ca 100%);
+    box-shadow: 0 0 18px rgba(124, 92, 255, 0.9), 0 0 35px rgba(0, 229, 255, 0.5), inset 0 0 8px rgba(255, 255, 255, 0.6);
+    animation: orbPulseSerena 3.5s ease-in-out infinite;
+  }
+  .jarvis-orb.serena .orb-ring.ring-1,
+  .jarvis-orb:not(.pensando):not(.alegre):not(.triste):not(.enojada) .orb-ring.ring-1 {
+    border-top-color: rgba(0, 229, 255, 0.9);
+    border-bottom-color: rgba(124, 92, 255, 0.85);
+    animation: orbSpin 3.6s linear infinite;
+  }
+  .jarvis-orb.serena .orb-ring.ring-2,
+  .jarvis-orb:not(.pensando):not(.alegre):not(.triste):not(.enojada) .orb-ring.ring-2 {
+    border-left-color: rgba(124, 92, 255, 0.7);
+    border-right-color: rgba(16, 185, 129, 0.75);
+    animation: orbSpinReverse 5.2s linear infinite;
+  }
+  .jarvis-orb.serena .orb-ring.ring-3,
+  .jarvis-orb:not(.pensando):not(.alegre):not(.triste):not(.enojada) .orb-ring.ring-3 {
+    border-color: rgba(0, 229, 255, 0.35);
+    animation: orbSpin 9s linear infinite;
+  }
+
+  /* ------------------------------------------------------------
+     2. 🟣 PENSATIVA / CON DUDA ("hmm...")
+     (Tonos magenta y cian alternando en gradiente ondulante)
+     ------------------------------------------------------------ */
+  .jarvis-orb.pensando .orb-aura,
+  .jarvis-orb.pensativa .orb-aura {
+    background: radial-gradient(circle, rgba(236, 72, 153, 0.55) 0%, rgba(6, 182, 212, 0.35) 70%, transparent 100%);
+    opacity: 0.8;
+  }
+  .jarvis-orb.pensando .orb-core,
+  .jarvis-orb.pensativa .orb-core {
+    background: radial-gradient(circle at 35% 35%, #00e5ff 0%, #d946ef 45%, #a855f7 75%, #06b6d4 100%);
+    background-size: 200% 200%;
+    box-shadow: 0 0 25px rgba(217, 70, 239, 0.95), 0 0 45px rgba(0, 229, 255, 0.7), inset 0 0 10px rgba(255, 255, 255, 0.7);
+    animation: orbWaveGradient 2.2s ease-in-out infinite alternate, orbPulseRapid 1.1s ease-in-out infinite alternate;
+  }
+  .jarvis-orb.pensando .orb-ring.ring-1,
+  .jarvis-orb.pensativa .orb-ring.ring-1 {
+    border-top-color: #ff00aa;
+    border-bottom-color: #00e5ff;
+    animation: orbSpin 1.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+  .jarvis-orb.pensando .orb-ring.ring-2,
+  .jarvis-orb.pensativa .orb-ring.ring-2 {
+    border-left-color: #00e5ff;
+    border-right-color: #d946ef;
+    animation: orbSpinReverse 1.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+  .jarvis-orb.pensando .orb-ring.ring-3,
+  .jarvis-orb.pensativa .orb-ring.ring-3 {
+    border-color: rgba(236, 72, 153, 0.6);
+    animation: orbSpin 4.5s linear infinite;
+  }
+
+  /* ------------------------------------------------------------
+     3. 🟡 ALEGRE / ENTUSIASTA
+     (Oro brillante / ámbar solar con resplandor amplio y anillos rápidos)
+     ------------------------------------------------------------ */
+  .jarvis-orb.alegre .orb-aura {
+    background: radial-gradient(circle, rgba(251, 191, 36, 0.65) 0%, rgba(245, 158, 11, 0.45) 60%, transparent 100%);
+    opacity: 0.9;
+    filter: blur(12px);
+  }
+  .jarvis-orb.alegre .orb-core {
+    background: radial-gradient(circle at 35% 35%, #fffbeb 0%, #fde047 30%, #f59e0b 70%, #b45309 100%);
+    box-shadow: 0 0 30px rgba(251, 191, 36, 1), 0 0 60px rgba(245, 158, 11, 0.8), 0 0 90px rgba(252, 211, 77, 0.45), inset 0 0 10px #ffffff;
+    animation: orbPulseAlegre 0.95s ease-in-out infinite alternate;
+  }
+  .jarvis-orb.alegre .orb-ring.ring-1 {
+    border-top-color: #fffbeb;
+    border-bottom-color: #f59e0b;
+    border-width: 2.5px;
+    animation: orbSpin 0.9s linear infinite;
+  }
+  .jarvis-orb.alegre .orb-ring.ring-2 {
+    border-left-color: #fbbf24;
+    border-right-color: #ffffff;
+    border-width: 2.5px;
+    animation: orbSpinReverse 1.3s linear infinite;
+  }
+  .jarvis-orb.alegre .orb-ring.ring-3 {
+    border-color: rgba(251, 191, 36, 0.85);
+    animation: orbSpin 2.4s linear infinite;
+  }
+
+  /* ------------------------------------------------------------
+     4. 🔵 TRISTE / MELANCÓLICA
+     (Azul marino profundo / violeta apagado, pulso lento, tenue y pausado)
+     ------------------------------------------------------------ */
+  .jarvis-orb.triste .orb-aura {
+    background: radial-gradient(circle, rgba(30, 58, 138, 0.4) 0%, rgba(79, 70, 229, 0.2) 70%, transparent 100%);
+    opacity: 0.45;
+  }
+  .jarvis-orb.triste .orb-core {
+    background: radial-gradient(circle at 35% 35%, #60a5fa 0%, #1e3a8a 50%, #1e1b4b 100%);
+    box-shadow: 0 0 14px rgba(30, 58, 138, 0.7), 0 0 28px rgba(79, 70, 229, 0.35), inset 0 0 6px rgba(147, 197, 253, 0.4);
+    animation: orbPulseTriste 4.8s ease-in-out infinite;
+  }
+  .jarvis-orb.triste .orb-ring.ring-1 {
+    border-top-color: rgba(96, 165, 250, 0.45);
+    border-bottom-color: rgba(67, 56, 202, 0.3);
+    animation: orbSpin 8s linear infinite;
+  }
+  .jarvis-orb.triste .orb-ring.ring-2 {
+    border-left-color: rgba(30, 58, 138, 0.4);
+    border-right-color: rgba(147, 51, 234, 0.25);
+    animation: orbSpinReverse 11s linear infinite;
+  }
+  .jarvis-orb.triste .orb-ring.ring-3 {
+    border-color: rgba(30, 58, 138, 0.25);
+    animation: orbSpin 16s linear infinite;
+  }
+
+  /* ------------------------------------------------------------
+     5. 🔴 ENOJADA / FIRME
+     (Rojo carmesí / rubí neón, pulsa con fuerza rápida y anillos con cortes afilados)
+     ------------------------------------------------------------ */
+  .jarvis-orb.enojada .orb-aura {
+    background: radial-gradient(circle, rgba(255, 0, 55, 0.75) 0%, rgba(159, 18, 57, 0.5) 60%, transparent 100%);
+    opacity: 0.95;
+    filter: blur(14px);
+  }
+  .jarvis-orb.enojada .orb-core {
+    background: radial-gradient(circle at 35% 35%, #ff4d6d 0%, #e11d48 40%, #9f1239 80%, #4c0519 100%);
+    box-shadow: 0 0 32px rgba(255, 0, 55, 1), 0 0 65px rgba(225, 29, 72, 0.8), 0 0 95px rgba(159, 18, 57, 0.5), inset 0 0 10px #ffccd5;
+    animation: orbPulseEnojada 0.35s cubic-bezier(0.4, 0, 0.6, 1) infinite alternate;
+  }
+  .jarvis-orb.enojada .orb-ring.ring-1 {
+    border: 2px dashed #ff0055;
+    animation: orbSpinAfilado 0.75s steps(12, end) infinite;
+  }
+  .jarvis-orb.enojada .orb-ring.ring-2 {
+    border: 2px dashed #ff4d6d;
+    animation: orbSpinReverseAfilado 1.05s steps(12, end) infinite;
+  }
+  .jarvis-orb.enojada .orb-ring.ring-3 {
+    border-color: rgba(255, 0, 55, 0.7);
+    animation: orbSpinAfilado 1.6s steps(16, end) infinite;
+  }
+  .jarvis-orb.enojada .orb-ring.ring-afilado {
+    opacity: 0.9;
+    border-color: #ff0055;
+    clip-path: polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%);
+    animation: orbSpinReverse 1.5s linear infinite;
+  }
+
+  /* Reactividad de voz hablando */
   .jarvis-orb.hablando .orb-core {
-    background: radial-gradient(circle, #00e5ff 0%, #10b981 100%);
-    box-shadow: 0 0 22px rgba(0, 229, 255, 0.95);
-    animation: orbScaleAudio 0.6s ease-in-out infinite alternate;
+    animation: orbScaleAudio 0.5s ease-in-out infinite alternate !important;
   }
-  @keyframes orbPulse {
-    0%, 100% { transform: scale(0.92); opacity: 0.85; filter: brightness(0.95); }
-    50% { transform: scale(1.08); opacity: 1; filter: brightness(1.2); }
+
+  /* Keyframes */
+  @keyframes orbPulseSerena {
+    0%, 100% { transform: scale(0.92); opacity: 0.88; filter: brightness(0.95); }
+    50% { transform: scale(1.1); opacity: 1; filter: brightness(1.25); }
+  }
+  @keyframes orbWaveGradient {
+    0% { background-position: 0% 50%; filter: hue-rotate(0deg); }
+    50% { background-position: 100% 50%; filter: hue-rotate(45deg); }
+    100% { background-position: 0% 50%; filter: hue-rotate(0deg); }
   }
   @keyframes orbPulseRapid {
-    0% { transform: scale(0.85); filter: brightness(1); }
-    100% { transform: scale(1.2); filter: brightness(1.4); }
+    0% { transform: scale(0.88); }
+    100% { transform: scale(1.18); }
   }
-  @keyframes orbScaleAudio {
-    0% { transform: scale(0.9); }
-    100% { transform: scale(1.25); }
+  @keyframes orbPulseAlegre {
+    0% { transform: scale(0.92); filter: brightness(1); }
+    100% { transform: scale(1.26); filter: brightness(1.4); }
+  }
+  @keyframes orbPulseTriste {
+    0%, 100% { transform: scale(0.85); opacity: 0.5; filter: brightness(0.75); }
+    50% { transform: scale(0.98); opacity: 0.75; filter: brightness(0.9); }
+  }
+  @keyframes orbPulseEnojada {
+    0% { transform: scale(0.86); filter: brightness(1); }
+    100% { transform: scale(1.24); filter: brightness(1.45); }
   }
   @keyframes orbSpin {
     from { transform: rotate(0deg); }
@@ -1567,6 +1758,222 @@
   @keyframes orbSpinReverse {
     from { transform: rotate(360deg); }
     to { transform: rotate(0deg); }
+  }
+  @keyframes orbSpinAfilado {
+    from { transform: rotate(0deg) scale(1); }
+    50% { transform: rotate(180deg) scale(1.06); }
+    to { transform: rotate(360deg) scale(1); }
+  }
+  @keyframes orbSpinReverseAfilado {
+    from { transform: rotate(360deg) scale(1.06); }
+    50% { transform: rotate(180deg) scale(1); }
+    to { transform: rotate(0deg) scale(1.06); }
+  }
+  @keyframes orbScaleAudio {
+    0% { transform: scale(0.9); }
+    100% { transform: scale(1.3); }
+  }
+
+  /* Badge de emoción en topbar */
+  .emocion-badge {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    padding: 3px 9px;
+    border-radius: 12px;
+    transition: all 0.3s ease;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    user-select: none;
+  }
+  .emocion-badge.serena { background: rgba(0, 229, 255, 0.12); color: #00e5ff; border: 1px solid rgba(0, 229, 255, 0.35); }
+  .emocion-badge.pensativa, .emocion-badge.pensando { background: rgba(236, 72, 153, 0.14); color: #f472b6; border: 1px solid rgba(236, 72, 153, 0.4); }
+  .emocion-badge.alegre { background: rgba(251, 191, 36, 0.14); color: #fbbf24; border: 1px solid rgba(251, 191, 36, 0.4); }
+  .emocion-badge.triste { background: rgba(96, 165, 250, 0.12); color: #93c5fd; border: 1px solid rgba(96, 165, 250, 0.35); }
+  .emocion-badge.enojada { background: rgba(255, 0, 55, 0.14); color: #ff4d6d; border: 1px solid rgba(255, 0, 55, 0.45); }
+
+  /* ============================================================
+     MODO ESFERA INMERSIVO (SOLO LA ESFERA ESTILO JARVIS)
+     ============================================================ */
+  #modo-esfera-overlay {
+    position: fixed;
+    inset: 0;
+    background: radial-gradient(circle at center, #110c26 0%, #080611 65%, #030206 100%);
+    z-index: 9999999;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+    padding: 32px 24px;
+    backdrop-filter: blur(20px);
+    transition: opacity 0.35s cubic-bezier(0.16, 1, 0.3, 1), visibility 0.35s ease;
+  }
+  #modo-esfera-overlay.oculto {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  #btn-cerrar-modo-esfera {
+    position: absolute;
+    top: 24px;
+    right: 28px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 20px;
+    padding: 8px 16px;
+    color: var(--text-secondary);
+    font-size: 13px;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    z-index: 10;
+  }
+  #btn-cerrar-modo-esfera:hover {
+    background: rgba(255, 255, 255, 0.14);
+    color: #ffffff;
+    border-color: rgba(255, 255, 255, 0.3);
+    transform: translateY(-1px);
+  }
+
+  .modo-esfera-centro {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    margin: auto 0;
+    cursor: pointer;
+  }
+
+  /* Orbe Inmersivo Gigante */
+  .jarvis-orb.orbe-inmersivo {
+    width: 175px;
+    height: 175px;
+    transition: transform 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .jarvis-orb.orbe-inmersivo:hover {
+    transform: scale(1.05);
+  }
+  .jarvis-orb.orbe-inmersivo .orb-core {
+    width: 84px;
+    height: 84px;
+    border-radius: 50%;
+  }
+  .jarvis-orb.orbe-inmersivo .orb-aura {
+    width: 215px;
+    height: 215px;
+    filter: blur(22px);
+  }
+  .jarvis-orb.orbe-inmersivo .orb-ring.ring-1 {
+    width: 125px;
+    height: 125px;
+    border-width: 2.5px;
+  }
+  .jarvis-orb.orbe-inmersivo .orb-ring.ring-2 {
+    width: 152px;
+    height: 152px;
+    border-width: 2.5px;
+  }
+  .jarvis-orb.orbe-inmersivo .orb-ring.ring-3 {
+    width: 176px;
+    height: 176px;
+    border-width: 2px;
+  }
+  .jarvis-orb.orbe-inmersivo .orb-ring.ring-afilado {
+    width: 158px;
+    height: 158px;
+    border-width: 3.5px;
+  }
+
+  /* Ligeras reacciones cuando Atenea habla (sutil, elegante y armónico) */
+  .jarvis-orb.orbe-inmersivo.hablando .orb-core {
+    animation: orbHablandoSutil 0.7s ease-in-out infinite alternate !important;
+  }
+  .jarvis-orb.orbe-inmersivo.hablando .orb-aura {
+    animation: orbAuraRespiroSutil 0.7s ease-in-out infinite alternate !important;
+  }
+  .jarvis-orb.orbe-inmersivo.hablando .orb-ring.ring-1 {
+    animation-duration: 2.2s !important;
+  }
+  .jarvis-orb.orbe-inmersivo.hablando .orb-ring.ring-2 {
+    animation-duration: 2.8s !important;
+  }
+
+  @keyframes orbHablandoSutil {
+    0% { transform: scale(0.97); filter: brightness(1); }
+    100% { transform: scale(1.06); filter: brightness(1.22); }
+  }
+  @keyframes orbAuraRespiroSutil {
+    0% { transform: scale(0.94); opacity: 0.65; }
+    100% { transform: scale(1.14); opacity: 0.95; }
+  }
+
+  /* Estado y subtítulo debajo de la esfera */
+  .modo-esfera-estado {
+    margin-top: 36px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    max-width: 660px;
+    text-align: center;
+    pointer-events: none;
+  }
+  .modo-esfera-badge {
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    padding: 6px 18px;
+    border-radius: 20px;
+    background: rgba(0, 229, 255, 0.12);
+    color: #00e5ff;
+    border: 1px solid rgba(0, 229, 255, 0.35);
+    box-shadow: 0 0 15px rgba(0, 229, 255, 0.2);
+    transition: all 0.3s ease;
+  }
+  .modo-esfera-subtitulo {
+    font-size: 15px;
+    line-height: 1.55;
+    color: #e2e8f0;
+    min-height: 48px;
+    max-width: 700px;
+    transition: all 0.3s ease;
+    text-shadow: 0 2px 12px rgba(0,0,0,0.6);
+  }
+
+  .modo-esfera-input-container {
+    width: 100%;
+    max-width: 640px;
+    margin-bottom: 8px;
+  }
+  .modo-esfera-input-box {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    background: rgba(19, 23, 34, 0.88);
+    border: 1px solid var(--border);
+    border-radius: 30px;
+    padding: 7px 16px;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.5), 0 0 20px rgba(124, 92, 255, 0.15);
+    backdrop-filter: blur(14px);
+  }
+  .modo-esfera-input-box input {
+    flex: 1;
+    background: transparent;
+    border: none;
+    outline: none;
+    color: #ffffff;
+    font-size: 14.5px;
+  }
+  .modo-esfera-input-box input::placeholder {
+    color: #64748b;
   }
   .key-badge {
     background: #2A3040;
@@ -1930,20 +2337,60 @@
 
     <!-- Topbar superior del contenido -->
     <div class="stage-topbar">
-      <div style="display:flex;align-items:center;gap:12px;">
-        <div class="jarvis-orb" id="jarvis-orb" title="Atenea - Núcleo Reactivo Local">
+      <div style="display:flex;align-items:center;gap:15px;">
+        <div class="jarvis-orb" id="jarvis-orb" title="Atenea - Orbe Emocional Reactivo (Haz clic para abrir HUD)">
+          <div class="orb-aura"></div>
           <div class="orb-core"></div>
           <div class="orb-ring ring-1"></div>
           <div class="orb-ring ring-2"></div>
+          <div class="orb-ring ring-3"></div>
+          <div class="orb-ring ring-afilado"></div>
         </div>
         <div>
-          <h1 class="stage-title" id="stage-main-title">Chat principal</h1>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <h1 class="stage-title" id="stage-main-title">Chat principal</h1>
+            <span class="emocion-badge serena" id="orbe-emocion-badge" title="Estado emocional reactivo (Clic en el orbe para explorar)">Serena</span>
+          </div>
           <div class="stage-subtitle" id="contexto-chat">Conversar</div>
         </div>
       </div>
       <div class="stage-pills">
         <span class="status-pill online" id="topbar-status-modelo">Qwen 35B Local</span>
-        <span class="status-pill" id="topbar-status-voz">Voz: Inactiva</span>
+        <span class="status-pill" id="topbar-status-voz">Voz: faster-whisper-large-v3-turbo</span>
+      </div>
+    </div>
+
+    <!-- MODO ESFERA INMERSIVO DE ATENEA (SOLO LA ESFERA ESTILO JARVIS) -->
+    <div id="modo-esfera-overlay" class="oculto">
+      <button id="btn-cerrar-modo-esfera" type="button" title="Volver al chat (Esc)">
+        <span>✕</span>
+        <span>Volver al chat</span>
+      </button>
+
+      <!-- Centro: La Gran Esfera Viva de Atenea -->
+      <div class="modo-esfera-centro" id="modo-esfera-click-trigger" title="Haz clic sobre la esfera para volver al chat">
+        <div class="jarvis-orb orbe-inmersivo" id="orbe-modo-esfera">
+          <div class="orb-aura"></div>
+          <div class="orb-core"></div>
+          <div class="orb-ring ring-1"></div>
+          <div class="orb-ring ring-2"></div>
+          <div class="orb-ring ring-3"></div>
+          <div class="orb-ring ring-afilado"></div>
+        </div>
+
+        <div class="modo-esfera-estado">
+          <div class="modo-esfera-badge" id="modo-esfera-badge">✦ ATENEA · SERENA</div>
+          <div class="modo-esfera-subtitulo" id="modo-esfera-subtitulo">Atenea lista y en reposo armónico.</div>
+        </div>
+      </div>
+
+      <!-- Barra de interacción flotante en Modo Esfera -->
+      <div class="modo-esfera-input-container">
+        <div class="modo-esfera-input-box">
+          <button class="tool-btn" id="btn-mic-esfera" type="button" title="Micrófono en Modo Esfera">🎤</button>
+          <input type="text" id="input-modo-esfera" placeholder="Habla o escribe a Atenea..." autocomplete="off">
+          <button class="primary" id="btn-enviar-esfera" type="button" style="padding:6px 16px;border-radius:20px;font-size:13px;">Enviar</button>
+        </div>
       </div>
     </div>
 
@@ -3487,6 +3934,229 @@
     return datos;
   }
 
+  /* ============================================================
+     SISTEMA DEL ORBE EMOCIONAL REACTIVO (ESTILO JARVIS AI)
+     ============================================================ */
+  var _emocionActual = "serena";
+  var _temporizadorRetornoEmocion = null;
+
+  var CONFIG_EMOCIONES = {
+    serena: {
+      label: "Serena",
+      clase: "serena",
+      color: "#00e5ff",
+      desc: "Cian y púrpura armónico habitual. Atenea lista y en perfecto equilibrio."
+    },
+    pensativa: {
+      label: "Pensativa",
+      clase: "pensando",
+      color: "#ec4899",
+      desc: "Tonos magenta y cian alternando en gradiente ondulante mientras contempla la respuesta."
+    },
+    alegre: {
+      label: "Entusiasta",
+      clase: "alegre",
+      color: "#fbbf24",
+      desc: "Oro brillante y ámbar solar con resplandor amplio y anillos rápidos."
+    },
+    triste: {
+      label: "Melancólica",
+      clase: "triste",
+      color: "#60a5fa",
+      desc: "Azul marino profundo y violeta apagado, con un pulso lento, tenue y pausado."
+    },
+    enojada: {
+      label: "Firme",
+      clase: "enojada",
+      color: "#ff1744",
+      desc: "Rojo carmesí y rubí neón, pulsa con fuerza rápida y anillos con cortes afilados."
+    }
+  };
+
+  function normalizarEmocion(emocion) {
+    var e = (emocion || "serena").toLowerCase().trim();
+    if (e === "firme" || e === "alerta") return "enojada";
+    if (e === "melancolica" || e === "pesar") return "triste";
+    if (e === "entusiasta" || e === "feliz" || e === "joy") return "alegre";
+    if (e === "duda" || e === "hmm" || e === "pensando") return "pensativa";
+    if (e in CONFIG_EMOCIONES) return e;
+    return "serena";
+  }
+
+  function clasificarEmocionTexto(texto) {
+    if (!texto || typeof texto !== "string") return "serena";
+    var t = texto.toLowerCase();
+
+    // 1. Firme / Enojada (alertas de seguridad, límites, bloqueos estrictos)
+    if (/\b(peligro|prohibido|inaceptable|rechazad[oa]|bloquead[oa]|detente|alto|grave|infracci[oó]n|violaci[oó]n|estricto|alerta|cuidado|seguridad estricta)\b/i.test(t) ||
+        /(no puedo permitir|bajo ninguna circunstancia|acceso denegado)/i.test(t)) {
+      return "enojada";
+    }
+
+    // 2. Triste / Melancólica (disculpas sentidas, pérdidas, errores sentidos)
+    if (/\b(triste|lamentable|desafortunad[oa]|lo siento|perd[oó]n|pesar|pena|melancol|nostalg|fall[oó]|descanse en paz)\b/i.test(t) ||
+        /(qué lástima|me da pena|una disculpa sincera)/i.test(t)) {
+      return "triste";
+    }
+
+    // 3. Alegre / Entusiasta (éxito, festejos, afirmaciones alegres, ánimo, deportes)
+    if (/\b(genial|excelente|maravillos[oa]|incre[ií]ble|perfect[oa]|felicidades|éxito|victoria|gol|chido|fabulos[oa]|súper|celebr|divertid[oa]|jaja|jeje|con gusto|vamos)\b/i.test(t) ||
+        /(¡claro que sí!|¡listo!|¡hecho!|me da mucho gusto)/i.test(t) ||
+        /[🎉✨🚀🔥🏆👏🥳😄😁]/.test(t)) {
+      return "alegre";
+    }
+
+    // 4. Pensativa / Duda ("hmm...", contemplación, análisis)
+    if (/\b(hmm|veamos|déjame revisar|analizando|evaluando|reflexion|curioso|quizás|tal vez|contemplando|interesante)\b/i.test(t) ||
+        /^(hmm|veamos|déjame ver)\b/i.test(t) ||
+        /[🤔🧐]/.test(t)) {
+      return "pensativa";
+    }
+
+    return "serena";
+  }
+  window.clasificarEmocionTexto = clasificarEmocionTexto;
+
+  function setOrbeEmocion(emocion, motivo, mantenerFijo) {
+    var emo = normalizarEmocion(emocion);
+    _emocionActual = emo;
+    if (_temporizadorRetornoEmocion) {
+      clearTimeout(_temporizadorRetornoEmocion);
+      _temporizadorRetornoEmocion = null;
+    }
+
+    var info = CONFIG_EMOCIONES[emo];
+    var orb = $("jarvis-orb");
+    var esferaOrb = $("orbe-modo-esfera");
+    var hudOrb = $("hud-preview-orb");
+    var badge = $("orbe-emocion-badge");
+    var esferaBadge = $("modo-esfera-badge");
+    var esferaSub = $("modo-esfera-subtitulo");
+
+    var todosLosEstados = ["serena", "pensando", "pensativa", "alegre", "triste", "enojada"];
+
+    [orb, esferaOrb, hudOrb].forEach(function(el) {
+      if (!el) return;
+      todosLosEstados.forEach(function(st) { el.classList.remove(st); });
+      el.classList.add(info.clase);
+      if (info.clase !== emo) el.classList.add(emo);
+    });
+
+    if (badge) {
+      badge.textContent = info.label;
+      badge.className = "emocion-badge " + emo;
+      badge.title = "Atenea: " + info.label + (motivo ? " (" + motivo + ")" : "");
+    }
+    if (esferaBadge) {
+      esferaBadge.textContent = "✦ ATENEA · " + info.label.toUpperCase();
+      esferaBadge.style.color = info.color;
+      esferaBadge.style.borderColor = info.color;
+      esferaBadge.style.boxShadow = "0 0 16px " + info.color + "44";
+    }
+    if (esferaSub && (!_audioSonando || motivo)) {
+      esferaSub.textContent = info.desc;
+    }
+
+    // Retornar automáticamente a serena tras 8.5s si no se solicitó mantenerlo fijo
+    if (emo !== "serena" && !mantenerFijo && emo !== "pensativa") {
+      _temporizadorRetornoEmocion = setTimeout(function() {
+        if (!_audioSonando && !enviandoMensaje) {
+          setOrbeEmocion("serena", "Reposo armónico");
+        }
+      }, 8500);
+    }
+  }
+  window.setOrbeEmocion = setOrbeEmocion;
+
+  function initModoEsfera() {
+    var orb = $("jarvis-orb");
+    var overlay = $("modo-esfera-overlay");
+    var btnCerrar = $("btn-cerrar-modo-esfera");
+    var esferaTrigger = $("modo-esfera-click-trigger");
+    var inputEsfera = $("input-modo-esfera");
+    var btnEnviarEsfera = $("btn-enviar-esfera");
+    var btnMicEsfera = $("btn-mic-esfera");
+
+    function abrirModoEsfera() {
+      if (!overlay) return;
+      overlay.classList.remove("oculto");
+      setOrbeEmocion(_emocionActual, "Modo Esfera", true);
+      if (inputEsfera) inputEsfera.focus();
+    }
+
+    function cerrarModoEsfera() {
+      if (!overlay) return;
+      overlay.classList.add("oculto");
+    }
+
+    if (orb && !orb._esferaIniciado) {
+      orb._esferaIniciado = true;
+      orb.addEventListener("click", function(e) {
+        e.stopPropagation();
+        if (overlay && overlay.classList.contains("oculto")) {
+          abrirModoEsfera();
+        } else {
+          cerrarModoEsfera();
+        }
+      });
+    }
+
+    if (btnCerrar && !btnCerrar._esferaIniciado) {
+      btnCerrar._esferaIniciado = true;
+      btnCerrar.addEventListener("click", cerrarModoEsfera);
+    }
+
+    if (esferaTrigger && !esferaTrigger._esferaIniciado) {
+      esferaTrigger._esferaIniciado = true;
+      esferaTrigger.addEventListener("click", function(e) {
+        if (e.target.closest("button") || e.target.closest("input")) return;
+        cerrarModoEsfera();
+      });
+    }
+
+    // Tecla Escape para salir de Modo Esfera
+    document.addEventListener("keydown", function(e) {
+      if (e.key === "Escape" && overlay && !overlay.classList.contains("oculto")) {
+        cerrarModoEsfera();
+      }
+    });
+
+    // Enviar mensaje desde Modo Esfera
+    if (btnEnviarEsfera && !btnEnviarEsfera._esferaIniciado) {
+      btnEnviarEsfera._esferaIniciado = true;
+      btnEnviarEsfera.addEventListener("click", function() {
+        if (!inputEsfera) return;
+        var txt = inputEsfera.value.trim();
+        if (!txt) return;
+        inputEsfera.value = "";
+        var sub = $("modo-esfera-subtitulo");
+        if (sub) sub.textContent = "🎙️ Tú: \"" + txt + "\"";
+        enviar(txt);
+      });
+    }
+
+    if (inputEsfera && !inputEsfera._esferaIniciado) {
+      inputEsfera._esferaIniciado = true;
+      inputEsfera.addEventListener("keydown", function(e) {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          if (btnEnviarEsfera) btnEnviarEsfera.click();
+        }
+      });
+    }
+
+    // Micrófono desde Modo Esfera
+    if (btnMicEsfera && !btnMicEsfera._esferaIniciado) {
+      btnMicEsfera._esferaIniciado = true;
+      btnMicEsfera.addEventListener("click", function() {
+        var btnMicNormal = $("btn-mic");
+        if (btnMicNormal) btnMicNormal.click();
+      });
+    }
+  }
+  document.addEventListener("DOMContentLoaded", initModoEsfera);
+  setTimeout(initModoEsfera, 500);
+
   /* Cola de audio: el acuse y la respuesta suenan uno tras otro, sin pisarse */
   var _audioCola = [];
   var _audioSonando = false;
@@ -3497,10 +4167,8 @@
   function actualizarBotonParada(activo) {
     var btnEnviar = $("enviar");
     var btnStop = $("btn-stop");
-    var orb = $("jarvis-orb");
-    if (orb) {
-      if (activo) orb.classList.add("pensando");
-      else orb.classList.remove("pensando");
+    if (activo) {
+      setOrbeEmocion("pensativa", "Generando respuesta...");
     }
     if (!btnEnviar || !btnStop) return;
     if (activo) {
@@ -3516,12 +4184,16 @@
     _audioCola = [];
     _audioSonando = false;
     var orb = $("jarvis-orb");
-    if (orb) orb.classList.remove("hablando");
+    var hudOrb = $("hud-preview-orb");
+    [orb, hudOrb].forEach(function(el) { if (el) el.classList.remove("hablando"); });
     if (_sndActual) {
       try { _sndActual.pause(); _sndActual.currentTime = 0; } catch(_e) {}
       _sndActual = null;
     }
-    if (!enviandoMensaje) actualizarBotonParada(false);
+    if (!enviandoMensaje) {
+      actualizarBotonParada(false);
+      setOrbeEmocion("serena", "Reposo");
+    }
   }
   window.detenerTodoAudio = detenerTodoAudio;
   window.addEventListener("beforeunload", detenerTodoAudio);
@@ -3561,16 +4233,24 @@
 
   function _siguienteAudio() {
     var orb = $("jarvis-orb");
+    var hudOrb = $("hud-preview-orb");
     var it = _audioCola.shift();
     if (!it) {
       _audioSonando = false;
       _sndActual = null;
-      if (orb) orb.classList.remove("hablando");
-      if (!enviandoMensaje) actualizarBotonParada(false);
+      [orb, hudOrb].forEach(function(el) { if (el) el.classList.remove("hablando"); });
+      if (!enviandoMensaje) {
+        actualizarBotonParada(false);
+        setTimeout(function() {
+          if (!_audioSonando && !enviandoMensaje) {
+            setOrbeEmocion("serena", "Fin de locución");
+          }
+        }, 4000);
+      }
       return;
     }
     _audioSonando = true;
-    if (orb) orb.classList.add("hablando");
+    [orb, hudOrb].forEach(function(el) { if (el) el.classList.add("hablando"); });
     actualizarBotonParada(true);
     try {
       var mime = (it.formato === "wav") ? "audio/wav" : "audio/mp3";
@@ -3581,10 +4261,26 @@
         var sinkId = selSal.options[selSal.selectedIndex].getAttribute("data-device-id");
         if (sinkId) { snd.setSinkId(sinkId).catch(function(){}); }
       }
-      snd.onended = function() { _sndActual = null; if (orb) orb.classList.remove("hablando"); _siguienteAudio(); };
-      snd.onerror = function() { _sndActual = null; if (orb) orb.classList.remove("hablando"); _siguienteAudio(); };
-      snd.play().catch(function() { _sndActual = null; if (orb) orb.classList.remove("hablando"); _siguienteAudio(); });
-    } catch (_e) { _sndActual = null; if (orb) orb.classList.remove("hablando"); _siguienteAudio(); }
+      snd.onended = function() {
+        _sndActual = null;
+        [orb, hudOrb].forEach(function(el) { if (el) el.classList.remove("hablando"); });
+        _siguienteAudio();
+      };
+      snd.onerror = function() {
+        _sndActual = null;
+        [orb, hudOrb].forEach(function(el) { if (el) el.classList.remove("hablando"); });
+        _siguienteAudio();
+      };
+      snd.play().catch(function() {
+        _sndActual = null;
+        [orb, hudOrb].forEach(function(el) { if (el) el.classList.remove("hablando"); });
+        _siguienteAudio();
+      });
+    } catch (_e) {
+      _sndActual = null;
+      [orb, hudOrb].forEach(function(el) { if (el) el.classList.remove("hablando"); });
+      _siguienteAudio();
+    }
   }
   function encolarAudio(b64, formato) {
     if (!b64) return;
@@ -3772,6 +4468,8 @@
   }
 
   function mostrar(r, yaTienePasosVivo) {
+    var emo = (r && r.emocion) || clasificarEmocionTexto((r && (r.mensaje || (r.datos ? JSON.stringify(r.datos) : ""))) || "");
+    setOrbeEmocion(emo, "Respuesta");
     if (r && r.audio_b64) {
       encolarAudio(r.audio_b64, r.formato);
     }
@@ -4862,7 +5560,8 @@
             try { streamMediaSTT.getTracks().forEach(function (t) { t.stop(); }); } catch(_e){}
             streamMediaSTT = null;
           }
-          actualizarEstadoMic(false, "🎙️ Transcribiendo con faster-whisper (CPU)...");
+          actualizarEstadoMic(false, "🎙️ Transcribiendo con faster-whisper (large-v3-turbo)...");
+          setOrbeEmocion("pensativa", "Transcribiendo voz...");
           var blob = new Blob(trozosAudioSTT, { type: mime });
           if (blob.size < 400) {
             actualizarEstadoMic(false, "");
@@ -4893,6 +5592,7 @@
           reader.readAsDataURL(blob);
         };
         grabadorMediaSTT.start();
+        setOrbeEmocion("serena", "Escuchando...");
         actualizarEstadoMic(true, "🎙️ Escuchando... habla y pulsa 🛑 al terminar");
         return;
       } catch (err) {

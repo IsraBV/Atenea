@@ -139,6 +139,74 @@ DIR_PANEL = Path(__file__).resolve().parent / "panel"
 PANEL_HTML = DIR_PANEL / "index.html"
 
 
+def detectar_emocion_texto(texto: str) -> str:
+    """Clasifica el estado emocional de Atenea según el tono y contenido de su respuesta.
+
+    Estados del Orbe Emocional estilo Jarvis:
+    - pensativa / duda: Tonos magenta y cian alternando ("hmm...", duda, análisis contemplativo).
+    - enojada / firme: Rojo carmesí / rubí neón (alertas de seguridad, límites, bloqueos estrictos).
+    - triste / melancolica: Azul marino profundo / violeta tenue (disculpas sentidas, pérdidas, fallos).
+    - alegre / entusiasta: Oro brillante / ámbar solar (éxito, festejos, afirmaciones alegres, ánimo).
+    - serena / lista: Su cian y púrpura armónico habitual (balance y reposo).
+    """
+    if not texto:
+        return "serena"
+    t = str(texto).lower().strip()
+
+    # 0. Etiqueta explícita de emoción [emocion: <estado>] usada por Atenea
+    m_tag = re.search(r"\[emocion:\s*([a-zA-ZáéíóúÁÉÍÓÚñÑ]+)\]", t)
+    if m_tag:
+        tag = m_tag.group(1).lower()
+        if tag in {"enojada", "firme", "alerta", "rojo"}:
+            return "enojada"
+        if tag in {"triste", "melancolica", "melancólica", "azul"}:
+            return "triste"
+        if tag in {"alegre", "entusiasta", "feliz", "oro", "dorado", "amarillo"}:
+            return "alegre"
+        if tag in {"pensativa", "duda", "hmm", "morado", "magenta"}:
+            return "pensativa"
+        if tag in {"serena", "lista", "verde", "cian", "neutra"}:
+            return "serena"
+
+    # 1. Pensativa / Con duda ("hmm...", contemplando, analizando)
+    if (
+        t.startswith(("hmm", "veamos", "déjame ver", "dejame ver"))
+        or any(c in t for c in ("🤔", "🧐"))
+        or re.search(
+            r"\b(hmm+|veamos|déjame revisar|analizando|evaluando|reflexion|curioso|quizás|tal vez|contemplando|interesante)\b",
+            t,
+        )
+    ):
+        return "pensativa"
+
+    # 2. Enojada / Firme (alertas, bloqueos, seguridad estricta)
+    if re.search(
+        r"\b(peligro|prohibido|inaceptable|rechazad[oa]|bloquead[oa]|detente|alto|grave|infracci[oó]n|violaci[oó]n|estricto|alerta|seguridad estricta)\b",
+        t,
+    ) or re.search(r"(no puedo permitir|bajo ninguna circunstancia|acceso denegado)", t):
+        return "enojada"
+
+    # 3. Triste / Melancólica (disculpas sentidas, pérdidas, fallos sentidos)
+    if re.search(
+        r"\b(triste|lamentable|desafortunad[oa]|lo siento|perd[oó]n|pesar|pena|melancol|nostalg|fall[oó]|descanse en paz)\b",
+        t,
+    ) or re.search(r"(qué lástima|me da pena|una disculpa sincera)", t):
+        return "triste"
+
+    # 4. Alegre / Entusiasta (éxito, festejos, ánimo, victorias)
+    if (
+        re.search(
+            r"\b(genial|excelente|maravillos[oa]|incre[ií]ble|perfect[oa]|felicidades|éxito|victoria|gol|chido|fabulos[oa]|súper|celebr|divertid[oa]|jaja|jeje|con gusto|vamos)\b",
+            t,
+        )
+        or re.search(r"(¡claro que sí!|¡listo!|¡hecho!|me da mucho gusto)", t)
+        or any(c in t for c in ("🎉", "✨", "🚀", "🔥", "🏆", "👏", "🥳", "😄", "😁"))
+    ):
+        return "alegre"
+
+    return "serena"
+
+
 def crear_app(
     orquestador: Orquestador | None = None,
     token: str | None = None,
@@ -1140,6 +1208,7 @@ def crear_app(
                     pass
                 d = res_ej.to_dict()
                 d["mensaje"] = msg_ej
+                d["emocion"] = detectar_emocion_texto(msg_ej)
                 d["chat_id"] = chat_id
                 d["proyecto"] = proyecto
                 d["pasos"] = pasos_hist
@@ -1301,6 +1370,7 @@ def crear_app(
         if not msg:
             msg = "Operación completada exitosamente."
         d["mensaje"] = msg
+        d["emocion"] = detectar_emocion_texto(msg)
         pen = str(d.get("pensamiento") or "") if isinstance(d.get("pensamiento"), str) else ""
         pasos_hist = progreso.obtener_pasos(pid)
         if pid and progreso.cancelado(pid):
