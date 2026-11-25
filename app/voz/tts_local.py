@@ -141,7 +141,10 @@ def limpiar_texto_para_tts(texto: str) -> str:
         return ""
     t = texto.strip()
 
-    # 0. Limpiar jerga prohibida (compa, bro, carnal, socio) de la voz
+    # 0. Limpiar etiquetas de emoción interna (ej: [emocion: alegre])
+    t = re.sub(r"\[emocion:\s*[^\]]+\]", "", t, flags=re.IGNORECASE).strip()
+
+    # 0.1 Limpiar jerga prohibida (compa, bro, carnal, socio) de la voz
     try:
         from skills.apps import limpiar_jerga_prohibida
         t = limpiar_jerga_prohibida(t)
