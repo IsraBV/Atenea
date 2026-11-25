@@ -9,7 +9,22 @@ import importlib.util
 import io
 import os
 import re
+import sys
+import threading
+from pathlib import Path
 from typing import Any
+
+# En Windows, registrar las DLLs de CUDA de PyTorch (cublas64_12.dll, cudnn, etc.)
+# para que ctranslate2 / faster-whisper las encuentre inmediatamente sin fallos.
+if sys.platform == "win32":
+    try:
+        _torch_lib = Path(sys.prefix) / "Lib" / "site-packages" / "torch" / "lib"
+        if _torch_lib.exists():
+            os.add_dll_directory(str(_torch_lib))
+            if str(_torch_lib) not in os.environ.get("PATH", ""):
+                os.environ["PATH"] = str(_torch_lib) + os.pathsep + os.environ.get("PATH", "")
+    except Exception:
+        pass
 
 
 class ErrorSTT(RuntimeError):
@@ -17,6 +32,9 @@ class ErrorSTT(RuntimeError):
 
 
 _MODELO_WHISPER: Any = None
+_NOMBRE_MODELO_WHISPER: str | None = None
+_DISPOSITIVO_WHISPER: str | None = None
+_LOCK_WHISPER = threading.Lock()
 
 
 def _tiene(modulo: str) -> bool:
@@ -49,20 +67,70 @@ def backend_nombre() -> str | None:
     return None
 
 
-def _obtener_modelo_faster_whisper(nombre_modelo: str = "base") -> Any:
-    global _MODELO_WHISPER
-    if _MODELO_WHISPER is not None:
+def _normalizar_nombre_modelo(modelo: str | None = None) -> str:
+    m = (modelo or os.environ.get("ATENEA_WHISPER_MODEL", "")).strip()
+    if not m:
+        try:
+            from core.config_panel import leer_voz
+
+            v = leer_voz()
+            m = str(v.get("stt_modelo", "")).strip()
+        except Exception:
+            pass
+    if not m:
+        m = "large-v3-turbo"
+    m_clean = m.lower().replace("_", "-")
+    if m_clean in {"faster-whisper-large-v3-turbo", "large-v3-turbo", "turbo", "whisper-turbo", "large-turbo"}:
+        return "large-v3-turbo"
+    return m
+
+
+def _obtener_modelo_faster_whisper(nombre_modelo: str = "large-v3-turbo") -> Any:
+    global _MODELO_WHISPER, _NOMBRE_MODELO_WHISPER, _DISPOSITIVO_WHISPER
+    modelo_objetivo = _normalizar_nombre_modelo(nombre_modelo)
+    if _MODELO_WHISPER is not None and _NOMBRE_MODELO_WHISPER == modelo_objetivo:
         return _MODELO_WHISPER
     try:
         from faster_whisper import WhisperModel
+        import torch
 
-        # Ejecuta en CPU con cuantización int8 y multithreading optimizado,
-        # dejando los 10GB de la RTX 3080 completamente libres para Gemma y juegos.
-        hilos = min(8, max(2, os.cpu_count() or 4))
-        _MODELO_WHISPER = WhisperModel(nombre_modelo, device="cpu", compute_type="int8", cpu_threads=hilos)
+        # Selección inteligente de aceleración:
+        # Si hay GPU Nvidia con CUDA disponible y no está forzado a CPU por entorno,
+        # ejecuta en CUDA float16 con solo 1.5-3 GB de VRAM para latencia ultrabaja.
+        # Si CUDA falla o GPU está al límite de VRAM, cae suavemente a CPU int8.
+        usar_cuda = False
+        if torch.cuda.is_available() and os.environ.get("ATENEA_WHISPER_FORCE_CPU", "0") != "1":
+            try:
+                import ctranslate2
+
+                if ctranslate2.get_cuda_device_count() > 0:
+                    usar_cuda = True
+            except Exception:
+                usar_cuda = False
+
+        if usar_cuda:
+            try:
+                modelo_cuda = WhisperModel(modelo_objetivo, device="cuda", compute_type="float16")
+                # Verificación proactiva de que las DLLs de CUDA (cublas/cudnn) funcionan en inferencia
+                import numpy as np
+
+                dummy = np.zeros(1600, dtype=np.float32)
+                modelo_cuda.transcribe(dummy, beam_size=1)
+                _MODELO_WHISPER = modelo_cuda
+                _DISPOSITIVO_WHISPER = "cuda"
+                _NOMBRE_MODELO_WHISPER = modelo_objetivo
+                return _MODELO_WHISPER
+            except Exception:
+                # Fallback a CPU en caso de memoria CUDA insuficiente o problema de DLLs
+                _MODELO_WHISPER = None
+
+        hilos = min(4, max(2, (os.cpu_count() or 4) // 2))
+        _MODELO_WHISPER = WhisperModel(modelo_objetivo, device="cpu", compute_type="int8", cpu_threads=hilos)
+        _DISPOSITIVO_WHISPER = "cpu"
+        _NOMBRE_MODELO_WHISPER = modelo_objetivo
         return _MODELO_WHISPER
     except Exception as exc:
-        raise ErrorSTT(f"Error al inicializar faster-whisper en CPU: {exc}") from exc
+        raise ErrorSTT(f"Error al inicializar faster-whisper ({modelo_objetivo}): {exc}") from exc
 
 
 def _colapsar_repeticiones_stt(texto: str) -> str:
@@ -88,6 +156,7 @@ def transcribir_audio(datos: bytes, formato: str = "wav", idioma: str = "auto") 
     Por defecto usa detección automática bilingüe (español e inglés).
     Si se especifica un código explícito (ej: 'es' o 'en'), transcribe en ese idioma.
     """
+    global _MODELO_WHISPER, _NOMBRE_MODELO_WHISPER, _DISPOSITIVO_WHISPER
     if not datos:
         raise ErrorSTT("datos de audio vacios")
     nombre = backend_nombre()
@@ -103,7 +172,7 @@ def transcribir_audio(datos: bytes, formato: str = "wav", idioma: str = "auto") 
         lang = str(idioma).strip().lower()
 
     if nombre == "faster_whisper":
-        model = _obtener_modelo_faster_whisper("base")
+        model = _obtener_modelo_faster_whisper("large-v3-turbo")
         try:
             buffer = io.BytesIO(datos)
             # Glosario bilingüe de palabras clave con modismos mexicanos para sesgar el vocabulario en español e inglés sin provocar bucles
@@ -117,32 +186,49 @@ def transcribir_audio(datos: bytes, formato: str = "wav", idioma: str = "auto") 
                 "what time is it, how are you, open, play, pause, stop."
             )
             def _ejecutar_transcribe(l_code: str | None) -> tuple[list[Any], Any]:
-                try:
-                    segs, inf = model.transcribe(
-                        buffer,
-                        language=l_code,
-                        beam_size=1,
-                        best_of=1,
-                        temperature=0.0,
-                        repetition_penalty=1.2,
-                        vad_filter=True,
-                        vad_parameters=dict(min_silence_duration_ms=400),
-                        condition_on_previous_text=False,
-                        initial_prompt=prompt_contexto,
-                    )
-                except TypeError:
-                    segs, inf = model.transcribe(
-                        buffer,
-                        language=l_code,
-                        beam_size=1,
-                        best_of=1,
-                        temperature=0.0,
-                        condition_on_previous_text=False,
-                        initial_prompt=prompt_contexto,
-                    )
-                return list(segs), inf
+                with _LOCK_WHISPER:
+                    buffer.seek(0)
+                    try:
+                        segs, inf = model.transcribe(
+                            buffer,
+                            language=l_code,
+                            beam_size=1,
+                            best_of=1,
+                            temperature=0.0,
+                            repetition_penalty=1.2,
+                            vad_filter=True,
+                            vad_parameters=dict(min_silence_duration_ms=400),
+                            condition_on_previous_text=False,
+                            initial_prompt=prompt_contexto,
+                        )
+                    except TypeError:
+                        buffer.seek(0)
+                        segs, inf = model.transcribe(
+                            buffer,
+                            language=l_code,
+                            beam_size=1,
+                            best_of=1,
+                            temperature=0.0,
+                            condition_on_previous_text=False,
+                            initial_prompt=prompt_contexto,
+                        )
+                    return list(segs), inf
 
-            segments, info = _ejecutar_transcribe(lang)
+            try:
+                segments, info = _ejecutar_transcribe(lang)
+            except Exception:
+                # Si falló en CUDA en caliente (DLL o VRAM), cambiar a CPU inmediatamente y reintentar
+                if _DISPOSITIVO_WHISPER == "cuda":
+                    hilos = min(4, max(2, (os.cpu_count() or 4) // 2))
+                    model = _obtener_modelo_faster_whisper.__wrapped__("large-v3-turbo") if hasattr(_obtener_modelo_faster_whisper, "__wrapped__") else None
+                    from faster_whisper import WhisperModel
+                    model = WhisperModel("large-v3-turbo", device="cpu", compute_type="int8", cpu_threads=hilos)
+                    _MODELO_WHISPER = model
+                    _DISPOSITIVO_WHISPER = "cpu"
+                    buffer.seek(0)
+                    segments, info = _ejecutar_transcribe(lang)
+                else:
+                    raise
             idioma_detectado = getattr(info, "language", lang or "es")
             texto_completo = " ".join(s.text.strip() for s in segments).strip()
 
@@ -199,6 +285,8 @@ def transcribir_audio(datos: bytes, formato: str = "wav", idioma: str = "auto") 
             return {
                 "ok": True,
                 "backend": "faster_whisper",
+                "modelo": _NOMBRE_MODELO_WHISPER or "large-v3-turbo",
+                "dispositivo": _DISPOSITIVO_WHISPER or "cpu",
                 "texto": texto_completo,
                 "idioma": idioma_detectado,
                 "duracion": getattr(info, "duration", 0.0),

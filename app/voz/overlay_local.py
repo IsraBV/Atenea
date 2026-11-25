@@ -1461,22 +1461,26 @@ class OverlayLocal:
     def _hilo_transcribir_en_vivo(self) -> None:
         """Transcribe fragmentos parciales mientras el usuario habla para mostrar sus palabras en tiempo real."""
         ultimo_texto = ""
+        transcribiendo = False
         while self._grabando_voz:
-            time.sleep(0.35)
+            time.sleep(1.0)
             if not self._grabando_voz:
                 break
+            if transcribiendo:
+                continue
             wav_parcial = self._grabador.obtener_parcial_wav()
             if not wav_parcial:
                 continue
             token = self._token or _leer_token()
             try:
+                transcribiendo = True
                 b64 = base64.b64encode(wav_parcial).decode("ascii")
                 res = _api_post(
                     self._base,
                     "/voz/transcribir",
                     token,
                     {"audio_b64": b64, "formato": "wav", "idioma": self._cfg("stt_idioma", "auto")},
-                    timeout=1.8,
+                    timeout=5.0,
                 )
                 if res and res.get("texto"):
                     txt = str(res["texto"]).strip()
@@ -1489,6 +1493,8 @@ class OverlayLocal:
                             )
             except Exception:
                 pass
+            finally:
+                transcribiendo = False
 
     def _iniciar_grabacion_voz(self) -> None:
         if self._grabando_voz:

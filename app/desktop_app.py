@@ -698,11 +698,11 @@ def main() -> int:
         except Exception:
             pass
 
-        # Precargar STT Faster-Whisper (ligero en CPU int8)
+        # Precargar STT Faster-Whisper (large-v3-turbo)
         try:
             time.sleep(1.0)
             from app.voz.stt_local import _obtener_modelo_faster_whisper
-            _obtener_modelo_faster_whisper("base")
+            _obtener_modelo_faster_whisper("large-v3-turbo")
         except Exception:
             pass
 

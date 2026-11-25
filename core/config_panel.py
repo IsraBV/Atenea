@@ -274,6 +274,7 @@ _VOZ_DEFAULTS: dict[str, Any] = {
     "n1_sin_confirmacion": True,
     "stt_habilitado": False,
     "stt_idioma": "es",
+    "stt_modelo": "large-v3-turbo",
     "tts_habilitado": False,
     "overlay_habilitado": False,
     "curiosidad_proactiva": True,
