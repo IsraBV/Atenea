@@ -110,7 +110,7 @@ def _obtener_modelo_faster_whisper(nombre_modelo: str = "large-v3-turbo") -> Any
 
         if usar_cuda:
             try:
-                modelo_cuda = WhisperModel(modelo_objetivo, device="cuda", compute_type="float16")
+                modelo_cuda = WhisperModel(modelo_objetivo, device="cuda", compute_type="int8_float16")
                 # Verificación proactiva de que las DLLs de CUDA (cublas/cudnn) funcionan en inferencia
                 import numpy as np
 
@@ -131,6 +131,15 @@ def _obtener_modelo_faster_whisper(nombre_modelo: str = "large-v3-turbo") -> Any
         return _MODELO_WHISPER
     except Exception as exc:
         raise ErrorSTT(f"Error al inicializar faster-whisper ({modelo_objetivo}): {exc}") from exc
+
+
+def precargar_modelo() -> str:
+    """Carga STT al arrancar para que la primera frase no pague la inicialización."""
+    try:
+        modelo = _obtener_modelo_faster_whisper()
+        return str(_DISPOSITIVO_WHISPER or "cpu") if modelo is not None else ""
+    except Exception:  # noqa: BLE001  # nosec B110 - el backend ya caerá a CPU en su momento
+        return ""
 
 
 def _colapsar_repeticiones_stt(texto: str) -> str:

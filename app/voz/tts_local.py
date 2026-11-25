@@ -329,6 +329,8 @@ _f5_lock = threading.Lock()
 _xtts_model: Any = None
 _xtts_lock = threading.Lock()
 _xtts_latents_cache: dict[str, tuple[Any, Any]] = {}
+_xtts_en_cuda: bool = False
+_xtts_idle_timer: threading.Timer | None = None
 _chatterbox_model: Any = None
 _chatterbox_lock = threading.Lock()
 
@@ -400,9 +402,63 @@ def _aplicar_parche_soundfile() -> None:
         pass
 
 
+def _aparcar_xtts_en_ram() -> None:
+    """Mueve XTTS-v2 a la RAM del sistema (0 MB VRAM) cuando queda en reposo."""
+    global _xtts_en_cuda
+    with _xtts_lock:
+        if _xtts_model is None:
+            _xtts_en_cuda = False
+            return
+        try:
+            import torch
+
+            if torch.cuda.is_available() and _xtts_en_cuda:
+                _xtts_model.to("cpu")
+                _xtts_en_cuda = False
+                torch.cuda.empty_cache()
+        except Exception:
+            pass
+
+
+def _asegurar_xtts_en_cuda() -> str:
+    """Debe llamarse bajo _xtts_lock; devuelve el dispositivo activo ('cuda' o 'cpu')."""
+    global _xtts_en_cuda, _xtts_idle_timer
+    if _xtts_idle_timer is not None:
+        try:
+            _xtts_idle_timer.cancel()
+        except Exception:
+            pass
+        _xtts_idle_timer = None
+    try:
+        import torch
+
+        if torch.cuda.is_available() and _xtts_model is not None:
+            if not _xtts_en_cuda:
+                _xtts_model.to("cuda")
+                _xtts_en_cuda = True
+            return "cuda"
+    except Exception:
+        pass
+    return "cpu"
+
+
+def _programar_aparcado_xtts(segundos: float = 20.0) -> None:
+    """Programa el traslado de XTTS-v2 a RAM tras un periodo sin hablar."""
+    global _xtts_idle_timer
+    if _xtts_idle_timer is not None:
+        try:
+            _xtts_idle_timer.cancel()
+        except Exception:
+            pass
+    timer = threading.Timer(segundos, _aparcar_xtts_en_ram)
+    timer.daemon = True
+    _xtts_idle_timer = timer
+    timer.start()
+
+
 def _obtener_modelo_xtts() -> Any:
     """Obtiene el singleton de XTTS-v2 para clonación zero-shot en español nativo."""
-    global _xtts_model
+    global _xtts_model, _xtts_en_cuda
     with _xtts_lock:
         if _xtts_model is None:
             _aplicar_parche_soundfile()
@@ -413,11 +469,12 @@ def _obtener_modelo_xtts() -> Any:
 
             disp = "cuda" if torch.cuda.is_available() else "cpu"
             _xtts_model = TTS("tts_models/multilingual/multi-dataset/xtts_v2").to(disp)
+            _xtts_en_cuda = disp == "cuda"
         return _xtts_model
 
 
 def precargar_xtts() -> None:
-    """Precarga el modelo XTTS-v2 y cachea los latentes de la voz de Atenea en segundo plano."""
+    """Precarga el modelo XTTS-v2, cachea latentes en RAM y lo aparca en RAM libre de VRAM."""
     try:
         xtts = _obtener_modelo_xtts()
         vcs = voces_clonadas()
@@ -426,8 +483,13 @@ def precargar_xtts() -> None:
             if ref_audio not in _xtts_latents_cache:
                 with _xtts_lock:
                     if ref_audio not in _xtts_latents_cache:
+                        _asegurar_xtts_en_cuda()
                         latents = xtts.synthesizer.tts_model.get_conditioning_latents(audio_path=ref_audio)
-                        _xtts_latents_cache[ref_audio] = latents
+                        _xtts_latents_cache[ref_audio] = (
+                            latents[0].detach().cpu(),
+                            latents[1].detach().cpu(),
+                        )
+        _aparcar_xtts_en_ram()
     except Exception:
         pass
 
@@ -553,13 +615,19 @@ def _sintetizar_xtts(
         import soundfile as sf
         import torch
 
-        # Sintetizar directamente en memoria usando latents cacheados
+        # Sintetizar directamente en memoria usando latentes cacheados en CPU y subiendo a CUDA solo al hablar
         with _xtts_lock:
+            disp = _asegurar_xtts_en_cuda()
             if ref_audio not in _xtts_latents_cache:
                 latents = xtts.synthesizer.tts_model.get_conditioning_latents(audio_path=ref_audio)
-                _xtts_latents_cache[ref_audio] = latents
+                _xtts_latents_cache[ref_audio] = (
+                    latents[0].detach().cpu(),
+                    latents[1].detach().cpu(),
+                )
 
-            gpt_cond_latent, speaker_embedding = _xtts_latents_cache[ref_audio]
+            gpt_cond_cpu, spk_emb_cpu = _xtts_latents_cache[ref_audio]
+            gpt_cond_latent = gpt_cond_cpu.to(disp)
+            speaker_embedding = spk_emb_cpu.to(disp)
 
             if len(texto_procesado) < 250:
                 oraciones = [texto_procesado]
@@ -599,6 +667,7 @@ def _sintetizar_xtts(
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
 
+        _programar_aparcado_xtts(20.0)
         return audio_bytes, elegida["id"]
     except Exception:
         import tempfile
@@ -607,6 +676,7 @@ def _sintetizar_xtts(
 
         try:
             with _xtts_lock:
+                _asegurar_xtts_en_cuda()
                 idioma_global = detectar_idioma(texto_procesado)
                 xtts.tts_to_file(
                     text=texto_procesado,
@@ -629,8 +699,7 @@ def _sintetizar_xtts(
                 Path(tmp_path).unlink(missing_ok=True)
             except Exception:
                 pass
-
-        return audio_bytes, elegida["id"]
+            _programar_aparcado_xtts(20.0)
 
         return audio_bytes, elegida["id"]
 

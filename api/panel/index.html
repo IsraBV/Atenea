@@ -2380,7 +2380,7 @@
 
         <div class="modo-esfera-estado">
           <div class="modo-esfera-badge" id="modo-esfera-badge">✦ ATENEA · SERENA</div>
-          <div class="modo-esfera-subtitulo" id="modo-esfera-subtitulo">Atenea lista y en reposo armónico.</div>
+          <div class="modo-esfera-subtitulo" id="modo-esfera-subtitulo"></div>
         </div>
       </div>
 
@@ -2454,28 +2454,6 @@
             </div>
             <p class="nota">Solo afecta a multimedia en N1. N2/N3 siguen pidiendo confirmación; queda auditado y puedes revocarlo aquí mismo.</p>
           </div>
-
-          <div class="config-bloque">
-            <h3>Dispositivos y Privacidad</h3>
-            <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 14px;background:rgba(255,255,255,0.02);border:1px solid var(--border);border-radius:var(--radius);gap:12px;">
-              <div style="display:flex;align-items:center;gap:12px;">
-                <span style="font-size:22px;">🎙️</span>
-                <div>
-                  <div style="font-size:13.5px;font-weight:600;color:var(--text-primary);">Permiso de Micrófono (Captura local)</div>
-                  <div style="font-size:12px;color:var(--text-muted);">Requerido para Push-to-Talk y dictado por voz hacia faster-whisper.</div>
-                </div>
-              </div>
-              <div style="display:flex;align-items:center;gap:10px;">
-                <span id="badge-permiso-sub-permisos" class="badge" style="font-size:11.5px;font-weight:600;padding:3px 9px;border-radius:10px;background:rgba(242,184,75,0.15);color:#F2B84B;">
-                  🟡 No concedido
-                </span>
-                <button type="button" id="btn-gestionar-permiso-mic-permisos" class="btn-modal-secundario" style="padding:6px 12px;font-size:12px;">
-                  🎙️ Solicitar / Gestionar
-                </button>
-              </div>
-            </div>
-            <p class="nota">La captura de voz se procesa localmente en tu equipo. Ningún audio sale a servidores externos.</p>
-          </div>
         </div>
 
         <!-- Subvista: Apps / Lista negra -->
@@ -2510,7 +2488,7 @@
           <div class="config-bloque">
             <div id="estado-spotify" style="margin-bottom:14px;"></div>
             <div class="botones" id="acciones-spotify">
-              <button class="primary" id="autorizar-spotify">Vincular cuenta de Spotify</button>
+              <button class="primary" id="autorizar-spotify">Conectar Spotify</button>
               <button class="btn-modal-secundario oculto" id="btn-desvincular-spotify" type="button">Desvincular cuenta</button>
             </div>
             <div id="spotify-loading-msg" class="oculto" style="margin-top:12px;padding:10px 14px;background:rgba(124,92,255,0.1);border:1px solid rgba(124,92,255,0.3);border-radius:8px;font-size:13px;color:var(--text-primary);">
@@ -2607,25 +2585,6 @@
                 <button type="button" id="btn-recargar-dispositivos" class="btn-modal-secundario" style="padding:5px 12px;font-size:12px;" title="Volver a escanear periféricos de audio">
                   🔄 Actualizar dispositivos
                 </button>
-              </div>
-
-              <!-- Estado y gestión de permiso de micrófono -->
-              <div id="banner-permiso-mic-voz" style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px;background:rgba(124,58,237,0.06);border:1px solid rgba(124,58,237,0.22);border-radius:8px;margin-bottom:14px;gap:10px;">
-                <div style="display:flex;align-items:center;gap:10px;">
-                  <span style="font-size:18px;">🎙️</span>
-                  <div>
-                    <div style="font-size:13px;font-weight:600;color:var(--text-primary);">Permiso de captura de micrófono</div>
-                    <div id="texto-estado-permiso-voz" style="font-size:11.5px;color:var(--text-muted);">Consultando permisos de audio...</div>
-                  </div>
-                </div>
-                <div style="display:flex;align-items:center;gap:8px;">
-                  <span id="badge-permiso-mic-voz" class="badge" style="font-size:11.5px;font-weight:600;padding:3px 9px;border-radius:10px;background:rgba(242,184,75,0.15);color:#F2B84B;">
-                    🟡 No concedido
-                  </span>
-                  <button type="button" id="btn-abrir-modal-permiso-voz" class="btn-modal-secundario" style="padding:5px 12px;font-size:12px;" title="Ver y solicitar permisos de micrófono">
-                    🎙️ Solicitar permiso
-                  </button>
-                </div>
               </div>
 
               <!-- Entrada (Micrófono) -->
@@ -3394,51 +3353,6 @@
   </div>
 </div>
 
-<!-- MODAL VISTA DE PEDIR PERMISO PARA EL MICROFONO (Atenea Style) -->
-<div id="modal-permiso-mic" class="modal-overlay oculto">
-  <div class="modal-card" style="max-width: 520px;">
-    <div class="modal-header" style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;">
-      <div style="display:flex;align-items:center;gap:10px;">
-        <div style="width:38px;height:38px;border-radius:10px;background:rgba(124,58,237,0.18);display:flex;align-items:center;justify-content:center;font-size:20px;">🎙️</div>
-        <div>
-          <h3 style="margin:0;font-size:17px;font-weight:600;color:var(--text-primary);">Acceso al Micrófono</h3>
-          <span style="font-size:12px;color:var(--text-muted);">Reconocimiento y comandos de voz de Atenea</span>
-        </div>
-      </div>
-      <button class="modal-close-x" id="btn-cerrar-modal-mic" type="button" style="background:none;border:none;color:var(--text-muted);font-size:18px;cursor:pointer;padding:4px 8px;">✕</button>
-    </div>
-    <div class="modal-body" style="margin-bottom:20px;">
-      <p style="margin:0 0 14px 0;font-size:13.5px;line-height:1.6;color:var(--text-secondary);">
-        Atenea necesita permiso para usar tu micrófono para que puedas hablarle directamente usando <strong>Push-to-Talk (Ctrl+P)</strong> y dictar mensajes o comandos en el panel.
-      </p>
-      
-      <div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.07);border-radius:8px;padding:12px 14px;margin-bottom:16px;display:flex;flex-direction:column;gap:8px;">
-        <div style="display:flex;align-items:center;gap:10px;font-size:12.5px;color:var(--text-secondary);">
-          <span style="color:#35D07F;font-size:15px;">🛡️</span>
-          <span><strong>100% Privado y Local:</strong> Tu voz se transcribe en tu equipo con faster-whisper. Ningún fragmento de audio se envía a la nube.</span>
-        </div>
-        <div style="display:flex;align-items:center;gap:10px;font-size:12.5px;color:var(--text-secondary);">
-          <span style="color:#A78BFA;font-size:15px;">⚡</span>
-          <span><strong>Baja latencia:</strong> Detección instantánea con atajos de teclado y el asistente flotante.</span>
-        </div>
-      </div>
-
-      <div id="estado-permiso-mic-caja" style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px;background:rgba(255,255,255,0.02);border-radius:6px;border:1px solid var(--border);">
-        <span style="font-size:13px;color:var(--text-muted);">Estado actual:</span>
-        <span id="badge-permiso-mic" class="badge" style="font-size:11.5px;font-weight:600;padding:3px 9px;border-radius:10px;background:rgba(242,184,75,0.15);color:#F2B84B;">
-          🟡 No concedido
-        </span>
-      </div>
-
-      <div id="msg-permiso-mic-feedback" class="oculto" style="margin-top:12px;font-size:13px;padding:10px;border-radius:6px;text-align:center;"></div>
-    </div>
-    <div class="modal-actions" style="display:flex;justify-content:flex-end;gap:10px;">
-      <button id="btn-cancelar-permiso-mic" class="btn-modal-secundario" type="button" style="padding:8px 16px;">Cerrar</button>
-      <button id="btn-conceder-permiso-mic" class="primary" type="button" style="padding:8px 20px;font-weight:600;">🎙️ Conceder permiso de micrófono</button>
-    </div>
-  </div>
-</div>
-
 <!-- CONTENEDOR DE ALERTAS TOAST -->
 <div id="toast-container"></div>
 
@@ -3978,6 +3892,7 @@
         btnRewind.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"></path><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"></path></svg>';
         btnRewind.onclick = async function(e) {
           e.stopPropagation();
+          try { e.currentTarget.blur(); } catch(_e){}
           // 1. Interrumpir TODO lo que hace: voz, pensamiento, generación y ejecución
           try {
             await interrumpirGeneracion();
@@ -4101,31 +4016,31 @@
       label: "Serena",
       clase: "serena",
       color: "#00e5ff",
-      desc: "Cian y púrpura armónico habitual. Atenea lista y en perfecto equilibrio."
+      desc: ""
     },
     pensativa: {
       label: "Pensativa",
       clase: "pensando",
       color: "#ec4899",
-      desc: "Tonos magenta y cian alternando en gradiente ondulante mientras contempla la respuesta."
+      desc: ""
     },
     alegre: {
       label: "Entusiasta",
       clase: "alegre",
       color: "#fbbf24",
-      desc: "Oro brillante y ámbar solar con resplandor amplio y anillos rápidos."
+      desc: ""
     },
     triste: {
       label: "Melancólica",
       clase: "triste",
       color: "#60a5fa",
-      desc: "Azul marino profundo y violeta apagado, con un pulso lento, tenue y pausado."
+      desc: ""
     },
     enojada: {
       label: "Firme",
       clase: "enojada",
       color: "#ff1744",
-      desc: "Rojo carmesí y rubí neón, pulsa con fuerza rápida y anillos con cortes afilados."
+      desc: ""
     }
   };
 
@@ -4209,8 +4124,8 @@
       esferaBadge.style.borderColor = info.color;
       esferaBadge.style.boxShadow = "0 0 16px " + info.color + "44";
     }
-    if (esferaSub && (!_audioSonando || motivo)) {
-      esferaSub.textContent = info.desc;
+    if (esferaSub && !_audioSonando && !(esferaSub.textContent || "").trim()) {
+      esferaSub.textContent = "";
     }
 
     // Retornar automáticamente a serena tras 8.5s si no se solicitó mantenerlo fijo
@@ -4333,6 +4248,12 @@
     } else {
       btnStop.classList.add("oculto");
       btnEnviar.classList.remove("oculto");
+      // Evita que un Enter posterior active el botón Detener que ya no se ve.
+      if (document.activeElement === btnStop) {
+        btnStop.blur();
+        var entrada = $("entrada");
+        if (entrada) { try { entrada.focus(); } catch(_e){} }
+      }
     }
   }
 
@@ -5753,8 +5674,7 @@
         return;
       } catch (err) {
         if (err.name === "NotAllowedError" || err.name === "PermissionDeniedError") {
-          actualizarBadgesPermisoMic("denied");
-          abrirModalPermisoMic();
+          mostrarAlerta("Acceso al micrófono denegado en el sistema.", "error");
           return;
         }
         console.warn("No se pudo iniciar MediaRecorder local, probando Web Speech:", err);
@@ -5848,6 +5768,7 @@
   var _btnStopEl = $("btn-stop");
   if (_btnStopEl) {
     _btnStopEl.onclick = function () {
+      try { this.blur(); } catch(_e){}
       interrumpirGeneracion();
     };
   }
@@ -6142,9 +6063,8 @@
           pill.innerHTML = "<span style='display:inline-block;width:9px;height:9px;background:#35D07F;border-radius:50%;box-shadow:0 0 10px #35D07F;'></span> Conectado a Spotify";
           es.appendChild(pill);
           if (btnAut) {
-            btnAut.textContent = "Reconectar cuenta";
-            btnAut.disabled = false;
-            btnAut.style.display = "inline-block";
+            btnAut.classList.add("oculto");
+            btnAut.style.display = "none";
           }
           if (btnDesv) {
             btnDesv.disabled = false;
@@ -6164,7 +6084,8 @@
           pill.innerHTML = "<span style='display:inline-block;width:9px;height:9px;background:#6B7280;border-radius:50%;'></span> ○ Desconectado / Sin vincular";
           es.appendChild(pill);
           if (btnAut) {
-            btnAut.textContent = "Vincular cuenta de Spotify";
+            btnAut.classList.remove("oculto");
+            btnAut.textContent = "Conectar Spotify";
             btnAut.disabled = false;
             btnAut.style.display = "inline-block";
           }
@@ -6633,131 +6554,7 @@
         });
       } catch (_e) {}
     }
-
-    consultarEstadoPermisoMicrofono();
   }
-
-  /* Gestión y Vista de Permiso de Micrófono (Atenea Style) */
-  var _permisoMicEstado = "prompt";
-
-  function actualizarBadgesPermisoMic(estado) {
-    _permisoMicEstado = estado;
-    var badgeModal = $("badge-permiso-mic");
-    var badgeVoz = $("badge-permiso-mic-voz");
-    var badgePermisos = $("badge-permiso-sub-permisos");
-    var txtVoz = $("texto-estado-permiso-voz");
-
-    var estilo = "";
-    var texto = "";
-    var descVoz = "";
-
-    if (estado === "granted") {
-      estilo = "background:rgba(53,208,127,0.15);color:#35D07F;";
-      texto = "🟢 Concedido";
-      descVoz = "Acceso al micrófono activo y autorizado.";
-    } else if (estado === "denied") {
-      estilo = "background:rgba(239,98,98,0.15);color:#EF6262;";
-      texto = "🔴 Denegado";
-      descVoz = "Acceso bloqueado en sistema o navegador.";
-    } else {
-      estilo = "background:rgba(242,184,75,0.15);color:#F2B84B;";
-      texto = "🟡 No concedido";
-      descVoz = "Haz clic en 'Solicitar permiso' para autorizar el micrófono.";
-    }
-
-    [badgeModal, badgeVoz, badgePermisos].forEach(function (el) {
-      if (el) {
-        el.style.cssText = "font-size:11.5px;font-weight:600;padding:3px 9px;border-radius:10px;" + estilo;
-        el.textContent = texto;
-      }
-    });
-    if (txtVoz) txtVoz.textContent = descVoz;
-  }
-
-  async function consultarEstadoPermisoMicrofono() {
-    if (navigator.permissions && navigator.permissions.query) {
-      try {
-        var pStatus = await navigator.permissions.query({ name: "microphone" });
-        actualizarBadgesPermisoMic(pStatus.state);
-        pStatus.onchange = function () {
-          actualizarBadgesPermisoMic(pStatus.state);
-        };
-        return pStatus.state;
-      } catch (_e) {}
-    }
-    return _permisoMicEstado;
-  }
-
-  function abrirModalPermisoMic() {
-    var modal = $("modal-permiso-mic");
-    if (!modal) return;
-    var feedback = $("msg-permiso-mic-feedback");
-    if (feedback) {
-      feedback.classList.add("oculto");
-      feedback.textContent = "";
-    }
-    consultarEstadoPermisoMicrofono();
-    modal.classList.remove("oculto");
-  }
-
-  function cerrarModalPermisoMic() {
-    var modal = $("modal-permiso-mic");
-    if (modal) modal.classList.add("oculto");
-  }
-
-  async function concederPermisoMicrofono() {
-    var feedback = $("msg-permiso-mic-feedback");
-    var btn = $("btn-conceder-permiso-mic");
-    if (btn) btn.disabled = true;
-
-    if (feedback) {
-      feedback.className = "";
-      feedback.style.cssText = "margin-top:12px;font-size:13px;padding:10px;border-radius:6px;text-align:center;background:rgba(124,58,237,0.15);color:#C4B5FD;";
-      feedback.textContent = "🎙️ Solicitando acceso al micrófono...";
-      feedback.classList.remove("oculto");
-    }
-
-    try {
-      var stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      stream.getTracks().forEach(function (t) { t.stop(); });
-
-      actualizarBadgesPermisoMic("granted");
-      if (feedback) {
-        feedback.style.cssText = "margin-top:12px;font-size:13px;padding:10px;border-radius:6px;text-align:center;background:rgba(53,208,127,0.15);color:#35D07F;";
-        feedback.textContent = "✅ ¡Permiso de micrófono concedido con éxito!";
-      }
-
-      await cargarDispositivosAudio();
-
-      setTimeout(function () {
-        cerrarModalPermisoMic();
-        if (btn) btn.disabled = false;
-      }, 900);
-    } catch (err) {
-      console.warn("Fallo al conceder permiso:", err);
-      actualizarBadgesPermisoMic("denied");
-      if (feedback) {
-        feedback.style.cssText = "margin-top:12px;font-size:13px;padding:10px;border-radius:6px;text-align:center;background:rgba(239,98,98,0.15);color:#EF6262;";
-        if (err.name === "NotAllowedError" || err.name === "PermissionDeniedError") {
-          feedback.textContent = "❌ Acceso denegado. Permite el micrófono en la configuración de Windows o Edge/WebView2.";
-        } else {
-          feedback.textContent = "❌ Error al acceder al micrófono: " + (err.message || err.name);
-        }
-      }
-      if (btn) btn.disabled = false;
-    }
-  }
-
-  var btnAbrirPermisoVoz = $("btn-abrir-modal-permiso-voz");
-  if (btnAbrirPermisoVoz) btnAbrirPermisoVoz.onclick = abrirModalPermisoMic;
-  var btnAbrirPermisoSub = $("btn-gestionar-permiso-mic-permisos");
-  if (btnAbrirPermisoSub) btnAbrirPermisoSub.onclick = abrirModalPermisoMic;
-  var btnCerrarPermiso = $("btn-cerrar-modal-mic");
-  if (btnCerrarPermiso) btnCerrarPermiso.onclick = cerrarModalPermisoMic;
-  var btnCancelarPermiso = $("btn-cancelar-permiso-mic");
-  if (btnCancelarPermiso) btnCancelarPermiso.onclick = cerrarModalPermisoMic;
-  var btnConcederPermiso = $("btn-conceder-permiso-mic");
-  if (btnConcederPermiso) btnConcederPermiso.onclick = concederPermisoMicrofono;
 
   var selAudioInEl = $("select-audio-entrada");
   if (selAudioInEl) selAudioInEl.onchange = autoGuardarAudioDispositivos;
@@ -6835,11 +6632,6 @@
         return;
       }
 
-      if (_permisoMicEstado === "denied") {
-        abrirModalPermisoMic();
-        return;
-      }
-
       try {
         var audioOpts = true;
         var selMic = $("select-audio-entrada");
@@ -6848,7 +6640,6 @@
           if (devId) audioOpts = { deviceId: { exact: devId } };
         }
         _streamPruebaMic = await navigator.mediaDevices.getUserMedia({ audio: audioOpts });
-        actualizarBadgesPermisoMic("granted");
         var AudioCtx = window.AudioContext || window.webkitAudioContext;
         _ctxPruebaMic = new AudioCtx();
         var source = _ctxPruebaMic.createMediaStreamSource(_streamPruebaMic);
@@ -6878,8 +6669,7 @@
         actualizarMedidor();
       } catch (err) {
         if (err.name === "NotAllowedError" || err.name === "PermissionDeniedError") {
-          actualizarBadgesPermisoMic("denied");
-          abrirModalPermisoMic();
+          mostrarAlerta("Acceso al micrófono denegado en el sistema.", "error");
         } else {
           mostrarAlerta("Error al abrir micrófono de prueba: " + err.message, "error");
         }
@@ -7194,7 +6984,7 @@
           if (loadingMsg) loadingMsg.classList.add("oculto");
           boton.disabled = false;
           await cargarTodo();
-          mostrarAlerta("Tiempo de espera agotado. Si completaste la autorización, recarga o haz clic en reconectar.", "advertencia");
+          mostrarAlerta("Tiempo de espera agotado. Si completaste la autorización, recarga o haz clic en conectar.", "advertencia");
         }
       }, 1500);
     } catch (e) {
