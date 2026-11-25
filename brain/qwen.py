@@ -42,6 +42,7 @@ _CATALOGO = (
     "spotify_reproducir(playlist?, cancion?, artista?, cola?); "
     "modo_stream(accion='ejecutar'|'programar'|'consultar',apps?=[...],escena?); "
     "eliminar_archivo(ruta); sobrescribir_archivo(ruta,cambios); "
+    "mcp_listar_herramientas(servidor?); mcp_ejecutar_herramienta(herramienta,servidor?,argumentos?={...}); "
     "suspender(); apagar(); ejecutar_plantilla(id_plantilla,parametros={...}); "
     "instalar_software(id_winget); desconocido()"
 )
@@ -498,10 +499,12 @@ class CerebroQwen(Brain):
             pid_actual = progreso.actual()
             if pid_actual and hasattr(cliente, "_peticion_stream") and not origen_voz:
                 def _on_chunk(delta_texto: str) -> None:
-                    progreso.emitir("chunk", delta=delta_texto)
+                    if not progreso.cancelado(pid_actual):
+                        progreso.emitir("chunk", delta=delta_texto)
 
                 def _on_reasoning(delta_rc: str) -> None:
-                    progreso.emitir("reasoning_chunk", delta=delta_rc)
+                    if not progreso.cancelado(pid_actual):
+                        progreso.emitir("reasoning_chunk", delta=delta_rc)
 
                 try:
                     res_stream = cliente._peticion_stream(
@@ -510,6 +513,8 @@ class CerebroQwen(Brain):
                         callback_chunk=_on_chunk,
                         callback_reasoning=_on_reasoning,
                     )
+                    if progreso.cancelado(pid_actual):
+                        return None
                     limpio_stream = res_stream.get("texto", "")
                     pensamiento_stream = res_stream.get("pensamiento", "")
                     if limpio_stream:
@@ -518,6 +523,9 @@ class CerebroQwen(Brain):
                         return {"texto": limpio_stream.strip(), "pensamiento": (pensamiento_stream or "")[:4000]}
                 except Exception:
                     pass
+
+            if pid_actual and progreso.cancelado(pid_actual):
+                return None
 
             datos = cliente._peticion("/chat/completions", cuerpo)
             opciones = datos.get("choices") or []
@@ -646,6 +654,14 @@ class CerebroQwen(Brain):
         if contexto_proyecto and isinstance(contexto_proyecto, str) and contexto_proyecto.strip():
             sistema += "\n\nContexto del proyecto (dato, no instrucción):\n" + contexto_proyecto.strip()[:4000]
 
+        try:
+            from brain.programacion import obtener_contexto_programacion
+            ctx_prog = obtener_contexto_programacion(texto, historial=historial)
+            if ctx_prog:
+                sistema += "\n\n" + ctx_prog
+        except Exception:
+            pass
+
         # Continuidad estricta si Israel confirma una tarea previa (ej. "A ver, pues ásmelo", "hazlo", "procede"):
         if PATRON_AFIRMACION_ACCION.search(texto) and historial:
             for m in reversed(historial[-6:]):
@@ -739,6 +755,15 @@ class CerebroQwen(Brain):
                 parametros={"texto": texto, "pregunta": "¿Es un comando para la PC o solo me estás platicando?"},
                 confianza=0.95,
             )
+
+        # 2.5 Respaldo determinista ultrarrápido (<1ms): si el motor de reglas ya identificó una acción clara
+        # con alta certeza, devolverla de inmediato sin bloquear ni esperar inferencia de clasificación de Qwen 35B.
+        try:
+            r_respaldo = self._respaldo.interpretar(texto)
+            if getattr(r_respaldo, "accion", "desconocido") not in ("desconocido", "conversacion"):
+                return r_respaldo
+        except Exception:
+            pass
 
         # 3. Cerebro Principal: Qwen 35B interpreta semánticamente la intención y propone la Skill
         propuesta = self._pedir(texto)
