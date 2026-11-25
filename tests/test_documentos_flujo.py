@@ -52,3 +52,33 @@ def test_crear_multiples_documentos_fisicos(tmp_path: Path) -> None:
     assert "Doc2.docx" in res
     assert (tmp_path / "Doc1.docx").is_file()
     assert (tmp_path / "Doc2.docx").is_file()
+
+
+def test_endpoint_chat_archivos_extraer_sin_limites(tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+    from api.local_server import crear_app
+
+    token = "token-test"
+    app = crear_app(token=token)
+    client = TestClient(app)
+
+    # Archivo de código o texto
+    r1 = client.post(
+        "/chat/archivos/extraer",
+        files={"archivo": ("script.py", b"def suma(a, b):\n    return a + b\n", "text/plain")},
+        headers={"X-Atenea-Token": token},
+    )
+    assert r1.status_code == 200
+    assert r1.json()["nombre"] == "script.py"
+    assert "def suma" in r1.json()["texto"]
+
+    # Archivo de gran tamaño (> 2 MB) sin rechazo por 413
+    grande = b"Texto largo de prueba..." * 100000
+    r2 = client.post(
+        "/chat/archivos/extraer",
+        files={"file": ("grande.log", grande, "text/plain")},
+        headers={"X-Atenea-Token": token},
+    )
+    assert r2.status_code == 200
+    assert r2.json()["tamano"] == len(grande)
+

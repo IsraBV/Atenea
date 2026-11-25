@@ -380,6 +380,68 @@ def crear_app(
             "texto": extraido.texto,
         }
 
+    @app.post("/chat/archivos/extraer", dependencies=dependencia)
+    async def chat_extraer_archivo(
+        archivo: UploadFile | None = None,
+        file: UploadFile | None = None,
+    ) -> dict[str, Any]:
+        """Extracción universal para el chat: sin límite de tipo ni tamaño."""
+        subido = archivo or file
+        if not subido:
+            raise HTTPException(status_code=400, detail="archivo no proporcionado")
+        nombre = str(subido.filename or "archivo.txt")
+        extension = Path(nombre).suffix.lower()
+
+        contenido_bytes = await subido.read()
+        tamano = len(contenido_bytes)
+        texto_extraido = ""
+        paginas = None
+        formato = extension.lstrip(".") or "txt"
+
+        if extension == ".pdf":
+            try:
+                import io
+                from pypdf import PdfReader
+                lector = PdfReader(io.BytesIO(contenido_bytes))
+                paginas = len(lector.pages)
+                partes_pdf = []
+                for p in lector.pages:
+                    txt_p = p.extract_text()
+                    if txt_p:
+                        partes_pdf.append(txt_p)
+                texto_extraido = "\n\n".join(partes_pdf).strip()
+            except Exception as exc:
+                texto_extraido = f"[PDF {nombre}: {exc}]"
+        elif extension in (".docx", ".doc"):
+            try:
+                import io
+                from docx import Document
+                doc = Document(io.BytesIO(contenido_bytes))
+                partes_docx = [parrafo.text for parrafo in doc.paragraphs if parrafo.text]
+                for tabla in doc.tables:
+                    for fila in tabla.rows:
+                        partes_docx.append("\t".join(celda.text for celda in fila.cells))
+                texto_extraido = "\n".join(partes_docx).strip()
+            except Exception as exc:
+                texto_extraido = f"[DOCX {nombre}: {exc}]"
+        else:
+            try:
+                texto_extraido = contenido_bytes.decode("utf-8")
+            except UnicodeDecodeError:
+                try:
+                    texto_extraido = contenido_bytes.decode("latin-1", errors="replace")
+                except Exception:
+                    texto_extraido = f"[Archivo binario {nombre} ({tamano} bytes)]"
+
+        return {
+            "ok": True,
+            "nombre": nombre,
+            "formato": formato,
+            "tamano": tamano,
+            "paginas": paginas,
+            "texto": texto_extraido,
+        }
+
     # ---------------------------------------------------------------- panel web
     @app.get("/panel", response_class=HTMLResponse, include_in_schema=False)
     def panel() -> HTMLResponse:
