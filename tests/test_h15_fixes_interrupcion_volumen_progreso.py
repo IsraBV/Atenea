@@ -130,3 +130,70 @@ def test_retroceder_chat_cancela_y_remueve_mensajes(cliente_app):
     textos = [m["texto"] for m in mensajes]
     assert "Primer mensaje" in textos
     assert "Segundo mensaje para retroceder" not in textos
+
+
+def test_chat_preserva_archivos_info_y_texto_usuario(cliente_app):
+    client, _ = cliente_app
+    cab = {"X-Atenea-Token": "tok-123"}
+
+    r_chat = client.post("/chats", json={"titulo": "Test Archivos"}, headers=cab)
+    cid = r_chat.json()["chat"]["id"]
+
+    texto_largo = "Contenido extraído del documento: " + ("lorem ipsum " * 2000)
+    archivos = [
+        {"nombre": "reporte.docx", "tamano": 10240, "texto": texto_largo},
+        {"nombre": "datos.pdf", "tamano": 20480, "texto": "Datos de prueba"},
+    ]
+
+    r_post = client.post(
+        "/chat",
+        json={
+            "texto": "Prompt con archivos: " + texto_largo,
+            "texto_usuario": "Por favor revisa estos 2 documentos adjuntos",
+            "archivos_info": archivos,
+            "chat_id": cid,
+        },
+        headers=cab,
+    )
+    assert r_post.status_code == 200
+    mid_u = r_post.json()["user_mensaje_id"]
+
+    r_det = client.get(f"/chats/{cid}", headers=cab)
+    assert r_det.status_code == 200
+    mensajes = r_det.json()["mensajes"]
+    m_user = next(m for m in mensajes if m["id"] == mid_u)
+
+    assert m_user["meta"]["texto_usuario"] == "Por favor revisa estos 2 documentos adjuntos"
+    assert len(m_user["meta"]["archivos_info"]) == 2
+    assert m_user["meta"]["archivos"] == ["reporte.docx", "datos.pdf"]
+
+
+def test_retroceder_no_borra_archivos_de_usuario_por_defecto(cliente_app):
+    client, _ = cliente_app
+    cab = {"X-Atenea-Token": "tok-123"}
+
+    r_chat = client.post("/chats", json={"titulo": "Test No Borrar Archivos"}, headers=cab)
+    cid = r_chat.json()["chat"]["id"]
+
+    r_msg = client.post(
+        "/chat",
+        json={
+            "texto": "Mensaje con archivo",
+            "texto_usuario": "Adjunto este archivo",
+            "archivos_info": [{"nombre": "mi_archivo.pdf", "tamano": 100, "texto": "abc"}],
+            "chat_id": cid,
+        },
+        headers=cab,
+    )
+    mid = r_msg.json()["user_mensaje_id"]
+
+    # Retroceder sin especificar revertir_archivos (debe ser False por defecto)
+    r_retro = client.post(
+        f"/chats/{cid}/retroceder",
+        json={"mensaje_id": mid, "incluir_mismo": True},
+        headers=cab,
+    )
+    assert r_retro.status_code == 200
+    assert r_retro.json()["ok"] is True
+    # No se reportan archivos eliminados de snapshots
+    assert r_retro.json().get("archivos_revertidos", []) == []

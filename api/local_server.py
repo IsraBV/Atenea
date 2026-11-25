@@ -66,8 +66,10 @@ TOKEN_POR_DEFECTO = (
 
 
 class PeticionTexto(BaseModel):
-    texto: str = Field(default="", max_length=4000)
-    imagenes: list[str] = Field(default_factory=list, max_length=4)
+    texto: str = Field(default="", max_length=5_000_000)
+    texto_usuario: str | None = Field(default=None, max_length=500_000)
+    imagenes: list[str] = Field(default_factory=list, max_length=100)
+    archivos_info: list[dict[str, Any]] = Field(default_factory=list)
     chat_id: str | None = None
     proyecto_id: str | None = None
     origen_voz: bool = False
@@ -693,7 +695,7 @@ def crear_app(
     def retroceder_chat(chat_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         mid = str(payload.get("mensaje_id") or "").strip()
         incluir = bool(payload.get("incluir_mismo", True))
-        revertir_archivos = bool(payload.get("revertir_archivos", True))
+        revertir_archivos = bool(payload.get("revertir_archivos", False))
         if not mid:
             raise HTTPException(status_code=400, detail="falta mensaje_id")
 
@@ -933,7 +935,18 @@ def crear_app(
         # guarda mensaje usuario
         meta_u: dict[str, Any] = {}
         if imagenes:
-            meta_u["imagenes"] = len(imagenes)
+            meta_u["imagenes"] = imagenes
+        if peticion.archivos_info:
+            meta_u["archivos_info"] = peticion.archivos_info
+            meta_u["archivos"] = [
+                str(f.get("nombre", "Archivo"))
+                for f in peticion.archivos_info
+                if isinstance(f, dict)
+            ]
+        if peticion.texto_usuario is not None:
+            meta_u["texto_usuario"] = peticion.texto_usuario
+        elif texto:
+            meta_u["texto_usuario"] = texto
         m_u = chats.agregar_mensaje(chat_id, "user", texto or ("[imagen]" if imagenes else ""), meta=meta_u)
         msg_u_id = str(m_u.get("id") or "") if isinstance(m_u, dict) else ""
         from core import snapshots
