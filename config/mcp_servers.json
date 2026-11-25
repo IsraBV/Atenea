@@ -1,0 +1,31 @@
+{
+  "mcpServers": {
+    "filesystem": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-filesystem",
+        "C:\\Users\\ifgom"
+      ],
+      "description": "Acceso estándar MCP al sistema de archivos local",
+      "enabled": false
+    },
+    "browser": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-puppeteer"
+      ],
+      "description": "Navegación e interacción web vía navegador headless",
+      "enabled": false
+    },
+    "fetch": {
+      "command": "uvx",
+      "args": [
+        "mcp-server-fetch"
+      ],
+      "description": "Extracción y conversión de páginas web a markdown",
+      "enabled": false
+    }
+  }
+}
