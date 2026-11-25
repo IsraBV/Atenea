@@ -3792,16 +3792,56 @@
     return s;
   }
 
+  function copiarConTextarea(txt) {
+    var ta = document.createElement("textarea");
+    ta.value = txt;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.top = "-1000px";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    var ok = false;
+    try { ok = document.execCommand("copy"); } catch(_e) { ok = false; }
+    document.body.removeChild(ta);
+    return ok;
+  }
+
+  // Espera al resultado real: writeText() devuelve una Promise y puede fallar
+  // (sin foco, permisos o clipboard no disponible) aunque no lance excepción.
+  window.copiarAlPortapapeles = function(texto) {
+    var txt = texto === undefined || texto === null ? "" : String(texto);
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(txt).then(
+        function() { return true; },
+        function() { return copiarConTextarea(txt); }
+      );
+    }
+    return Promise.resolve(copiarConTextarea(txt));
+  };
+
+  function seleccionarTexto(el) {
+    try {
+      var r = document.createRange();
+      r.selectNodeContents(el);
+      var s = window.getSelection();
+      if (s) { s.removeAllRanges(); s.addRange(r); }
+    } catch(_e) {}
+  }
+
   window.copiarCodigo = function(btn) {
     try {
       var wrap = btn.closest(".code-block-wrap");
       if (!wrap) return;
       var code = wrap.querySelector("code");
       if (code) {
-        navigator.clipboard.writeText(code.textContent || "");
         var old = btn.textContent;
-        btn.textContent = "¡Copiado!";
-        setTimeout(function() { btn.textContent = old; }, 1500);
+        window.copiarAlPortapapeles(code.textContent || "").then(function(ok) {
+          if (!ok) return;
+          btn.textContent = "¡Copiado!";
+          setTimeout(function() { btn.textContent = old; }, 1500);
+        });
       }
     } catch(_e) {}
   };
@@ -3826,6 +3866,7 @@
 
     var t = document.createElement("div");
     t.className = "msg-text";
+    t.dataset.raw = texto === undefined || texto === null ? "" : String(texto);
     if (tipo === "aten") {
       t.innerHTML = formatearMarkdown((texto !== undefined && texto !== null && String(texto).trim()) ? texto : "Listo.");
     } else {
@@ -3886,16 +3927,25 @@
       btnCopy.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>';
       btnCopy.onclick = function(e) {
         e.stopPropagation();
-        try {
-          var txtToCopy = t.textContent || texto || "";
-          navigator.clipboard.writeText(txtToCopy);
+        try { e.currentTarget.blur(); } catch(_e){}
+        var iconooriginal = btnCopy.innerHTML;
+        var txtToCopy = (t.dataset.raw !== undefined && t.dataset.raw !== "")
+          ? t.dataset.raw
+          : (t.textContent || texto || "");
+        window.copiarAlPortapapeles(txtToCopy).then(function(ok) {
+          if (!ok) {
+            btnCopy.setAttribute("data-tip", "Seleccionado: usa Ctrl+C");
+            seleccionarTexto(t);
+            setTimeout(function() { btnCopy.setAttribute("data-tip", "Copiar"); }, 2500);
+            return;
+          }
           btnCopy.setAttribute("data-tip", "¡Copiado!");
           btnCopy.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>';
           setTimeout(function() {
             btnCopy.setAttribute("data-tip", "Copiar");
-            btnCopy.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>';
+            btnCopy.innerHTML = iconooriginal;
           }, 1500);
-        } catch(_e){}
+        });
       };
       act.appendChild(btnCopy);
 
@@ -4544,7 +4594,10 @@
             if (ctx.msgStreaming) {
               ctx.textoAcumulado = (ctx.textoAcumulado || "") + (ev.delta || "");
               var divTxt = ctx.msgStreaming.querySelector(".msg-text") || ctx.msgStreaming.querySelector(".msg") || ctx.msgStreaming.querySelector("div");
-              if (divTxt) divTxt.innerHTML = formatearMarkdown(ctx.textoAcumulado);
+              if (divTxt) {
+                divTxt.dataset.raw = ctx.textoAcumulado || "";
+                divTxt.innerHTML = formatearMarkdown(ctx.textoAcumulado);
+              }
               var wrap = $("chat-scroll-wrapper");
               if (wrap) wrap.scrollTop = wrap.scrollHeight;
               else $("chat").scrollTop = $("chat").scrollHeight;
@@ -7133,11 +7186,9 @@
       var inp = $("input-overlay-url");
       if (inp) {
         inp.select();
-        navigator.clipboard.writeText(inp.value).then(function(){
-          btnCopiarOv.textContent = "¡Copiado!";
+        window.copiarAlPortapapeles(inp.value).then(function(ok){
+          btnCopiarOv.textContent = ok ? "¡Copiado!" : "Seleccionado: usa Ctrl+C";
           setTimeout(function(){ btnCopiarOv.textContent = "Copiar URL"; }, 2000);
-        }).catch(function(){
-          btnCopiarOv.textContent = "¡Copiado!";
         });
       }
     };
