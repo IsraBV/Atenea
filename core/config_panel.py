@@ -258,6 +258,18 @@ def actualizar_str(
     _actualizar_literal(seccion, clave, json.dumps(valor), valor, dir_config)
 
 
+def actualizar_float(
+    seccion: str,
+    clave: str,
+    valor: float,
+    dir_config: Path | None = None,
+) -> None:
+    """Cambia un numero flotante de settings.toml sin tocar ninguna otra clave."""
+    if isinstance(valor, bool) or not isinstance(valor, (int, float)):
+        raise ConfigInvalida("valor numerico invalido")
+    _actualizar_literal(seccion, clave, str(float(valor)), float(valor), dir_config)
+
+
 _VOZ_DEFAULTS: dict[str, Any] = {
     "n1_sin_confirmacion": True,
     "stt_habilitado": False,
@@ -499,3 +511,80 @@ def guardar_sistema(valores: dict[str, Any], dir_config: Path | None = None) -> 
     if "minimizar_al_cerrar" in valores:
         actualizar_bool("sistema", "minimizar_al_cerrar", bool(valores["minimizar_al_cerrar"]), dir_config)
     return leer_sistema(dir_config)
+
+
+_LLM_DEFAULTS: dict[str, Any] = {
+    "habilitado": True,
+    "url": "http://127.0.0.1:1234/v1",
+    "modelo": "qwen3.6-35b-a3b",
+    "temperatura": 0.70,
+    "top_p": 0.80,
+    "top_k": 20,
+    "min_p": 0.0,
+    "presence_penalty": 1.5,
+    "repeat_penalty": 1.0,
+    "max_tokens": 3500,
+    "max_historial": 10,
+    "thinking_habilitado": True,
+    "fit_target": 4096,
+    "ctx_size": 8192,
+    "batch_size": 2048,
+    "ubatch_size": 512,
+    "flash_attn": True,
+    "cache_type_k": "q8_0",
+    "cache_type_v": "q8_0",
+}
+
+
+def leer_llm(dir_config: Path | None = None) -> dict[str, Any]:
+    """Lee la configuración de [llm_local] de settings.toml."""
+    base = Path(dir_config) if dir_config is not None else DIR_CONFIG
+    ruta = base / "settings.toml"
+    resultado = dict(_LLM_DEFAULTS)
+    if not ruta.exists():
+        return resultado
+    try:
+        with ruta.open("rb") as fh:
+            datos = tomllib.load(fh)
+        llm = datos.get("llm_local", {})
+        if isinstance(llm, dict):
+            for k, defecto in _LLM_DEFAULTS.items():
+                if k in llm:
+                    val = llm[k]
+                    if isinstance(defecto, bool):
+                        resultado[k] = bool(val)
+                    elif isinstance(defecto, int) and not isinstance(defecto, bool):
+                        resultado[k] = int(val)
+                    elif isinstance(defecto, float):
+                        resultado[k] = float(val)
+                    elif isinstance(defecto, str):
+                        resultado[k] = str(val)
+    except Exception:
+        pass
+    return resultado
+
+
+def guardar_llm(valores: dict[str, Any], dir_config: Path | None = None) -> dict[str, Any]:
+    """Guarda valores en [llm_local] de settings.toml."""
+    base = Path(dir_config) if dir_config is not None else DIR_CONFIG
+    actual = leer_llm(base)
+    for k, defecto in _LLM_DEFAULTS.items():
+        if k not in valores:
+            continue
+        v = valores[k]
+        try:
+            if isinstance(defecto, bool):
+                actual[k] = bool(v)
+                actualizar_bool("llm_local", k, actual[k], base)
+            elif isinstance(defecto, int) and not isinstance(defecto, bool):
+                actual[k] = int(v)
+                actualizar_int("llm_local", k, actual[k], base)
+            elif isinstance(defecto, float):
+                actual[k] = float(v)
+                actualizar_float("llm_local", k, actual[k], base)
+            elif isinstance(defecto, str):
+                actual[k] = str(v)
+                actualizar_str("llm_local", k, actual[k], base)
+        except Exception:
+            pass
+    return leer_llm(base)

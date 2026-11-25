@@ -283,12 +283,25 @@ _PATRONES_CONVERSACION_NARRATIVA = re.compile(
     re.IGNORECASE,
 )
 
+_PATRONES_CHARLA_COTIDIANA = re.compile(
+    r"\b(?:"
+    r"s[ií],?\s+todo\s+bien|todo\s+bien|aqu[ií]\s+andamos|bien\s+y\s+t[uú]|bien,?\s+y\s+t[uú]|todo\s+tranquilo|"
+    r"aqu[ií]\s+afinando|aqu[ií]\s+descansando|aqu[ií]\s+ando|nada\s+nuevo|todo\s+chill|"
+    r"c[oó]mo\s+est[aá]s|qu[eé]\s+tal|qu[eé]\s+haces|c[oó]mo\s+te\s+va|qu[eé]\s+onda|"
+    r"buenas?\s+(?:tardes|noches|d[ií]as)|hola|qu[eé]\s+hubo|quihubo"
+    r")\b",
+    re.IGNORECASE,
+)
+
 
 def es_claramente_conversacion(texto: str) -> bool:
     """Detecta de forma instantánea si el mensaje es una charla, narración o pedido de redacción."""
     t = (texto or "").strip().lower()
     if not t:
         return True
+    if _PATRONES_CHARLA_COTIDIANA.search(t):
+        if not re.match(r"^(?:abre|abrir|pausa|pausar|play|reanudar|sube|subir|baja|bajar|apaga|apagar|silencia|silenciar)\b", t):
+            return True
     # Si tiene conectores narrativos o peticiones de redacción/guion
     if _PATRONES_CONVERSACION_NARRATIVA.search(t):
         if not re.match(r"^(?:abre|abrir|pausa|pausar|play|reanudar|sube|subir|baja|bajar|apaga|apagar|silencia|silenciar)\b", t):
@@ -303,6 +316,15 @@ def es_claramente_conversacion(texto: str) -> bool:
 
 PATRON_TAREA_COMPLEJA = re.compile(
     r"\b(?:tarea|trabajo|proyecto|presentaci[oó]n|gui[oó]n|c[oó]digo|programa|script|plan|planea(?:r|me|lo)?|diseñ[ao]|ensayo|resumen|analiza(?:r|me|lo)?|an[aá]lisis|explica(?:r|me|lo)?|speaking|ingl[eé]s|matem[aá]ticas?|calcula(?:r)?|debug|error|resuelve|soluci[oó]n|arquitectura|pdf|documento|redacta(?:r|me)?|investiga(?:r|me)?|desarrolla(?:r|me)?)\b",
+    re.IGNORECASE,
+)
+PATRON_MENCION_PERSONAL_TAREA = re.compile(
+    r"\b(?:"
+    r"(?:mi|mis|tu|tus|nuestra|nuestro)\s+(?:tarea|tareas|trabajo|trabajos|proyecto|proyectos)|"
+    r"(?:de\s+mi|en\s+mi|con\s+mi|haciendo|afinando|terminando|revisando\s+mi|viendo\s+mi)\s+(?:tarea|trabajo|proyecto)|"
+    r"unas?\s+cosillas?\s+de\s+mi\s+tarea|"
+    r"platicando\s+de\s+(?:la\s+)?tarea"
+    r")\b",
     re.IGNORECASE,
 )
 PATRON_TERMINACION_O_NEGACION = re.compile(
@@ -323,6 +345,9 @@ def es_trabajo_o_tarea_compleja(texto: str, historial: list[dict[str, Any]] | No
         return False
     # Si expresa que ya terminó o que no hay tarea, es plática casual, no un pedido de trabajo complejo
     if PATRON_TERMINACION_O_NEGACION.search(t):
+        return False
+    # Si es solo mención personal de su tarea/día en charla casual sin pedir trabajo explícito a Atenea
+    if PATRON_MENCION_PERSONAL_TAREA.search(t) and not re.search(r"\b(?:hazme|ay[uú]dame|resuelve|escribe|redacta|explica|analiza)\b", t, re.IGNORECASE):
         return False
     if len(t) > 180:
         return True

@@ -911,13 +911,30 @@
     min-width: 180px;
     margin: 8px 0 4px 4px;
     background: transparent;
-    border: none;
-    border-radius: 6px;
+    border: 1px solid transparent;
+    border-radius: 8px;
     font-size: 13px;
     color: #9ca3af;
     overflow: visible;
     transition: all .18s ease;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+  .pasos:not(.fin) {
+    background: rgba(124, 92, 255, 0.08);
+    border: 1px solid rgba(124, 92, 255, 0.28);
+    box-shadow: 0 4px 16px rgba(124, 92, 255, 0.12);
+  }
+  .pasos:not(.fin) .pasos-cab {
+    color: #e9d5ff;
+    padding: 6px 10px;
+  }
+  .pasos:not(.fin) .pasos-tit {
+    font-weight: 600;
+    color: #ffffff;
+  }
+  .pasos:not(.fin) .pasos-t {
+    color: #a78bfa;
+    font-weight: 700;
   }
   .pasos:hover {
     background: transparent;
@@ -1971,6 +1988,7 @@
           <button data-vista="spotify" class="config-tab-btn">Spotify</button>
           <button data-vista="voz" class="config-tab-btn">Voz y Audio</button>
           <button data-vista="juegos" class="config-tab-btn">Modo juego</button>
+          <button data-vista="cerebro" class="config-tab-btn">🧠 Cerebro / Qwen</button>
           <button data-vista="arranque" data-vista-alias="sistema cierre" class="config-tab-btn">Inicio / Arranque</button>
           <button id="volver-chat" class="config-tab-btn" style="margin-left:auto;">← Volver al chat</button>
         </div>
@@ -2245,6 +2263,204 @@
             <p class="nota">El modo juego se activa por detección H10 (procesos/GPU/VRAM configurados en settings.toml). En juego Atenea usa el modelo ligero y pausa acciones pesadas.</p>
             <div id="estado-juego-detalle" class="nota" style="margin-top:10px;"></div>
           </div>
+        </div>
+
+        <!-- Subvista: Cerebro / Qwen 35B -->
+        <div class="subvista oculto" id="sub-cerebro">
+          <h2>🧠 Motor de Inteligencia y Razonamiento (Qwen 3.6 35B)</h2>
+          <p class="nota" style="margin-bottom:16px;">
+            Ajustes de calibración directa de Qwen 35B. Cada parámetro cuenta con una explicación detallada de su impacto en la personalidad, razonamiento, velocidad y consumo de VRAM de tu tarjeta gráfica NVIDIA RTX 3080.
+          </p>
+
+          <!-- BLOQUE 1: MUESTREO Y PERSONALIDAD -->
+          <div class="config-bloque">
+            <h3 style="margin-top:0;">🎭 Personalidad, Creatividad y Estilo de Charla</h3>
+            <p class="nota">Controla la espontaneidad, vocabulario y riqueza expresiva de Atenea.</p>
+
+            <!-- Temperatura -->
+            <div style="margin-bottom:16px;padding:12px 14px;background:rgba(255,255,255,0.02);border:1px solid var(--border);border-radius:var(--radius);">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                <label for="cerebro-temperatura" style="font-weight:600;font-size:13.5px;color:var(--text-primary);">🌡️ Temperatura (Creatividad y Sorpresa):</label>
+                <span id="cerebro-temperatura-val" class="badge" style="font-size:12px;padding:3px 10px;background:rgba(88,101,242,0.18);color:var(--accent);">0.70</span>
+              </div>
+              <input type="range" id="cerebro-temperatura" min="0.10" max="1.50" step="0.05" value="0.70" style="width:100%;margin:6px 0;" oninput="$('cerebro-temperatura-val').textContent = parseFloat(this.value).toFixed(2);">
+              <p class="nota" style="margin-top:6px;font-size:12px;line-height:1.5;">
+                <strong>¿Qué hace?:</strong> Determina el grado de riesgo y originalidad al elegir cada palabra.<br>
+                • <strong>Si lo subes (0.80 – 1.10):</strong> Atenea se vuelve mucho más ocurrente, suelta, bromista y platicona. <em>Atención:</em> Si superas 1.25 puede desvariar o inventar palabras.<br>
+                • <strong>Si lo bajas (0.20 – 0.40):</strong> Se vuelve ultra seria, formal, predecible y técnica (ideal para matemáticas estrictas).<br>
+                • <strong>Valor recomendado:</strong> <code>0.70 – 0.75</code> (el punto perfecto entre chispa mexicana natural y coherencia).
+              </p>
+            </div>
+
+            <!-- Top-P -->
+            <div style="margin-bottom:16px;padding:12px 14px;background:rgba(255,255,255,0.02);border:1px solid var(--border);border-radius:var(--radius);">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                <label for="cerebro-top-p" style="font-weight:600;font-size:13.5px;color:var(--text-primary);">🎯 Top-P (Nucleus Sampling):</label>
+                <span id="cerebro-top-p-val" class="badge" style="font-size:12px;padding:3px 10px;background:rgba(88,101,242,0.18);color:var(--accent);">0.80</span>
+              </div>
+              <input type="range" id="cerebro-top-p" min="0.10" max="1.00" step="0.05" value="0.80" style="width:100%;margin:6px 0;" oninput="$('cerebro-top-p-val').textContent = parseFloat(this.value).toFixed(2);">
+              <p class="nota" style="margin-top:6px;font-size:12px;line-height:1.5;">
+                <strong>¿Qué hace?:</strong> Filtra las opciones de palabras seleccionando solo aquellas cuya probabilidad acumulada alcanza este umbral.<br>
+                • <strong>Si lo subes (0.90 – 1.00):</strong> Qwen puede explorar todo su abanico léxico, refranes y modismos.<br>
+                • <strong>Si lo bajas (0.40 – 0.60):</strong> Descarta palabras poco usuales y solo usa vocabulario básico y seguro.<br>
+                • <strong>Valor recomendado:</strong> <code>0.80 – 0.85</code>.
+              </p>
+            </div>
+
+            <!-- Top-K & Min-P -->
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px;">
+              <div style="padding:12px 14px;background:rgba(255,255,255,0.02);border:1px solid var(--border);border-radius:var(--radius);">
+                <label for="cerebro-top-k" style="font-weight:600;font-size:13.5px;display:block;margin-bottom:6px;color:var(--text-primary);">🔢 Top-K (Candidatos por token):</label>
+                <input type="number" id="cerebro-top-k" min="1" max="100" step="1" value="20" style="width:100%;padding:6px 10px;margin-bottom:6px;">
+                <p class="nota" style="font-size:11.5px;line-height:1.4;">
+                  <strong>¿Qué hace?:</strong> Limita la competencia a los K tokens más probables.<br>
+                  • <strong>Subirlo (40–60):</strong> Mayor variedad de vocabulario.<br>
+                  • <strong>Bajarlo (5–10):</strong> Respuestas concisas y directas.<br>
+                  • <strong>Recomendado:</strong> <code>20</code>.
+                </p>
+              </div>
+
+              <div style="padding:12px 14px;background:rgba(255,255,255,0.02);border:1px solid var(--border);border-radius:var(--radius);">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                  <label for="cerebro-min-p" style="font-weight:600;font-size:13.5px;color:var(--text-primary);">🛡️ Min-P (Corte relativo):</label>
+                  <span id="cerebro-min-p-val" class="badge" style="font-size:11px;padding:2px 8px;">0.00</span>
+                </div>
+                <input type="range" id="cerebro-min-p" min="0.00" max="0.20" step="0.01" value="0.00" style="width:100%;margin:6px 0;" oninput="$('cerebro-min-p-val').textContent = parseFloat(this.value).toFixed(2);">
+                <p class="nota" style="font-size:11.5px;line-height:1.4;">
+                  <strong>¿Qué hace?:</strong> Descarta palabras cuya probabilidad sea menor a este % de la mejor palabra.<br>
+                  • <strong>Subirlo (0.05):</strong> Elimina palabras extrañas o incoherentes.<br>
+                  • <strong>Recomendado:</strong> <code>0.00 – 0.05</code>.
+                </p>
+              </div>
+            </div>
+
+            <!-- Presence & Repeat Penalty -->
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+              <div style="padding:12px 14px;background:rgba(255,255,255,0.02);border:1px solid var(--border);border-radius:var(--radius);">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                  <label for="cerebro-presence-penalty" style="font-weight:600;font-size:13.5px;color:var(--text-primary);">🔄 Presence Penalty (Frescura temática):</label>
+                  <span id="cerebro-presence-penalty-val" class="badge" style="font-size:11px;padding:2px 8px;">1.50</span>
+                </div>
+                <input type="range" id="cerebro-presence-penalty" min="0.00" max="2.00" step="0.10" value="1.50" style="width:100%;margin:6px 0;" oninput="$('cerebro-presence-penalty-val').textContent = parseFloat(this.value).toFixed(2);">
+                <p class="nota" style="font-size:11.5px;line-height:1.4;">
+                  <strong>¿Qué hace?:</strong> Penaliza hablar de temas que ya mencionó.<br>
+                  • <strong>Subirlo (1.4 – 1.8):</strong> Cambia de tema con fluidez y evita coletillas repetitivas.<br>
+                  • <strong>Bajarlo (0.0):</strong> Puede repetir la misma conclusión o saludo.<br>
+                  • <strong>Recomendado:</strong> <code>1.50</code>.
+                </p>
+              </div>
+
+              <div style="padding:12px 14px;background:rgba(255,255,255,0.02);border:1px solid var(--border);border-radius:var(--radius);">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                  <label for="cerebro-repeat-penalty" style="font-weight:600;font-size:13.5px;color:var(--text-primary);">🔁 Repeat Penalty (Anti-repetición):</label>
+                  <span id="cerebro-repeat-penalty-val" class="badge" style="font-size:11px;padding:2px 8px;">1.00</span>
+                </div>
+                <input type="range" id="cerebro-repeat-penalty" min="1.00" max="1.50" step="0.05" value="1.00" style="width:100%;margin:6px 0;" oninput="$('cerebro-repeat-penalty-val').textContent = parseFloat(this.value).toFixed(2);">
+                <p class="nota" style="font-size:11.5px;line-height:1.4;">
+                  <strong>¿Qué hace?:</strong> Castigo a repetir la misma palabra exacta en oraciones contiguas.<br>
+                  • <strong>Subirlo (1.10):</strong> Elimina redundancias gramaticales.<br>
+                  • <strong>Recomendado:</strong> <code>1.00 – 1.05</code>.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <!-- BLOQUE 2: RAZONAMIENTO Y EXTENSIÓN -->
+          <div class="config-bloque" style="margin-top:18px;">
+            <h3 style="margin-top:0;">🧠 Razonamiento Profundo (Thinking) y Extensión</h3>
+            <p class="nota">Configuración de análisis paso a paso y longitud de respuestas.</p>
+
+            <!-- Thinking -->
+            <div class="check" style="margin-bottom:12px;padding:10px 12px;background:rgba(255,255,255,0.02);border:1px solid var(--border);border-radius:var(--radius);">
+              <input type="checkbox" id="cerebro-thinking-habilitado" checked>
+              <label for="cerebro-thinking-habilitado" style="font-weight:600;font-size:13.5px;">💡 Activar razonamiento profundo (Thinking / Thought for Xs)</label>
+              <p class="nota" style="margin:4px 0 0 24px;font-size:12px;line-height:1.5;">
+                • <strong>Activado (Recomendado):</strong> En tareas complejas (guiones en inglés, código, análisis o planes), Qwen medita su razonamiento primero antes de responderte para asegurar máxima calidad.<br>
+                • <strong>Desactivado:</strong> Responde de inmediato sin reflexionar (más rápido, pero puede equivocarse en tareas de lógica pesada).
+              </p>
+            </div>
+
+            <!-- Max tokens & Max historial -->
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+              <div style="padding:12px 14px;background:rgba(255,255,255,0.02);border:1px solid var(--border);border-radius:var(--radius);">
+                <label for="cerebro-max-tokens" style="font-weight:600;font-size:13.5px;display:block;margin-bottom:6px;color:var(--text-primary);">📝 Longitud Máxima (Max Tokens):</label>
+                <input type="number" id="cerebro-max-tokens" min="256" max="4096" step="128" value="3500" style="width:100%;padding:6px 10px;margin-bottom:6px;">
+                <p class="nota" style="font-size:11.5px;line-height:1.4;">
+                  <strong>¿Qué hace?:</strong> Cantidad máxima de palabras que puede redactar en un solo mensaje.<br>
+                  • <strong>Subirlo (3500–4000):</strong> Ideal para entregar tareas completas, guiones y documentos sin cortarse.<br>
+                  • <strong>Bajarlo (500):</strong> Respuestas breves.<br>
+                  • <strong>Recomendado:</strong> <code>3500</code>.
+                </p>
+              </div>
+
+              <div style="padding:12px 14px;background:rgba(255,255,255,0.02);border:1px solid var(--border);border-radius:var(--radius);">
+                <label for="cerebro-max-historial" style="font-weight:600;font-size:13.5px;display:block;margin-bottom:6px;color:var(--text-primary);">💬 Memoria de Conversación (Historial):</label>
+                <input type="number" id="cerebro-max-historial" min="4" max="30" step="1" value="10" style="width:100%;padding:6px 10px;margin-bottom:6px;">
+                <p class="nota" style="font-size:11.5px;line-height:1.4;">
+                  <strong>¿Qué hace?:</strong> Cuántos mensajes anteriores recuerda en la conversación activa.<br>
+                  • <strong>Subirlo (15–20):</strong> Recuerda detalles de hace muchas preguntas, pero la GPU tarda un poco más en leerlo.<br>
+                  • <strong>Recomendado:</strong> <code>10 – 12</code> mensajes.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <!-- BLOQUE 3: HARDWARE Y GAMING -->
+          <div class="config-bloque" style="margin-top:18px;">
+            <h3 style="margin-top:0;">⚡ Hardware, GPU y Margen para Juegos (NVIDIA RTX 3080)</h3>
+            <p class="nota">Protección de recursos para que Atenea corra veloz sin quitarle FPS a tus juegos ni saturar tu tarjeta gráfica.</p>
+
+            <!-- Fit target -->
+            <div style="margin-bottom:14px;padding:12px 14px;background:rgba(255,255,255,0.02);border:1px solid var(--border);border-radius:var(--radius);">
+              <label for="cerebro-fit-target" style="font-weight:600;font-size:13.5px;display:block;margin-bottom:6px;color:var(--text-primary);">🎮 Margen de VRAM Libre para Juegos (Fit Target en MiB):</label>
+              <input type="number" id="cerebro-fit-target" min="1024" max="6144" step="256" value="4096" style="width:100%;padding:6px 10px;margin-bottom:6px;">
+              <p class="nota" style="font-size:12px;line-height:1.5;">
+                <strong>¿Qué hace?:</strong> Cantidad de memoria de video (VRAM) de tu RTX 3080 (10 GB) que se reserva <strong>exclusivamente para tus videojuegos y Windows</strong>.<br>
+                • <strong>En 4096 MiB (4 GB - Recomendado):</strong> Atenea usa ~5.5 GB de VRAM y te deja <strong>4.4 GB limpios para jugar</strong>. Cero caídas de frames en Valorant, Rocket League o juegos AAA, y NZXT CAM no marcará 100%.<br>
+                • <strong>Si lo bajas a 1536 MiB:</strong> El modelo ocupa más VRAM (~8.5 GB), acelerando un poco más la velocidad pero arriesgándote a que los juegos se traben por falta de memoria gráfica.
+              </p>
+            </div>
+
+            <!-- Context size & Cache type -->
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;">
+              <div style="padding:12px 14px;background:rgba(255,255,255,0.02);border:1px solid var(--border);border-radius:var(--radius);">
+                <label for="cerebro-ctx-size" style="font-weight:600;font-size:13.5px;display:block;margin-bottom:6px;color:var(--text-primary);">📏 Tamaño de Contexto en VRAM:</label>
+                <select id="cerebro-ctx-size" style="width:100%;padding:6px 10px;">
+                  <option value="4096">4,096 tokens (Mínimo consumo)</option>
+                  <option value="8192" selected>8,192 tokens (Recomendado)</option>
+                  <option value="16384">16,384 tokens (Proyectos enormes)</option>
+                </select>
+                <p class="nota" style="margin-top:6px;font-size:11.5px;line-height:1.4;">
+                  Capacidad de memoria inmediata de trabajo de llama-server. 8192 es el equilibrio perfecto.
+                </p>
+              </div>
+
+              <div style="padding:12px 14px;background:rgba(255,255,255,0.02);border:1px solid var(--border);border-radius:var(--radius);">
+                <label for="cerebro-cache-type" style="font-weight:600;font-size:13.5px;display:block;margin-bottom:6px;color:var(--text-primary);">🗜️ Compresión de Caché KV:</label>
+                <select id="cerebro-cache-type" style="width:100%;padding:6px 10px;">
+                  <option value="q8_0" selected>q8_0 (8 bits - Ahorra 3 GB VRAM)</option>
+                  <option value="f16">f16 (16 bits - Sin compresión)</option>
+                </select>
+                <p class="nota" style="margin-top:6px;font-size:11.5px;line-height:1.4;">
+                  Comprime la memoria de atención en la GPU sin perder precisión.
+                </p>
+              </div>
+            </div>
+
+            <!-- Flash Attention -->
+            <div class="check" style="padding:10px 12px;background:rgba(255,255,255,0.02);border:1px solid var(--border);border-radius:var(--radius);">
+              <input type="checkbox" id="cerebro-flash-attn" checked>
+              <label for="cerebro-flash-attn" style="font-weight:600;font-size:13.5px;">⚡ Flash Attention en núcleos Tensor de NVIDIA</label>
+              <p class="nota" style="margin:4px 0 0 24px;font-size:11.5px;">
+                Acelera matemáticamente el procesamiento en GPUs RTX. Mantener siempre activado.
+              </p>
+            </div>
+          </div>
+
+          <div class="botones" style="margin-top:18px;">
+            <button id="guardar-cerebro" class="primary" style="padding:10px 24px;font-size:14px;font-weight:600;">💾 Guardar configuración de Qwen</button>
+          </div>
+          <p class="nota" style="margin-top:8px;">Los cambios de muestreo y razonamiento se aplican de inmediato en tu siguiente mensaje. Los ajustes de VRAM de hardware se consolidan para el motor local.</p>
         </div>
 
         <!-- Subvista: Inicio y arranque -->
@@ -4928,6 +5144,26 @@
           aplicarPreferenciaCierre();
         }
       }
+      if (c.cerebro) {
+        var cr = c.cerebro;
+        var setVal = function(id, v) { var el = $(id); if (el) el.value = v; };
+        var setChk = function(id, b) { var el = $(id); if (el) el.checked = !!b; };
+        var setTxt = function(id, t) { var el = $(id); if (el) el.textContent = t; };
+
+        if (cr.temperatura !== undefined) { setVal("cerebro-temperatura", cr.temperatura); setTxt("cerebro-temperatura-val", parseFloat(cr.temperatura).toFixed(2)); }
+        if (cr.top_p !== undefined) { setVal("cerebro-top-p", cr.top_p); setTxt("cerebro-top-p-val", parseFloat(cr.top_p).toFixed(2)); }
+        if (cr.top_k !== undefined) setVal("cerebro-top-k", cr.top_k);
+        if (cr.min_p !== undefined) { setVal("cerebro-min-p", cr.min_p); setTxt("cerebro-min-p-val", parseFloat(cr.min_p).toFixed(2)); }
+        if (cr.presence_penalty !== undefined) { setVal("cerebro-presence-penalty", cr.presence_penalty); setTxt("cerebro-presence-penalty-val", parseFloat(cr.presence_penalty).toFixed(2)); }
+        if (cr.repeat_penalty !== undefined) { setVal("cerebro-repeat-penalty", cr.repeat_penalty); setTxt("cerebro-repeat-penalty-val", parseFloat(cr.repeat_penalty).toFixed(2)); }
+        if (cr.thinking_habilitado !== undefined) setChk("cerebro-thinking-habilitado", cr.thinking_habilitado);
+        if (cr.max_tokens !== undefined) setVal("cerebro-max-tokens", cr.max_tokens);
+        if (cr.max_historial !== undefined) setVal("cerebro-max-historial", cr.max_historial);
+        if (cr.fit_target !== undefined) setVal("cerebro-fit-target", cr.fit_target);
+        if (cr.ctx_size !== undefined) setVal("cerebro-ctx-size", cr.ctx_size);
+        if (cr.flash_attn !== undefined) setChk("cerebro-flash-attn", cr.flash_attn);
+        if (cr.cache_type_k !== undefined) setVal("cerebro-cache-type", cr.cache_type_k);
+      }
       try {
         var em = await api("/estado/modelo");
         var juego = !!(em && (em.perfil === "juego" || em.gaming || em.modo_juego));
@@ -5860,6 +6096,42 @@
   if ($("sistema-iniciar-con-windows")) {
     $("sistema-iniciar-con-windows").onchange = function () {
       if (gsys) gsys.click();
+    };
+  }
+
+  var gcerebro = $("guardar-cerebro");
+  if (gcerebro) {
+    gcerebro.onclick = async function () {
+      var boton = this; boton.disabled = true;
+      try {
+        var payload = {
+          confirmar: true,
+          temperatura: parseFloat($("cerebro-temperatura") ? $("cerebro-temperatura").value : "0.70"),
+          top_p: parseFloat($("cerebro-top-p") ? $("cerebro-top-p").value : "0.80"),
+          top_k: parseInt($("cerebro-top-k") ? $("cerebro-top-k").value : "20", 10),
+          min_p: parseFloat($("cerebro-min-p") ? $("cerebro-min-p").value : "0.0"),
+          presence_penalty: parseFloat($("cerebro-presence-penalty") ? $("cerebro-presence-penalty").value : "1.50"),
+          repeat_penalty: parseFloat($("cerebro-repeat-penalty") ? $("cerebro-repeat-penalty").value : "1.00"),
+          thinking_habilitado: $("cerebro-thinking-habilitado") ? !!$("cerebro-thinking-habilitado").checked : true,
+          max_tokens: parseInt($("cerebro-max-tokens") ? $("cerebro-max-tokens").value : "3500", 10),
+          max_historial: parseInt($("cerebro-max-historial") ? $("cerebro-max-historial").value : "10", 10),
+          fit_target: parseInt($("cerebro-fit-target") ? $("cerebro-fit-target").value : "4096", 10),
+          ctx_size: parseInt($("cerebro-ctx-size") ? $("cerebro-ctx-size").value : "8192", 10),
+          flash_attn: $("cerebro-flash-attn") ? !!$("cerebro-flash-attn").checked : true,
+          cache_type_k: $("cerebro-cache-type") ? $("cerebro-cache-type").value : "q8_0",
+          cache_type_v: $("cerebro-cache-type") ? $("cerebro-cache-type").value : "q8_0"
+        };
+        await api("/configuracion/cerebro", {
+          method: "POST",
+          body: JSON.stringify(payload)
+        });
+        mostrarAlerta("Configuración de Qwen 35B guardada y aplicada con éxito", "exito");
+        mensaje("Configuración del motor Qwen guardada y activa.", "aten");
+      } catch (e) {
+        mostrarAlerta("Error guardando configuración de Qwen: " + e.message, "error");
+      } finally {
+        boton.disabled = false;
+      }
     };
   }
 

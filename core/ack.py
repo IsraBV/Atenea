@@ -94,13 +94,5 @@ def acuse_para(accion: str, parametros: dict[str, Any] | None) -> str:
     if accion in {"abrir_pestanas", "open_tabs"}:
         return "Vale, abriendo las pestañas en el navegador."
     if accion in {"conversacion", "desconocido"}:
-        txt = str(p.get("texto", "") or "").strip()
-        try:
-            from brain.qwen import es_trabajo_o_tarea_compleja
-            if es_trabajo_o_tarea_compleja(txt):
-                return random.choice(_RELLENO_PENSAMIENTO)  # nosec B311
-        except Exception:
-            if len(txt) > 80:
-                return random.choice(_RELLENO_PENSAMIENTO)  # nosec B311
         return ""
     return ""

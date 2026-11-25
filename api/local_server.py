@@ -1359,6 +1359,7 @@ def crear_app(
             },
             "voz": voz_estado,
             "sistema": config_panel.leer_sistema(base_config),
+            "cerebro": config_panel.leer_llm(base_config),
         }
 
     @app.post("/configuracion/apps", dependencies=dependencia)
@@ -1475,6 +1476,34 @@ def crear_app(
             resultado="configuracion sistema actualizada",
         )
         return {"ok": True, "sistema": sistema}
+
+    @app.get("/configuracion/cerebro", dependencies=dependencia)
+    def configuracion_cerebro() -> dict[str, Any]:
+        return {"ok": True, "cerebro": config_panel.leer_llm(base_config)}
+
+    @app.post("/configuracion/cerebro", dependencies=dependencia)
+    def configurar_cerebro(p: dict[str, Any]) -> dict[str, Any]:
+        if not bool(p.get("confirmar")):
+            raise HTTPException(status_code=400, detail="falta la confirmacion explicita")
+        valores = {k: v for k, v in p.items() if k != "confirmar"}
+        nuevo = config_panel.guardar_llm(valores, base_config)
+        cerebro = getattr(orch, "cerebro", None)
+        if cerebro:
+            cliente = getattr(cerebro, "_cliente", None) or getattr(cerebro, "cliente", None)
+            if cliente and hasattr(cliente, "config"):
+                for k, v in valores.items():
+                    try:
+                        setattr(cliente.config, k, v)
+                    except Exception:
+                        pass
+        orch.auditar(
+            accion="_configuracion_cerebro",
+            parametros={"claves": sorted(valores.keys()), "origen": "panel", "confirmada": True},
+            nivel=1,
+            decision="aceptada",
+            resultado="configuracion cerebro Qwen actualizada",
+        )
+        return {"ok": True, "cerebro": nuevo}
 
     @app.get("/voz/voces", dependencies=dependencia)
     def voz_listar_voces() -> dict[str, Any]:
