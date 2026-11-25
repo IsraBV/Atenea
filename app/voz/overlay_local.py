@@ -396,6 +396,10 @@ class OverlayLocal:
         self._ultimo_evento_usuario: float = time.time()
         self._ultima_curiosidad: float = time.time()
         self._curiosidad_en_curso: bool = False
+        self._ultima_iniciativa: str = ""
+        self._historial_iniciativas: tuple[str, ...] = ()
+        self._temas_recientes: tuple[str, ...] = ()
+        self._actividad_actual: str = ""
 
     def disponible(self) -> bool:
         return tk is not None
@@ -2009,78 +2013,142 @@ class OverlayLocal:
         self._ultimo_evento_usuario = time.time()
 
     def _loop_curiosidad_proactiva(self) -> None:
-        """Hilo de fondo que despierta la curiosidad de Atenea tras minutos de silencio."""
+        """Curiosity Engine: decide con contexto, no por reloj ni por NPC."""
+        from core import config_panel
+
         while not self._stop.is_set():
             time.sleep(25)
             if self._stop.is_set():
                 break
             try:
-                from core import config_panel
                 voz = config_panel.leer_voz()
                 if not bool(voz.get("curiosidad_proactiva", True)):
                     continue
-                minutos_limite = float(voz.get("intervalo_curiosidad_minutos", 6) or 6)
-                segundos_inactividad = max(60.0, minutos_limite * 60.0)
+                motor = MotorIniciativa(
+                    silencio_minutos=max(
+                        5.0, float(voz.get("intervalo_curiosidad_minutos", 12) or 12)
+                    ),
+                    cooldown_minutos=float(
+                        voz.get("iniciativa_cooldown_minutos", 30) or 30
+                    ),
+                    confianza_minima=float(
+                        voz.get("iniciativa_confianza_minima", 0.75) or 0.75
+                    ),
+                    permitir_en_juego=not bool(
+                        voz.get("iniciativa_no_interrumpir_juego", True)
+                    ),
+                )
 
-                ahora = time.time()
-                inactivo_desde = ahora - self._ultimo_evento_usuario
-                desde_ultima_curiosidad = ahora - self._ultima_curiosidad
+                actividad = ""
+                visibles = False
+                try:
+                    from app.voz import vision_local
+                    tel = vision_local.obtener_telemetria()
+                    actividad = str(tel.get("activa", "")).strip()
+                    visibles = bool(vision_local.cargar_monitores_visibles())
+                except Exception:  # noqa: BLE001, S110  # nosec B110 - telemetria opcional
+                    pass
+                self._actividad_actual = actividad
+                confianza = 0.86 if (actividad or visibles) else 0.55
 
-                if inactivo_desde >= segundos_inactividad and desde_ultima_curiosidad >= segundos_inactividad:
-                    self._disparar_curiosidad_proactiva()
-            except Exception:
+                estado = EstadoIniciativa(
+                    last_interaction=self._ultimo_evento_usuario,
+                    current_activity=actividad,
+                    recent_topics=tuple(self._temas_recientes),
+                    last_initiative=self._ultima_iniciativa,
+                    last_initiative_at=self._ultima_curiosidad,
+                    user_is_busy=bool(self._procesando_voz or self._grabando_voz),
+                    historial=tuple(self._historial_iniciativas),
+                )
+                decision = motor.decidir(
+                    estado,
+                    confianza=confianza,
+                    en_juego=self._perfil_solicitado == perfiles_qwen.JUEGO,
+                )
+                if decision.should_speak:
+                    self._disparar_iniciativa(decision, actividad, visibles)
+            except Exception:  # noqa: BLE001, S110  # nosec B110 - bucle best-effort
                 pass
 
-    def _disparar_curiosidad_proactiva(self) -> None:
-        if self._curiosidad_en_curso:
+    def _disparar_iniciativa(
+        self, decision: DecisionIniciativa, actividad: str, visibles: bool
+    ) -> None:
+        if self._curiosidad_en_curso or not decision.should_speak:
             return
         self._curiosidad_en_curso = True
         self._ultima_curiosidad = time.time()
         self._ultimo_evento_usuario = time.time()
+        self._ultima_iniciativa = decision.initiative
+        self._historial_iniciativas = tuple(self._historial_iniciativas) + (
+            decision.initiative,
+        )
 
         def tarea() -> None:
             try:
-                from app.voz import vision_local
-                tel = vision_local.obtener_telemetria()
-                activa = str(tel.get("activa", "")).strip()
-                visibles = bool(vision_local.cargar_monitores_visibles())
-
-                pregunta = self._generar_pregunta_curiosidad(activa, visibles)
-                if not pregunta:
+                frase = self._generar_frase_iniciativa(decision, actividad, visibles)
+                if not frase:
                     return
 
-                # Mostrar sutilmente en subtítulo del overlay
-                self.mostrar(f"Atenea: {pregunta}")
+                self.mostrar(f"Atenea: {frase}")
 
-                # Registrar en el chat activo del panel
                 token = self._token or _leer_token()
                 if token:
                     _api_post(
                         self._base,
                         "/chat/mensaje_asistente",
                         token,
-                        {"mensaje": pregunta},
+                        {"mensaje": frase},
                         timeout=3.0,
                     )
 
-                # Hablar por TTS si está habilitado
                 try:
                     from core import config_panel
                     voz = config_panel.leer_voz()
                     if bool(voz.get("tts_habilitado")):
                         from app.voz import tts_local
                         tts_local.hablar(
-                            pregunta,
+                            frase,
                             voz_nombre=str(voz.get("tts_voz") or ""),
                             velocidad=int(voz.get("tts_velocidad") or 0),
                             reproducir_local=True,
                         )
-                except Exception:
+                except Exception:  # noqa: BLE001, S110  # nosec B110 - TTS opcional
                     pass
             finally:
                 self._curiosidad_en_curso = False
 
-        threading.Thread(target=tarea, daemon=True, name="atenea-disparo-curiosidad").start()
+        threading.Thread(
+            target=tarea, daemon=True, name="atenea-disparo-iniciativa"
+        ).start()
+
+    def _generar_frase_iniciativa(
+        self, decision: DecisionIniciativa, actividad: str, visibles: bool
+    ) -> str:
+        """Qwen local escribe la frase desde el evento; nunca un guion fijo."""
+        try:
+            from brain.qwen import crear_cerebro_qwen
+
+            cerebro = crear_cerebro_qwen()
+            prompt = (
+                f"[EVENTO CONTEXTUAL] {decision.message}\n"
+                f"[ACTIVIDAD OBSERVADA] {actividad or 'desconocida'}\n"
+                f"[MONITORES COMPARTIDOS] {'si' if visibles else 'no'}\n"
+                f"[INTENCION] {decision.initiative}\n"
+                "[OBJETIVO] expresarlo con una sola frase natural, cercana y genuina.\n"
+                "[RESTRICCION] máximo 25 palabras; sin saludo genérico; sin '¿cómo vas?'; "
+                "sin decir que es automática; sin marcas internas ni etiquetas."
+            )
+            r = cerebro.conversar_detalle(prompt, origen_voz=True)
+            frase = r.get("texto") if isinstance(r, dict) else r
+            frase = str(frase or "").strip()
+            frase = re.sub(r"\[\[\s*PERFIL[^\]]*\]\]", "", frase, flags=re.IGNORECASE)
+            frase = re.sub(r"\[emocion:[^\]]+\]", "", frase, flags=re.IGNORECASE).strip()
+            if 3 <= len(frase) <= 220:
+                return frase
+        except Exception:  # noqa: BLE001, S110  # nosec B110 - fallback determinista
+            pass
+        # Si el motor local no responde, se mantiene la frase de respaldo de siempre.
+        return self._generar_pregunta_curiosidad(actividad, visibles)
 
     def _generar_pregunta_curiosidad(self, activa: str, monitores_verdes: bool) -> str:
         import random

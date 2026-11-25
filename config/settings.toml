@@ -14,15 +14,21 @@ max_acciones_n2_n3_por_minuto = 10
 sin_confirmacion = true
 
 # D27/R5: excepcion opt-in y revocable para comandos de voz N1 (panel).
-# Solo relaja confirmacion cuando la accion viene de voz y es N1; N2/N3 nunca.
+# En la practica la voz relaja N1 y N2; N3 (borrar, terminal, instalar...)
+# siempre pide confirmacion, salvo en el modo desarrollador con caducidad.
+# El modo se cambia desde el chat con configurar_confirmacion(modo=...).
 [voz]
 n1_sin_confirmacion = true
 stt_habilitado = true
 stt_idioma = "es"
+stt_modelo = "large-v3-turbo"
 tts_habilitado = true
 overlay_habilitado = true
 curiosidad_proactiva = true
-intervalo_curiosidad_minutos = 6
+intervalo_curiosidad_minutos = 12
+iniciativa_confianza_minima = 0.75
+iniciativa_cooldown_minutos = 30
+iniciativa_no_interrumpir_juego = true
 ocr_habilitado = true
 ocr_fps_habilitado = true
 ocr_chat_habilitado = false
