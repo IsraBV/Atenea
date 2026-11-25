@@ -742,10 +742,9 @@ class CerebroQwen(Brain):
             for h in (historial or [])
             if str(h.get("content") or h.get("texto") or "").strip()
         ]
-        hist_len = 4 if origen_voz else 8
         mensajes = [
             {"role": "system", "content": sistema},
-            *hist[-hist_len:],
+            *hist[-12:],
             {"role": "user", "content": contenido},
         ]
         max_tokens = int(getattr(cliente.config, "max_tokens", 1500) or 1500)
@@ -760,7 +759,7 @@ class CerebroQwen(Brain):
         elif not es_tarea_o_redaccion:
             max_tokens = min(max_tokens, 450)
         else:
-            max_tokens = max(1000, min(max_tokens, 2048))
+            max_tokens = max(2500, min(max_tokens, 4096))
         temp = float(getattr(cliente.config, "temperatura", 0.75) or 0.75)
         return self._texto_respuesta_detalle(
             cliente,
