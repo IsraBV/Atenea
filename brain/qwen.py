@@ -530,9 +530,12 @@ class CerebroQwen(Brain):
             config_thinking = bool(getattr(cliente.config, "thinking_habilitado", True))
 
             # Thinking selectivo de alta fidelidad:
-            # - Tareas importantes, tareas escolares, código, proyectos, guiones, análisis: SIEMPRE piensa con máxima calidad.
-            # - Saludos, plática casual, confirmaciones o preguntas simples: responde directo en 1-2s sin tokens innecesarios.
-            thinking = config_thinking and es_complejo
+            # - Voz prioriza latencia ultra baja (<1.5s): NUNCA genera thinking en comandos por voz.
+            # - Tareas complejas por texto: piensa con máxima calidad.
+            if origen_voz:
+                thinking = False
+            else:
+                thinking = config_thinking and es_complejo
 
             cuerpo: dict[str, Any] = {
                 "messages": mensajes,
@@ -739,16 +742,16 @@ class CerebroQwen(Brain):
             for h in (historial or [])
             if str(h.get("content") or h.get("texto") or "").strip()
         ]
+        hist_len = 4 if origen_voz else 8
         mensajes = [
             {"role": "system", "content": sistema},
-            *hist[-12:],
+            *hist[-hist_len:],
             {"role": "user", "content": contenido},
         ]
         max_tokens = int(getattr(cliente.config, "max_tokens", 1500) or 1500)
         es_tarea_o_redaccion = bool(
             es_trabajo_o_tarea_compleja(texto, historial)
             or _PATRONES_CONVERSACION_NARRATIVA.search(texto)
-            or len(texto.split()) >= 10
             or any(k in texto.lower() for k in ("guion", "guión", "speaking", "tarea", "presentacion", "presentación", "código", "codigo", "plan", "explica", "redacta", "pantalla", "ves", "viendo", "imagen", "captura", "monitor", "video", "vídeo", "foto"))
             or bool(imagenes)
         )
@@ -757,7 +760,7 @@ class CerebroQwen(Brain):
         elif not es_tarea_o_redaccion:
             max_tokens = min(max_tokens, 450)
         else:
-            max_tokens = max(2500, min(max_tokens, 4096))
+            max_tokens = max(1000, min(max_tokens, 2048))
         temp = float(getattr(cliente.config, "temperatura", 0.75) or 0.75)
         return self._texto_respuesta_detalle(
             cliente,
