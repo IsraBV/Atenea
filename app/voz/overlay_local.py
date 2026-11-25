@@ -428,6 +428,9 @@ class OverlayLocal:
             pass
 
     def _guardar_volumen_async(self, nuevo: int) -> None:
+        self._volumen_voz = nuevo
+        if hasattr(self, "config") and isinstance(self.config, dict):
+            self.config["tts_volumen"] = nuevo
         def _bg() -> None:
             token = self._token or self._cfg("auth_token", "") or _leer_token()
             _api_post(self._base, "/voz/volumen", token, {"volumen": nuevo}, timeout=5.0)
