@@ -2032,37 +2032,53 @@ class OverlayLocal:
     def _generar_pregunta_curiosidad(self, activa: str, monitores_verdes: bool) -> str:
         import random
         act_lower = activa.lower()
+
+        # Si los monitores están en privado (rojo), proponer proactivamente ver su pantalla
+        if not monitores_verdes and random.random() < 0.65:
+            opciones_pedir_pantalla = [
+                "Oye Israel, ¿me dejas ver qué estás haciendo en tu pantalla? Si quieres pon tu monitor en verde para echarle un ojo.",
+                "Israel, ¿qué andas viendo de bueno? Pon tu monitor en verde en el overlay un ratito y te hago compañía.",
+                "Oye Israel, andas muy metido... ¿me dejas ver tu pantalla para ver qué andas armando?",
+                "¿Qué tienes abierto en pantalla, Israel? Pon tu monitor en verde si quieres que lo revise contigo.",
+            ]
+            return random.choice(opciones_pedir_pantalla)
+
         if any(k in act_lower for k in ("visual studio", "code", "terminal", "powershell", "python", "git", "sublime", "pycharm")):
             opciones = [
-                "Oye Israel, ¿cómo vas con el código? ¿Se dejó compilar o te está dando lata?",
-                "¿Qué onda Israel? ¿Cómo va esa función? ¿Ocupas que te ayude a revisar algo de la lógica?",
-                "Israel, te veo bien concentrado programando. ¿Todo jalando bien con el proyecto?",
+                "Oye Israel, ¿qué módulo estás armando ahorita en el código?",
+                "¿Qué onda Israel? ¿Se dejó compilar esa función o te está dando lata?",
+                "Israel, te veo bien concentrado programando. ¿Ocupas que te ayude a revisar algo de la lógica?",
+                "Oye Israel, ¿qué feature le andas metiendo hoy al proyecto?",
             ]
         elif any(k in act_lower for k in ("batman", "arkham", "counter", "cs2", "god of war", "steam", "valorant", "minecraft", "fortnite", "game", "juego", "deadpool")):
             opciones = [
-                "¡Qué onda Israel! Te veo bien metido en la partida. ¿Cómo vas, vas ganando o está pesado el juego?",
-                "¡Esa partida se ve intensa! ¿Cómo vas en esa misión, Israel?",
-                "Oye Israel, ¿qué tal te está pareciendo la partida? ¡Rómpela!",
+                "¡Qué buena partida, Israel! ¿Qué tal va la racha hoy?",
+                "¡Esa misión se ve intensa! ¿En qué parte del juego vas, Israel?",
+                "Oye Israel, ¡esa jugada se ve buena! ¡Rómpela en esa partida!",
+                "¿Qué tal se siente ese juego, Israel? ¿Está entretenida la campaña?",
             ]
         elif any(k in act_lower for k in ("youtube", "twitch", "netflix", "video", "kick")):
             opciones = [
-                "Oye Israel, ¿qué estás viendo de bueno? ¿Está entretenido el video?",
+                "Oye Israel, ¿qué estás viendo de bueno? ¿De qué trata el video?",
                 "¿Qué tal ese video, Israel? ¿Andas descansando un ratito o aprendiendo algo nuevo?",
+                "Oye Israel, ¿está interesante lo que estás viendo o buscamos otra cosa?",
             ]
         elif any(k in act_lower for k in ("discord", "whatsapp", "telegram")):
             opciones = [
                 "Oye Israel, ¿con quién platicas tan entretenido o qué cuentan de bueno en el chat?",
+                "¿Qué se cuenta de bueno en Discord hoy, Israel?",
             ]
         elif any(k in act_lower for k in ("word", "excel", "powerpoint", "docs", "classroom", "tareas")):
             opciones = [
-                "Israel, ¿cómo vas con esa tarea o presentación? Si ocupas que te redacte algo o te revise el guion me dices, ¿va?",
-                "Oye Israel, ¿cómo va ese documento? ¿Ya casi terminas o quieres una mano?",
+                "Israel, si ocupas que te redacte algo para esa presentación o te arme un guion, me dices y le damos.",
+                "Oye Israel, ¿de qué materia es esa tarea? Si quieres una mano con las ideas me avisas.",
+                "¿Qué tal ese documento, Israel? Si quieres que le eche un ojo a la redacción aquí ando.",
             ]
         else:
             opciones = [
-                "Oye Israel, andas muy calladito... ¿En qué andas trabajando ahorita?",
-                "¡Qué onda Israel! ¿Cómo vas con lo tuyo hoy?",
-                "Oye Israel, ¿todo bien por allá? Cuéntame cómo vas.",
+                "Oye Israel, andas muy calladito... ¿en qué andas trabajando ahorita?",
+                "¿Qué plan traemos para hoy, Israel? ¿Qué andas armando?",
+                "Oye Israel, ¿qué estás haciendo de interesante en la compu hoy?",
             ]
         return random.choice(opciones)
 

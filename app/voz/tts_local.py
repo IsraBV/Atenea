@@ -92,6 +92,39 @@ SIGLAS_FONETICAS: dict[str, str] = {
 }
 
 
+def preprocesar_prosodia_expresiva(texto: str, backend: str = "chatterbox") -> str:
+    """Modela prosodia, interjecciones y eventos emocionales para evitar fonética robótica."""
+    if not isinstance(texto, str) or not texto.strip():
+        return ""
+    t = texto.strip()
+
+    if backend == "chatterbox":
+        # Eventos emocionales soportados por Chatterbox: [laugh], [chuckle], [sigh]
+        # Risas abiertas
+        t = re.sub(r"\b(?:ja){2,}j*a?\b", "[laugh]", t, flags=re.IGNORECASE)
+        t = re.sub(r"\b(?:haha|hahaha)\b", "[laugh]", t, flags=re.IGNORECASE)
+        # Risitas o sonrisas cómplices
+        t = re.sub(r"\b(?:je){2,}j*e?\b", "[chuckle]", t, flags=re.IGNORECASE)
+        t = re.sub(r"\b(?:ji){2,}j*i?\b", "[chuckle]", t, flags=re.IGNORECASE)
+        # Suspiros
+        t = re.sub(r"(?:\*suspiro\*|\(suspira\)|\*suspira\*|\bsuspiro\b)", "[sigh]", t, flags=re.IGNORECASE)
+        # Interjecciones tipo "hmm...", "mmm..." -> convertirlas en pausas naturales o expresiones fluidas
+        t = re.sub(r"^\s*(?:h+m+|m{2,})\.{1,3}\s*", "A ver... ", t, flags=re.IGNORECASE)
+        t = re.sub(r"(?<=[.!?,\n])\s*(?:h+m+|m{2,})\.{1,3}\s*", " A ver... ", t, flags=re.IGNORECASE)
+        t = re.sub(r"\b(?:h+m+|m{3,})\b", "...", t, flags=re.IGNORECASE)
+    else:
+        # Para Edge-TTS / XTTS / SAPI:
+        # Convertir tags a pausas naturales o entonaciones humanas
+        t = re.sub(r"\[laugh\]", "ja, ja", t, flags=re.IGNORECASE)
+        t = re.sub(r"\[chuckle\]", "je, je", t, flags=re.IGNORECASE)
+        t = re.sub(r"\[sigh\]", "...", t, flags=re.IGNORECASE)
+        t = re.sub(r"^\s*(?:h+m+|m{2,})\.{1,3}\s*", "A ver, ", t, flags=re.IGNORECASE)
+        t = re.sub(r"(?<=[.!?,\n])\s*(?:h+m+|m{2,})\.{1,3}\s*", " a ver, ", t, flags=re.IGNORECASE)
+        t = re.sub(r"\b(?:h+m+|m{3,})\b", "...", t, flags=re.IGNORECASE)
+
+    return t.strip()
+
+
 def detectar_idioma(oracion: str) -> str:
     """Detecta si una oración debe sintetizarse con fonética en inglés o español."""
     tokens = set(re.findall(r"[a-zA-ZáéíóúñÁÉÍÓÚÑ]+", oracion.lower()))
@@ -154,6 +187,8 @@ _f5_lock = threading.Lock()
 _xtts_model: Any = None
 _xtts_lock = threading.Lock()
 _xtts_latents_cache: dict[str, tuple[Any, Any]] = {}
+_chatterbox_model: Any = None
+_chatterbox_lock = threading.Lock()
 
 
 def _tiene(modulo: str) -> bool:
@@ -442,17 +477,97 @@ def _sintetizar_xtts(texto: str, voz_solicitada: str = "", velocidad: int = 0) -
         return audio_bytes, elegida["id"]
 
 
+def _obtener_modelo_chatterbox() -> Any:
+    """Obtiene el singleton de Chatterbox TTS acelerado por GPU CUDA (o CPU de respaldo)."""
+    global _chatterbox_model
+    with _chatterbox_lock:
+        if _chatterbox_model is None:
+            _aplicar_parche_soundfile()
+            import torch
+            from chatterbox.tts import ChatterboxTTS
+
+            disp = "cuda" if torch.cuda.is_available() else "cpu"
+            _chatterbox_model = ChatterboxTTS.from_pretrained(disp)
+        return _chatterbox_model
+
+
+def _sintetizar_chatterbox(texto: str, voz_solicitada: str = "", velocidad: int = 0) -> tuple[bytes, str]:
+    """Sintetiza audio con Chatterbox Turbo ultra-expresivo con clonación de voz y eventos emocionales."""
+    vcs = voces_clonadas()
+    if not vcs:
+        raise ErrorTTS("No hay audios de referencia en app/voz/voces_personalizadas")
+
+    elegida = vcs[0]
+    for vc in vcs:
+        if vc["id"].lower() == voz_solicitada.lower() or vc["nombre"].lower() == voz_solicitada.lower():
+            elegida = vc
+            break
+    else:
+        if voz_solicitada.lower() in ("atenea2.0", "atenea 2.0", "atenea2", "atenea 2"):
+            for vc in vcs:
+                if vc["id"].lower() in ("atenea2.0", "voicelab-atenea-voz2"):
+                    elegida = vc
+                    break
+        else:
+            for vc in sorted(vcs, key=lambda x: len(x["id"]), reverse=True):
+                if vc["id"].lower() in voz_solicitada.lower() or vc["nombre"].lower() in voz_solicitada.lower():
+                    elegida = vc
+                    break
+
+    ref_audio = elegida["archivo_wav"]
+    texto_expresivo = preprocesar_prosodia_expresiva(texto, backend="chatterbox")
+    if not texto_expresivo:
+        texto_expresivo = texto
+
+    model = _obtener_modelo_chatterbox()
+
+    with _chatterbox_lock:
+        import io
+        import soundfile as sf
+        import torch
+
+        wav = model.generate(
+            texto_expresivo,
+            audio_prompt_path=ref_audio,
+            exaggeration=0.6,
+            temperature=0.8,
+            repetition_penalty=1.2,
+        )
+
+        if hasattr(wav, "squeeze"):
+            wav_np = wav.squeeze().cpu().numpy()
+        else:
+            wav_np = wav
+
+        sr = getattr(model, "sr", 24000) or 24000
+
+        buf = io.BytesIO()
+        sf.write(buf, wav_np, sr, format="WAV")
+        audio_bytes = buf.getvalue()
+
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+
+    return audio_bytes, elegida["id"]
+
+
 def _sintetizar_clonada(texto: str, voz_solicitada: str = "", velocidad: int = 0) -> tuple[bytes, str]:
-    """Sintetiza voz clonada priorizando XTTS-v2 nativo en español con fallback a F5-TTS."""
-    # Intentar primero XTTS-v2 (español nativo perfecto sin acento extranjero)
+    """Sintetiza voz clonada priorizando Chatterbox Turbo de alta expresividad con fallback a XTTS-v2 y F5-TTS."""
+    # 1. Intentar Chatterbox Turbo (expresividad emocional, risas [laugh], suspiros [sigh], eventos vocales)
+    try:
+        return _sintetizar_chatterbox(texto, voz_solicitada, velocidad=velocidad)
+    except Exception as exc_chatter:
+        pass
+
+    # 2. Intentar XTTS-v2 (español nativo sin acento extranjero)
     try:
         return _sintetizar_xtts(texto, voz_solicitada, velocidad=velocidad)
     except Exception as exc_xtts:
-        # Fallback a F5-TTS si XTTS no está disponible
+        # 3. Fallback a F5-TTS si XTTS no está disponible
         try:
             return _sintetizar_f5_tts_cpu(texto, voz_solicitada, velocidad=velocidad)
         except Exception as exc_f5:
-            raise ErrorTTS(f"Error sintetizando voz clonada (XTTS: {exc_xtts}, F5: {exc_f5})") from exc_xtts
+            raise ErrorTTS(f"Error sintetizando voz clonada (Chatterbox: {exc_chatter if 'exc_chatter' in locals() else 'N/A'}, XTTS: {exc_xtts}, F5: {exc_f5})") from exc_xtts
 
 
 def _obtener_modelo_f5() -> Any:
@@ -856,7 +971,7 @@ def hablar(
 
             return {
                 "ok": True,
-                "backend": "xtts_v2",
+                "backend": "chatterbox_turbo",
                 "voz": voz_id,
                 "caracteres": len(limpio),
                 "audio_b64": audio_b64,

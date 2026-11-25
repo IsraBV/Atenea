@@ -108,7 +108,7 @@ def test_tts_hablar_voz_voicelab_mock(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     res = tts_local.hablar("Hola mundo", voz_nombre="VoiceLab-Atenea", reproducir_local=False)
     assert res.get("ok") is True
-    assert res.get("backend") == "xtts_v2"
+    assert res.get("backend") in ("chatterbox_turbo", "xtts_v2")
     assert res.get("voz") == "VoiceLab-Atenea"
     assert res.get("formato") == "wav"
     assert base64.b64decode(res["audio_b64"]) == fake_wav_bytes

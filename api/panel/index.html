@@ -680,6 +680,120 @@
     border-bottom-left-radius: 4px;
     box-shadow: 0 4px 16px rgba(0,0,0,0.25);
   }
+  .msg.aten .msg-text {
+    line-height: 1.62;
+    font-size: 14px;
+    color: var(--text-primary);
+    white-space: normal;
+  }
+  .msg.aten .msg-text p {
+    margin: 0 0 10px 0;
+  }
+  .msg.aten .msg-text p:last-child {
+    margin-bottom: 0;
+  }
+  .msg.aten .msg-text .md-h1,
+  .msg.aten .msg-text .md-h2,
+  .msg.aten .msg-text .md-h3,
+  .msg.aten .msg-text .md-h4 {
+    margin: 14px 0 6px 0;
+    font-weight: 700;
+    color: #ffffff;
+    line-height: 1.35;
+  }
+  .msg.aten .msg-text .md-h1 { font-size: 17.5px; border-bottom: 1px solid var(--border); padding-bottom: 5px; }
+  .msg.aten .msg-text .md-h2 { font-size: 16px; border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 4px; }
+  .msg.aten .msg-text .md-h3 { font-size: 14.5px; color: var(--accent-hover, #a78bfa); }
+  .msg.aten .msg-text .md-h4 { font-size: 13.5px; color: #cbd5e1; }
+  .msg.aten .msg-text strong {
+    font-weight: 600;
+    color: #ffffff;
+  }
+  .msg.aten .msg-text em {
+    font-style: italic;
+    color: #e2e8f0;
+  }
+  .msg.aten .msg-text .md-list-item {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    margin: 5px 0;
+    line-height: 1.55;
+  }
+  .msg.aten .msg-text .md-num-badge {
+    font-weight: 700;
+    color: var(--accent, #7c5cff);
+    min-width: 20px;
+    flex-shrink: 0;
+  }
+  .msg.aten .msg-text .md-bullet-dot {
+    color: var(--accent, #7c5cff);
+    font-size: 16px;
+    min-width: 14px;
+    flex-shrink: 0;
+    text-align: center;
+  }
+  .msg.aten .msg-text blockquote.md-quote {
+    border-left: 3px solid var(--accent, #7c5cff);
+    background: rgba(124, 92, 255, 0.08);
+    border-radius: 0 8px 8px 0;
+    padding: 8px 12px;
+    margin: 10px 0;
+    color: #e2e8f0;
+    font-style: italic;
+  }
+  .msg.aten .msg-text code.inline-code {
+    background: rgba(124, 92, 255, 0.15);
+    border: 1px solid rgba(124, 92, 255, 0.28);
+    color: #c4b5fd;
+    padding: 1.5px 5px;
+    border-radius: 4px;
+    font-family: Consolas, monospace;
+    font-size: 12.5px;
+  }
+  .msg.aten .msg-text .code-block-wrap {
+    margin: 10px 0;
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    background: #0d0f17;
+  }
+  .msg.aten .msg-text .code-block-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 5px 12px;
+    background: #161822;
+    border-bottom: 1px solid var(--border);
+    font-size: 11.5px;
+    color: var(--text-secondary);
+  }
+  .msg.aten .msg-text .btn-copy-code {
+    background: transparent;
+    border: 1px solid rgba(255,255,255,0.18);
+    color: #cbd5e1;
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 4px;
+    cursor: pointer;
+    transition: all .15s;
+  }
+  .msg.aten .msg-text .btn-copy-code:hover {
+    background: rgba(255,255,255,0.12);
+    color: #fff;
+  }
+  .msg.aten .msg-text pre {
+    margin: 0;
+    padding: 12px;
+    overflow-x: auto;
+    font-family: Consolas, monospace;
+    font-size: 13px;
+    color: #e2e8f0;
+    background: #0d0f17;
+  }
+  .msg.aten .msg-text .md-gap {
+    height: 8px;
+  }
   .msg.sis {
     align-self: center;
     background: rgba(242, 184, 75, 0.1);
@@ -2884,6 +2998,75 @@
     }
   }
 
+  function formatearMarkdown(texto) {
+    if (!texto) return "";
+    var s = String(texto);
+    // 1. Escapar HTML crudo para seguridad XSS
+    s = s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+    // 2. Bloques de código ```lang ... ```
+    s = s.replace(/```([a-zA-Z0-9_\-\.]*)\n?([\s\S]*?)```/g, function(_, lang, code) {
+      var l = lang ? lang.trim() : "código";
+      return '<div class="code-block-wrap"><div class="code-block-header"><span>' + l + '</span><button type="button" class="btn-copy-code" onclick="copiarCodigo(this)">Copiar</button></div><pre><code>' + code.trim() + '</code></pre></div>';
+    });
+
+    // 3. Código inline `code`
+    s = s.replace(/`([^`\n]+)`/g, '<code class="inline-code">$1</code>');
+
+    // 4. Encabezados: ###, ##, #, ####
+    s = s.replace(/^#### (.*$)/gim, '<div class="md-h4">$1</div>');
+    s = s.replace(/^### (.*$)/gim, '<div class="md-h3">$1</div>');
+    s = s.replace(/^## (.*$)/gim, '<div class="md-h2">$1</div>');
+    s = s.replace(/^# (.*$)/gim, '<div class="md-h1">$1</div>');
+
+    // 5. Negrita + cursiva ***texto***
+    s = s.replace(/\*\*\*([^*]+)\*\*\*/g, '<strong><em>$1</em></strong>');
+
+    // 6. Negrita **texto**
+    s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+
+    // 7. Listas ordenadas: 1. Item (soporta sangría para sub-listas)
+    s = s.replace(/^(\s*)(\d+)\.\s+(.*$)/gim, function(_, sp, num, item) {
+      var margin = sp ? (sp.length * 12) : 0;
+      var style = margin ? ' style="margin-left:' + margin + 'px;"' : '';
+      return '<div class="md-list-item md-num"' + style + '><span class="md-num-badge">' + num + '.</span><span>' + item + '</span></div>';
+    });
+
+    // 8. Listas desordenadas con viñetas: - o * Item (soporta sangría para sub-listas)
+    s = s.replace(/^(\s*)[\*\-]\s+(.*$)/gim, function(_, sp, item) {
+      var margin = sp ? (sp.length * 12) : 0;
+      var style = margin ? ' style="margin-left:' + margin + 'px;"' : '';
+      return '<div class="md-list-item md-bullet"' + style + '><span class="md-bullet-dot">•</span><span>' + item + '</span></div>';
+    });
+
+    // 9. Cursiva *texto* o _texto_ (después de viñetas para no chocar con asteriscos de listas)
+    s = s.replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
+    s = s.replace(/\b_([^_\n]+)_\b/g, '<em>$1</em>');
+
+    // 10. Citas blockquote >
+    s = s.replace(/^>\s+(.*$)/gim, '<blockquote class="md-quote">$1</blockquote>');
+
+    // 11. Párrafos y saltos de línea ordenados
+    s = s.replace(/\n\n+/g, '<div class="md-gap"></div>');
+    s = s.replace(/\n/g, '<br>');
+
+    return s;
+  }
+
+  window.copiarCodigo = function(btn) {
+    try {
+      var wrap = btn.closest(".code-block-wrap");
+      if (!wrap) return;
+      var code = wrap.querySelector("code");
+      if (code) {
+        navigator.clipboard.writeText(code.textContent || "");
+        var old = btn.textContent;
+        btn.textContent = "¡Copiado!";
+        setTimeout(function() { btn.textContent = old; }, 1500);
+      }
+    } catch(_e) {}
+  };
+
   function mensaje(texto, tipo, pensamiento, imagenes, archivos, pasos, mensajeId, timestamp) {
     var chat = $("chat");
 
@@ -2904,7 +3087,11 @@
 
     var t = document.createElement("div");
     t.className = "msg-text";
-    t.textContent = (texto !== undefined && texto !== null && String(texto).trim()) ? texto : (tipo === "yo" ? "[Mensaje]" : "Listo.");
+    if (tipo === "aten") {
+      t.innerHTML = formatearMarkdown((texto !== undefined && texto !== null && String(texto).trim()) ? texto : "Listo.");
+    } else {
+      t.textContent = (texto !== undefined && texto !== null && String(texto).trim()) ? texto : "[Mensaje]";
+    }
     n.appendChild(t);
 
     if ((imagenes && imagenes.length) || (archivos && archivos.length)) {
@@ -3352,7 +3539,7 @@
             if (ctx.msgStreaming) {
               ctx.textoAcumulado = (ctx.textoAcumulado || "") + (ev.delta || "");
               var divTxt = ctx.msgStreaming.querySelector(".msg-text") || ctx.msgStreaming.querySelector(".msg") || ctx.msgStreaming.querySelector("div");
-              if (divTxt) divTxt.textContent = ctx.textoAcumulado;
+              if (divTxt) divTxt.innerHTML = formatearMarkdown(ctx.textoAcumulado);
               var wrap = $("chat-scroll-wrapper");
               if (wrap) wrap.scrollTop = wrap.scrollHeight;
               else $("chat").scrollTop = $("chat").scrollHeight;

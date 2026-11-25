@@ -858,6 +858,42 @@ def crear_app(
         imagenes = [img for img in (peticion.imagenes or []) if isinstance(img, str) and img.startswith("data:image/")]
         texto = str(peticion.texto or "").strip()
 
+        chat_obj = _resolver_chat(peticion)
+        chat_id = chat_obj["id"]
+        proyecto = chats.obtener_proyecto(chat_obj["proyecto_id"]) if chat_obj.get("proyecto_id") else None
+        contexto_proyecto = chats.contexto_proyecto(chat_obj["proyecto_id"]) if chat_obj.get("proyecto_id") else ""
+
+        # Recuperar historial previo del chat para mantener el hilo conversacional
+        mensajes_previos = chats.listar_mensajes(chat_id, limite=12)
+        historial = [
+            {"role": str(m["rol"]), "content": str(m["texto"])}
+            for m in mensajes_previos
+            if m.get("texto") and m.get("rol") in ("user", "assistant")
+        ]
+
+        # Detectar si Atenea le propuso o preguntó en el turno previo ver su pantalla o monitor
+        ultimo_asistente = ""
+        for m in reversed(mensajes_previos):
+            if m.get("rol") == "assistant" and m.get("texto"):
+                ultimo_asistente = str(m["texto"])
+                break
+
+        atenea_pregunto_pantalla = bool(
+            ultimo_asistente
+            and re.search(
+                r"\b(?:dejas?\s+ver|puedo\s+ver|monitor\s+en\s+verde|echarle\s+un\s+ojo|ver\s+tu\s+pantalla|ver\s+lo\s+que\s+estás|qué\s+tienes\s+abierto|qué\s+estás\s+viendo|enseñ(?:as|es)|compartas?\s+tu\s+pantalla)\b",
+                ultimo_asistente,
+                re.IGNORECASE,
+            )
+        )
+
+        _re_confirmacion_pantalla = re.compile(
+            r"\b(?:ya\s+(?:lo\s+)?(?:ves|viendo|mira|puedes\s+ver)|(?:te\s+la|te\s+lo)\s+estoy\s+enseñando|ahi\s+esta|aquí\s+está|checala|chécala|mira\s+mi\s+(?:pantalla|monitor)|mira\s+lo\s+que\s+tengo|ya\s+la\s+puse|ya\s+puse\s+el\s+monitor|ya\s+esta\s+en\s+verde|ya\s+está\s+en\s+verde)\b"
+            r"|^(?:ya|listo|mira|checa|chécalo|checalo|a\s+ver)[.!]?$",
+            re.IGNORECASE,
+        )
+        usuario_confirma_pantalla = bool(texto and _re_confirmacion_pantalla.search(texto))
+
         # Si el usuario pregunta si Atenea puede ver su pantalla o pide analizarla y no adjuntó imagen,
         # capturar la pantalla localmente de forma automática (visión en tiempo real de todos los monitores).
         _re_pantalla = re.compile(
@@ -867,7 +903,8 @@ def crear_app(
             r"|\b(?:describe|describir|descríbeme|describeme)\s+(?:que|qué|lo\s+que|los\s+videos?|los\s+vídeos?)\b"
             r"|\bcomenta\s+(?:mi\s+)?(?:partida|juego|pantalla|stream|jugada)\b"
             r"|\b(?:que|qué)\s+estoy\s+(?:jugando|haciendo|viendo)\b"
-            r"|\blo\s+que\s+estoy\s+viendo\b",
+            r"|\blo\s+que\s+estoy\s+viendo\b"
+            r"|\b(?:ya\s+(?:lo\s+)?(?:ves|viendo|mira)|ahi\s+esta|aquí\s+está|mira\s+mi\s+pantalla)\b",
             re.IGNORECASE,
         )
         contexto_pantallas = ""
@@ -882,9 +919,11 @@ def crear_app(
             r"\b(?:que\s+ves|qué\s+ves|ves|mira|mirar|viendo|video|vídeo|pantalla|monitor|abierto)\b",
             re.IGNORECASE,
         )
-        es_consulta_pantalla = bool(texto and _re_pantalla.search(texto)) or (
-            bool(visibles_activos)
-            and bool(texto and _re_palabras_pantalla.search(texto))
+        es_consulta_pantalla = (
+            bool(texto and _re_pantalla.search(texto))
+            or (atenea_pregunto_pantalla and usuario_confirma_pantalla)
+            or (usuario_confirma_pantalla and bool(visibles_activos))
+            or (bool(visibles_activos) and bool(texto and _re_palabras_pantalla.search(texto)))
         )
         es_captura_overlay = bool("[ESTADO VISUAL EN TIEMPO REAL" in texto)
         if imagenes and not es_captura_overlay:
@@ -914,23 +953,18 @@ def crear_app(
                 if b64:
                     imagenes = [f"data:image/jpeg;base64,{b64}"]
                 contexto_pantallas = vision_local.obtener_contexto_pantallas(pregunta_usuario=texto, b64=b64)
+                if usuario_confirma_pantalla or atenea_pregunto_pantalla:
+                    contexto_pantallas += (
+                        "\n\n[CONTINUIDAD DIRECTA CON ISRAEL - VISIÓN EN VIVO]:\n"
+                        "Israel acaba de responderte confirmando ('ya lo ves', 'aquí está', etc.) a tu propuesta o pregunta previa de ver su pantalla.\n"
+                        "- Comenta DE INMEDIATO y con total naturalidad lo que se ve en su pantalla en este preciso instante según el reporte visual de arriba.\n"
+                        "- TERMINANTEMENTE PROHIBIDO responder con frases evasivas como 'deja checo los detalles', 'no sé de qué me hablas' o actuar como si hubieras olvidado lo que pediste.\n"
+                        "- Conéctalo directamente con calidez: '¡Eso! Ya te veo, a ver...', 'Órale, veo que traes abierto...', 'A ver, qué tenemos aquí...'.\n"
+                    )
                 if pid:
                     progreso.registrar_paso(pid, "Analyzed screen context and multimodal vision", "search")
             except Exception:
                 pass
-
-        chat_obj = _resolver_chat(peticion)
-        chat_id = chat_obj["id"]
-        proyecto = chats.obtener_proyecto(chat_obj["proyecto_id"]) if chat_obj.get("proyecto_id") else None
-        contexto_proyecto = chats.contexto_proyecto(chat_obj["proyecto_id"]) if chat_obj.get("proyecto_id") else ""
-
-        # Recuperar historial previo del chat para mantener el hilo conversacional
-        mensajes_previos = chats.listar_mensajes(chat_id, limite=12)
-        historial = [
-            {"role": str(m["rol"]), "content": str(m["texto"])}
-            for m in mensajes_previos
-            if m.get("texto") and m.get("rol") in ("user", "assistant")
-        ]
 
         # guarda mensaje usuario
         meta_u: dict[str, Any] = {}
@@ -1017,9 +1051,12 @@ def crear_app(
                 progreso.registrar_paso(pid, "Reading visual screen capture (all monitors)", "reading")
                 progreso.registrar_paso(pid, "Thinking conversational response", "think")
                 try:
-                    from core.ack import _RELLENO_PENSAMIENTO
+                    from core.ack import acuse_pantalla, _RELLENO_PENSAMIENTO
                     import random
-                    frase_relleno = random.choice(_RELLENO_PENSAMIENTO)
+                    if es_consulta_pantalla or usuario_confirma_pantalla:
+                        frase_relleno = acuse_pantalla()
+                    else:
+                        frase_relleno = random.choice(_RELLENO_PENSAMIENTO)
                     progreso.emitir("ack", frase_relleno)
                     orch._ultimo_mensaje_overlay = frase_relleno
                     debe_reproducir_local = bool(peticion.origen_voz)

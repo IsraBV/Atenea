@@ -29,16 +29,24 @@ _ARCHIVOS_EDITAR = (
     "Va, aplicando los cambios.",
 )
 _RELLENO_PENSAMIENTO = (
-    "Hmm... deja lo checo.",
     "A ver, déjame checarlo con calma.",
-    "Mmm... deja reviso esto bien.",
     "A ver, dame un segundito.",
-    "Hmm... deja lo analizo y te digo.",
     "A ver, deja me pongo a planearlo.",
     "Mmm, déjame pensarlo bien.",
-    "Va, déjame revisar los detalles.",
+    "Va, en eso estoy.",
+)
+_RELLENO_PANTALLA = (
+    "A ver, déjame ver qué tienes en pantalla...",
+    "A ver, échale... ya le estoy echando un ojo.",
+    "A ver, déjame ver qué hay por acá.",
+    "A ver, deja miro qué tienes abierto.",
 )
 _GENERICO = ("Vale, dame un segundo.", "Va, en eso estoy.", "Vale, ya me pongo a ello.")
+
+
+def acuse_pantalla() -> str:
+    """Devuelve un acuse natural e inmediato para cuando Atenea va a mirar la pantalla."""
+    return random.choice(_RELLENO_PANTALLA)  # nosec B311
 
 
 def acuse_para(accion: str, parametros: dict[str, Any] | None) -> str:
