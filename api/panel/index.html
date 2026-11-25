@@ -835,6 +835,14 @@
     font-family: inherit;
   }
 
+  .msg-tps {
+    font-size: 11px;
+    color: var(--accent, #7c5cff);
+    margin-right: 8px;
+    user-select: none;
+    font-variant-numeric: tabular-nums;
+  }
+
   .msg-btn {
     position: relative;
     background: transparent;
@@ -3798,7 +3806,7 @@
     } catch(_e) {}
   };
 
-  function mensaje(texto, tipo, pensamiento, imagenes, archivos, pasos, mensajeId, timestamp, yaTienePasosVivo) {
+  function mensaje(texto, tipo, pensamiento, imagenes, archivos, pasos, mensajeId, timestamp, yaTienePasosVivo, tps) {
     var chat = $("chat");
 
     // Proceso y pensamiento unificados en el dropdown de thinking estilo Antigravity:
@@ -3859,6 +3867,15 @@
         timeEl.className = "msg-time";
         timeEl.textContent = tiempoTxt;
         act.appendChild(timeEl);
+      }
+
+      // Velocidad real de generación, medida por llama.cpp (no se lee en voz)
+      if (tipo === "aten" && tps !== undefined && tps !== null && Number(tps) > 0) {
+        var tpsEl = document.createElement("span");
+        tpsEl.className = "msg-tps";
+        tpsEl.textContent = (Math.round(Number(tps) * 10) / 10).toFixed(1) + " tok/s";
+        tpsEl.setAttribute("data-tip", "Tokens por segundo del modelo local");
+        act.appendChild(tpsEl);
       }
 
       // Botón Copiar
@@ -4583,7 +4600,8 @@
         pasosRender,
         r.mensaje_id || r.id || null,
         Date.now(),
-        yaTienePasosVivo
+        yaTienePasosVivo,
+        r.tokens_por_segundo
       );
     }
   }
@@ -5213,7 +5231,9 @@
           m.meta ? m.meta.archivos : null,
           m.meta ? m.meta.pasos : null,
           m.id,
-          m.creado
+          m.creado,
+          false,
+          m.meta ? m.meta.tokens_por_segundo : null
         );
         if (nodo && m.rol === "user") {
           nodo._textoPrompt = txtMostrar;

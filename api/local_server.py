@@ -1017,7 +1017,11 @@ def crear_app(
         contexto_proyecto = chats.contexto_proyecto(chat_obj["proyecto_id"]) if chat_obj.get("proyecto_id") else ""
 
         # Recuperar historial previo del chat para mantener el hilo conversacional
-        mensajes_previos = chats.listar_mensajes(chat_id, limite=12)
+        try:
+            limite_hist = max(1, min(32, int(config_panel.leer_llm(base_config).get("max_historial", 12))))
+        except Exception:
+            limite_hist = 12
+        mensajes_previos = chats.listar_mensajes(chat_id, limite=limite_hist)
         historial = [
             {"role": str(m["rol"]), "content": str(m["texto"])}
             for m in mensajes_previos
@@ -1229,6 +1233,14 @@ def crear_app(
                 historial=hist_filtrado,
                 origen_voz=peticion.origen_voz,
             )
+            # Métricas del propio llamado (ContextVar): tok/s reales del modelo.
+            _met_llm = orch.metricas_llm_actuales()
+            _tps = _met_llm.get("tokens_por_segundo")
+            tokens_por_segundo = (
+                round(float(_tps), 1)
+                if isinstance(_tps, (int, float)) and not isinstance(_tps, bool) and float(_tps) > 0
+                else None
+            )
             from skills.apps import sanitizar_texto_salida
             respuesta = sanitizar_texto_salida(respuesta)
             respuesta, perfil_voz = _preparar_respuesta_voz(
@@ -1239,15 +1251,20 @@ def crear_app(
             orch.auditar(accion="conversacion", parametros={"chars": len(texto), "imagenes": len(imagenes), "chat_id": chat_id}, nivel=0, decision="aceptada", resultado=respuesta)
             orch.registrar_texto(texto or "[imagen]", "conversacion", "aceptada", 0)
             pasos_hist = progreso.obtener_pasos(pid)
-            m_a = chats.agregar_mensaje(chat_id, "assistant", respuesta, pensamiento=pensamiento, meta={"imagenes": len(imagenes), "pasos": pasos_hist})
+            meta_respuesta: dict[str, Any] = {"imagenes": len(imagenes), "pasos": pasos_hist}
+            if tokens_por_segundo is not None:
+                meta_respuesta["tokens_por_segundo"] = tokens_por_segundo
+            m_a = chats.agregar_mensaje(chat_id, "assistant", respuesta, pensamiento=pensamiento, meta=meta_respuesta)
             msg_a_id = str(m_a.get("id") or "") if isinstance(m_a, dict) else ""
             try:
                 orch._ultimo_mensaje_overlay = str(respuesta or "")[:300]
             except Exception:
                 pass
-            r = {"ok": True, "decision": "aceptada", "mensaje": respuesta, "accion": "conversacion", "nivel": 0, "datos": None, "chat_id": chat_id, "proyecto": proyecto, "pasos": pasos_hist, "mensaje_id": msg_a_id, "user_mensaje_id": msg_u_id}
+            r = {"ok": True, "decision": "aceptada", "mensaje": respuesta, "accion": "conversacion", "nivel": 0, "datos": None, "chat_id": chat_id, "proyecto": proyecto, "pasos": pasos_hist, "mensaje_id": msg_a_id, "user_mensaje_id": msg_u_id, "perfil_qwen": perfil_voz}
             if pensamiento:
                 r["pensamiento"] = pensamiento
+            if tokens_por_segundo is not None:
+                r["tokens_por_segundo"] = tokens_por_segundo
             voz = config_panel.leer_voz(base_config)
             if bool(voz.get("tts_habilitado")) and respuesta:
                 try:

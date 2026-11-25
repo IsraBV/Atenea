@@ -418,10 +418,14 @@ class ClienteLLMLocal:
         """Petición con Server-Sent Events (SSE) para streaming en vivo token a token."""
         cuerpo = dict(cuerpo)
         cuerpo["stream"] = True
+        # llama.cpp solo entrega los timings finales si se pide el bloque usage.
+        if getattr(self.config, "servidor", "") == SERVIDOR_LLAMA_CPP:
+            cuerpo["stream_options"] = {"include_usage": True}
         datos = json.dumps(cuerpo).encode("utf-8")
         cabeceras = {"Content-Type": "application/json", "Accept": "text/event-stream"}
         chunks_contenido: list[str] = []
         chunks_pensamiento: list[str] = []
+        metricas: dict[str, Any] = {}
         try:
             conexion = HTTPConnection(self._host, self._puerto, timeout=float(self.config.timeout))
             try:
@@ -451,6 +455,10 @@ class ClienteLLMLocal:
                         break
                     try:
                         d = json.loads(crudo_chunk)
+                        if isinstance(d.get("timings"), dict):
+                            metricas.update(d["timings"])
+                        if isinstance(d.get("usage"), dict):
+                            metricas["usage"] = d["usage"]
                         choices = d.get("choices") or []
                         if choices:
                             delta = choices[0].get("delta") or {}
@@ -474,6 +482,7 @@ class ClienteLLMLocal:
         return {
             "texto": "".join(chunks_contenido).strip(),
             "pensamiento": "".join(chunks_pensamiento).strip(),
+            "metricas": metricas,
         }
 
     def modelos(self) -> list[str]:

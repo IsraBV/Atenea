@@ -13,6 +13,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
@@ -26,6 +27,12 @@ from memory.bitacora import redactar
 
 DETENIDA = "Parada de emergencia activa; la accion no se ejecuto."
 DOBLE_CONFIRMACION = {"eliminar_archivo", "sobrescribir_archivo"}
+
+# Metricas del ultimo intento de respuesta en este contexto (por peticion).
+# ContextVar evita que dos chats concurrentes mezclen sus tok/s.
+_METRICAS_LLM: ContextVar[dict[str, Any] | None] = ContextVar(
+    "atenea_metricas_llm", default=None
+)
 
 # decision: aceptada | denegada | sin_confirmacion | no_entendido | rechazada | error | detenida
 Confirmador = Callable[[str, int, dict[str, Any]], str | None]
@@ -161,6 +168,10 @@ class Orquestador:
         )
         return resp
 
+    def metricas_llm_actuales(self) -> dict[str, Any]:
+        """Devuelve las metricas (tok/s) del ultimo llamado en este hilo."""
+        return dict(_METRICAS_LLM.get() or {})
+
     def responder_conversacion_detalle(
         self,
         texto: str,
@@ -194,6 +205,7 @@ class Orquestador:
         origen_voz: bool = False,
     ) -> tuple[str, str]:
         """Responde texto conversacional sin ejecutar ninguna skill (D28)."""
+        _METRICAS_LLM.set({})
         if self._conversador is not None:
             voz = getattr(self._conversador, "_voz", None)
             if voz is not None:
@@ -218,6 +230,8 @@ class Orquestador:
                     t = str(r.get("texto") or "").strip()
                     pns = str(r.get("pensamiento") or "").strip()
                     if t:
+                        if isinstance(r.get("metricas"), dict):
+                            _METRICAS_LLM.set(dict(r["metricas"]))
                         return t, pns
             except TypeError:
                 try:
@@ -240,6 +254,8 @@ class Orquestador:
                         t = str(r.get("texto") or "").strip()
                         pns = str(r.get("pensamiento") or "").strip()
                         if t:
+                            if isinstance(r.get("metricas"), dict):
+                                _METRICAS_LLM.set(dict(r["metricas"]))
                             return t, pns
                 except Exception:
                     pass

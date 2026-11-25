@@ -164,7 +164,10 @@ class ChatStore:
     def listar_mensajes(self, chat_id: str, limite: int = 200) -> list[dict[str, Any]]:
         with self._lock:
             filas = self._conn.execute(
-                "SELECT id,chat_id,rol,texto,pensamiento,meta_json,creado FROM mensajes WHERE chat_id=? ORDER BY creado ASC LIMIT ?",
+                "SELECT id,chat_id,rol,texto,pensamiento,meta_json,creado FROM "
+                "(SELECT id,chat_id,rol,texto,pensamiento,meta_json,creado FROM mensajes "
+                "WHERE chat_id=? ORDER BY creado DESC, id DESC LIMIT ?) "
+                "ORDER BY creado ASC, id ASC",
                 (str(chat_id), max(1, min(int(limite), 500))),
             ).fetchall()
         out = []

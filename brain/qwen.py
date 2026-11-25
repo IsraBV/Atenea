@@ -392,6 +392,40 @@ def es_trabajo_o_tarea_compleja(texto: str, historial: list[dict[str, Any]] | No
     return False
 
 
+def _metricas_llm(respuesta: dict[str, Any] | None) -> dict[str, Any]:
+    """Normaliza los timings de llama.cpp a métricas para la UI.
+
+    Acepta tanto la respuesta completa (``timings``/``usage``) como el dict
+    devuelto por el cliente de streaming (``metricas``). Nunca lanza: si el
+    servidor no entrega tiempos, simplemente no hay tok/s que mostrar.
+    """
+    if not isinstance(respuesta, dict):
+        return {}
+    bruto = respuesta.get("metricas")
+    if not isinstance(bruto, dict):
+        bruto = respuesta
+    if not isinstance(bruto, dict):
+        return {}
+    bruto_dict: dict[str, Any] = bruto
+    timings_raw = bruto_dict.get("timings")
+    timings: dict[str, Any] = timings_raw if isinstance(timings_raw, dict) else bruto_dict
+    salida: dict[str, Any] = {}
+    tps = timings.get("predicted_per_second")
+    if isinstance(tps, (int, float)) and not isinstance(tps, bool) and tps > 0:
+        salida["tokens_por_segundo"] = round(float(tps), 1)
+    n = timings.get("predicted_n")
+    if isinstance(n, int) and not isinstance(n, bool) and n > 0:
+        salida["tokens"] = n
+    ms = timings.get("predicted_ms")
+    if isinstance(ms, (int, float)) and not isinstance(ms, bool) and ms > 0:
+        salida["ms"] = round(float(ms), 1)
+    uso_raw = bruto_dict.get("usage")
+    uso = uso_raw if isinstance(uso_raw, dict) else respuesta.get("usage")
+    if isinstance(uso, dict) and isinstance(uso.get("completion_tokens"), int):
+        salida.setdefault("tokens", uso["completion_tokens"])
+    return salida
+
+
 class CerebroQwen(Brain):
     """Interpreta texto con Qwen 35B local y lo convierte en Propuesta."""
 
@@ -635,7 +669,11 @@ class CerebroQwen(Brain):
                     if limpio_stream:
                         from skills.apps import reemplazar_urls_por_nombre_natural
                         limpio_stream = reemplazar_urls_por_nombre_natural(limpio_stream)
-                        return {"texto": limpio_stream.strip(), "pensamiento": (pensamiento_stream or "")[:4000]}
+                        return {
+                            "texto": limpio_stream.strip(),
+                            "pensamiento": (pensamiento_stream or "")[:4000],
+                            "metricas": _metricas_llm(res_stream),
+                        }
                 except Exception:
                     pass
 
@@ -643,6 +681,7 @@ class CerebroQwen(Brain):
                 return None
 
             datos = cliente._peticion("/chat/completions", cuerpo)
+            metricas = _metricas_llm(datos)
             opciones = datos.get("choices") or []
             if not opciones or not isinstance(opciones[0], dict):
                 return None
@@ -692,6 +731,7 @@ class CerebroQwen(Brain):
                 limpio2 = _pedir_sin_thinking()
                 if limpio2:
                     limpio = limpio2
+                    metricas = {}  # la respuesta vista viene del segundo llamado
             if not limpio and pensamiento:
                 resumen = _limpiar_canales_qwen(pensamiento)
                 resumen = re.sub(r"\s+", " ", resumen).strip()
@@ -711,9 +751,17 @@ class CerebroQwen(Brain):
                 if self._parece_prompt_eco(pensamiento):
                     lineas = [ln for ln in pensamiento.splitlines() if ln.strip() and not self._parece_prompt_eco(ln)]
                     pensamiento = "\n".join(lineas).strip()
-            return {"texto": limpio.strip(), "pensamiento": (pensamiento or "")[:4000]}
+            return {
+                "texto": limpio.strip(),
+                "pensamiento": (pensamiento or "")[:4000],
+                "metricas": metricas,
+            }
         except Exception:
-            return {"texto": "Aquí ando, Israel, lista para lo que ocupes.", "pensamiento": ""}
+            return {
+                "texto": "Aquí ando, Israel, lista para lo que ocupes.",
+                "pensamiento": "",
+                "metricas": {},
+            }
 
     def conversar(self, texto: str) -> str | None:
         """Genera una respuesta conversacional libre (voz de Qwen), sin ejecutar acciones."""
@@ -730,8 +778,8 @@ class CerebroQwen(Brain):
         contexto_proyecto: str = "",
         historial: list[dict[str, str]] | None = None,
         origen_voz: bool = False,
-    ) -> dict[str, str] | None:
-        """Como conversar(), pero incluye pensamiento para la UI y mantiene el hilo de la conversación."""
+    ) -> dict[str, Any] | None:
+        """Como conversar(), pero incluye pensamiento y métricas para la UI."""
         texto = texto or ""
         cliente = self._cliente_activo()
         if cliente is None or not bool(getattr(cliente.config, "habilitado", False)):
