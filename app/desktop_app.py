@@ -233,6 +233,9 @@ def asegurar_llama_server() -> bool:
                     "--presence-penalty", "1.5",
                     "--repeat-penalty", "1.0",
                 ]
+                mmproj_qwen = Path(r"C:\Users\ifgom\Atenea\models\Qwen\mmproj-Qwen_Qwen3.6-35B-A3B-bf16.gguf")
+                if mmproj_qwen.exists():
+                    args.extend(["--mmproj", str(mmproj_qwen)])
                 subprocess.Popen(
                     args,
                     cwd=str(exe.parent),
@@ -689,12 +692,6 @@ def main() -> int:
     def _iniciar_motores_ordenado() -> None:
         try:
             asegurar_llama_server()
-        except Exception:
-            pass
-
-        try:
-            from app.voz.vision_local import asegurar_vision_server
-            asegurar_vision_server()
         except Exception:
             pass
 
