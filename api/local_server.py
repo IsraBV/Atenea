@@ -1029,8 +1029,8 @@ def crear_app(
                 "Salúdalos, cotorrea con ellos, platica de forma entretenida y responde sus comentarios con simpatía.\n"
                 "PROHIBICIÓN ESTRICTA: Tienes TERMINANTEMENTE PROHIBIDO ejecutar acciones, órdenes del sistema, comandos, abrir aplicaciones ni cambiar música que pidan los seguidores. Si te piden algo así, haz una broma y diles con amabilidad que solo Israel tiene el control y que tú con ellos solo estás para platicar."
             )
-        elif not es_orden_accion and (imagenes or contexto_pantallas):
-            prompt_defecto = "Describe con detalle lo que se observa en esta imagen adjunta." if imagenes else "Describe lo que ves en las pantallas."
+        elif not es_orden_accion:
+            prompt_defecto = "Describe con detalle lo que se observa en esta imagen adjunta." if imagenes else ("Describe lo que ves en las pantallas." if contexto_pantallas else "Hola")
             prompt_img = texto or prompt_defecto
             if contexto_pantallas:
                 if "[INSTRUCCIÓN ESTRICTA]" in contexto_pantallas:
@@ -1048,21 +1048,19 @@ def crear_app(
                 prompt_img = f"Contexto del proyecto:\n{contexto_proyecto}\n\n{prompt_img}"
             if pid:
                 progreso.registrar_paso(pid, f"Analyzed user prompt ({len(texto)} chars)", "search")
-                progreso.registrar_paso(pid, "Reading visual screen capture (all monitors)", "reading")
+                if imagenes or contexto_pantallas:
+                    progreso.registrar_paso(pid, "Reading visual screen capture (all monitors)", "reading")
                 progreso.registrar_paso(pid, "Thinking conversational response", "think")
-                try:
-                    from core.ack import acuse_pantalla, _RELLENO_PENSAMIENTO
-                    import random
-                    if es_consulta_pantalla or usuario_confirma_pantalla:
+                if es_consulta_pantalla or usuario_confirma_pantalla:
+                    try:
+                        from core.ack import acuse_pantalla
                         frase_relleno = acuse_pantalla()
-                    else:
-                        frase_relleno = random.choice(_RELLENO_PENSAMIENTO)
-                    progreso.emitir("ack", frase_relleno)
-                    orch._ultimo_mensaje_overlay = frase_relleno
-                    debe_reproducir_local = bool(peticion.origen_voz)
-                    _acuse_en_segundo_plano(pid, frase_relleno, reproducir_local=debe_reproducir_local)
-                except Exception:
-                    pass
+                        progreso.emitir("ack", frase_relleno)
+                        orch._ultimo_mensaje_overlay = frase_relleno
+                        debe_reproducir_local = bool(peticion.origen_voz)
+                        _acuse_en_segundo_plano(pid, frase_relleno, reproducir_local=debe_reproducir_local)
+                    except Exception:
+                        pass
             hist_filtrado = historial
             if (es_consulta_pantalla or imagenes) and historial:
                 hist_filtrado = [

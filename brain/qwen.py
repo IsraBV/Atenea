@@ -305,6 +305,11 @@ PATRON_TAREA_COMPLEJA = re.compile(
     r"\b(?:tarea|trabajo|proyecto|presentaci[oó]n|gui[oó]n|c[oó]digo|programa|script|plan|planea(?:r|me|lo)?|diseñ[ao]|ensayo|resumen|analiza(?:r|me|lo)?|an[aá]lisis|explica(?:r|me|lo)?|speaking|ingl[eé]s|matem[aá]ticas?|calcula(?:r)?|debug|error|resuelve|soluci[oó]n|arquitectura|pdf|documento|redacta(?:r|me)?|investiga(?:r|me)?|desarrolla(?:r|me)?)\b",
     re.IGNORECASE,
 )
+PATRON_TERMINACION_O_NEGACION = re.compile(
+    r"\b(?:ya\s+(?:termine|terminé|acabe|acabé|conclui|concluí|hice|quedo|quedó|entregue|entregué)|"
+    r"sin\s+tarea|no\s+tengo\s+tarea|terminada|terminadas|acabada|acabadas|libre\s+de\s+tarea)\b",
+    re.IGNORECASE,
+)
 PATRON_AFIRMACION_ACCION = re.compile(
     r"\b(?:hazlo|h[aá]zmelo|h[aá]smelo|[aá]smelo|[aá]zmelo|armalo|[aá]r[m|b]alo|procede|continua|adelante|dale|ejecuta(?:lo)?)\b",
     re.IGNORECASE,
@@ -316,6 +321,9 @@ def es_trabajo_o_tarea_compleja(texto: str, historial: list[dict[str, Any]] | No
     t = (texto or "").strip()
     if not t:
         return False
+    # Si expresa que ya terminó o que no hay tarea, es plática casual, no un pedido de trabajo complejo
+    if PATRON_TERMINACION_O_NEGACION.search(t):
+        return False
     if len(t) > 180:
         return True
     if any(k in t for k in ("```", "def ", "class ", "import ", "function ", "SELECT ", "CREATE ")):
@@ -325,7 +333,7 @@ def es_trabajo_o_tarea_compleja(texto: str, historial: list[dict[str, Any]] | No
     if PATRON_AFIRMACION_ACCION.search(t) and historial:
         for m in reversed(historial[-4:]):
             c = str(m.get("content") or "")
-            if PATRON_TAREA_COMPLEJA.search(c):
+            if PATRON_TAREA_COMPLEJA.search(c) and not PATRON_TERMINACION_O_NEGACION.search(c):
                 return True
     return False
 
