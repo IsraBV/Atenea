@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import threading
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -26,12 +27,14 @@ def _id() -> str:
 
 class ChatStore:
     def __init__(self, ruta: str | Path | None = None) -> None:
+        self._lock = threading.RLock()
         self.ruta = Path(ruta) if ruta is not None else RUTA_POR_DEFECTO
         self.ruta.parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(str(self.ruta), check_same_thread=False)
-        self._conn.row_factory = sqlite3.Row
-        self._conn.execute("PRAGMA journal_mode=WAL")
-        self._init()
+        with self._lock:
+            self._conn = sqlite3.connect(str(self.ruta), check_same_thread=False)
+            self._conn.row_factory = sqlite3.Row
+            self._conn.execute("PRAGMA journal_mode=WAL")
+            self._init()
         try:
             self.ruta.chmod(0o600)
         except OSError:
@@ -149,19 +152,21 @@ class ChatStore:
         ahora = _ahora()
         mid = _id()
         meta_json = json.dumps(meta or {}, ensure_ascii=False)
-        with self._conn:
-            self._conn.execute(
-                "INSERT INTO mensajes(id,chat_id,rol,texto,pensamiento,meta_json,creado) VALUES(?,?,?,?,?,?,?)",
-                (mid, str(chat_id), str(rol)[:20], str(texto or ""), str(pensamiento or ""), meta_json, ahora),
-            )
-        self.tocar_chat(chat_id)
+        with self._lock:
+            with self._conn:
+                self._conn.execute(
+                    "INSERT INTO mensajes(id,chat_id,rol,texto,pensamiento,meta_json,creado) VALUES(?,?,?,?,?,?,?)",
+                    (mid, str(chat_id), str(rol)[:20], str(texto or ""), str(pensamiento or ""), meta_json, ahora),
+                )
+            self.tocar_chat(chat_id)
         return {"id": mid, "chat_id": chat_id, "rol": rol, "texto": texto, "pensamiento": pensamiento, "meta": meta or {}, "creado": ahora}
 
     def listar_mensajes(self, chat_id: str, limite: int = 200) -> list[dict[str, Any]]:
-        filas = self._conn.execute(
-            "SELECT id,chat_id,rol,texto,pensamiento,meta_json,creado FROM mensajes WHERE chat_id=? ORDER BY creado ASC LIMIT ?",
-            (str(chat_id), max(1, min(int(limite), 500))),
-        ).fetchall()
+        with self._lock:
+            filas = self._conn.execute(
+                "SELECT id,chat_id,rol,texto,pensamiento,meta_json,creado FROM mensajes WHERE chat_id=? ORDER BY creado ASC LIMIT ?",
+                (str(chat_id), max(1, min(int(limite), 500))),
+            ).fetchall()
         out = []
         for f in filas:
             d = dict(f)
@@ -177,59 +182,63 @@ class ChatStore:
         mid = str(mensaje_id or "").strip()
         if not mid:
             return False
-        with self._conn:
-            c = self._conn.execute("DELETE FROM mensajes WHERE id=?", (mid,))
-            return c.rowcount > 0
+        with self._lock:
+            with self._conn:
+                c = self._conn.execute("DELETE FROM mensajes WHERE id=?", (mid,))
+                return c.rowcount > 0
 
     def retroceder_desde_mensaje(self, chat_id: str, mensaje_id: str, incluir_mismo: bool = True) -> list[str]:
         cid = str(chat_id or "").strip()
         mid = str(mensaje_id or "").strip()
         if not cid:
             return []
-        if not mid or mid.lower() in ("ultimo", "last"):
-            fila = self._conn.execute(
-                "SELECT id, rowid FROM mensajes WHERE chat_id=? AND rol='user' ORDER BY rowid DESC LIMIT 1",
-                (cid,),
-            ).fetchone()
-        else:
-            fila = self._conn.execute("SELECT id, rowid FROM mensajes WHERE id=? AND chat_id=?", (mid, cid)).fetchone()
-        if not fila:
-            return []
-        target_rowid = fila["rowid"]
-        op = ">=" if incluir_mismo else ">"
-        borrar_filas = self._conn.execute(
-            f"SELECT id FROM mensajes WHERE chat_id=? AND rowid {op} ?", (cid, target_rowid)
-        ).fetchall()
-        ids = [r["id"] for r in borrar_filas]
-        if ids:
-            with self._conn:
-                self._conn.execute(
-                    f"DELETE FROM mensajes WHERE chat_id=? AND rowid {op} ?", (cid, target_rowid)
-                )
-        return ids
+        with self._lock:
+            if not mid or mid.lower() in ("ultimo", "last"):
+                fila = self._conn.execute(
+                    "SELECT id, rowid FROM mensajes WHERE chat_id=? AND rol='user' ORDER BY rowid DESC LIMIT 1",
+                    (cid,),
+                ).fetchone()
+            else:
+                fila = self._conn.execute("SELECT id, rowid FROM mensajes WHERE id=? AND chat_id=?", (mid, cid)).fetchone()
+            if not fila:
+                return []
+            target_rowid = fila["rowid"]
+            op = ">=" if incluir_mismo else ">"
+            borrar_filas = self._conn.execute(
+                f"SELECT id FROM mensajes WHERE chat_id=? AND rowid {op} ?", (cid, target_rowid)
+            ).fetchall()
+            ids = [r["id"] for r in borrar_filas]
+            if ids:
+                with self._conn:
+                    self._conn.execute(
+                        f"DELETE FROM mensajes WHERE chat_id=? AND rowid {op} ?", (cid, target_rowid)
+                    )
+            return ids
 
     def borrar_chat(self, chat_id: str) -> bool:
         chat_id = str(chat_id)
-        with self._conn:
-            existe = self._conn.execute("SELECT 1 FROM chats WHERE id=?", (chat_id,)).fetchone()
-            if not existe:
-                return False
-            self._conn.execute("DELETE FROM mensajes WHERE chat_id=?", (chat_id,))
-            self._conn.execute("DELETE FROM chats WHERE id=?", (chat_id,))
-        return True
+        with self._lock:
+            with self._conn:
+                existe = self._conn.execute("SELECT 1 FROM chats WHERE id=?", (chat_id,)).fetchone()
+                if not existe:
+                    return False
+                self._conn.execute("DELETE FROM mensajes WHERE chat_id=?", (chat_id,))
+                self._conn.execute("DELETE FROM chats WHERE id=?", (chat_id,))
+            return True
 
     def borrar_proyecto(self, proyecto_id: str) -> bool:
         proyecto_id = str(proyecto_id)
-        with self._conn:
-            existe = self._conn.execute("SELECT 1 FROM proyectos WHERE id=?", (proyecto_id,)).fetchone()
-            if not existe:
-                return False
-            chats = [r["id"] for r in self._conn.execute("SELECT id FROM chats WHERE proyecto_id=?", (proyecto_id,)).fetchall()]
-            for cid in chats:
-                self._conn.execute("DELETE FROM mensajes WHERE chat_id=?", (cid,))
-            self._conn.execute("DELETE FROM chats WHERE proyecto_id=?", (proyecto_id,))
-            self._conn.execute("DELETE FROM proyectos WHERE id=?", (proyecto_id,))
-        return True
+        with self._lock:
+            with self._conn:
+                existe = self._conn.execute("SELECT 1 FROM proyectos WHERE id=?", (proyecto_id,)).fetchone()
+                if not existe:
+                    return False
+                chats = [r["id"] for r in self._conn.execute("SELECT id FROM chats WHERE proyecto_id=?", (proyecto_id,)).fetchall()]
+                for cid in chats:
+                    self._conn.execute("DELETE FROM mensajes WHERE chat_id=?", (cid,))
+                self._conn.execute("DELETE FROM chats WHERE proyecto_id=?", (proyecto_id,))
+                self._conn.execute("DELETE FROM proyectos WHERE id=?", (proyecto_id,))
+            return True
 
     def contexto_proyecto(self, proyecto_id: str, limite_mensajes: int = 12) -> str:
         chats = self.listar_chats(proyecto_id=proyecto_id)[:3]

@@ -697,7 +697,7 @@ def crear_app(
         if not mid:
             raise HTTPException(status_code=400, detail="falta mensaje_id")
 
-        # Interrumpir audio y progreso activo en el backend
+        # Interrumpir audio y cancelar todas las generaciones activas en el backend de inmediato
         from core import progreso, snapshots
         progreso.cancelar_todo()
         try:
@@ -706,15 +706,26 @@ def crear_app(
         except Exception:
             pass
 
-        eliminados = chats.retroceder_desde_mensaje(chat_id, mid, incluir_mismo=incluir)
+        eliminados: list[str] = []
+        try:
+            eliminados = chats.retroceder_desde_mensaje(chat_id, mid, incluir_mismo=incluir)
+        except Exception:
+            eliminados = []
+
         archivos_revertidos: list[str] = []
         if revertir_archivos and eliminados:
-            archivos_revertidos = snapshots.revertir_mensajes(eliminados)
-            chat_obj = chats.obtener_chat(chat_id)
-            if chat_obj and chat_obj.get("proyecto_id"):
-                proj = chats.obtener_proyecto(chat_obj["proyecto_id"])
-                if proj and proj.get("carpeta"):
-                    archivos_revertidos.extend(snapshots.revertir_git_si_aplica(proj["carpeta"]))
+            try:
+                archivos_revertidos = snapshots.revertir_mensajes(eliminados)
+            except Exception:
+                archivos_revertidos = []
+            try:
+                chat_obj = chats.obtener_chat(chat_id)
+                if chat_obj and chat_obj.get("proyecto_id"):
+                    proj = chats.obtener_proyecto(chat_obj["proyecto_id"])
+                    if proj and proj.get("carpeta"):
+                        archivos_revertidos.extend(snapshots.revertir_git_si_aplica(proj["carpeta"]))
+            except Exception:
+                pass
 
         return {
             "ok": True,
@@ -805,12 +816,16 @@ def crear_app(
             try:
                 from app.voz import tts_local
 
+                if progreso.cancelado(pid):
+                    return
                 oraciones = tts_local.dividir_en_oraciones(texto)
                 if not oraciones:
                     oraciones = [texto]
                 for oracion in oraciones:
+                    if progreso.cancelado(pid):
+                        break
                     b64, fmt = _sintetizar(oracion, reproducir_local=reproducir_local)
-                    if b64:
+                    if b64 and not progreso.cancelado(pid):
                         progreso.emitir("audio", "", pid=pid, audio_b64=b64, formato=fmt, ack=False)
             except Exception:
                 pass
@@ -861,9 +876,13 @@ def crear_app(
         except Exception:
             visibles_activos = []
 
+        _re_palabras_pantalla = re.compile(
+            r"\b(?:que\s+ves|qué\s+ves|ves|mira|mirar|viendo|video|vídeo|pantalla|monitor|abierto)\b",
+            re.IGNORECASE,
+        )
         es_consulta_pantalla = bool(texto and _re_pantalla.search(texto)) or (
             bool(visibles_activos)
-            and any(w in (texto or "").lower() for w in ("que ves", "qué ves", "ves", "mira", "viendo", "video", "vídeo", "pantalla", "monitor", "abierto"))
+            and bool(texto and _re_palabras_pantalla.search(texto))
         )
         es_captura_overlay = bool("[ESTADO VISUAL EN TIEMPO REAL" in texto)
         if imagenes and not es_captura_overlay:
@@ -924,15 +943,36 @@ def crear_app(
 
         # Comprobar si el mensaje contiene una orden de acción ejecutable (abrir app/juego, multimedia, etc.)
         es_orden_accion = False
+        p_cand = None
+        nivel_cand = None
         if peticion.es_chat_seguidores:
             es_orden_accion = False
         elif texto:
             try:
-                p_cand, _, _ = orch.preparar_texto(texto)
-                if p_cand.accion not in ("conversacion", "desconocido", "desambiguar"):
-                    es_orden_accion = True
+                from brain.qwen import es_claramente_conversacion
+                if es_claramente_conversacion(texto):
+                    es_orden_accion = False
+                else:
+                    # Intento ultrarrápido con reglas deterministas antes de llamar al LLM
+                    cerebro = getattr(orch, "_cerebro", None)
+                    r_rapido = getattr(cerebro, "_respaldo", None)
+                    if r_rapido is not None:
+                        try:
+                            p_regla = r_rapido.interpretar(texto)
+                            if getattr(p_regla, "accion", "desconocido") not in ("conversacion", "desconocido", "desambiguar"):
+                                p_cand = p_regla
+                                es_orden_accion = True
+                        except Exception:
+                            pass
+                    if not es_orden_accion:
+                        p_cand, _, nivel_cand = orch.preparar_texto(texto)
+                        if p_cand.accion not in ("conversacion", "desconocido", "desambiguar"):
+                            es_orden_accion = True
             except Exception:
                 es_orden_accion = False
+
+        if pid and progreso.cancelado(pid):
+            return {"ok": False, "cancelado": True, "mensaje": "Generación cancelada."}
 
         if peticion.es_chat_seguidores:
             prompt_img = (
@@ -979,6 +1019,8 @@ def crear_app(
                     h for h in historial
                     if not any(k in h.get("content", "").lower() for k in ("enverdeado", "tienes spotify abierto", "discord corriendo", "playlist \"banda\""))
                 ]
+            if pid and progreso.cancelado(pid):
+                return {"ok": False, "cancelado": True, "mensaje": "Generación cancelada."}
             respuesta, pensamiento = orch.responder_conversacion_detalle(
                 prompt_img,
                 imagenes=imagenes,
@@ -988,6 +1030,8 @@ def crear_app(
             )
             from skills.apps import sanitizar_texto_salida
             respuesta = sanitizar_texto_salida(respuesta)
+            if pid and progreso.cancelado(pid):
+                return {"ok": False, "cancelado": True, "mensaje": "Generación cancelada."}
             orch.auditar(accion="conversacion", parametros={"chars": len(texto), "imagenes": len(imagenes), "chat_id": chat_id}, nivel=0, decision="aceptada", resultado=respuesta)
             orch.registrar_texto(texto or "[imagen]", "conversacion", "aceptada", 0)
             pasos_hist = progreso.obtener_pasos(pid)
@@ -1089,7 +1133,11 @@ def crear_app(
             texto_modelo = f"[Contexto del proyecto]\n{contexto_proyecto}\n\n[Mensaje actual]\n{texto}"
         try:
             with progreso.Etapa(f"Analyzed prompt and intent ({len(texto)} chars)"):
-                propuesta, _, nivel = orch.preparar_texto(texto_modelo)
+                if p_cand is not None and not contexto_proyecto:
+                    propuesta = p_cand
+                    nivel = nivel_cand if nivel_cand is not None else orch.permisos.nivel_accion(propuesta.accion)
+                else:
+                    propuesta, _, nivel = orch.preparar_texto(texto_modelo)
         except (AccionInexistente, ParametrosInvalidos) as exc:
             chats.agregar_mensaje(chat_id, "assistant", str(exc), meta={"error": True})
             return {"ok": False, "decision": "rechazada", "mensaje": str(exc), "chat_id": chat_id, "proyecto": proyecto}
@@ -1207,6 +1255,8 @@ def crear_app(
         d["mensaje"] = msg
         pen = str(d.get("pensamiento") or "") if isinstance(d.get("pensamiento"), str) else ""
         pasos_hist = progreso.obtener_pasos(pid)
+        if pid and progreso.cancelado(pid):
+            return {"ok": False, "cancelado": True, "mensaje": "Generación cancelada."}
         m_a = chats.agregar_mensaje(chat_id, "assistant", msg, pensamiento=pen, meta={"accion": d.get("accion"), "decision": d.get("decision"), "pasos": pasos_hist})
         msg_a_id = str(m_a.get("id") or "") if isinstance(m_a, dict) else ""
         try:
@@ -1467,7 +1517,7 @@ def crear_app(
     @app.post("/voz/volumen", dependencies=dependencia)
     def voz_fijar_volumen(p: dict[str, Any]) -> dict[str, Any]:
         vol = max(0, min(100, int(p.get("volumen", 100))))
-        config_panel.actualizar_str(base_config, "voz", "tts_volumen", vol)
+        config_panel.actualizar_int("voz", "tts_volumen", vol, dir_config=base_config)
         return {"ok": True, "volumen": vol}
 
     @app.get("/voz/overlay", dependencies=dependencia)

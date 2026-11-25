@@ -35,7 +35,8 @@ def iniciar(pid: str | None) -> str | None:
         return None
     with _LOCK:
         _limpiar()
-        _CANALES[pid] = {"t0": time.time(), "eventos": [], "fin": False}
+        ya_cancelado = bool(_CANALES.get(pid, {}).get("cancelado"))
+        _CANALES[pid] = {"t0": time.time(), "eventos": [], "fin": False, "cancelado": ya_cancelado}
     _ACTUAL.set(pid)
     return pid
 
@@ -184,9 +185,11 @@ def obtener_pasos(pid: str | None = None) -> list[dict[str, Any]]:
                         pasos_map[k]["detalle"] = ev.get("detalle")
                     dur = max(10, ev.get("ms", 0) - pasos_map[k].pop("t0_ms", 0))
                     pasos_map[k]["ms"] = dur
-        # Limpiar residuos de t0_ms si alguno quedó en curso
+        # Limpiar residuos de t0_ms y consolidar estados finales
         for p in pasos_map.values():
             p.pop("t0_ms", None)
+            if p.get("estado") != "error":
+                p["estado"] = "listo"
         return list(pasos_map.values())
 
 

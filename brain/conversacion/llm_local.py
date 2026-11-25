@@ -402,6 +402,16 @@ class ClienteLLMLocal:
                 if respuesta.status != 200:
                     raise ErrorLLM(f"el LLM local respondio HTTP {respuesta.status}")
                 while True:
+                    try:
+                        from core import progreso
+                        if progreso.cancelado():
+                            try:
+                                conexion.close()
+                            except Exception:
+                                pass
+                            break
+                    except Exception:
+                        pass
                     linea = respuesta.readline()
                     if not linea:
                         break
