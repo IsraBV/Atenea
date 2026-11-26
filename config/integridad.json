@@ -4,7 +4,7 @@
     "api/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "api/local_server.py": "ca06e713cf3c5a6e52b55b7ac4520e9c3b426cb5a885eb2d153714802715a2be",
     "app/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "app/desktop_app.py": "131b0f250258a352b55fe8dd08716f950d45d9f9535ff2502f891ad2c394a2a7",
+    "app/desktop_app.py": "19ecbe9bb22a751117d244e061bb2615b3c57e97b3029494fac3a95eaf93a29c",
     "app/interfaz/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "app/interfaz/laguna_chat.py": "53ca32cc8955b5cc82a174632cf11b008d8e21bdf0ff0a3108f03fb3e4de8190",
     "app/interfaz/terminal.py": "bcce686ec9377bb82e1c848437f068988d953a37e5f08fc2658d51172b0a3a84",
@@ -17,7 +17,7 @@
     "brain/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "brain/base.py": "8c7413a867c0becc8dfa479d1c02773d2cde43cdbec5508ca11b57d2c3980bc0",
     "brain/conversacion/__init__.py": "bfda61e965a623f4210d2e122082a94d790242abc9866c9e69667eb00acc9f54",
-    "brain/conversacion/llm_local.py": "4d247a775b1df237a6b4be82f72fed06071542d9b2579101b7afc6fe9fe50bba",
+    "brain/conversacion/llm_local.py": "c366b66cb7f4ba5b34a9f356311675794e03627ba70f6f9f96faf114cf7e1b3e",
     "brain/documentos.py": "81fc68b190015f181a981b326806e47b296cfd0e6114bd4d57a98fa3c622eea2",
     "brain/gemma.py": "615070e73d681220494cf81755489fda328257fc7daebb1fda0a059d48ca7490",
     "brain/persona/__init__.py": "ee1138b20782698c4b06f96d0affb98f71100e2d6a860bbef309e30002663f5e",
@@ -110,7 +110,7 @@
     "tests/test_iniciativa.py": "c2dcb55fb28fa4884a75aabacde043ecffc86fd8aacee93670f0e12d4d81c120",
     "tests/test_intencion_perfil.py": "13ebad316278f026df9f3beee2004d122d8acb0b88fff0b51dfbe894985ae8ad",
     "tests/test_laguna_chat.py": "f227e39486462438cedc04c5c02fc376cbe1f8b39b821b8db0c1adb5a4e44438",
-    "tests/test_llm_local.py": "8e023cba45bd9c049734eeef2bb206eb8e34af33efe8c1c0d58a4573135b8759",
+    "tests/test_llm_local.py": "52b18dc30cb187ee378b59978933700c13c824478e6c2e6cd533ca5d57ea3a7a",
     "tests/test_multimedia.py": "53da46cd560c3dc4d1c0ac1f2e5752ce2f02c58feaf5f2f2ece877410e04c0de",
     "tests/test_normalizacion_expresiones_voz.py": "50b30ce617ef6717d65a06b2f3f41a7e390637a9df25bef75e4d34229c7e419d",
     "tests/test_obs_vision_chat.py": "894f4719289657e299f1823eeebe98169736fbc74ded1b9feb8d43f7d5a93028",
@@ -147,6 +147,6 @@
     "tools/piloto_massive.py": "9442ccbec296740f8d689588241b61fa5bf38740829a755fa63fd502b70d8025",
     "tools/redactar_con_llm.py": "dcd40fefb0e262abd922c0ba96e88e3536e5f1b46e9fc24145d8c23924e39902"
   },
-  "generado": "2026-11-26T06:30:59.080460+00:00",
+  "generado": "2026-11-26T06:49:01.601456+00:00",
   "version": 1
 }

@@ -771,4 +771,29 @@ Causas corregidas, todas locales y sin tocar pesos ni `mmproj`:
   duración), rechazo de colores inexistentes, limpieza en chat/TTS, duración
   dicha automáticamente, reacciones publicadas, endpoint con token y sondeo del
   panel, y declaración en texto natural sin confundir plática. Suite completa
-  **528 passed, 2 skipped**.
+  **530 passed, 2 skipped**.
+
+### 9.13 Falso «no pude responder con el modelo local» al arrancar
+- Israel recibió ese mensaje justo después de reiniciar Atenea. Causa: al iniciar
+  (o al cambiar de perfil Qwen) `llama-server` abre el puerto 1234 antes de
+  terminar de cargar el GGUF de 35 B; durante ese tiempo `/health` devuelve 503
+  y `/v1/chat/completions` también. El cliente lanzaba `ErrorLLM`, todas las
+  rutas de conversación devolvían vacío y `core\orchestrator.py` respondía el
+  texto genérico de fallback. El overlay además se abría con solo comprobar el
+  puerto TCP, no el `/health`.
+- Corrección (sin tocar GGUF, `mmproj`, `reasoning`, permisos ni perfiles):
+  - `brain\conversacion\llm_local.py`: nueva `esperar_modelo_listo()` sondea
+    `http://127.0.0.1:1234/health` hasta 60 s. `ClienteLLMLocal._peticion()` y
+    `_peticion_stream()` reintentan **una sola vez** cuando el fallo es 503 o
+    conexión rechazada y el puerto está abierto (modelo cargando). Si el puerto
+    está cerrado, avisan de inmediato: no cuelgan la conversación. El streaming
+    solo reintenta si no se emitió ningún token, para no duplicar texto en el
+    chat.
+  - `app\desktop_app.py`: nueva `llama_salud_ok()` y el hilo que abre el overlay
+    espera al `/health` real (hasta 90 s) en vez de conformarse con el puerto.
+  - `tests\test_llm_local.py`: regresiones del sondeo de health y del reintento
+    tras HTTP 503, sin servidor real.
+- Nota operativa: la primera carga del modelo tras un reinicio tarda alrededor de
+  un minuto; durante esa ventana Atenea espera en silencio en vez de inventar
+  una respuesta. Si el proceso está caído del todo, el mensaje de fallback
+  sigue siendo honesto.
