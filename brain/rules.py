@@ -12,6 +12,7 @@ import re
 import unicodedata
 
 from brain.base import Brain
+from core import estado_orbe
 from core.schemas import Propuesta
 
 _NO_ENTENDI = "desconocido"
@@ -611,6 +612,45 @@ def interpretar_apertura_app(texto: str) -> Propuesta | None:
     )
 
 
+def interpretar_orbe(texto: str) -> Propuesta | None:
+    """Color/duracion de la esfera: solo si se nombra el orbe y hay una orden."""
+    t = normalizar(texto).rstrip("_")
+    if not t or "?" in str(texto):
+        return None
+    # "¿por qué tu orbe está rojo?" es conversacion, no un cambio de color.
+    if re.match(r"^(?:por\s+que|que|como|cuando|donde|cual|quien)\b", t):
+        return None
+    if not re.search(r"\b(orbe|esfera|orb)\b", t):
+        return None
+    if re.search(r"\b(?:no|nunca|sin)\s+(?:pon|cambia|cambiar|deja|fija|muestra)\b", t):
+        return None
+
+    automatico = bool(
+        re.search(r"\b(automatico|auto|normal|como antes|por defecto|original)\b", t)
+    )
+    if automatico:
+        emocion = "automatico"
+        duracion = 0
+    else:
+        mando = re.search(
+            r"\b(pon|pone|ponme|ponerme|cambia|cambiar|cambiale|deja|dejar|fija|fijar|"
+            r"muestra|configura|configurar|establece|establecer|viste|vestir|quiero|deseo|me gustaria)\b",
+            t,
+        )
+        if not (mando or re.match(r"^(?:orbe|esfera|orb)\b", t)):
+            return None
+        emocion = estado_orbe.emocion_en_texto(t)
+        if not emocion:
+            return None
+        duracion = estado_orbe.duracion_en_texto(t) or 30
+
+    return Propuesta(
+        accion="control_orbe",
+        parametros={"emocion": emocion, "duracion": duracion},
+        confianza=0.96,
+    )
+
+
 def interpretar_medios(texto: str) -> Propuesta | None:
     """Acciones nuevas del catálogo (listas cerradas), deterministas y seguras."""
     t = normalizar(texto).rstrip("_")
@@ -875,6 +915,11 @@ class CerebroReglas(Brain):
         nuevo = interpretar_medios(texto)
         if nuevo is not None:
             return nuevo
+
+        # --- color de la esfera / orbe (N0, solo visual) ---
+        prop_orbe = interpretar_orbe(texto)
+        if prop_orbe is not None:
+            return prop_orbe
 
         # --- documentos: crear, redactar o desambiguar Word vs LaTeX/PDF ---
         prop_doc = interpretar_documentos(texto)

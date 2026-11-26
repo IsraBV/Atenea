@@ -166,7 +166,17 @@ def detectar_emocion_texto(texto: str) -> str:
             return "alegre"
         if tag in {"pensativa", "duda", "hmm", "morado", "magenta"}:
             return "pensativa"
-        if tag in {"serena", "lista", "verde", "cian", "neutra"}:
+        if tag in {"sorpresa", "asombro", "electrico"}:
+            return "sorpresa"
+        if tag in {"curiosa", "verde", "esmeralda"}:
+            return "curiosa"
+        if tag in {"orgullosa", "violeta", "lila"}:
+            return "orgullosa"
+        if tag in {"tierna", "rosa", "carinosa"}:
+            return "tierna"
+        if tag in {"nerviosa", "naranja", "ansiosa"}:
+            return "nerviosa"
+        if tag in {"serena", "lista", "cian", "neutra"}:
             return "serena"
 
     # 1. Pensativa / Con duda ("hmm...", contemplando, analizando)
@@ -205,7 +215,33 @@ def detectar_emocion_texto(texto: str) -> str:
     ):
         return "alegre"
 
+    # 5. Paleta ampliada (estados con color propio en la esfera)
+    if re.search(r"\b(sorpresa|asombro|asombrad[oa]|wow|uau)\b", t) or any(c in t for c in ("😱", "🤩")):
+        return "sorpresa"
+    if re.search(r"\b(curios[oa]|con inter[eé]s|explorando|indagando)\b", t):
+        return "curiosa"
+    if re.search(r"\b(orgullos[oa]|un logro|bien hecho)\b", t):
+        return "orgullosa"
+    if re.search(r"\b(tiern[oa]|cariños[oa]|un mimo|un abrazo)\b", t):
+        return "tierna"
+    if re.search(r"\b(nervios[oa]|ansios[oa]|inquiet[oa]|preocupad[oa])\b", t):
+        return "nerviosa"
+
     return "serena"
+
+
+def emocion_y_duracion_respuesta(texto: str) -> tuple[str, int]:
+    """Color que debe mostrar el orbe y cuántos segundos se mantiene.
+
+    Si Israel fijó un color, manda mientras esté vigente; si no, se clasifica
+    el texto y se usa la duración corta por defecto de la paleta.
+    """
+    try:
+        from core import estado_orbe
+
+        return estado_orbe.resolver_respuesta(texto)
+    except Exception:
+        return detectar_emocion_texto(texto), 0
 
 
 def crear_app(
@@ -1264,6 +1300,9 @@ def crear_app(
                 if isinstance(_tps, (int, float)) and not isinstance(_tps, bool) and float(_tps) > 0
                 else None
             )
+            # Capturar la etiqueta [emocion: ...] ANTES de sanitizar: si se
+            # limpia primero, el detector solo ve serena y el orbe no cambia.
+            emo_resp, dur_resp = emocion_y_duracion_respuesta(respuesta)
             from skills.apps import sanitizar_texto_salida
             respuesta = sanitizar_texto_salida(respuesta)
             respuesta, perfil_voz = _preparar_respuesta_voz(
@@ -1284,6 +1323,8 @@ def crear_app(
             except Exception:
                 pass
             r = {"ok": True, "decision": "aceptada", "mensaje": respuesta, "accion": "conversacion", "nivel": 0, "datos": None, "chat_id": chat_id, "proyecto": proyecto, "pasos": pasos_hist, "mensaje_id": msg_a_id, "user_mensaje_id": msg_u_id, "perfil_qwen": perfil_voz}
+            r["emocion"] = emo_resp
+            r["duracion_emocion"] = dur_resp
             if pensamiento:
                 r["pensamiento"] = pensamiento
             if tokens_por_segundo is not None:
@@ -1293,7 +1334,6 @@ def crear_app(
                 try:
                     from app.voz import tts_local
                     texto_hablar = _texto_para_hablar(respuesta, peticion.origen_voz)
-                    emo_resp = detectar_emocion_texto(respuesta)
                     tts_res = tts_local.hablar(
                         texto_hablar,
                         voz_nombre=str(voz.get("tts_voz") or ""),
@@ -1327,6 +1367,7 @@ def crear_app(
                 )
                 msg_ej = res_ej.mensaje or "Acción confirmada y ejecutada."
                 pen_ej = res_ej.pensamiento or ""
+                emo_ej, dur_ej = emocion_y_duracion_respuesta(msg_ej)
                 from skills.apps import sanitizar_texto_salida
                 msg_ej = sanitizar_texto_salida(msg_ej)
                 pasos_hist = progreso.obtener_pasos(pid)
@@ -1338,7 +1379,8 @@ def crear_app(
                     pass
                 d = res_ej.to_dict()
                 d["mensaje"] = msg_ej
-                d["emocion"] = detectar_emocion_texto(msg_ej)
+                d["emocion"] = emo_ej
+                d["duracion_emocion"] = dur_ej
                 d["chat_id"] = chat_id
                 d["proyecto"] = proyecto
                 d["pasos"] = pasos_hist
@@ -1497,6 +1539,9 @@ def crear_app(
                 + (f" -> {_params.get('app')}" if _params.get("app") else "")
                 + ")"
             ),
+            "control_orbe": (
+                f"Ran orb_color ({_params.get('emocion', '')} for {_params.get('duracion', 0)}s)"
+            ),
             "captura_pantalla": f"Ran screen_capture -> {_params.get('guardar_en', 'desktop')}",
             "grabar_pantalla": f"Ran screen_record ({_params.get('accion', '')})",
             "consultar_recursos": f"Ran check system resources ({_params.get('recurso', 'all')})",
@@ -1538,12 +1583,15 @@ def crear_app(
             peticion.texto, propuesta.accion, resultado.decision, resultado.nivel
         )
         d = resultado.to_dict()
+        # La etiqueta de expresividad se captura antes de limpiar el texto.
+        emo_msg, dur_msg = emocion_y_duracion_respuesta(str(d.get("mensaje") or ""))
         from skills.apps import sanitizar_texto_salida
         msg = sanitizar_texto_salida(str(d.get("mensaje") or ""))
         if not msg:
             msg = "Operación completada exitosamente."
         d["mensaje"] = msg
-        d["emocion"] = detectar_emocion_texto(msg)
+        d["emocion"] = emo_msg
+        d["duracion_emocion"] = dur_msg
         pen = str(d.get("pensamiento") or "") if isinstance(d.get("pensamiento"), str) else ""
         pasos_hist = progreso.obtener_pasos(pid)
         if pid and progreso.cancelado(pid):

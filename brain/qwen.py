@@ -21,6 +21,7 @@ from typing import Any
 from brain.base import Brain
 from brain.conversacion.llm_local import ClienteLLMLocal, ConfigLLM, config_desde_entorno
 from brain.rules import CerebroReglas, es_pedido_investigacion
+from core import estado_orbe
 from core.schemas import ACCIONES, Propuesta
 
 _CATALOGO = (
@@ -33,6 +34,7 @@ _CATALOGO = (
     "guardar_nota(titulo, contenido); "
     "abrir_pestanas(urls=[...]); "
     "control_multimedia(accion='subir_volumen'|'bajar_volumen'|'fijar_volumen'|'silenciar'|'pausar'|'reanudar'|'siguiente'|'anterior', nivel?, app?=''|'spotify'|'video'); "
+    "control_orbe(emocion='serena'|'pensativa'|'alegre'|'triste'|'enojada'|'sorpresa'|'curiosa'|'orgullosa'|'tierna'|'nerviosa'|'automatico', duracion?=30); "
     "proponer_app(app); "
     "listar_archivos(carpeta); leer_archivo(ruta); "
     "control_luz(estado='on'|'off', dispositivo?); captura_pantalla(guardar_en); "
@@ -64,6 +66,7 @@ _SISTEMA = (
     "- guardar_nota(titulo, contenido): guardar notas, apuntes o listas en notas y memoria local (ej: 'anota que mañana tengo stream', 'guarda una nota con el resumen'). Acepta alias save_note.\n"
     "- abrir_pestanas(urls): abrir directamente una lista de URLs en pestañas del navegador. Acepta alias open_tabs.\n"
     "- control_multimedia(accion='subir_volumen'|'bajar_volumen'|'fijar_volumen'|'silenciar'|'pausar'|'reanudar'|'siguiente'|'anterior', nivel?, app?=''|'spotify'|'video'): volumen/reproducción. Para fijar un nivel exacto (ej: 'baja el volumen al 20%', 'pon el volumen al 50%', 'volumen a 80'), usa accion='fijar_volumen' y nivel=20. Para play/despausar, usa accion='reanudar'. Si dicen 'música', 'canción', 'playlist' o 'Spotify', pon app='spotify'; si dicen 'video', 'YouTube', 'Netflix' o similar, pon app='video'. Si no identifican el reproductor, deja app vacío: se usará la app en primer plano o se preguntará cual. NUNCA pauses un video cuando pidieron pausar la música.\n"
+    "- control_orbe(emocion, duracion?=30): cambia el COLOR de TU propia esfera/orbe cuando Israel lo pida ('pon tu esfera en rojo', 'cambia el color de tu orbe a verde 45 segundos', 'esfera morada', 'deja tu orbe en automático'). Convierte el color: rojo→enojada, azul→triste, oro/dorado→alegre, magenta/morado→pensativa, cian→serena, cian eléctrico→sorpresa, verde→curiosa, violeta→orgullosa, rosa→tierna, naranja→nerviosa. 'automático' devuelve el orbe a reaccionar solo. SIEMPRE di en tu respuesta cuántos segundos durará el color (la skill ya lo incluye: 'durante N segundos').\n"
     "- grabar_pantalla(accion='iniciar'|'detener', motor='obs'|'ffmpeg'): ÚNICAMENTE cuando pida explícitamente grabar video de la pantalla ('graba la pantalla', 'inicia grabación'). NUNCA lo uses para ver, mirar, revisar o comentar la pantalla o monitor.\n"
     "- captura_pantalla(guardar_en?): tomar captura de pantalla y guardarla.\n"
     "- obs_cambiar_escena(escena): cambiar de escena en OBS Studio ('cambiar escena juego', 'pon la escena charla', etc.). PROHIBIDO usar obs_cambiar_escena si dice 'modo stream'.\n"
@@ -160,12 +163,17 @@ _SISTEMA_CONVERSA = (
     "  * 🟡 Entusiasta / Alegre: Oro brillante y ámbar solar con resplandor amplio y anillos veloces cuando estás contenta, celebras victorias, bromas o momentos divertidos.\n"
     "  * 🟣 Pensativa / Con duda ('hmm...'): Tonos magenta y cian ondulante cuando estás contemplando una duda, analizando a fondo o reflexionando.\n"
     "  * 🟢 Serena / Lista: Tu cian y púrpura armónico habitual en reposo y balance.\n"
+    "  * ⚡ Sorprendida: Cian eléctrico y destello blanco cuando algo te asombra.\n"
+    "  * 💚 Curiosa: Verde esmeralda cuando exploras algo con interés genuino.\n"
+    "  * 💜 Orgullosa: Violeta cuando celebras un logro bien hecho.\n"
+    "  * 🌸 Tierna: Rosa cuando respondes con cariño.\n"
+    "  * 🧡 Nerviosa: Naranja cuando algo te inquieta o anticipas un resultado.\n"
     "- PROHIBIDO DECLARAR O NARRAR VERBALMENTE TU ESTADO EMOCIONAL O EL COLOR DE TU ORBE:\n"
     "  * NUNCA digas en tus respuestas 'ay estoy serena', 'estoy serena', 'mi orbe está en tono cian', 'mi estado es sereno', etc. Eso suena falso, robótico y forzado.\n"
     "  * Tu emoción NO se platica ni se reporta como informe técnico; SE NOTA en tu tono de voz, en tu actitud y se ve en el orbe visual.\n"
     "  * Cuando estés serena, que se note en tu tono de voz que suenas serena: tranquila, pausada, cercana y relajada, sin necesidad de anunciarlo con palabras.\n"
-    "  * Solo habla de tu orbe si Israel te pregunta explícitamente por él (ej: '¿por qué tu orbe está rojo?').\n"
-    "- ETIQUETA INVISIBLE DE EXPRESIVIDAD: Puedes incluir discretamente una etiqueta al inicio de tu mensaje: `[emocion: serena]`, `[emocion: alegre]`, `[emocion: firme]`, `[emocion: triste]` o `[emocion: pensativa]`. El sistema la detecta para adaptar el orbe y modelar la acústica de tu voz (tono, velocidad y energía), y la elimina automáticamente antes de que se muestre en el chat o se lea en voz alta (NUNCA saldrá en pantalla ni se escuchará).\n\n"
+    "  * Solo habla de tu orbe si Israel te pregunta explícitamente por él (ej: '¿por qué tu orbe está rojo?') o si ÉLMANDA cambiarlo: en ese caso sí dile con naturalidad cuántos segundos durará el color nuevo (ej: 'le pongo rojo 45 segundos'). Es la única excepción, y es una orden, no un informe de tu estado.\n"
+    "- ETIQUETA INVISIBLE DE EXPRESIVIDAD: Puedes incluir discretamente una etiqueta al inicio de tu mensaje: `[emocion: serena]`, `[emocion: alegre]`, `[emocion: firme]`, `[emocion: triste]`, `[emocion: pensativa]`, `[emocion: sorpresa]`, `[emocion: curiosa]`, `[emocion: orgullosa]`, `[emocion: tierna]` o `[emocion: nerviosa]`. El sistema la detecta para adaptar el orbe y modelar la acústica de tu voz (tono, velocidad y energía), y la elimina automáticamente antes de que se muestre en el chat o se lea en voz alta (NUNCA saldrá en pantalla ni se escuchará).\n\n"
     "NATURALIDAD Y FLUIDEZ AL DESCRIBIR LA PANTALLA O IMÁGENES:\n"
     "- Habla como una compañera cercana y divertida que está viendo el monitor con él. "
     "CERO frases clínicas o forenses como 'Veo que me pasaste una captura de un navegador, probablemente Chrome' o 'La pestaña activa es...'. "
@@ -554,6 +562,20 @@ class CerebroQwen(Brain):
                 params["app"] = "video"
             else:
                 params["app"] = ""
+        if accion == "control_orbe":
+            color = str(params.get("emocion", "") or "").strip().lower()
+            if color in ("automatico", "auto", "normal"):
+                params["emocion"] = "automatico"
+                params["duracion"] = 0
+            else:
+                clave = estado_orbe.resolver_emocion(color)
+                # Nunca adivinar un color: si no lo entiende, no se propone nada.
+                if not clave:
+                    return Propuesta(accion="desconocido", parametros={"texto": texto or ""}, confianza=0.6)
+                params["emocion"] = clave
+                params["duracion"] = estado_orbe.duracion_en_texto(
+                    str(params.get("duracion", "") or "")
+                ) or 30
         if accion == "proponer_app" and "app" in params:
             params["app"] = str(params["app"]).strip().lower().replace(" ", "_")
         if accion == "obs_cambiar_escena":

@@ -152,6 +152,42 @@ PERFILES_EMOCIONALES: dict[str, dict[str, Any]] = {
         "pausa_sec": 0.10,
         "volumen_gain": 1.08,
     },
+    "curiosa": {
+        "velocidad": 1.06,
+        "pitch": 2,
+        "pitch_hz": "+2Hz",
+        "energia": 0.72,
+        "temperatura": 0.78,  # Tono inquisitivo, ligero y explorador
+        "pausa_sec": 0.18,
+        "volumen_gain": 1.00,
+    },
+    "orgullosa": {
+        "velocidad": 0.98,
+        "pitch": 1,
+        "pitch_hz": "+1Hz",
+        "energia": 0.78,
+        "temperatura": 0.74,  # Tono seguro y satisfecho tras un logro
+        "pausa_sec": 0.18,
+        "volumen_gain": 1.05,
+    },
+    "tierna": {
+        "velocidad": 0.92,
+        "pitch": 1,
+        "pitch_hz": "+1Hz",
+        "energia": 0.50,
+        "temperatura": 0.68,  # Tono dulce, cercano y afectuoso
+        "pausa_sec": 0.28,
+        "volumen_gain": 0.92,
+    },
+    "nerviosa": {
+        "velocidad": 1.12,
+        "pitch": 2,
+        "pitch_hz": "+2Hz",
+        "energia": 0.80,
+        "temperatura": 0.83,  # Tono algo acelerado, anticipación/inquietud
+        "pausa_sec": 0.14,
+        "volumen_gain": 1.02,
+    },
 }
 
 
@@ -177,6 +213,10 @@ def obtener_perfil_emocional(emocion_o_texto: str | None = None) -> dict[str, An
             return dict(PERFILES_EMOCIONALES["sorpresa"], emocion="sorpresa")
         if tag in {"pensativa", "duda", "hmm", "morado"}:
             return dict(PERFILES_EMOCIONALES["pensativa"], emocion="pensativa")
+        # El tag debe respetar la paleta ampliada: si Atenea etiquetó
+        # [emocion: curiosa], su voz debe sonar curiosa, no pensativa.
+        if tag in PERFILES_EMOCIONALES:
+            return dict(PERFILES_EMOCIONALES[tag], emocion=tag)
 
     # 2. Si es clave directa o sinónimo
     if t in PERFILES_EMOCIONALES:
@@ -191,7 +231,7 @@ def obtener_perfil_emocional(emocion_o_texto: str | None = None) -> dict[str, An
         return dict(PERFILES_EMOCIONALES["enojada"], emocion="enojada")
     if t in {"sorpresa", "asombro"}:
         return dict(PERFILES_EMOCIONALES["sorpresa"], emocion="sorpresa")
-    if t in {"duda", "curiosa", "reflexiva"}:
+    if t in {"duda", "reflexiva"}:
         return dict(PERFILES_EMOCIONALES["pensativa"], emocion="pensativa")
 
     # 3. Fallback a clasificador de emoción por texto
