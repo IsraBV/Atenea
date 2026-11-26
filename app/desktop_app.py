@@ -146,14 +146,9 @@ def _es_llama_server_de_atenea(cmd: list[str]) -> bool:
     )
 
 
-def matar_llama_servers_duplicados() -> list[int]:
-    """Retira servidores de Atenea que no sirven en el puerto unico 1234.
-
-    Hubo un servidor de vision en 8081 con el MISMO GGUF y mmproj. Si sobrevive
-    a un reinicio del principal, duplica VRAM/RAM y deja la GPU saturada.
-    Atenea usa un solo llama-server, tambien para vision.
-    """
-    matados: list[int] = []
+def _procesos_llama_de_atenea() -> list[Any]:
+    """Devuelve los llama-server que cargan el GGUF de Atenea."""
+    encontrados: list[Any] = []
     try:
         import psutil
 
@@ -164,17 +159,118 @@ def matar_llama_servers_duplicados() -> list[int]:
                 if "llama-server" not in nombre and "llama-server.exe" not in exe:
                     continue
                 cmd = [str(x) for x in (p.cmdline() or [])]
-                if not _es_llama_server_de_atenea(cmd):
-                    continue
-                if _puerto_de_args(cmd) == str(PUERTO_MODELO_UNICO):
-                    continue
-                p.kill()
-                matados.append(p.pid)
+                if _es_llama_server_de_atenea(cmd):
+                    encontrados.append(p)
             except Exception:
                 continue
     except Exception:
         pass
+    return encontrados
+
+
+def matar_llama_servers_duplicados() -> list[int]:
+    """Deja UN SOLO llama-server de Atenea, siempre en el puerto 1234.
+
+    Hubo un servidor de vision en 8081 con el MISMO GGUF y mmproj. Ademas, si la
+    API y la GUI arrancan a la vez, ambas pueden lanzar un servidor en 1234: en
+    Windows los dos llegan a escuchar el mismo puerto. Se conserva el mas
+    antiguo y se retira el resto.
+    """
+    matados: list[int] = []
+    servidores_canon: list[Any] = []
+    for p in _procesos_llama_de_atenea():
+        try:
+            if _puerto_de_args([str(x) for x in (p.cmdline() or [])]) != str(
+                PUERTO_MODELO_UNICO
+            ):
+                p.kill()
+                matados.append(p.pid)
+            else:
+                servidores_canon.append(p)
+        except Exception:
+            continue
+
+    if len(servidores_canon) > 1:
+        def _antiguedad(p: Any) -> tuple[float, int]:
+            try:
+                return (float(p.create_time()), int(p.pid))
+            except Exception:
+                return (float("inf"), int(p.pid))
+
+        for p in sorted(servidores_canon, key=_antiguedad)[1:]:
+            try:
+                p.kill()
+                matados.append(p.pid)
+            except Exception:
+                continue
     return matados
+
+
+def hay_llama_server_en_puerto_unico() -> bool:
+    """Cierto si ya hay un llama-server de Atenea cargando o sirviendo en 1234.
+
+    Se usa ademas del puerto TCP porque, mientras el GGUF esta cargando, el
+    puerto aun no responde: otro proceso no debe lanzar un segundo modelo.
+    """
+    return any(
+        _puerto_de_args([str(x) for x in (p.cmdline() or [])])
+        == str(PUERTO_MODELO_UNICO)
+        for p in _procesos_llama_de_atenea()
+    )
+
+
+class _LockModeloUnico:
+    """Mutex entre procesos para arrancar/reiniciar el modelo uno a la vez."""
+
+    def __init__(self, timeout_segundos: float = 180.0) -> None:
+        self._timeout = max(1.0, float(timeout_segundos))
+        self._handle: Any = None
+        self._adquirido = False
+        self._archivo: Any = None
+
+    def __enter__(self) -> "_LockModeloUnico":
+        if sys.platform == "win32":
+            import ctypes
+
+            kernel32 = ctypes.windll.kernel32
+            crear = kernel32.CreateMutexW
+            crear.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p]
+            crear.restype = ctypes.c_void_p
+            esperar = kernel32.WaitForSingleObject
+            esperar.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+            esperar.restype = ctypes.c_ulong
+            self._handle = crear(None, False, r"Local\AteneaModeloUnicoLock")
+            if self._handle:
+                resultado = esperar(self._handle, int(self._timeout * 1000))
+                # 0 = WAIT_OBJECT_0, 0x80 = WAIT_ABANDONED (proceso previo muerto)
+                self._adquirido = resultado in (0, 0x80)
+        else:
+            import fcntl
+            import tempfile
+
+            ruta = Path(tempfile.gettempdir()) / "atenea_modelo_unico.lock"
+            self._archivo = ruta.open("a+")
+            fcntl.flock(self._archivo.fileno(), fcntl.LOCK_EX)
+            self._adquirido = True
+        return self
+
+    def __exit__(self, *_exc: Any) -> None:
+        if not self._adquirido:
+            return
+        if self._handle is not None:
+            import ctypes
+
+            kernel32 = ctypes.windll.kernel32
+            kernel32.ReleaseMutex.argtypes = [ctypes.c_void_p]
+            kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+            kernel32.ReleaseMutex(self._handle)
+            kernel32.CloseHandle(self._handle)
+        elif self._archivo is not None:
+            import fcntl
+
+            fcntl.flock(self._archivo.fileno(), fcntl.LOCK_UN)
+            self._archivo.close()
+        self._adquirido = False
 
 
 def detener_llama_server() -> None:
@@ -331,16 +427,27 @@ def asegurar_llama_server(
     dir_config: Path | None = None,
     overrides: dict[str, Any] | None = None,
 ) -> bool:
-    """Verifica si llama-server está activo en 127.0.0.1:1234; si no, lo inicia.
+    """Asegura el UNICO llama-server, serializado entre API, GUI y vision.
 
     ``overrides`` permite al gestor de perfiles cambiar la cache MoE y el batch
     sin escribir la configuracion del usuario ni crear carpetas duplicadas.
     """
+    with _LockModeloUnico():
+        return _asegurar_llama_server_sin_lock(dir_config, overrides)
+
+
+def _asegurar_llama_server_sin_lock(
+    dir_config: Path | None = None,
+    overrides: dict[str, Any] | None = None,
+) -> bool:
+    """Cuerpo de ``asegurar_llama_server``; solo se llama con el mutex tomado."""
     import socket
 
-    # Un solo servidor: si quedo un duplicado heredado (8081) se retira antes
-    # de reutilizar o lanzar el modelo principal.
+    # Un solo servidor: se retiran duplicados heredados (8081 o un segundo
+    # proceso en 1234) antes de reutilizar o lanzar el modelo principal.
     matar_llama_servers_duplicados()
+    if hay_llama_server_en_puerto_unico():
+        return True  # otro proceso ya esta cargando el mismo GGUF
 
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     s.settimeout(0.3)

@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import threading
+import time
 import urllib.request
 
 from app import desktop_app
@@ -111,3 +113,81 @@ def test_puerto_de_args_acepta_formas_con_y_sin_igual() -> None:
     assert desktop_app._puerto_de_args(["llama-server.exe", "--port", "1234"]) == "1234"
     assert desktop_app._puerto_de_args(["llama-server.exe", "--port=8081"]) == "8081"
     assert desktop_app._puerto_de_args(["llama-server.exe"]) == ""
+
+
+def test_deduplica_dos_servidores_en_el_puerto_unico(monkeypatch) -> None:
+    """Dos API/GUI arrancando a la vez pueden dejar dos servidores en 1234."""
+    modelo = r"C:\Users\ifgom\Atenea\models\Qwen\Qwen3.6-35B-A3B-Q4_K_M-oficial.gguf"
+    matados: list[int] = []
+
+    class Proceso:
+        def __init__(self, pid: int, puerto: str, creado: float) -> None:
+            self.pid = pid
+            self.info = {"name": "llama-server.exe", "exe": "llama-server.exe"}
+            self._cmd = ["llama-server.exe", "-m", modelo, "--port", puerto]
+            self._creado = creado
+
+        def cmdline(self) -> list[str]:
+            return self._cmd
+
+        def create_time(self) -> float:
+            return self._creado
+
+        def kill(self) -> None:
+            matados.append(self.pid)
+
+    class PsutilFalso:
+        class NoSuchProcess(Exception):
+            pass
+
+        class AccessDenied(Exception):
+            pass
+
+    procesos = [
+        Proceso(10, "1234", 100.0),  # el primero se queda
+        Proceso(20, "1234", 101.0),  # duplicado de la GUI
+        Proceso(30, "8081", 102.0),  # duplicado heredado de vision
+    ]
+    PsutilFalso.process_iter = staticmethod(lambda attrs: procesos)  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "psutil", PsutilFalso)
+
+    assert desktop_app.matar_llama_servers_duplicados() == [30, 20]
+    assert matados == [30, 20]
+
+
+def test_no_lanza_otro_si_un_proceso_ya_carga_el_modelo(monkeypatch) -> None:
+    """Durante la carga el puerto no responde, pero el proceso ya existe."""
+    monkeypatch.setattr(desktop_app, "matar_llama_servers_duplicados", lambda: [])
+    monkeypatch.setattr(desktop_app, "hay_llama_server_en_puerto_unico", lambda: True)
+
+    def prohibido(*_args, **_kwargs):
+        raise AssertionError("no se debe lanzar un segundo modelo")
+
+    monkeypatch.setattr(subprocess, "Popen", prohibido)
+
+    assert desktop_app._asegurar_llama_server_sin_lock() is True
+
+
+def test_arranque_del_modelo_esta_serializado_entre_hilos(monkeypatch) -> None:
+    activos = 0
+    max_activos = 0
+    candado = threading.Lock()
+
+    def cuerpo(*_args, **_kwargs) -> bool:
+        nonlocal activos, max_activos
+        with candado:
+            activos += 1
+            max_activos = max(max_activos, activos)
+        time.sleep(0.05)
+        with candado:
+            activos -= 1
+        return True
+
+    monkeypatch.setattr(desktop_app, "_asegurar_llama_server_sin_lock", cuerpo)
+    hilos = [threading.Thread(target=desktop_app.asegurar_llama_server) for _ in range(3)]
+    for hilo in hilos:
+        hilo.start()
+    for hilo in hilos:
+        hilo.join()
+
+    assert max_activos == 1
