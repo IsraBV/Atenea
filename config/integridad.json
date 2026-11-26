@@ -8,7 +8,7 @@
     "app/interfaz/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "app/interfaz/laguna_chat.py": "53ca32cc8955b5cc82a174632cf11b008d8e21bdf0ff0a3108f03fb3e4de8190",
     "app/interfaz/terminal.py": "bcce686ec9377bb82e1c848437f068988d953a37e5f08fc2658d51172b0a3a84",
-    "app/native_ui.py": "a27346a53c7a314d3609b3687b76bba5bb131260a1a5f708256c8e25193e91f1",
+    "app/native_ui.py": "1e82ad09b1d0ce2e76ca2c1aae86043a4cdf519611c6c8f8a521ec86745c9ef6",
     "app/voz/__init__.py": "a1c6c000dc64afa49af88f7c71191962a1279deb105557cd392645e017a8c692",
     "app/voz/ocr_local.py": "88d960dc9371bf2313caa1df4ebd2db0aa50dce7bbdcdd2b803c626a9fa571ad",
     "app/voz/overlay_local.py": "c74c75eec2c51da7f47569932461b2a951bd1e5f53bdf1f7f501c2fc0cbaa87d",
@@ -132,7 +132,7 @@
     "tests/test_spotify.py": "7bf9db186c89b7de229b01eb74c55a9d549832199d48b5827980ea68a2a402be",
     "tests/test_terminal_y_confirmacion.py": "c3319edf847078af8da1831f165ff55a6446b0a18e1a171bb33f7739bc55bb02",
     "tests/test_tokens_por_segundo.py": "e4ad2114d3dd84827890f6c50e819619ab7dd8476228758a5bfb154307c49d5c",
-    "tests/test_ventana_nativa.py": "68899eb6f7042bfd329e799d201a9e8f55362838c196bb5a8f4c6ec8b7c1f0f0",
+    "tests/test_ventana_nativa.py": "0f0df0450d6cccdbb6ae123fc5f33fbc5dcee9e08cb013974a79d48f6adf6444",
     "tests/test_voz_stt_tts.py": "26a7e4f447bcf30c085e9d186cb0914b439c92edd365f391b2cec595e75126e5",
     "tools/analizar_massive.py": "2b515bff5905422856ba6e3a804e9d3549e0623b82fd42897235674ba0dc292b",
     "tools/anclar_splits.py": "56b7fa64c76cbcd6eda69b210c67e70c3abf263d5529a51417b063bb21903cd9",
@@ -153,6 +153,6 @@
     "tools/piloto_massive.py": "9442ccbec296740f8d689588241b61fa5bf38740829a755fa63fd502b70d8025",
     "tools/redactar_con_llm.py": "dcd40fefb0e262abd922c0ba96e88e3536e5f1b46e9fc24145d8c23924e39902"
   },
-  "generado": "2026-11-26T18:54:46.292824+00:00",
+  "generado": "2026-11-26T19:01:48.251750+00:00",
   "version": 1
 }

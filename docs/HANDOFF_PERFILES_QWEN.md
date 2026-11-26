@@ -979,3 +979,66 @@ Causas corregidas, todas locales y sin tocar pesos ni `mmproj`:
 - Regresiones en `tests\test_ventana_nativa.py`: sin WebView2, cabecera y ruta
   correctas, y texto del chat mostrado sin reescribir (El backend ya normaliza
   copias para TTS).
+
+### 9.22 Inventario de paridad del panel web → ventana nativa
+Fuente: `api\panel\index.html` (7597 líneas) y `sw.js`. Leyenda: ✅ recuperada ·
+🔄 en curso · ⬜ pendiente · ⚠️ visible en el panel pero sin cablear en el original.
+
+**Arranque y acceso**
+- ⬜ Splash con progreso, chips de hardware y timeout (`/app/estado_carga`).
+- ⬜ Login por clave y «olvidar clave» (en nativo llega el token del lanzador).
+- ✅ Inyección de token (por constructor en vez de JS).
+
+**Navegación y layout**
+- ⬜ Sidebar de 8 secciones (Chat, Overlays/OBS, Rutinas, Notas, Recordatorios,
+  Integraciones, Configuración) y subpanel con pestañas Chats/Proyectos.
+- ⬜ Buscador del subpanel ⚠️, CTA contextual y selección múltiple de chats.
+- ⬜ Topbar: orbe, badge de emoción, contador `⏱`, pills Modelo/Voz.
+- ⬜ Tarjeta de modelo `Listo/Offline` (`/estado/modelo`); tarjeta de usuario ⚠️.
+
+**Chat**
+- ✅ Listar/crear/abrir chats (`/chats`, `/chats/{id}`), enviar texto (`/chat`),
+  ver mensajes con hora relativa, `tok/s` y número de pasos.
+- 🔄 Markdown en burbujas: bloques de código y listas aún sin render enriquecido; ✅
+  copiar por menú contextual y ✅ tiempo relativo/`tok/s`.
+- ✅ Editar/retroceder (`POST /chats/{id}/retroceder`) y borrar mensaje
+  (`DELETE /chats/{id}/mensajes/{mid}`), sin revertir archivos (igual que el panel).
+- ✅ Pasos en streaming (`/chat/progreso/{pid}`) y Detener (`/progreso/cancelar`,
+  `/voz/detener`); 🔄 cuerpo del razonamiento incremental.
+- ✅ Confirmación N (`/confirmar`) con diálogo nativo.
+- ✅ Adjuntos: imagen (diálogo y portapapeles), documento (`/chat/archivos/extraer`),
+  🔄 drag & drop (solo si tkdnd está disponible).
+- ✅ Micrófono local con `sounddevice` (`/voz/actividad`, `/voz/transcribir`),
+  indicador y beep PTT; ✅ audio TTS desde `audio_b64` sin resintetizar.
+- 🔄 Orbe: etiqueta/color/⏱ sincronizados con `/orbe/estado`; ⬜ Modo Esfera.
+- ✅ Proyectos (`/proyectos`, `/proyectos/elegir-carpeta`, `DELETE
+  /proyectos/{id}`) y borrado múltiple (`DELETE /chats/{id}`).
+
+**Configuración**
+- ⬜ Permisos N1 (`/configuracion/multimedia`) y lista negra (`/configuracion/apps`).
+- ⬜ Spotify (`/spotify/autorizar`, `/abrir_navegador`, `/desvincular`;
+  playlists ⚠️).
+- ⬜ Voz/audio (`/configuracion/voz`, `/voz/voces`, `/audio/dispositivos`),
+  prueba de voz/mic/audio y atajo de mic configurable.
+- ⬜ Modo juego y asistente flotante (posición, sensibilidad, bloqueo).
+- ⬜ Cerebro: ~38 parámetros, 3 perfiles y guardar (`/configuracion/cerebro`,
+  `/estado/modelo`).
+- ⬜ Inicio con Windows y minimizar al cerrar (`/configuracion/sistema`),
+  olvidar clave y cerrar definitivamente.
+
+**Overlays/OBS y otras vistas**
+- ⬜ OBS: directo, grabar, 5 escenas, captura y Browser Source (`/obs/directo`,
+  `/obs/grabar`, `/obs/escena`, `/ejecutar`).
+- ⬜ Overlay de escritorio (`/voz/overlay`, `/abrir`, `/cerrar`) y sus ajustes.
+- ⬜ Rutinas (4 frases), Notas ⚠️, Recordatorios (2), Integraciones (botón
+  Spotify ⚠️).
+
+**Modales y atajos**
+- ✅ Modales de confirmación/eliminación y toasts; ⬜ tooltips y copiar código.
+- ✅ Enter y Ctrl+V imagen; 🔄 drag & drop; ⬜ Shift+Enter, Escape y
+  Ctrl+Space configurable.
+
+**Rutas HTTP del panel: 40 distintas.** El cliente `ApiLocal` ya tiene las 40
+cubiertas; falta cablear la UI de Configuración, Spotify, OBS y el splash. El
+panel **no** llama a 1234 ni a `/memoria`, `/perfil-qwen` ni `/config` (usa
+`/configuracion`).
