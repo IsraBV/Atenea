@@ -360,6 +360,7 @@ def test_el_lanzador_comprueba_instancia_antes_de_arrancar_nada():
     lanzador = (RAIZ / "scripts" / "iniciar_atenea.ps1").read_text(encoding="utf-8")
 
     assert "function Test-AteneaYaArrancada" in lanzador
+    assert r"^(python|pythonw)\.exe$" in lanzador
     comprobacion = lanzador.index("function Test-AteneaYaArrancada")
     arranque_api = lanzador.index("Start-Process -FilePath $python ")
     arranque_gui = lanzador.index('Start-Process -FilePath $pythonw -ArgumentList "-m", "app.desktop_app"')

@@ -68,9 +68,11 @@ function Test-AteneaYaArrancada {
     # Comprobar ANTES de lanzar nada. Cuentan la API, la GUI y el overlay;
     # llama-server solo no cuenta: se reutiliza si la app se abre despues.
     if (Test-AteneaActiva) { return $true }
+    # Solo cuentan procesos Python de Atenea: un PowerShell de diagnostico que
+    # mencione "-m app.desktop_app" en su comando no es una instancia de la app.
     $procesos = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
-        $cmd = [string]$_.CommandLine
-        $cmd -match '(-m\s+app\.desktop_app|-m\s+api\.local_server|overlay_local\.py)'
+        $_.Name -match '^(python|pythonw)\.exe$' -and
+        [string]$_.CommandLine -match '(-m\s+app\.desktop_app|-m\s+api\.local_server|overlay_local\.py)'
     })
     return ($procesos.Count -gt 0)
 }
