@@ -2,7 +2,7 @@
   "algoritmo": "sha256",
   "archivos": {
     "api/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "api/local_server.py": "336400c4d3843d50e4a122842fda357ac076c60ee049dacadf787e0824cdd5aa",
+    "api/local_server.py": "ca06e713cf3c5a6e52b55b7ac4520e9c3b426cb5a885eb2d153714802715a2be",
     "app/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "app/desktop_app.py": "131b0f250258a352b55fe8dd08716f950d45d9f9535ff2502f891ad2c394a2a7",
     "app/interfaz/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -28,7 +28,7 @@
     "brain/programacion/gamedev_skills.py": "cff4c81b9ca7803ed5ce3b388ff0a18d227d62e0e603b3e8f6f95159dd32a702",
     "brain/programacion/gsap_skills.py": "881da8db8e15407b4d834ac33aaef475312a3dd0b4b1cd6bb52a5a7f0e3d824d",
     "brain/programacion/reality_checker.py": "4ff38c33877471fdfebe0432a8137f6b94ca3ea3d30c294f2d15c3262e4be2fb",
-    "brain/qwen.py": "c8f86752b724f925eaf97a42c59d64d64fd19ea3801645e5fcd9e34a4bcd77b5",
+    "brain/qwen.py": "04b45510a09b6fee3346d1e535c2fba711cdbc460e4079685d217723bfff6416",
     "brain/rules.py": "5e02cfbc8d03fea815d8ba2a7f8500053454ff24cc6a7d665fdedbb318a36370",
     "core/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "core/ack.py": "34414a4f347345256b68393e971ec4ee94031e060cb567c225bc44e756f79d25",
@@ -37,7 +37,7 @@
     "core/browser_automation.py": "2588ce38fec3a35ffa61358c697a2388daae674132ef8f383a9da6e31d1d1127",
     "core/config_panel.py": "529a67cf0174c17f9f68dd78cee1a9a2441208a250fce141283f7719d3d3fdfc",
     "core/env_local.py": "96765bc85a33c1d2cd05722343b162f67fef8eaa45942a30d007dc38abe6ac29",
-    "core/estado_orbe.py": "f6f35e906c7dee039365283bb2d4b65e92a65d44e6da09771fb261c1c7598f61",
+    "core/estado_orbe.py": "7d661d1592f648b447b7b1c51203432b497a76f5f99cf321e4d5f2c9c4abce2f",
     "core/iniciativa.py": "8305c857f79a7725c5e54449aad215ae638c806bbfcf9696286f92105c2f68ea",
     "core/integrity.py": "8654c9071acc70a26da07b6b7a8ac1ec2776d50e0c1c6cc3cc38de1f2dc17229",
     "core/intencion_perfil.py": "f3fa00378673a0601072b8e7ca9459e48af773ea7a5be83c53f10095575989aa",
@@ -114,7 +114,7 @@
     "tests/test_multimedia.py": "53da46cd560c3dc4d1c0ac1f2e5752ce2f02c58feaf5f2f2ece877410e04c0de",
     "tests/test_normalizacion_expresiones_voz.py": "50b30ce617ef6717d65a06b2f3f41a7e390637a9df25bef75e4d34229c7e419d",
     "tests/test_obs_vision_chat.py": "894f4719289657e299f1823eeebe98169736fbc74ded1b9feb8d43f7d5a93028",
-    "tests/test_orbe_control.py": "e51ee20a5568cd6d8e6d444c16e949fe67ec12a941cc3587198ac4b3a0504303",
+    "tests/test_orbe_control.py": "b9ad8e88306d1769f3a55442a3c66d7101ea5cb3e97b7e2cec463fd27747566e",
     "tests/test_orbe_emocional_y_whisper_turbo.py": "b03f67d9c647b9815dd0911fe9c7d9de00ef1b2dd4890aa0ba115bf6c02f228e",
     "tests/test_overlay_ocultado.py": "8207d47fa8b0b1e9c2d0482d4db3f3cbe63d8d9cde449dad0e992bdca8cb546a",
     "tests/test_panel_web.py": "15e989dde9df580be3660e7d071724425548db61f9eb79549621ad6064489489",
@@ -147,6 +147,6 @@
     "tools/piloto_massive.py": "9442ccbec296740f8d689588241b61fa5bf38740829a755fa63fd502b70d8025",
     "tools/redactar_con_llm.py": "dcd40fefb0e262abd922c0ba96e88e3536e5f1b46e9fc24145d8c23924e39902"
   },
-  "generado": "2026-11-26T06:23:53.979741+00:00",
+  "generado": "2026-11-26T06:30:59.080460+00:00",
   "version": 1
 }

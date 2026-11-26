@@ -736,15 +736,21 @@ Causas corregidas, todas locales y sin tocar pesos ni `mmproj`:
   habla por el overlay, es el overlay quien llama a `/chat`, no el panel. Por
   eso el color fijado por Atenea no llegaba a la esfera del panel.
 - Mecanismo nuevo (sin color arbitrario ni hex/RGB):
-  - `brain\qwen.py` autoriza a Atenea a decidir por iniciativa propia escribiendo
-    al inicio de su respuesta la marca invisible `[orbe: <emocion>, <segundos>]`
-    (ej. `[orbe: curiosa, 30]`, `[orbe: tierna, 20]`). No la menciona: el sistema
-    la ejecuta y la borra antes de mostrarla o leérsela. Si no dice la duración
-    en el texto visible, el backend la añade («Me quedo N segundos así»).
-  - `core\estado_orbe.py`: `aplicar_marca_orbe()` fija el color (duración por
-    defecto 12 s, 10 s si es pensativa, tope 600 s); `registrar_reaccion()` y
-    `estado_para_panel()` publican también las emociones automáticas con un
-    número de versión monotónico.
+  - `brain\qwen.py` autoriza a Atenea a decidir por iniciativa propia de dos
+    formas: decirlo en texto natural («me puse azul marino por 30 segundos») o
+    escribir la marca invisible `[orbe: <emocion>, <segundos>]`
+    (ej. `[orbe: curiosa, 30]`, `[orbe: tierna, 20]`). En la prueba en vivo ella
+    eligió la forma natural, por eso se añadió el detector. Si usa la marca no
+    la menciona: el sistema la borra antes de mostrarla o leérsela. Si no dice
+    la duración en el texto visible, el backend la añade («Me quedo N segundos
+    así»).
+  - `core\estado_orbe.py`: `aplicar_marca_orbe()` y `aplicar_declaracion_orbe()`
+    fijan el color (duración por defecto 12 s, 10 s si es pensativa, tope
+    600 s). El detector exige un verbo en primera persona referido a su orbe y
+    un color de la paleta en la misma frase: «me gustó el color rojo de tu
+    esfera» o «¿por qué tu orbe está rojo?» NO cambian nada.
+    `registrar_reaccion()` y `estado_para_panel()` publican también las emociones
+    automáticas con un número de versión monotónico.
   - `api\local_server.py`: `aplicar_marca_orbe_respuesta()` y
     `asegurar_duracion_dicha()` capturan la marca **antes** de sanitizar, en las
     3 rutas de respuesta; `emocion_y_duracion_respuesta()` también aplica la marca
@@ -764,4 +770,5 @@ Causas corregidas, todas locales y sin tocar pesos ni `mmproj`:
 - Regresiones nuevas en `tests\test_orbe_control.py`: marca invisible (con y sin
   duración), rechazo de colores inexistentes, limpieza en chat/TTS, duración
   dicha automáticamente, reacciones publicadas, endpoint con token y sondeo del
-  panel. Suite completa **526 passed, 2 skipped**.
+  panel, y declaración en texto natural sin confundir plática. Suite completa
+  **528 passed, 2 skipped**.
