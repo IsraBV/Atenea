@@ -50,7 +50,10 @@ def test_el_cliente_nativo_usa_la_cabecera_y_la_ruta_correctas(monkeypatch) -> N
     assert visto["url"] == "http://127.0.0.1:8765/chat"
     assert visto["metodo"] == "POST"
     assert visto["cabeceras"]["x-atenea-token"] == "token-local"  # type: ignore[index]
-    assert visto["cuerpo"] == {"texto": "hola", "chat_id": "c1"}
+    cuerpo = visto["cuerpo"]
+    assert cuerpo["texto"] == "hola" and cuerpo["chat_id"] == "c1"
+    assert cuerpo["imagenes"] == [] and cuerpo["archivos_info"] == []
+    assert cuerpo["origen_voz"] is False and cuerpo["progreso_id"]
 
 
 def test_la_ui_muestra_el_texto_original_del_chat() -> None:
@@ -60,3 +63,28 @@ def test_la_ui_muestra_el_texto_original_del_chat() -> None:
     assert 'mensaje.get("texto")' in codigo
     assert "sanitizar" not in codigo
     assert "normalizar" not in codigo
+
+
+def test_el_cliente_cubre_todas_las_rutas_que_usaba_el_panel() -> None:
+    codigo = (RAIZ / "app" / "native_ui.py").read_text(encoding="utf-8")
+    rutas = (
+        "/app/estado_carga", "/chats", "/chat", "/chat/progreso/",
+        "/chat/archivos/extraer", "/confirmar", "/progreso/cancelar",
+        "/proyectos", "/orbe/estado", "/estado/modelo", "/configuracion",
+        "/configuracion/{seccion}", "/voz/actividad",
+        "/voz/transcribir", "/voz/hablar", "/voz/detener", "/voz/voces",
+        "/voz/overlay", "/audio/dispositivos", "/spotify/", "/obs/",
+        "/ejecutar", "/servidor/salir",
+    )
+    for ruta in rutas:
+        assert ruta in codigo, f"falta la ruta {ruta} en el cliente nativo"
+
+
+def test_la_vista_chat_tiene_editar_borrar_adjuntos_y_microfono() -> None:
+    codigo = (RAIZ / "app" / "native_ui.py").read_text(encoding="utf-8")
+    for nombre in (
+        "_menu_mensaje", "_retroceder", "_borrar_mensaje", "_adjuntar_imagen",
+        "_adjuntar_documento", "_pegar_imagen", "_al_soltar_archivos",
+        "_alternar_microfono", "_sondear_progreso", "detener",
+    ):
+        assert f"def {nombre}" in codigo, f"falta {nombre} en la vista de chat"
