@@ -2,7 +2,7 @@
   "algoritmo": "sha256",
   "archivos": {
     "api/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "api/local_server.py": "877cdd184901b9a8113e3c2eefe4d511f3cf4c135a15fa8301b817584f2183a6",
+    "api/local_server.py": "612f04b363c6a457b90dc52e185af3329e5695c9e595471f4f78297ac4f923d3",
     "app/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "app/desktop_app.py": "6e71d128e34ff00c7929bab871ef0c37ab43f095c4a737d9f40ca5df8dd58a45",
     "app/interfaz/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -113,7 +113,7 @@
     "tests/test_iniciativa.py": "ba98c12f2198cef7dbf8f5857d25831d5d17d1349a85bb68ee9e8fb5e863ce01",
     "tests/test_intencion_perfil.py": "13ebad316278f026df9f3beee2004d122d8acb0b88fff0b51dfbe894985ae8ad",
     "tests/test_laguna_chat.py": "f227e39486462438cedc04c5c02fc376cbe1f8b39b821b8db0c1adb5a4e44438",
-    "tests/test_llm_local.py": "a72652b6513248ad13733beee5b94163ea55bb9e80197b8c8afeba91e088be67",
+    "tests/test_llm_local.py": "3fda2ad51aae991897715c0336160a92179374ccb63a146d7ffce2768b90d93a",
     "tests/test_multimedia.py": "53da46cd560c3dc4d1c0ac1f2e5752ce2f02c58feaf5f2f2ece877410e04c0de",
     "tests/test_normalizacion_expresiones_voz.py": "50b30ce617ef6717d65a06b2f3f41a7e390637a9df25bef75e4d34229c7e419d",
     "tests/test_obs_vision_chat.py": "894f4719289657e299f1823eeebe98169736fbc74ded1b9feb8d43f7d5a93028",
@@ -150,6 +150,6 @@
     "tools/piloto_massive.py": "9442ccbec296740f8d689588241b61fa5bf38740829a755fa63fd502b70d8025",
     "tools/redactar_con_llm.py": "dcd40fefb0e262abd922c0ba96e88e3536e5f1b46e9fc24145d8c23924e39902"
   },
-  "generado": "2026-11-26T16:50:33.779855+00:00",
+  "generado": "2026-11-26T16:59:21.988266+00:00",
   "version": 1
 }
