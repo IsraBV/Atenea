@@ -88,6 +88,11 @@ def _leer_token() -> str:
     return ""
 
 
+def _y_oculto(pos: str, h: int, sh: int) -> int:
+    """Y totalmente fuera de pantalla para el dock (sin dejar ni la franja notch)."""
+    return -(h + 4) if pos == "top-center" else (sh + 4)
+
+
 def _factor_volumen_voz(config: dict[str, Any] | None) -> float:
     """Factor 0.0–1.0 derivado de ``tts_volumen`` para el audio que toca el overlay."""
     try:
@@ -398,6 +403,9 @@ class OverlayLocal:
         self._procesando_voz = False
         self._btn_mic: Any = None
         self._vision_activa = False
+        # Mientras Atenea está mirando pantallas el dock se aparta: solo vuelve
+        # a aparecer si el puntero entra en la zona de activación.
+        self._vision_lectura_oculta = False
         self._btn_vision: Any = None
         self._subtitulo_anim_id = 0
         self._ui_thread: threading.Thread | None = None
@@ -540,22 +548,22 @@ class OverlayLocal:
         else:
             h = self._base_height
 
+        # Ocultar significa FUERA de pantalla y transparente: ni la franja notch
+        # de 3 px debe quedar visible (reporte de Israel).
+        visible_y = 8 if pos == "top-center" else max(0, sh - h - 16)
+        y = _y_oculto(pos, h, sh) if oculto else visible_y
         if pos == "top-center":
             w = min(900, max(680, sw - 140))
             x = max(0, (sw - w) // 2)
-            y = (-h + 6) if oculto else 8
         elif pos == "bottom-right":
             w = 700
             x = max(10, sw - w - 24)
-            y = (sh - 6) if oculto else max(0, sh - h - 16)
         elif pos == "bottom-center":
             w = min(900, max(680, sw - 140))
             x = max(0, (sw - w) // 2)
-            y = (sh - 6) if oculto else max(0, sh - h - 16)
         else:  # bottom-left
             w = 700
             x = 24
-            y = (sh - 6) if oculto else max(0, sh - h - 16)
 
         try:
             dock.geometry(f"{w}x{h}+{x}+{y}")
@@ -614,17 +622,17 @@ class OverlayLocal:
             w = 700
             x = 24
 
-        if pos == "top-center":
-            target_y = 8 if mostrar else (-h + 6)
-        else:
-            target_y = max(0, sh - h - 16) if mostrar else (sh - 6)
+        visible_y = 8 if pos == "top-center" else max(0, sh - h - 16)
+        target_y = visible_y if mostrar else _y_oculto(pos, h, sh)
 
         start_y = self._cur_y
         try:
             start_a = float(dock.attributes("-alpha") or 0.0)
         except Exception:
             start_a = 0.0
-        target_a = float(self._dock_target_alpha) if mostrar else 0.82
+        # Antes se dejaba alpha 0.82 y 6 px dentro de la pantalla: quedaba una
+        # barrita permanente. Ahora el ocultado es total (alpha 0 y fuera).
+        target_a = float(self._dock_target_alpha) if mostrar else 0.0
 
         if mostrar:
             try:
@@ -727,11 +735,24 @@ class OverlayLocal:
             pass
         return False
 
-    def _toggle_vision(self) -> None:
-        """Expande o colapsa el panel de selección de monitores y actualiza visibilidad."""
-        self._ultimo_tiempo_dentro = time.time()
-        self._target_visible = True
+    def _activar_lectura_pantalla(self) -> None:
+        """Aparta el dock mientras Atenea mira la pantalla; vuelve con el puntero."""
+        self._vision_lectura_oculta = True
+        self._ultimo_tiempo_dentro = 0.0
+        self._ocultar_dock()
+
+    def _toggle_vision(self, auto: bool = False) -> None:
+        """Expande o colapsa el panel de selección de monitores y actualiza visibilidad.
+
+        Con ``auto=True`` Atenea activó la visión por una orden de voz: el
+        usuario no está en el overlay, así que se oculta en lugar de quedarse
+        arriba tapando la pantalla que acaba de compartir.
+        """
         self._vision_expandido = not self._vision_expandido
+        self._vision_lectura_oculta = bool(auto and self._vision_expandido)
+        if not auto:
+            self._ultimo_tiempo_dentro = time.time()
+            self._target_visible = True
         if self._vision_expandido and self._obs_expandido:
             self._obs_expandido = False
             if self._obs_subframe is not None:
@@ -745,9 +766,12 @@ class OverlayLocal:
                 self._vision_subframe.pack_forget()
 
         if self._dock is not None:
-            self._posicionar_dock(self._dock, oculto=not self._dock_visible)
+            oculto = self._vision_lectura_oculta or not self._dock_visible
+            self._posicionar_dock(self._dock, oculto=oculto)
 
         self._actualizar_boton_vision()
+        if self._vision_lectura_oculta:
+            self._activar_lectura_pantalla()
 
     def _actualizar_boton_vision(self) -> None:
         if self._btn_vision is None:
@@ -899,6 +923,7 @@ class OverlayLocal:
         except Exception:
             pass
 
+        self._activar_lectura_pantalla()
         self.mostrar("👁️ Capturando y analizando tus pantallas en vivo...", color="#34D399")
 
         def _hilo_comentar() -> None:
@@ -930,6 +955,7 @@ class OverlayLocal:
         """Alterna entre Modo Captura Manual y Modo Transmisión En Vivo adaptativo."""
         self._vision_modo_en_vivo = not getattr(self, "_vision_modo_en_vivo", False)
         if self._vision_modo_en_vivo:
+            self._activar_lectura_pantalla()
             if self._btn_modo_stream is not None:
                 self._btn_modo_stream.config(
                     text="🔴 Modo: En Vivo",
@@ -1600,6 +1626,9 @@ class OverlayLocal:
     def _iniciar_grabacion_voz(self) -> None:
         if self._grabando_voz:
             return
+        # El usuario vuelve a usar el dock explícitamente: recupera el
+        # comportamiento normal (visible mientras escucha/habla).
+        self._vision_lectura_oculta = False
         self._mostrar_dock()
         disp_in = str(self._cfg("dispositivo_entrada", "") or "").strip()
         ok = self._grabador.iniciar(dispositivo=disp_in)
@@ -1693,8 +1722,12 @@ class OverlayLocal:
                     r"\b(partida|juego|pantalla|ves|mira|mirar|cómo voy|como voy|que opinas|qué opinas|comenta|comentame|coméntame|jugada|gameplay|observa|revisa)\b",
                     texto.lower(),
                 ))
-                if pide_vision and not self._vision_activa:
-                    self._toggle_vision()
+                if pide_vision:
+                    if not self._vision_activa and not self._vision_expandido:
+                        self._toggle_vision(auto=True)
+                    # Monitores ya activos: tampoco se queda arriba tapando la
+                    # pantalla que Atenea acaba de pedir ver.
+                    self._activar_lectura_pantalla()
 
                 payload_chat: dict[str, Any] = {"texto": texto, "origen_voz": True, "progreso_id": pid_overlay}
                 if pide_vision and self._vision_activa:
@@ -1892,6 +1925,7 @@ class OverlayLocal:
                 return
 
             try:
+                modo_lectura = bool(getattr(self, "_vision_lectura_oculta", False))
                 bloquear_juegos = bool(self._cfg("overlay_bloquear_juegos", True))
                 if bloquear_juegos and self._es_juego_o_cursor_capturado():
                     if self._target_visible:
@@ -1949,8 +1983,12 @@ class OverlayLocal:
                     except Exception:
                         pass
 
-                    pad_x = 60
-                    pad_y = 60 if (self._vision_expandido or self._obs_expandido) else 24
+                    # En modo lectura de pantalla la zona de interacción se reduce
+                    # al dock mismo: el cursor tiene que estar realmente ahí.
+                    pad_x = 24 if modo_lectura else 60
+                    pad_y = 16 if modo_lectura else (
+                        60 if (self._vision_expandido or self._obs_expandido) else 24
+                    )
                     if pos == "top-center":
                         inside_dock = (dock_x - pad_x <= px <= dock_x + w + pad_x) and (-40 <= py <= 8 + h + pad_y)
                     elif pos in {"bottom-center", "bottom-right", "bottom-left"}:
@@ -1963,14 +2001,20 @@ class OverlayLocal:
                     or self._voz_activa
                     or (ahora < getattr(self, "_fin_voz_activa", 0.0))
                     or getattr(self, "_procesando_voz", False)
-                )
+                ) and not modo_lectura
 
                 if near_edge or inside_dock or hablando_o_respondiendo:
                     self._ultimo_tiempo_dentro = ahora
                     self._mostrar_dock()
                 elif bool(self._cfg("overlay_dock_auto_ocultar", True)):
-                    # Margen de gracia tras salir del área para evitar oscilaciones
-                    tiempo_gracia = 2.5 if (self._vision_expandido or self._obs_expandido) else 0.80
+                    # Margen de gracia tras salir del área para evitar oscilaciones.
+                    # En modo lectura se acorta: el dock debe apartarse rápido.
+                    if modo_lectura:
+                        tiempo_gracia = 0.25
+                    elif self._vision_expandido or self._obs_expandido:
+                        tiempo_gracia = 2.5
+                    else:
+                        tiempo_gracia = 0.80
                     if ahora - getattr(self, "_ultimo_tiempo_dentro", 0) > tiempo_gracia:
                         self._ocultar_dock()
             except Exception:
