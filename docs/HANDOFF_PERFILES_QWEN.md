@@ -562,3 +562,31 @@ Causas corregidas, todas locales y sin tocar pesos ni `mmproj`:
   verificar` → **OK**; clase en vivo con `CerebroQwen` sin cliente →
   `investigar_y_abrir` y `query='razer seiren v2 pro ...'`. API reiniciada con
   el código nuevo en `8765`, `llama-server` intacto en `1234`.
+
+### 9.7 Control de volumen del overlay no se aplicaba (reporte de Israel)
+- Israel reportó que el `-`/`+` del dock cambiaba el número pero la voz sonaba
+  igual. Causa: hay **dos rutas de reproducción**.
+  - Acciones por voz: `/chat` usa `_respuesta_en_segundo_plano(..., reproducir_local=True)`;
+    la API sintetiza y `tts_local._reproducir_un_buffer()` sí escala las muestras
+    con `tts_volumen`. Esa ruta funcionaba.
+  - Respuestas conversacionales: `/chat` (línea ~1301) sintetiza con
+    `reproducir_local=False` y devuelve `audio_b64`. Quien lo toca es el
+    **overlay** con `sd.play(data, sr, device=dev_idx)` sin ningún escalado,
+    así que el control del dock no tenía efecto sobre la voz.
+- Corrección (commit `2d76425`, sin push, merge ni tag):
+  - `app\voz\overlay_local.py`: nuevo `_factor_volumen_voz()` (0.0–1.0, tolera
+    valores raros y topes) y `_reproducir_audio_respuesta()`, que escala las
+    muestras antes de `sd.play`, omite la llamada si el volumen es 0 y aplica
+    `pygame.mixer.music.set_volume(factor)` en el respaldo. El bloque en línea
+    del hilo de voz se sustituyó por la llamada al método; la duración y el orbe
+    se conservan.
+  - El guardado `-`/`+` ya escribía `settings.toml` vía `/voz/volumen` y el
+    endpoint `/voz/overlay` devuelve el valor al dock; faltaba solo aplicarlo
+    al audio que reproduce el propio overlay.
+  - Regresión en `tests\test_h15_fixes_interrupcion_volumen_progreso.py`:
+    factor 30 % → 0.3, 0 % → sin reproducción, 150 % → 1.0, valor inválido →
+    1.0, y `sd.play` recibe las muestras escaladas (0.5 → 0.15).
+- Verificación: suite completa **480 passed, 2 skipped**; `core.integrity
+  verificar` → **OK**; API y overlay reiniciados con el código nuevo, `/salud`,
+  `/app/estado_carga` (100 %, TTS listo), `/voz/volumen` y llama-server `1234`
+  responden. `tts_volumen` sigue en 100 % (valor previo, sin cambios del fix).
