@@ -519,6 +519,35 @@ def test_esperar_modelo_listo_usa_health_y_acepta_ok(monkeypatch) -> None:
     assert esperar_modelo_listo(1234, 0) is False
 
 
+def test_peticion_marca_el_modelo_como_ocupado_durante_la_llamada(monkeypatch) -> None:
+    from brain.conversacion import llm_local
+
+    vistos: list[bool] = []
+
+    class Respuesta:
+        status = 200
+
+        def read(self) -> bytes:
+            return b'{"ok": true}'
+
+    class Conexion:
+        def request(self, *_args, **_kwargs) -> None:
+            vistos.append(llm_local.hay_peticiones_activas())
+
+        def getresponse(self) -> Respuesta:
+            return Respuesta()
+
+        def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(llm_local, "HTTPConnection", lambda *_a, **_k: Conexion())
+    cliente = ClienteLLMLocal(ConfigLLM(timeout=2.0))
+    assert llm_local.hay_peticiones_activas() is False
+    assert cliente._peticion("/chat/completions", {"model": "qwen"}) == {"ok": True}
+    assert vistos == [True]
+    assert llm_local.hay_peticiones_activas() is False
+
+
 def test_peticion_reintenta_tras_http_503_del_modelo(monkeypatch) -> None:
     from brain.conversacion import llm_local
 

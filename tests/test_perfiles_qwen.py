@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -79,6 +80,66 @@ def test_muestra_estable_resetea_el_contador() -> None:
     pq.notar_muestra(True)
     pq.notar_muestra(False)
     assert pq.estado()["muestras"] == 0
+
+
+def test_el_enfriamiento_evita_oscilar_entre_perfiles(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Regresion: `_ultimo_cambio` era local y el motor se reiniciaba cada 15 s."""
+    reloj = [1000.0]
+    monkeypatch.setattr(pq, "time", SimpleNamespace(monotonic=lambda: reloj[0]))
+    monkeypatch.setattr("app.desktop_app.reiniciar_llama_server", lambda **kwargs: True)
+
+    for _ in range(3):
+        pq.notar_muestra(True)
+    assert pq.nombre_activo() == pq.JUEGO
+
+    reloj[0] += 10
+    for _ in range(3):
+        pq.notar_muestra(False)
+    assert pq.nombre_activo() == pq.JUEGO
+
+    reloj[0] += 50
+    for _ in range(3):
+        pq.notar_muestra(False)
+    assert pq.nombre_activo() == pq.TRABAJO
+
+
+def test_no_reinicia_mientras_el_modelo_esta_respondiendo(monkeypatch: pytest.MonkeyPatch) -> None:
+    vistos: list[dict] = []
+
+    def falso_reinicio(**kwargs):
+        vistos.append(kwargs)
+        return True
+
+    monkeypatch.setattr("app.desktop_app.reiniciar_llama_server", falso_reinicio)
+    monkeypatch.setattr("brain.conversacion.llm_local.hay_peticiones_activas", lambda: True)
+
+    for _ in range(3):
+        pq.notar_muestra(True)
+    assert vistos == []
+    assert pq.nombre_activo() == pq.TRABAJO
+
+
+def test_umbral_de_gpu_solo_cuenta_si_se_sostiene() -> None:
+    """Un pico de inferencia propia no debe provocar un cambio de perfil."""
+    pico = SimpleNamespace(
+        procesos_detectados=(), umbral_alto=True, modo_gaming=True
+    )
+    consecutivas = 0
+    for _ in range(pq._UMBRAL_MUESTRAS_SOSTENIDAS - 1):
+        activo, consecutivas = pq._evaluar_telemetria(pico, consecutivas)
+        assert activo is False
+    activo, consecutivas = pq._evaluar_telemetria(pico, consecutivas)
+    assert activo is True
+
+    calmado = SimpleNamespace(
+        procesos_detectados=(), umbral_alto=False, modo_gaming=False
+    )
+    assert pq._evaluar_telemetria(calmado, consecutivas) == (False, 0)
+
+    juego = SimpleNamespace(
+        procesos_detectados=("valorant.exe",), umbral_alto=False, modo_gaming=True
+    )
+    assert pq._evaluar_telemetria(juego, 0) == (True, 0)
 
 
 def test_ruta_modelo_solo_acepta_gguf_absoluto() -> None:
