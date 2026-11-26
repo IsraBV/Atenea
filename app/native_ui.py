@@ -210,6 +210,20 @@ class ApiLocal:
     def obs(self, accion: str, datos: dict[str, Any] | None = None) -> dict[str, Any]:
         return self.peticion("POST", f"/obs/{accion}", datos or {}, timeout=90.0)
 
+    def obs_estado(self) -> dict[str, Any]:
+        return self.peticion("GET", "/obs/estado", timeout=15.0)
+
+    def obs_chat_mensajes(self, limite: int = 20) -> dict[str, Any]:
+        return self.peticion("GET", f"/obs/chat/mensajes?limite={limite}", timeout=15.0)
+
+    def obs_chat_conectar(self, canal: str) -> dict[str, Any]:
+        return self.peticion("POST", "/obs/chat/conectar", {"canal": canal}, timeout=30.0)
+
+    def obs_chat_mensaje(self, usuario: str, texto: str) -> dict[str, Any]:
+        return self.peticion(
+            "POST", "/obs/chat/mensaje", {"usuario": usuario, "texto": texto}, timeout=15.0
+        )
+
     def capturar_pantalla(self) -> dict[str, Any]:
         return self.ejecutar("capturar_pantalla", {"motor": "pantalla"})
 
@@ -351,8 +365,21 @@ class VentanaAtenea:
         self._mensajes_cache: list[dict[str, Any]] = []
         self._grabando = False
 
-        contenedor = ttk.Frame(self.root, style="Atenea.TFrame")
-        contenedor.pack(fill="both", expand=True, padx=8, pady=8)
+        # Navegación lateral completa, con vistas perezosas: solo se construyen
+        # cuando se abre su pestaña para no cargar OBS ni widgets de más.
+        self.notebook = ttk.Notebook(self.root)
+        self.notebook.pack(fill="both", expand=True, padx=6, pady=6)
+        contenedor = ttk.Frame(self.notebook, style="Atenea.TFrame")
+        self.notebook.add(contenedor, text="Chat")
+        self._vistas_perezosas: dict[str, Any] = {}
+        for nombre in (
+            "Overlays/OBS", "Rutinas", "Notas", "Recordatorios", "Integraciones"
+        ):
+            marca = ttk.Frame(self.notebook)
+            self.notebook.add(marca, text=nombre)
+            self._vistas_perezosas[nombre] = marca
+        self._panel_vistas: Any = None
+        self.notebook.bind("<<NotebookTabChanged>>", self._al_cambiar_seccion)
 
         # ---------- Columna izquierda: chats / proyectos ----------
         izquierda = ttk.Frame(contenedor, style="Panel.TFrame", width=260)
@@ -582,6 +609,28 @@ class VentanaAtenea:
             stt = bool(voz.get("stt_habilitado", True))
             tts = bool(voz.get("tts_habilitado", True))
             self.etiqueta_voz.configure(text=f"Voz: {'STT' if stt else '—'}+{'TTS' if tts else '—'}+Dock")
+
+    def _al_cambiar_seccion(self, _evento: Any = None) -> None:
+        try:
+            nombre = str(self.notebook.tab("current", "text"))
+        except Exception:
+            return
+        marca = self._vistas_perezosas.get(nombre)
+        if marca is None:
+            return
+        if not marca.winfo_children():
+            from app.native_views import PanelVistas
+
+            self._panel_vistas = PanelVistas(
+                marca,
+                self.api,
+                avisar=self._toast,
+                enviar_chat=self._enviar_texto_chat,
+                abrir_config=self._abrir_configuracion,
+            )
+            self._panel_vistas.pack(fill="both", expand=True)
+        elif self._panel_vistas is not None:
+            self._panel_vistas.recargar()
 
     def _cambiar_tab_lista(self, tab: str) -> None:
         self._tab_lista = tab
@@ -1355,7 +1404,7 @@ class VentanaAtenea:
         self.entrada.insert(0, texto)
         self.enviar()
 
-    def _abrir_configuracion(self) -> None:
+    def _abrir_configuracion(self, seccion: str | None = None) -> None:
         """Abre el panel nativo solo cuando se pide; no se precarga al arrancar."""
         ventana = getattr(self, "_ventana_config", None)
         if ventana is not None and ventana.winfo_exists():
@@ -1387,6 +1436,8 @@ class VentanaAtenea:
             salir_app=self._salir,
         )
         panel.pack(fill="both", expand=True)
+        if seccion in panel._pestanas:
+            panel.notebook.select(panel._pestanas[seccion])
 
     def _salir(self) -> None:
         """El botón 'Salir' sale de verdad; la X respeta 'minimizar al cerrar'."""

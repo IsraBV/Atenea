@@ -990,8 +990,9 @@ Fuente: `api\panel\index.html` (7597 líneas) y `sw.js`. Leyenda: ✅ recuperada
 - ✅ Inyección de token (por constructor en vez de JS).
 
 **Navegación y layout**
-- ⬜ Sidebar de 8 secciones (Chat, Overlays/OBS, Rutinas, Notas, Recordatorios,
-  Integraciones, Configuración) y subpanel con pestañas Chats/Proyectos.
+- ✅ Navegación con pestañas nativas (Chat, Overlays/OBS, Rutinas, Notas,
+  Recordatorios, Integraciones) y botón de Configuración en la topbar; las vistas
+  se construyen solo al abrirse. ✅ Subpanel Chats/Proyectos.
 - 🔄 Subpanel con pestañas Chats/Proyectos y selección múltiple; ⬜ buscador ⚠️
   y CTA contextual.
 - ✅ Topbar: orbe, badge de emoción, contador `⏱`, pills Modelo/Voz.
@@ -1028,12 +1029,16 @@ Fuente: `api\panel\index.html` (7597 líneas) y `sw.js`. Leyenda: ✅ recuperada
 - ✅ Inicio con Windows y minimizar al cerrar (`/configuracion/sistema`),
   olvidar clave y cerrar definitivamente.
 
-**Overlays/OBS y otras vistas**
-- ⬜ OBS: directo, grabar, 5 escenas, captura y Browser Source (`/obs/directo`,
-  `/obs/grabar`, `/obs/escena`, `/ejecutar`).
-- ⬜ Overlay de escritorio (`/voz/overlay`, `/abrir`, `/cerrar`) y sus ajustes.
-- ⬜ Rutinas (4 frases), Notas ⚠️, Recordatorios (2), Integraciones (botón
-  Spotify ⚠️).
+**Overlays/OBS y otras vistas** (`app/native_views.py`)
+- ✅ OBS: directo, grabar, escenas dinámicas desde `/obs/estado` (5 por defecto),
+  captura (`/ejecutar`) y Browser Source `http://127.0.0.1:8765/overlay`.
+- ✅ Chat de stream: conectar canal, ver mensajes y enviar al búfer local
+  (`/obs/chat/*`).
+- ✅ Overlay de escritorio (`/voz/overlay`, `/abrir`, `/cerrar`); los ajustes
+  viven en la pestaña Voz y Audio. Se respeta al proceso que ya lo gestiona.
+- ✅ Rutinas (4 frases que se envían al chat), Notas ⚠️ ahora guardadas en
+  `config/notas_locales.json`, Recordatorios (2) e Integraciones con acceso
+  directo a la pestaña Spotify.
 
 **Modales y atajos**
 - ✅ Modales de confirmación/eliminación y toasts; ⬜ tooltips y copiar código.
@@ -1041,6 +1046,6 @@ Fuente: `api\panel\index.html` (7597 líneas) y `sw.js`. Leyenda: ✅ recuperada
   Ctrl+Space configurable.
 
 **Rutas HTTP del panel: 40 distintas.** El cliente `ApiLocal` ya tiene las 40
-cubiertas; falta cablear OBS, las vistas de rutinas/notas/recordatorios, el
-splash y el Modo Esfera. El panel **no** llama a 1234 ni a `/memoria`,
+cubiertas; falta el splash, el Modo Esfera y los atajos/tooltips. El panel
+**no** llama a 1234 ni a `/memoria`,
 `/perfil-qwen` ni `/config` (usa `/configuracion`).
