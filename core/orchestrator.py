@@ -180,6 +180,9 @@ class Orquestador:
         contexto_proyecto: str = "",
         historial: list[dict[str, str]] | None = None,
         origen_voz: bool = False,
+        contexto_confirmado: str | None = None,
+        conversacion_actual: str = "",
+        pregunta_usuario: str = "",
     ) -> tuple[str, str]:
         t, pns = self._responder_conversacion_detalle(
             texto,
@@ -187,6 +190,9 @@ class Orquestador:
             contexto_proyecto=contexto_proyecto,
             historial=historial,
             origen_voz=origen_voz,
+            contexto_confirmado=contexto_confirmado,
+            conversacion_actual=conversacion_actual,
+            pregunta_usuario=pregunta_usuario,
         )
         try:
             from skills.apps import sanitizar_texto_salida
@@ -203,6 +209,9 @@ class Orquestador:
         contexto_proyecto: str = "",
         historial: list[dict[str, str]] | None = None,
         origen_voz: bool = False,
+        contexto_confirmado: str | None = None,
+        conversacion_actual: str = "",
+        pregunta_usuario: str = "",
     ) -> tuple[str, str]:
         """Responde texto conversacional sin ejecutar ninguna skill (D28)."""
         _METRICAS_LLM.set({})
@@ -225,6 +234,9 @@ class Orquestador:
                     contexto_proyecto=contexto_proyecto,
                     historial=historial,
                     origen_voz=origen_voz,
+                    contexto_confirmado=contexto_confirmado,
+                    conversacion_actual=conversacion_actual,
+                    pregunta_usuario=pregunta_usuario,
                 )
                 if isinstance(r, dict):
                     t = str(r.get("texto") or "").strip()

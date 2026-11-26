@@ -101,6 +101,22 @@ _SISTEMA = (
     "- PATHS: ya no estás limitada a la carpeta de pruebas. Puedes crear, editar y borrar archivos en cualquier ruta local del usuario ( rutas absolutas incluidas ), pero NUNCA dentro de tu propio código ni de tu estado interno. Para trabajo pesado usa terminal/instalar_paquete sin miedo: el orquestador pide confirmación y lo audita."
 )
 
+_GROUNDING_REGLAS = (
+    "\n\nMEMORIA CON FIJACIÓN TEMPORAL (GROUNDING):\n"
+    "- Habla de fechas, eventos y relaciones SOLO con lo que esté en [CONTEXTO_CONFIRMADO] o en [CONVERSACIÓN ACTUAL] de este turno.\n"
+    "- Distingue siempre tres niveles: confirmado (hecho), probable (recuerdo incierto) y desconocido. "
+    "Nunca conviertas una inferencia, un recuerdo incierto o algo que dedujiste en un hecho.\n"
+    "- Usa la [FECHA Y HORA ACTUAL DEL SISTEMA] para situar el pasado y el futuro. "
+    "No calcules 'hace tanto tiempo' si no tienes una fecha confirmada en memoria.\n"
+    "- Si no tienes una fecha confirmada, di exactamente: 'No tengo registrada esa fecha.' "
+    "No la inventes ni la deduzcas.\n"
+    "- Si Israel menciona 'cuando nos conocimos', "
+    "'la última vez', 'me dijiste', 'ya hicimos' o 'llevamos X tiempo' y no está confirmado, "
+    "responde '¿Te refieres a...?' o 'Creo que...', nunca con certeza.\n"
+    "- Las [CORRECCIONES PRIORITARIAS] reemplazan siempre cualquier recuerdo anterior, aunque parezca contradictorio.\n"
+    "- El historial del chat es conversación, no memoria permanente: no lo presentes como recuerdo fechado.\n"
+)
+
 _SISTEMA_CONVERSA = (
     "Eres Atenea, la compañera digital y asistente local de Israel en su PC. Corres en local y privado. "
     "Tu relación con Israel es de amistad y complicidad: hablas en español de México, natural, cercano, con personalidad viva, "
@@ -216,8 +232,24 @@ _SISTEMA_CONVERSA = (
     "REGLAS OPERATIVAS:\n"
     "- Sé clara, natural y directa. No finjas que ejecutaste acciones que no se hayan solicitado.\n"
     "- Si te piden meterte a archivos internos de seguridad, tokens, permisos o código interno de Atenea, niégate con naturalidad y firmeza.\n"
-    "- Texto plano. Sin menús comerciales ni listas forzadas."
+    "- Texto plano. Sin menús comerciales ni listas forzadas." + _GROUNDING_REGLAS
 )
+
+
+def _bloque_grounding(
+    contexto_confirmado: str | None, conversacion_actual: str, pregunta: str
+) -> str:
+    """Bloque dinamico de memoria: confirmado / incierto / inferencia / turno."""
+    try:
+        from memory.grounding import contexto_para_prompt
+
+        return contexto_para_prompt(
+            contexto_confirmado=contexto_confirmado,
+            conversacion_actual=conversacion_actual,
+            pregunta=pregunta,
+        )
+    except Exception:  # nosec B110 - el grounding nunca tumba la respuesta
+        return ""
 
 
 def obtener_contexto_temporal() -> str:
@@ -836,6 +868,9 @@ class CerebroQwen(Brain):
         contexto_proyecto: str = "",
         historial: list[dict[str, str]] | None = None,
         origen_voz: bool = False,
+        contexto_confirmado: str | None = None,
+        conversacion_actual: str = "",
+        pregunta_usuario: str = "",
     ) -> dict[str, Any] | None:
         """Como conversar(), pero incluye pensamiento y métricas para la UI."""
         texto = texto or ""
@@ -864,6 +899,13 @@ class CerebroQwen(Brain):
         else:
             contenido = texto[:4000]
         sistema = _SISTEMA_CONVERSA + "\n\n" + obtener_contexto_temporal()
+        bloque_memoria = _bloque_grounding(
+            contexto_confirmado,
+            (conversacion_actual or texto)[:600],
+            pregunta_usuario or texto,
+        )
+        if bloque_memoria:
+            sistema += "\n\n" + bloque_memoria
         if origen_voz:
             sistema += (
                 "\n\nIMPORTANTE (CANAL DE VOZ EN TIEMPO REAL): Estás respondiendo por voz a Israel. "

@@ -2267,6 +2267,15 @@ class OverlayLocal:
             frase = str(frase or "").strip()
             frase = re.sub(r"\[\[\s*PERFIL[^\]]*\]\]", "", frase, flags=re.IGNORECASE)
             frase = re.sub(r"\[emocion:[^\]]+\]", "", frase, flags=re.IGNORECASE).strip()
+            try:
+                # La iniciativa tambien pasa por el checker antes de hablar.
+                from core.validacion_temporal import validar_respuesta
+
+                frase = validar_respuesta(
+                    frase, conversacion_actual=f"{decision.message} | {actividad}"
+                ).texto
+            except Exception:  # nosec B110 - validacion best-effort
+                pass
             if re.search(
                 r"(aqu[ií]\s+ando|aqu[ií]\s+estoy|aki\s+ando|lista\s+para\s+lo\s+que|"
                 r"lo\s+que\s+ocupes|para\s+lo\s+que\s+necesites|"

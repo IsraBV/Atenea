@@ -1021,6 +1021,20 @@ def crear_app(
                 return acum or partes[0]
         return msg
 
+    def _validar_temporal(
+        texto: str, conversacion_actual: str, pregunta: str
+    ) -> tuple[str, tuple[str, ...]]:
+        """Ultima barrera antes de mostrar/hablar: recuerdos sin fecha confirmada."""
+        try:
+            from core.validacion_temporal import validar_respuesta
+
+            res = validar_respuesta(
+                texto, conversacion_actual=conversacion_actual, pregunta=pregunta
+            )
+            return res.texto, res.cambios
+        except Exception:  # nosec B110 - el validador nunca tumba una respuesta
+            return texto, ()
+
     def _sintetizar(texto: str, reproducir_local: bool = False, emocion: str | None = None) -> tuple[str, str]:
         """Devuelve (audio_b64, formato) o ('', '') si TTS apagado/falla."""
         voz = config_panel.leer_voz(base_config)
@@ -1124,6 +1138,15 @@ def crear_app(
             for m in mensajes_previos
             if m.get("texto") and m.get("rol") in ("user", "assistant")
         ]
+        # Solo este turno + los dos ultimos mensajes: es contexto de conversacion,
+        # nunca se convierte en memoria permanente.
+        conversacion_actual = " | ".join(
+            [f"Israel: {texto[:300]}"]
+            + [
+                f"{m['role']}: {str(m['content'])[:160]}"
+                for m in reversed(historial[-2:])
+            ]
+        )[:800]
 
         # Detectar si Atenea le propuso o preguntó en el turno previo ver su pantalla o monitor
         ultimo_asistente = ""
@@ -1329,6 +1352,8 @@ def crear_app(
                 contexto_proyecto=contexto_proyecto,
                 historial=hist_filtrado,
                 origen_voz=peticion.origen_voz,
+                conversacion_actual=conversacion_actual,
+                pregunta_usuario=texto,
             )
             # Métricas del propio llamado (ContextVar): tok/s reales del modelo.
             _met_llm = orch.metricas_llm_actuales()
@@ -1347,6 +1372,9 @@ def crear_app(
             respuesta = sanitizar_texto_salida(respuesta)
             if _marca_orbe:
                 respuesta = asegurar_duracion_dicha(respuesta, _marca_orbe["segundos"])
+            respuesta, cambios_temporales = _validar_temporal(
+                respuesta, conversacion_actual, texto
+            )
             respuesta, perfil_voz = _preparar_respuesta_voz(
                 str(peticion.texto_usuario or texto), respuesta, peticion.origen_voz
             )
@@ -1361,12 +1389,21 @@ def crear_app(
             m_a = chats.agregar_mensaje(chat_id, "assistant", respuesta, pensamiento=pensamiento, meta=meta_respuesta)
             msg_a_id = str(m_a.get("id") or "") if isinstance(m_a, dict) else ""
             try:
+                # Solo hechos explicitos del usuario, nunca el historial completo.
+                from memory.grounding import resumir_turno
+
+                resumir_turno(texto)
+            except Exception:  # nosec B110 - el resumen nunca tumba el chat
+                pass
+            try:
                 orch._ultimo_mensaje_overlay = str(respuesta or "")[:300]
             except Exception:
                 pass
             r = {"ok": True, "decision": "aceptada", "mensaje": respuesta, "accion": "conversacion", "nivel": 0, "datos": None, "chat_id": chat_id, "proyecto": proyecto, "pasos": pasos_hist, "mensaje_id": msg_a_id, "user_mensaje_id": msg_u_id, "perfil_qwen": perfil_voz}
             r["emocion"] = emo_resp
             r["duracion_emocion"] = dur_resp
+            if cambios_temporales:
+                r["grounding_cambios"] = list(cambios_temporales)
             if pensamiento:
                 r["pensamiento"] = pensamiento
             if tokens_por_segundo is not None:
@@ -1415,6 +1452,7 @@ def crear_app(
                 msg_ej = sanitizar_texto_salida(msg_ej)
                 if _marca_ej:
                     msg_ej = asegurar_duracion_dicha(msg_ej, _marca_ej["segundos"])
+                msg_ej, cambios_ej = _validar_temporal(msg_ej, conversacion_actual, texto)
                 pasos_hist = progreso.obtener_pasos(pid)
                 m_a = chats.agregar_mensaje(chat_id, "assistant", msg_ej, pensamiento=pen_ej, meta={"accion": res_ej.accion, "decision": "aceptada", "pasos": pasos_hist})
                 msg_a_id = str(m_a.get("id") or "") if isinstance(m_a, dict) else ""
@@ -1431,6 +1469,8 @@ def crear_app(
                 d["pasos"] = pasos_hist
                 d["mensaje_id"] = msg_a_id
                 d["user_mensaje_id"] = msg_u_id
+                if cambios_ej:
+                    d["grounding_cambios"] = list(cambios_ej)
                 voz = config_panel.leer_voz(base_config)
                 if bool(voz.get("tts_habilitado")) and msg_ej:
                     try:
@@ -1640,7 +1680,10 @@ def crear_app(
             msg = "Operación completada exitosamente."
         if _marca_msg:
             msg = asegurar_duracion_dicha(msg, _marca_msg["segundos"])
+        msg, cambios_msg = _validar_temporal(msg, conversacion_actual, texto)
         d["mensaje"] = msg
+        if cambios_msg:
+            d["grounding_cambios"] = list(cambios_msg)
         d["emocion"] = emo_msg
         d["duracion_emocion"] = dur_msg
         pen = str(d.get("pensamiento") or "") if isinstance(d.get("pensamiento"), str) else ""
