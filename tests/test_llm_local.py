@@ -578,6 +578,21 @@ def test_peticion_reintenta_tras_http_503_del_modelo(monkeypatch) -> None:
     monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
     monkeypatch.setattr(llm_local, "esperar_modelo_listo", lambda _p, _s: True)
 
+    class SocketFalso:
+        def settimeout(self, _segundos: float) -> None:
+            return None
+
+        def connect_ex(self, _direccion: tuple[str, int]) -> int:
+            return 0
+
+        def close(self) -> None:
+            return None
+
+    # El sondeo de "puerto abierto" tambien es una dependencia de entorno: en
+    # Windows connect_ex puede devolver WSAEWOULDBLOCK con 0.3 s de timeout
+    # aunque el modelo este sirviendo. Esta prueba no debe necesitar servidor.
+    monkeypatch.setattr(llm_local.socket, "socket", lambda *_a, **_k: SocketFalso())
+
     cliente = ClienteLLMLocal(ConfigLLM(timeout=2.0))
     assert cliente._peticion("/chat/completions", {"model": "qwen"}) == {"ok": True}
     assert len(peticiones) == 2
