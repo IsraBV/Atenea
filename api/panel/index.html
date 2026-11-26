@@ -589,6 +589,9 @@
   }
   .stage-title { font-size: 16px; font-weight: 700; color: var(--text-primary); margin: 0; }
   .stage-subtitle { font-size: 12px; color: var(--text-secondary); }
+  /* En el chat el titulo va en la lista lateral; no se repite arriba. */
+  .stage-topbar.ocultar-titulo-chat #stage-main-title,
+  .stage-topbar.ocultar-titulo-chat #contexto-chat { display: none !important; }
   .stage-pills { margin-left: auto; display: flex; align-items: center; gap: 8px; }
   .status-pill {
     font-size: 11.5px; font-weight: 600; padding: 4px 10px; border-radius: var(--radius-pill);
@@ -2416,7 +2419,7 @@
     </div>
 
     <!-- Topbar superior del contenido -->
-    <div class="stage-topbar">
+    <div class="stage-topbar ocultar-titulo-chat">
       <div style="display:flex;align-items:center;gap:15px;">
         <div class="jarvis-orb" id="jarvis-orb" title="Atenea - Orbe Emocional Reactivo (Haz clic para abrir HUD)">
           <div class="orb-aura"></div>
@@ -3562,6 +3565,8 @@
 
   function mostrarVista(nombre) {
     var esChat = (nombre === "chat");
+    var barra = document.querySelector(".stage-topbar");
+    if (barra) barra.classList.toggle("ocultar-titulo-chat", esChat);
     $("vista-chat").classList.toggle("oculto", !esChat);
     $("vista-config").classList.toggle("oculto", esChat);
     var colSub = $("columna-subpanel");
@@ -3607,6 +3612,8 @@
 
   function cambiarSeccionAtenea(seccion) {
     seccionActiva = seccion;
+    var topbar = document.querySelector(".stage-topbar");
+    if (topbar) topbar.classList.toggle("ocultar-titulo-chat", seccion === "chat");
     for (var i = 0; i < navItems.length; i++) {
       navItems[i].classList.toggle("activo", navItems[i].getAttribute("data-seccion") === seccion);
     }
