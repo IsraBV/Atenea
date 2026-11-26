@@ -618,3 +618,62 @@ Causas corregidas, todas locales y sin tocar pesos ni `mmproj`:
     geometría sin franja, ocultado inmediato y diferencia auto vs. usuario.
 - Verificación: suite completa **484 passed, 2 skipped**; `core.integrity
   verificar` → **OK**; sin cambios en GGUF, `mmproj`, permisos ni confirmaciones.
+
+### 9.9 Frase «aquí ando…» a media interacción (reporte de Israel)
+- Israel reportó que volvió a soltar «aquí ando para lo que necesites» en medio
+  de una interacción. No venía del motor de curiosidad: ese ya filtraba la frase.
+  Venía de los **fallbacks cableados en `brain\qwen.py`**:
+  - Si el modelo no devolvía texto visible: `"Aquí estoy, Israel. ¿En qué te
+    puedo apoyar?"`.
+  - Si `_texto_respuesta_detalle()` lanzaba excepción (llama-server ocupado,
+    timeout a media charla): `"Aquí ando, Israel, lista para lo que ocupes."`.
+  Esas frases están prohibidas en el propio system prompt, pero se filtraban por
+  la ruta de excepción justo cuando el modelo fallaba.
+- Corrección (commit `fa34569`, sin push, merge ni tag):
+  - `brain\qwen.py`: sin texto visible → `texto=""` (el orquestador decide el
+    silencio o su mensaje honesto); con excepción → `None`. Ya no existe ninguna
+    frase de disponibilidad escrita a mano en el cerebro.
+  - `app\voz\overlay_local.py`: `_disparar_iniciativa()` captura el instante de
+    la decisión y, justo antes de mostrar/decir la frase, vuelve a comprobar
+    `_ultimo_evento_usuario`, voz, grabación y ocupación de API. Si el usuario
+    interactuó mientras Qwen generaba, se descarta. Se amplió el filtro de
+    clichés (`aquí estoy`, `para lo que necesites`, `en qué te puedo apoyar`) y
+    se reescribió la única opción de respaldo que aún decía «aquí ando».
+  - Regresiones en `tests\test_iniciativa.py`: fallo del modelo → `None`, y
+    iniciativa cancelada si el usuario habla durante la generación.
+- Verificación: suite completa **499 passed, 2 skipped**; `core.integrity
+  verificar` → **OK**.
+
+### 9.10 «Pausa» pausaba el video en vez de la música (reporte de Israel)
+- Israel pidió que, con más de una cosa reproduciendo, se distinga lo que dice:
+  «pausame la música», «pausa Spotify», «pausa el video». Antes cualquier
+  «pausa» terminaba en `control_multimedia(accion='pausar')` y la skill enviaba
+  `VK_MEDIA_PLAY_PAUSE` global: Windows se lo daba al reproductor equivocado.
+- Corrección (commit `38cac2c`, sin push, merge ni tag):
+  - `core\schemas.py`: `ParamControlMultimedia.app` con `Literal['', 'spotify',
+    'video']` y validador que normaliza acentos y alias (música/canción/playlist
+    → spotify; YouTube/Netflix/navegador → video; cualquier otro → vacío).
+  - `brain\rules.py`: `_app_objetivo_medios()` y `_params_medios()` añaden el
+    objetivo a pausa/reanudar/siguiente/anterior. Se aceptó también `pausame`.
+  - `brain\qwen.py`: catálogo y prompt indican el parámetro `app` y prohiben
+    pausar un video cuando pidieron pausar la música; el parseo normaliza alias.
+  - `skills\multimedia.py`: las cuatro teclas de transporte se envían ahora como
+    `WM_APPCOMMAND` dirigido a la ventana concreta (`_ventanas_media()` +
+    `_elegir_ventana()`). Con objetivo explícito se elige esa app; sin objetivo,
+    manda la ventana en primer plano. Si hay Spotify y video y ninguno tiene el
+    foco, **pregunta y no pausa nada**. Si Spotify está en bandeja y sonando,
+    también cuenta como reproductor activo. La tecla global queda solo como
+    respaldo cuando el objetivo ya tiene el foco o no hay reproductores
+    identificables. El volumen/silenciar siguen siendo globales.
+  - `skills\spotify.py`: `esta_reproduciendo()` y `control_reproduccion()` para
+    pausar/reanudar/cambiar pista solo en Spotify cuando no hay ventana visible.
+  - `api\local_server.py`: la auditoría registra también el objetivo (`-> spotify`
+    o `-> video`).
+  - Regresiones en `tests\test_multimedia.py`: extracción del objetivo, envío
+    dirigido (Spotify ≠ video), uso del primer plano, ambigüedad sin acción y
+    Spotify en bandeja.
+- Verificación: suite completa **499 passed, 2 skipped**; `core.integrity
+  verificar` → **OK**; comprobación en vivo de reglas: `pausa` sin objetivo,
+  `pausa spotify`/`pausame la musica` → `app='spotify'`,
+  `pausa el video` → `app='video'`. Sin cambios en GGUF, `mmproj`, permisos ni
+  confirmaciones.
