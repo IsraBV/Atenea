@@ -37,6 +37,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import socket
+import time
 import tomllib
 from collections import deque
 from collections.abc import Callable
@@ -45,6 +47,7 @@ from http.client import HTTPConnection, HTTPException
 from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import urlsplit
+from urllib.request import urlopen
 
 from memory.bitacora import redactar
 
@@ -72,6 +75,30 @@ SERVIDORES_CONTROL = frozenset(
 
 MAX_CARACTERES_ENTRADA = 4_000
 MAX_CARACTERES_SALIDA = 12_000
+
+
+def esperar_modelo_listo(puerto: int, segundos: float) -> bool:
+    """Espera a que llama-server termine de cargar el GGUF (`/health` 200).
+
+    Durante la carga el puerto ya escucha pero `/v1/chat/completions` devuelve
+    503. Esperar al health evita el falso «no pude responder con el modelo
+    local» justo después de arrancar o de cambiar de perfil Qwen.
+    """
+    if segundos <= 0:
+        return False
+    limite = time.monotonic() + float(segundos)
+    while time.monotonic() < limite:
+        try:
+            with urlopen(  # nosec B310 - solo loopback, sin credenciales
+                f"http://127.0.0.1:{int(puerto)}/health", timeout=1.0
+            ) as respuesta:
+                if getattr(respuesta, "status", 200) == 200:
+                    return True
+        except Exception:
+            pass
+        time.sleep(0.5)
+    return False
+
 
 # Especificacion de voz (Apendice A y seccion 10), no prompt de seguridad.
 SISTEMA = """Eres Atenea, la compañera digital y asistente personal de Israel en su PC. Corres en local y privado. 
@@ -370,6 +397,31 @@ class ClienteLLMLocal:
         self._host = "127.0.0.1"
         self._puerto = int(partes.port or 80)
 
+    def _reintentar_tras_carga(self, exc: Exception) -> bool:
+        """Reintenta una sola vez si el fallo fue por modelo aún cargando."""
+        texto = str(exc)
+        if "HTTP 503" not in texto and "sin respuesta" not in texto:
+            return False
+        # Las pruebas inyectan el cliente: nunca deben esperar a un servidor real.
+        if "PYTEST_CURRENT_TEST" in os.environ:
+            return False
+        # Solo esperamos si el proceso está vivo cargando; si el puerto está
+        # cerrado, avisamos de inmediato en vez de colgar la conversación.
+        prueba = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        prueba.settimeout(0.3)
+        try:
+            if prueba.connect_ex((self._host, self._puerto)) != 0:
+                return False
+        except Exception:
+            return False
+        finally:
+            prueba.close()
+        try:
+            segundos = min(60.0, max(1.0, float(self.config.timeout)))
+        except Exception:
+            segundos = 60.0
+        return esperar_modelo_listo(self._puerto, segundos)
+
     def _peticion(
         self,
         sufijo: str,
@@ -379,25 +431,34 @@ class ClienteLLMLocal:
     ) -> dict[str, Any]:
         datos = None if cuerpo is None else json.dumps(cuerpo).encode("utf-8")
         cabeceras = {"Content-Type": "application/json", "Accept": "application/json"}
-        try:
-            conexion = HTTPConnection(
-                self._host, self._puerto, timeout=float(self.config.timeout)
-            )
+        for intento in (0, 1):
             try:
-                conexion.request(
-                    "POST" if datos is not None else "GET",
-                    f"{base}{sufijo}",
-                    body=datos,
-                    headers=cabeceras,
+                conexion = HTTPConnection(
+                    self._host, self._puerto, timeout=float(self.config.timeout)
                 )
-                respuesta = conexion.getresponse()
-                if respuesta.status != 200:
-                    raise ErrorLLM(f"el LLM local respondio HTTP {respuesta.status}")
-                crudo = respuesta.read()
-            finally:
-                conexion.close()
-        except (OSError, HTTPException) as exc:
-            raise ErrorLLM(f"sin respuesta del LLM local: {exc}") from exc
+                try:
+                    conexion.request(
+                        "POST" if datos is not None else "GET",
+                        f"{base}{sufijo}",
+                        body=datos,
+                        headers=cabeceras,
+                    )
+                    respuesta = conexion.getresponse()
+                    if respuesta.status != 200:
+                        raise ErrorLLM(f"el LLM local respondio HTTP {respuesta.status}")
+                    crudo = respuesta.read()
+                finally:
+                    conexion.close()
+            except ErrorLLM as exc:
+                if intento == 0 and self._reintentar_tras_carga(exc):
+                    continue
+                raise
+            except (OSError, HTTPException) as exc:
+                fallo = ErrorLLM(f"sin respuesta del LLM local: {exc}")
+                if intento == 0 and self._reintentar_tras_carga(fallo):
+                    continue
+                raise fallo from exc
+            break
         try:
             dato = json.loads(crudo)
         except (json.JSONDecodeError, UnicodeDecodeError) as exc:
@@ -423,61 +484,72 @@ class ClienteLLMLocal:
             cuerpo["stream_options"] = {"include_usage": True}
         datos = json.dumps(cuerpo).encode("utf-8")
         cabeceras = {"Content-Type": "application/json", "Accept": "text/event-stream"}
-        chunks_contenido: list[str] = []
-        chunks_pensamiento: list[str] = []
-        metricas: dict[str, Any] = {}
-        try:
-            conexion = HTTPConnection(self._host, self._puerto, timeout=float(self.config.timeout))
+        for intento in (0, 1):
+            chunks_contenido: list[str] = []
+            chunks_pensamiento: list[str] = []
+            metricas: dict[str, Any] = {}
             try:
-                conexion.request("POST", f"{base}{sufijo}", body=datos, headers=cabeceras)
-                respuesta = conexion.getresponse()
-                if respuesta.status != 200:
-                    raise ErrorLLM(f"el LLM local respondio HTTP {respuesta.status}")
-                while True:
-                    try:
-                        from core import progreso
-                        if progreso.cancelado():
-                            try:
-                                conexion.close()
-                            except Exception:
-                                pass
+                conexion = HTTPConnection(self._host, self._puerto, timeout=float(self.config.timeout))
+                try:
+                    conexion.request("POST", f"{base}{sufijo}", body=datos, headers=cabeceras)
+                    respuesta = conexion.getresponse()
+                    if respuesta.status != 200:
+                        raise ErrorLLM(f"el LLM local respondio HTTP {respuesta.status}")
+                    while True:
+                        try:
+                            from core import progreso
+                            if progreso.cancelado():
+                                try:
+                                    conexion.close()
+                                except Exception:
+                                    pass
+                                break
+                        except Exception:
+                            pass
+                        linea = respuesta.readline()
+                        if not linea:
                             break
-                    except Exception:
-                        pass
-                    linea = respuesta.readline()
-                    if not linea:
-                        break
-                    linea_str = linea.decode("utf-8", errors="replace").strip()
-                    if not linea_str or not linea_str.startswith("data: "):
-                        continue
-                    crudo_chunk = linea_str[6:].strip()
-                    if crudo_chunk == "[DONE]":
-                        break
-                    try:
-                        d = json.loads(crudo_chunk)
-                        if isinstance(d.get("timings"), dict):
-                            metricas.update(d["timings"])
-                        if isinstance(d.get("usage"), dict):
-                            metricas["usage"] = d["usage"]
-                        choices = d.get("choices") or []
-                        if choices:
-                            delta = choices[0].get("delta") or {}
-                            rc = delta.get("reasoning_content") or delta.get("reasoning")
-                            if rc and isinstance(rc, str):
-                                chunks_pensamiento.append(rc)
-                                if callback_reasoning:
-                                    callback_reasoning(rc)
-                            c = delta.get("content")
-                            if c and isinstance(c, str):
-                                chunks_contenido.append(c)
-                                if callback_chunk:
-                                    callback_chunk(c)
-                    except Exception:
-                        continue
-            finally:
-                conexion.close()
-        except (OSError, HTTPException) as exc:
-            raise ErrorLLM(f"sin respuesta del LLM local: {exc}") from exc
+                        linea_str = linea.decode("utf-8", errors="replace").strip()
+                        if not linea_str or not linea_str.startswith("data: "):
+                            continue
+                        crudo_chunk = linea_str[6:].strip()
+                        if crudo_chunk == "[DONE]":
+                            break
+                        try:
+                            d = json.loads(crudo_chunk)
+                            if isinstance(d.get("timings"), dict):
+                                metricas.update(d["timings"])
+                            if isinstance(d.get("usage"), dict):
+                                metricas["usage"] = d["usage"]
+                            choices = d.get("choices") or []
+                            if choices:
+                                delta = choices[0].get("delta") or {}
+                                rc = delta.get("reasoning_content") or delta.get("reasoning")
+                                if rc and isinstance(rc, str):
+                                    chunks_pensamiento.append(rc)
+                                    if callback_reasoning:
+                                        callback_reasoning(rc)
+                                c = delta.get("content")
+                                if c and isinstance(c, str):
+                                    chunks_contenido.append(c)
+                                    if callback_chunk:
+                                        callback_chunk(c)
+                        except Exception:
+                            continue
+                finally:
+                    conexion.close()
+            except ErrorLLM as exc:
+                sin_texto = not chunks_contenido and not chunks_pensamiento
+                if intento == 0 and sin_texto and self._reintentar_tras_carga(exc):
+                    continue
+                raise
+            except (OSError, HTTPException) as exc:
+                fallo = ErrorLLM(f"sin respuesta del LLM local: {exc}")
+                sin_texto = not chunks_contenido and not chunks_pensamiento
+                if intento == 0 and sin_texto and self._reintentar_tras_carga(fallo):
+                    continue
+                raise fallo from exc
+            break
 
         return {
             "texto": "".join(chunks_contenido).strip(),

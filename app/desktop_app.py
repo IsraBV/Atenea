@@ -263,6 +263,16 @@ def construir_args_llama_server(
     return args
 
 
+def llama_salud_ok() -> bool:
+    """True solo cuando el GGUF ya cargó (/health 200), no con el puerto abierto."""
+    try:
+        with urlopen(Request("http://127.0.0.1:1234/health"), timeout=1.5) as respuesta:
+            datos = json.loads(respuesta.read().decode("utf-8", errors="replace"))
+            return isinstance(datos, dict) and datos.get("status") == "ok"
+    except Exception:
+        return False
+
+
 def asegurar_llama_server(
     dir_config: Path | None = None,
     overrides: dict[str, Any] | None = None,
@@ -821,18 +831,12 @@ def main() -> int:
         voz_cfg = config_panel.leer_voz()
         if bool(voz_cfg.get("overlay_habilitado", True)):
             def _abrir_overlay_cuando_listo() -> None:
-                # Espera hasta que el servidor local y llama-server estén activos
-                for _ in range(60):
+                # Espera al /health real: con el puerto abierto todavía se está
+                # cargando el GGUF y cualquier voz obtendría un HTTP 503.
+                for _ in range(180):
+                    if llama_salud_ok():
+                        break
                     time.sleep(0.5)
-                    try:
-                        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                        s.settimeout(0.3)
-                        ok = (s.connect_ex(("127.0.0.1", 1234)) == 0)
-                        s.close()
-                        if ok:
-                            break
-                    except Exception:
-                        pass
                 time.sleep(0.6)
                 _api_post_local("/voz/overlay/abrir", token)
 
