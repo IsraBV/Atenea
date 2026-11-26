@@ -74,6 +74,35 @@ def test_investigar_en_internet_no_confunde_con_repositorios():
     assert "voicestudio" in repo.parametros.get("query", "").lower()
 
 
+def test_investigacion_larga_con_por_que_no_cae_en_conversacion():
+    """Regresión: '¿podrías investigarme por qué el Seiren V2 Pro...?' debe abrir fuentes."""
+    from brain.qwen import CerebroQwen, es_claramente_conversacion
+
+    cerebro = CerebroReglas()
+    cerebro_qwen = CerebroQwen(cliente=None, respaldo=cerebro)
+    frases = [
+        "Oye, Atenea, ¿podrías investigarme por qué el Razer Seiren V2 Pro cuando lo enciendo está como que un modo de que me escucho a mí mismo?",
+        "¿Podrías investigarme por qué el Razer Seiren V2 Pro está como que en modo que me escucho a mí mismo por los audífonos?",
+        "¿Podrías investigarme por qué mi Seiren V2 Pro al encender la PC y ponerme los audífonos me escuchaba a mí mismo?",
+    ]
+    for frase in frases:
+        prop = cerebro.interpretar(frase)
+        assert prop.accion == "investigar_y_abrir", frase
+        assert prop.parametros.get("tipo") == "web"
+        assert prop.parametros.get("open_results") is True
+        consulta = prop.parametros.get("query", "").lower()
+        assert "seiren" in consulta and "v2 pro" in consulta
+        assert "podrias" not in consulta
+        assert "investiga" not in consulta and "investigame" not in consulta
+        assert "por que" not in consulta
+        # El atajo conversacional de Qwen tampoco debe truncar esta intención.
+        assert es_claramente_conversacion(frase) is False
+        assert cerebro_qwen.interpretar(frase).accion == "investigar_y_abrir"
+
+    # Una duda directa sin verbo de investigación sigue siendo conversación.
+    assert es_claramente_conversacion("¿Por qué me escucho a mí mismo?") is True
+
+
 def test_investigacion_general_no_llama_a_github():
     """Con tipo='web' la skill usa DuckDuckGo, nunca la API de repositorios."""
     from unittest.mock import patch

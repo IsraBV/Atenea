@@ -19,7 +19,7 @@ from typing import Any
 
 from brain.base import Brain
 from brain.conversacion.llm_local import ClienteLLMLocal, ConfigLLM, config_desde_entorno
-from brain.rules import CerebroReglas
+from brain.rules import CerebroReglas, es_pedido_investigacion
 from core.schemas import ACCIONES, Propuesta
 
 _CATALOGO = (
@@ -59,6 +59,7 @@ _SISTEMA = (
     "- spotify_reproducir(playlist?, cancion?, artista?, cola?): escuchar música/playlists/artistas en Spotify.\n"
     "- abrir_aplicacion(app, argumento?): abrir app instalada o sitio web en navegador.\n"
     "- investigar_y_abrir(query, open_results?=true, max_results?=3): investigar repositorios en GitHub, proyectos o temas web y abrirlos automáticamente en pestañas del navegador (ej: 'investígame repositorios de agentes locales con ollama y ábrelos', 'busca repos de X y abre las pestañas', 'investiga y abre...'). Acepta alias research_and_open.\n"
+    "  * Si pide 'investigarme por qué...' (aunque la frase sea larga o mencione un dispositivo), usa investigar_y_abrir con query = solo el tema y tipo web en parametros; NO lo trates como conversación.\n"
     "- guardar_nota(titulo, contenido): guardar notas, apuntes o listas en notas y memoria local (ej: 'anota que mañana tengo stream', 'guarda una nota con el resumen'). Acepta alias save_note.\n"
     "- abrir_pestanas(urls): abrir directamente una lista de URLs en pestañas del navegador. Acepta alias open_tabs.\n"
     "- control_multimedia(accion='subir_volumen'|'bajar_volumen'|'fijar_volumen'|'silenciar'|'pausar'|'reanudar'|'siguiente'|'anterior', nivel?): volumen/reproducción. Para fijar un nivel exacto (ej: 'baja el volumen al 20%', 'pon el volumen al 50%', 'volumen a 80'), usa accion='fijar_volumen' y nivel=20. Para play/despausar, usa accion='reanudar'.\n"
@@ -338,6 +339,10 @@ def es_claramente_conversacion(texto: str) -> bool:
     t = (texto or "").strip().lower()
     if not t:
         return True
+    # Un pedido explícito de investigación manda aunque sea largo o diga "por
+    # qué": antes se cortaba aquí y nunca se abrían las fuentes (caso Seiren).
+    if es_pedido_investigacion(texto):
+        return False
     if _PATRONES_CHARLA_COTIDIANA.search(t):
         if not re.match(r"^(?:abre|abrir|pausa|pausar|play|reanudar|sube|subir|baja|bajar|apaga|apagar|silencia|silenciar)\b", t):
             return True

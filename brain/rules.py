@@ -161,6 +161,10 @@ def extraer_tema_investigacion(texto: str) -> str:
         q,
         flags=re.IGNORECASE,
     )
+    # "investigarme por qué X" -> "X": el "por qué" es el conector de la
+    # pregunta, no parte del tema que debe buscarse. Va antes de recortar
+    # artículos para que "por qué el Razer..." también pierda el "el".
+    q = re.sub(r"^(?:por\s+que|porque)\b[\s,]*", "", q, flags=re.IGNORECASE)
     # Destino de la búsqueda intercalado entre el verbo y el tema.
     q = re.sub(r"^(?:en\s+(?:internet|la\s+web|google)\b[\s,]*)+", "", q, flags=re.IGNORECASE)
     # Artículos, preguntas y preposiciones que no forman parte del tema.
@@ -172,6 +176,24 @@ def extraer_tema_investigacion(texto: str) -> str:
     )
     q = re.sub(r"\s+en\s+(?:internet|la\s+web|google)\s*$", "", q, flags=re.IGNORECASE)
     return q.strip(" .!?¿¡,")
+
+
+# Una orden de investigación puede ser larga y llevar "por qué"; el atajo de
+# conversación de Qwen no debe tragársela antes de que las reglas la vean.
+_PATRON_ORDEN_INVESTIGAR = re.compile(
+    r"^[\s,¿?¡!.]*"
+    r"(?:(?:oye|hey|atenea|hola)\b[\s,¿?¡!.]*)*"
+    r"(?:(?:por\s+favor|porfa|porfis|plis|pls|please)\b[\s,¿?¡!.]*)*"
+    r"(?:(?:me\s+)?(?:puedes|podria|podrias|puede|quiere|quieres|ocupo|ocupa|necesito|necesita)\b[\s,¿?¡!.]*)*"
+    r"(?:me\b[\s,¿?¡!.]*)*"
+    r"(?:investiga(?:r|me|rme|mos)?|averigua(?:r|me|rme)?|consulta(?:r|me|rme)?|busca(?:r|me|rme|mos)?)\b",
+    re.IGNORECASE,
+)
+
+
+def es_pedido_investigacion(texto: str) -> bool:
+    """True si el mensaje pide explícitamente investigar/averiguar/buscar algo."""
+    return bool(_PATRON_ORDEN_INVESTIGAR.match(normalizar(texto)))
 
 
 _PREFIJOS_APERTURA = re.compile(
@@ -362,6 +384,21 @@ def interpretar_apertura_app(texto: str) -> Propuesta | None:
             parametros={"query": tema, "open_results": True, "max_results": 3, "tipo": "web"},
             confianza=0.98,
         )
+
+    # Investigación general con cortesía y "por qué": "¿podrías investigarme
+    # por qué el Razer Seiren V2 Pro...?". Antes caía en conversación por ser
+    # una pregunta larga; debe abrir fuentes web, nunca una app antigua.
+    if es_pedido_investigacion(texto):
+        tema = extraer_tema_investigacion(texto)
+        if tema and not any(
+            w in tema.lower()
+            for w in ("cancion", "canción", "playlist", "lista", "musica", "música", "album", "álbum")
+        ):
+            return Propuesta(
+                accion="investigar_y_abrir",
+                parametros={"query": tema, "open_results": True, "max_results": 3, "tipo": "web"},
+                confianza=0.96,
+            )
 
     # Caso 0: "investiga / averigua / consulta <tema>" (búsqueda web directa)
     m_inv = re.match(
