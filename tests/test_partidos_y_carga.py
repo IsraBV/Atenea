@@ -54,3 +54,67 @@ def test_app_estado_carga_endpoint(tmp_path):
     assert data["ok"] is True
     assert "porcentaje" in data
     assert "motores" in data
+
+
+def test_investigar_en_internet_no_confunde_con_repositorios():
+    """Regresión: investigar un tema general no debe buscar la orden literal ni repo."""
+    cerebro = CerebroReglas()
+
+    prop = cerebro.interpretar("¿Podrías investigarme los partidos de hoy?")
+    assert prop.accion == "investigar_y_abrir"
+    consulta = prop.parametros.get("query", "").lower()
+    assert "partidos" in consulta and "hoy" in consulta
+    assert "podrias" not in consulta
+    assert "investiga" not in consulta and "investigame" not in consulta
+    assert prop.parametros.get("tipo") == "web"
+
+    repo = cerebro.interpretar("Investígame el repo de VoiceStudio en GitHub")
+    assert repo.accion == "investigar_y_abrir"
+    assert repo.parametros.get("tipo") == "github"
+    assert "voicestudio" in repo.parametros.get("query", "").lower()
+
+
+def test_investigacion_general_no_llama_a_github():
+    """Con tipo='web' la skill usa DuckDuckGo, nunca la API de repositorios."""
+    from unittest.mock import patch
+
+    from core.schemas import validar
+    from skills.research_and_open import investigar_y_abrir
+
+    prop = validar("investigar_y_abrir", {"query": "partidos de hoy", "tipo": "web"})
+    hallazgo = {
+        "titulo": "Partidos de hoy",
+        "url": "https://ejemplo.local/partidos",
+        "descripcion": "Calendario del día",
+    }
+    with patch("skills.research_and_open.buscar_repositorios_github") as github, \
+         patch("skills.research_and_open.buscar_web_ddgs", return_value=[hallazgo]) as web, \
+         patch("skills.research_and_open.abrir_pestanas", return_value=1), \
+         patch("skills.research_and_open._cliente_llm", return_value=None):
+        resultado = investigar_y_abrir(prop)
+
+    assert not github.called
+    assert web.called
+    assert "partidos de hoy" in resultado.lower()
+    assert "tilde" not in resultado.lower()
+
+
+def test_skill_limpia_orden_literal_antes_de_buscar():
+    """Aunque Qwen envíe la frase completa, el buscador recibe solo el tema."""
+    from unittest.mock import patch
+
+    from core.schemas import validar
+    from skills.research_and_open import investigar_y_abrir
+
+    prop = validar(
+        "investigar_y_abrir",
+        {"query": "¿Podrías investigarme los partidos de hoy?", "tipo": "auto"},
+    )
+    with patch("skills.research_and_open.buscar_repositorios_github") as github, \
+         patch("skills.research_and_open.buscar_web_ddgs", return_value=[]) as web, \
+         patch("skills.research_and_open.abrir_pestanas", return_value=0):
+        investigar_y_abrir(prop)
+
+    assert not github.called
+    assert web.called
+    assert web.call_args.args[0] == "partidos de hoy"

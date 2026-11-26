@@ -139,17 +139,29 @@ def investigar_y_abrir(parametros: Any, permisos: Any = None) -> str:
     # Resolver referencias a mensajes anteriores (ej. "ese repo" -> VoiceStudio)
     query = _resolver_deictico_repo(query)
 
-    # 1. Determinar si es búsqueda de repositorios GitHub o web general
-    es_github = (
-        tipo == "github"
-        or any(
-            k in query.lower()
-            for k in (
-                "repo", "repos", "repositorio", "repositorios", "github",
-                "estrellas", "stars", "open source", "codigo", "código",
-                "librería", "libreria", "librerias", "framework", "tools", "herramientas"
-            )
+    # Red de seguridad: si llegó la orden completa (por ejemplo desde tool-calling),
+    # buscar solo el tema; si no, el buscador devuelve páginas de ortografía/conjugación
+    # del verbo en lugar de información sobre lo que pidió Israel.
+    try:
+        from brain.rules import extraer_tema_investigacion
+
+        tema = extraer_tema_investigacion(query)
+        if tema and tema.lower() != query.lower():
+            query = tema
+    except Exception:
+        pass
+
+    # 1. Determinar si es búsqueda de repositorios GitHub o web general.
+    # Solo menciones explícitas de repositorios activan GitHub: palabras genéricas
+    # como "herramientas", "código" o "framework" deben investigarse en la web.
+    es_github = tipo == "github" or (
+        tipo != "web"
+        and re.search(
+            r"\b(?:repos?|repositorios?|github|branch|pull\s+requests?|merge\s+requests?)\b",
+            query,
+            re.IGNORECASE,
         )
+        is not None
     )
 
     hallazgos: list[dict[str, Any]] = []

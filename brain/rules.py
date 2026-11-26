@@ -131,6 +131,49 @@ _SUFIJOS_CORTESIA = re.compile(
     re.IGNORECASE,
 )
 
+
+def extraer_tema_investigacion(texto: str) -> str:
+    """Extrae únicamente el tema de una orden de investigación o búsqueda.
+
+    Sin esta limpieza, la consulta enviada al buscador incluía la orden completa
+    ("¿podrías investigarme los partidos de hoy?") y DuckDuckGo devolvía
+    resultados de ortografía/conjugación del verbo en vez del tema pedido.
+    """
+    q = normalizar(texto)
+    q = re.sub(r"[,¿?¡!.]+", " ", q).strip()
+    q = _SUFIJOS_CORTESIA.sub("", q).strip()
+    # Cortesías, vocativos y auxiliares al inicio.
+    q = re.sub(
+        r"^(?:(?:oye|hey|atenea|hola)\b[\s,]*)*"
+        r"(?:(?:por\s+favor|porfa|porfis|plis|pls)\b[\s,]*)*"
+        r"(?:(?:me\s+)?(?:puedes|podria|podrias|quieres|quiero\s+que)\b[\s,]*)*"
+        r"(?:me\b[\s,]*)*",
+        "",
+        q,
+        flags=re.IGNORECASE,
+    )
+    # Verbos de mando, incluidas las formas con "me/lo/los" pegado.
+    q = re.sub(
+        r"^(?:(?:investiga|investigar|averigua|averiguar|consulta|consultar|"
+        r"busca|buscar|busques|encuentra|encontrar|localiza|localizar|"
+        r"abre|abrir|dime|dimelo|dimelos|muestra|checa)(?:me|la|lo|los|las)?\b[\s,]*)+",
+        "",
+        q,
+        flags=re.IGNORECASE,
+    )
+    # Destino de la búsqueda intercalado entre el verbo y el tema.
+    q = re.sub(r"^(?:en\s+(?:internet|la\s+web|google)\b[\s,]*)+", "", q, flags=re.IGNORECASE)
+    # Artículos, preguntas y preposiciones que no forman parte del tema.
+    q = re.sub(
+        r"^(?:(?:los|las|el|la|un|una|que|cuales|cual|sobre|de)\b[\s,]+)+",
+        "",
+        q,
+        flags=re.IGNORECASE,
+    )
+    q = re.sub(r"\s+en\s+(?:internet|la\s+web|google)\s*$", "", q, flags=re.IGNORECASE)
+    return q.strip(" .!?¿¡,")
+
+
 _PREFIJOS_APERTURA = re.compile(
     r"^(?:(?:oye|hey|atenea|hola)\b\s*)*"
     r"(?:(?:por\s+favor|porfa|plis|pls)\b\s*)*"
@@ -302,19 +345,21 @@ def interpretar_apertura_app(texto: str) -> Propuesta | None:
         t,
         re.IGNORECASE,
     ):
+        # El buscador recibe solo el tema, nunca la orden completa ("podrías investigarme...").
+        tema = extraer_tema_investigacion(texto) or t
         # Si incluye una orden de investigar, buscar o abrir, ir directo a investigar y abrir pestañas
         if re.search(r"\b(?:investig(?:a|ar|ame|es)?|bus(?:ca|car|came|ques)?|averigua(?:me)?|abre|abrir|ábreme|abreme)\b", t, re.IGNORECASE):
             _CONSULTA_PARTIDOS_PENDIENTE["consulta"] = ""
             return Propuesta(
                 accion="investigar_y_abrir",
-                parametros={"query": t, "open_results": True, "max_results": 3},
+                parametros={"query": tema, "open_results": True, "max_results": 3, "tipo": "web"},
                 confianza=0.98,
             )
         # Para preguntas abiertas, también investigar y abrir pestañas directamente para máxima agilidad
         _CONSULTA_PARTIDOS_PENDIENTE["consulta"] = ""
         return Propuesta(
             accion="investigar_y_abrir",
-            parametros={"query": t, "open_results": True, "max_results": 3},
+            parametros={"query": tema, "open_results": True, "max_results": 3, "tipo": "web"},
             confianza=0.98,
         )
 
@@ -325,8 +370,7 @@ def interpretar_apertura_app(texto: str) -> Propuesta | None:
         re.IGNORECASE,
     )
     if m_inv:
-        arg = m_inv.group(1).strip()
-        arg = re.sub(r"\s+en\s+(?:internet|la\s+web|google)$", "", arg, flags=re.IGNORECASE).strip()
+        arg = extraer_tema_investigacion(texto)
         if arg and not any(w in arg.lower() for w in ("cancion", "canción", "playlist", "lista", "musica", "música", "album", "álbum")):
             return Propuesta(accion="buscar_internet", parametros={"consulta": arg}, confianza=0.95)
 
@@ -828,7 +872,7 @@ class CerebroReglas(Brain):
                 q = re.sub(r"\b(?:investig(?:a|ar|ame|es)?|bus(?:ca|car|came|ques)?|ábrelos|abrelos|abre(?:me)?|en\s+una\s+pestaña|en\s+pestañas|de\s+navegador|por\s+fa(?:vor)?|puedes|podrias|podrías|ocupo(?:\s+que)?|necesito(?:\s+que)?|me)\b", "", q, flags=re.IGNORECASE).strip(" .!?¿¡,")
             return Propuesta(
                 accion="investigar_y_abrir",
-                parametros={"query": q or texto, "open_results": True, "max_results": 3},
+                parametros={"query": q or texto, "open_results": True, "max_results": 3, "tipo": "github"},
                 confianza=0.95,
             )
 
