@@ -243,18 +243,21 @@ def emocion_y_duracion_respuesta(
         from core import estado_orbe
 
         if aplicar_marca:
-            estado_orbe.aplicar_marca_orbe(texto)
+            estado_orbe.aplicar_marca_orbe(texto) or estado_orbe.aplicar_declaracion_orbe(texto)
         return estado_orbe.resolver_respuesta(texto)
     except Exception:
         return detectar_emocion_texto(texto), 0
 
 
 def aplicar_marca_orbe_respuesta(texto: str) -> dict[str, Any] | None:
-    """Atenea puede decidir su color escribiendo [orbe: emocion, segundos]."""
+    """Atenea puede decidir su color con marca invisible o en texto natural."""
     try:
         from core import estado_orbe
 
-        return estado_orbe.aplicar_marca_orbe(texto)
+        return (
+            estado_orbe.aplicar_marca_orbe(texto)
+            or estado_orbe.aplicar_declaracion_orbe(texto)
+        )
     except Exception:
         return None
 

@@ -176,6 +176,37 @@ def aplicar_marca_orbe(texto: str) -> dict[str, Any] | None:
     return fijar(clave, segundos)
 
 
+# Cues de primera persona: Atenea habla de SU esfera, no del color de Israel ni
+# de una pregunta. Sin este filtro, "me gustó el color rojo de tu esfera" sería
+# confundido con un cambio de color.
+_DECLARACION_ORBE = re.compile(
+    r"\b(?:me puse|me pongo|me pondre|me quede|me quedo|cambio mi (?:orbe|esfera|color)"
+    r"|puse mi (?:orbe|esfera)|mi (?:orbe|esfera) (?:esta|es|se puso)|estoy de color)\b"
+)
+
+
+def aplicar_declaracion_orbe(texto: str) -> dict[str, Any] | None:
+    """Detecta que Atenea dijo en texto natural que cambió su propio color.
+
+    Ej.: «me entró nostalgia y me puse azul marino por 30 segundos». No adivina:
+    exige un verbo en primera persona referido a su orbe y un color de la
+    paleta en la misma frase. Si no dice duración, usa la de la paleta.
+    """
+    t = _sin_acentos(texto)
+    m = _DECLARACION_ORBE.search(t)
+    if not m:
+        return None
+    # "No me puse rojo" no es un cambio.
+    if t[max(0, m.start() - 4):m.start()].strip().endswith("no"):
+        return None
+    frase = re.split(r"[.!?\n]", t[m.end(): m.end() + 32], maxsplit=1)[0]
+    clave = emocion_en_texto(frase)
+    if not clave or clave == "automatico":
+        return None
+    segundos = duracion_en_texto(frase) or duracion_por_defecto(clave)
+    return fijar(clave, segundos)
+
+
 def registrar_reaccion(emocion: str) -> None:
     """Publica la emocion de una respuesta aunque venga del overlay por voz.
 
