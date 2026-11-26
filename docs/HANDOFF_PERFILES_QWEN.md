@@ -964,3 +964,18 @@ Causas corregidas, todas locales y sin tocar pesos ni `mmproj`:
   seguridad inofensiva.
 - Regresión en `tests\test_servidor_modelo_unico.py`: la GUI no carga modelos de
   voz y la API sí mantiene la precarga.
+
+### 9.21 Ventana principal nativa (sin Edge WebView2)
+- Israel pidió una ventana nativa "super bien optimizada" y, después, recuperar
+  **todas** las funciones del panel web. Se crea `app\native_ui.py` con Tkinter:
+  el panel web se conserva como respaldo en `http://127.0.0.1:8765/panel`, pero
+  Atenea abre la ventana nativa y ya no arranca `msedgewebview2.exe`.
+- `app\desktop_app.py` ya no importa pywebview: usa `VentanaAtenea(token, ...)`
+  y mantiene bandeja, single-instance, mutex, overlay y apagado limpio. La X
+  respeta `minimizar_al_cerrar`; el botón «Salir» sale de verdad.
+- Cliente HTTP propio con la cabecera `X-Atenea-Token`. Toda E/S va en hilos
+  daemon y vuelve por una cola (`_publicar`/`_drenar_cola`) para que Tkinter
+  solo se manipule en su hilo.
+- Regresiones en `tests\test_ventana_nativa.py`: sin WebView2, cabecera y ruta
+  correctas, y texto del chat mostrado sin reescribir (El backend ya normaliza
+  copias para TTS).
