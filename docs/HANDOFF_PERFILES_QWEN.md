@@ -497,3 +497,26 @@ Causas corregidas, todas locales y sin tocar pesos ni `mmproj`:
   iniciado, `/configuracion/cerebro` con `max_tokens=3500`,
   `max_tokens_voz=512`, `thinking=false`, y `llama-server /health` 200 en 1234.
 - Sin push, merge ni tag.
+
+### 9.5 Iniciativa proactiva (reporte de Israel, 2026-11-25)
+- Síntoma: durante una conversación/trabajo con Atenea soltó «Aquí ando Israel,
+  lista para lo que ocupes». La causa era que `_ultimo_evento_usuario` del
+  overlay solo se actualizaba con acciones del propio dock (OBS), nunca con el
+  chat o la API.
+- `api\local_server.py`: middleware que registra toda petición POST/PUT/PATCH/
+  DELETE como interacción real (excepto `/chat/mensaje_asistente`, que es la
+  propia iniciativa). `/voz/overlay` devuelve `ultima_interaccion` y `ocupado`
+  (progreso activo o TTS reproduciendo).
+- `core\progreso.hay_activos()` (nuevo) expone si hay peticiones en curso.
+- `app\voz\overlay_local.py`: `registrar_actividad_api()` sincroniza ese reloj;
+  `_estado_para_iniciativa()` marca `user_is_busy` con voz, grabación, TTS,
+  trabajo en API o generación en curso. Sin actividad concreta observable no se
+  genera frase, y se descartan frases genéricas tipo «aquí ando / lista para lo
+  que ocupes / en qué puedo ayudarte».
+- Pruebas: 4 nuevas en `tests\test_iniciativa.py` y 2 en
+  `tests\test_h15_fixes_interrupcion_volumen_progreso.py`.
+- Verificación: **477 passed, 2 skipped**; API reiniciada y `/voz/overlay`
+  devuelve `ocupado=false`, `perfil=trabajo`, `ultima_interaccion` actual; la
+  iniciativa interna no la modifica y `/voz/actividad` sí.
+- Commit: `fa79f8e` `fix(iniciativa): no hablar mientras el usuario conversa o
+  trabaja` (sin push, merge ni tag).
