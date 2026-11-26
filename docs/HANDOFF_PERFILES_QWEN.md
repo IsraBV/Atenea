@@ -590,3 +590,31 @@ Causas corregidas, todas locales y sin tocar pesos ni `mmproj`:
   verificar` → **OK**; API y overlay reiniciados con el código nuevo, `/salud`,
   `/app/estado_carga` (100 %, TTS listo), `/voz/volumen` y llama-server `1234`
   responden. `tts_volumen` sigue en 100 % (valor previo, sin cambios del fix).
+
+### 9.8 Auto-ocultado del overlay al ver pantalla (reporte de Israel)
+- Israel pidió que, al activar que Atenea vea su pantalla, el dock no se quede
+  arriba: debe apartarse por completo (ni la «barrita») y reaparecer solo si
+  pone el puntero ahí.
+- Causa: `_animar_hacia(False)` dejaba `alpha=0.82` y la geometría a `(-h + 6)`
+  (arriba) o `(sh - 6)` (abajo): quedaban 6 px visibles de la franja notch.
+  Además `tick()` fuerza `_mostrar_dock()` mientras `hablando_o_respondiendo`
+  (voz, grabación o procesamiento), y `_toggle_vision()` refrescaba
+  `_ultimo_tiempo_dentro`, con gracia de 2.5 s: al pedir ver la pantalla el dock
+  se quedaba presente durante toda la respuesta.
+- Corrección (commit `4523afc`, sin push, merge ni tag):
+  - `app\voz\overlay_local.py`: `_y_oculto()` nueva; ocultar deja el dock a
+    `-(h+4)` / `sh+4` con `alpha=0.0` en `_posicionar_dock()` y `_animar_hacia()`.
+    Ya no hay franja residual en ninguna de las cuatro posiciones.
+  - `_vision_lectura_oculta` + `_activar_lectura_pantalla()`: al pedir pantalla
+    por voz, al comentar partidas o al activar modo en vivo, el dock se oculta
+    de inmediato (`_ultimo_tiempo_dentro=0`). `tick()` no fuerza mostrarlo mientras
+    Atenea habla en ese modo, reduce la zona de interacción a 24/16 px y la
+    gracia a 0.25 s. Solo `near_edge` (borde superior/inferior) o el cursor sobre
+    el dock lo devuelven.
+  - El modo lectura se cancela cuando el usuario toca el botón 👁️
+    (`_toggle_vision()` sin `auto`) o empieza a grabar voz (`_iniciar_grabacion_voz()`),
+    recuperando el comportamiento normal.
+  - Pruebas nuevas en `tests\test_overlay_ocultado.py`: Y fuera de pantalla,
+    geometría sin franja, ocultado inmediato y diferencia auto vs. usuario.
+- Verificación: suite completa **484 passed, 2 skipped**; `core.integrity
+  verificar` → **OK**; sin cambios en GGUF, `mmproj`, permisos ni confirmaciones.
