@@ -172,7 +172,8 @@ class ApiLocal:
 
     def voces(self) -> list[str]:
         datos = self.peticion("GET", "/voz/voces", timeout=10.0)
-        return [str(v) for v in _lista(datos, "voces")]
+        valores = datos.get("voces")
+        return [str(v) for v in valores if isinstance(v, str)] if isinstance(valores, list) else []
 
     def audio_dispositivos(self) -> dict[str, Any]:
         return self.peticion("GET", "/audio/dispositivos", timeout=10.0)
@@ -435,6 +436,9 @@ class VentanaAtenea:
             cabecera, text="Voz: …", bg=FONDO_PANEL, fg=TEXTO_SUAVE, font=("Segoe UI", 9)
         )
         self.etiqueta_voz.pack(side="left", padx=(10, 0), pady=6)
+        self._boton(cabecera, "⚙ Configuración", self._abrir_configuracion).pack(
+            side="right", padx=(2, 4), pady=4, ipady=3
+        )
         self._boton(cabecera, "Salir", self._salir).pack(side="right", padx=8, pady=4)
         self.titulo_chat = tk.Label(
             derecha, text="", bg=FONDO, fg=TEXTO_SUAVE, font=("Segoe UI", 10), anchor="w"
@@ -1341,6 +1345,48 @@ class VentanaAtenea:
 
     def minimizar(self) -> None:
         self._publicar(self.root.iconify)
+
+    def _enviar_texto_chat(self, texto: str) -> None:
+        """La configuración puede lanzar acciones por el mismo conductor del chat."""
+        if self._enviando:
+            self._toast("Espera a que termine la respuesta actual")
+            return
+        self.entrada.delete(0, "end")
+        self.entrada.insert(0, texto)
+        self.enviar()
+
+    def _abrir_configuracion(self) -> None:
+        """Abre el panel nativo solo cuando se pide; no se precarga al arrancar."""
+        ventana = getattr(self, "_ventana_config", None)
+        if ventana is not None and ventana.winfo_exists():
+            ventana.lift()
+            ventana.focus_force()
+            return
+        from app.native_config import PanelConfiguracion
+
+        tk = self._tk
+        ventana = tk.Toplevel(self.root)
+        ventana.title("Atenea · Configuración")
+        ventana.geometry("980x720")
+        ventana.minsize(760, 520)
+        ventana.configure(bg=FONDO)
+        try:
+            icono = RAIZ / "api" / "panel" / "icon.ico"
+            if icono.exists():
+                ventana.iconbitmap(str(icono))
+        except Exception:
+            pass
+        self._ventana_config = ventana
+        ventana.bind("<Destroy>", lambda _e: setattr(self, "_ventana_config", None))
+        panel = PanelConfiguracion(
+            ventana,
+            self.api,
+            confirmar=self._confirmar,
+            avisar=self._toast,
+            enviar_chat=self._enviar_texto_chat,
+            salir_app=self._salir,
+        )
+        panel.pack(fill="both", expand=True)
 
     def _salir(self) -> None:
         """El botón 'Salir' sale de verdad; la X respeta 'minimizar al cerrar'."""

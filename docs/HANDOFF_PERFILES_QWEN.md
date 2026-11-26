@@ -992,9 +992,10 @@ Fuente: `api\panel\index.html` (7597 líneas) y `sw.js`. Leyenda: ✅ recuperada
 **Navegación y layout**
 - ⬜ Sidebar de 8 secciones (Chat, Overlays/OBS, Rutinas, Notas, Recordatorios,
   Integraciones, Configuración) y subpanel con pestañas Chats/Proyectos.
-- ⬜ Buscador del subpanel ⚠️, CTA contextual y selección múltiple de chats.
-- ⬜ Topbar: orbe, badge de emoción, contador `⏱`, pills Modelo/Voz.
-- ⬜ Tarjeta de modelo `Listo/Offline` (`/estado/modelo`); tarjeta de usuario ⚠️.
+- 🔄 Subpanel con pestañas Chats/Proyectos y selección múltiple; ⬜ buscador ⚠️
+  y CTA contextual.
+- ✅ Topbar: orbe, badge de emoción, contador `⏱`, pills Modelo/Voz.
+- ✅ Tarjeta de modelo `Listo/Offline` (`/estado/modelo`); tarjeta de usuario ⚠️.
 
 **Chat**
 - ✅ Listar/crear/abrir chats (`/chats`, `/chats/{id}`), enviar texto (`/chat`),
@@ -1014,16 +1015,17 @@ Fuente: `api\panel\index.html` (7597 líneas) y `sw.js`. Leyenda: ✅ recuperada
 - ✅ Proyectos (`/proyectos`, `/proyectos/elegir-carpeta`, `DELETE
   /proyectos/{id}`) y borrado múltiple (`DELETE /chats/{id}`).
 
-**Configuración**
-- ⬜ Permisos N1 (`/configuracion/multimedia`) y lista negra (`/configuracion/apps`).
-- ⬜ Spotify (`/spotify/autorizar`, `/abrir_navegador`, `/desvincular`;
-  playlists ⚠️).
-- ⬜ Voz/audio (`/configuracion/voz`, `/voz/voces`, `/audio/dispositivos`),
-  prueba de voz/mic/audio y atajo de mic configurable.
-- ⬜ Modo juego y asistente flotante (posición, sensibilidad, bloqueo).
-- ⬜ Cerebro: ~38 parámetros, 3 perfiles y guardar (`/configuracion/cerebro`,
-  `/estado/modelo`).
-- ⬜ Inicio con Windows y minimizar al cerrar (`/configuracion/sistema`),
+**Configuración** (`app/native_config.py`, 7 pestañas nativas)
+- ✅ Permisos N1 (`/configuracion/multimedia`) y lista negra (`/configuracion/apps`).
+- ✅ Spotify (`/spotify/autorizar`, `/desvincular`; playlists ⚠️ ahora sí
+  listadas desde `/spotify/playlists`). El endpoint ya abre el navegador, así
+  que la nativa no lo abre dos veces.
+- ✅ Voz/audio (`/configuracion/voz`, `/voz/voces`, `/audio/dispositivos`),
+  prueba de voz/mic/audio y atajo configurable capturado con Tk (sin `keyboard`).
+- ✅ Modo juego y asistente flotante (posición, sensibilidad, bloqueo).
+- ✅ Cerebro: 37 parámetros, 3 perfiles y guardar (`/configuracion/cerebro`,
+  `/estado/modelo`); `ruta_modelo` queda fija al GGUF oficial.
+- ✅ Inicio con Windows y minimizar al cerrar (`/configuracion/sistema`),
   olvidar clave y cerrar definitivamente.
 
 **Overlays/OBS y otras vistas**
@@ -1039,6 +1041,6 @@ Fuente: `api\panel\index.html` (7597 líneas) y `sw.js`. Leyenda: ✅ recuperada
   Ctrl+Space configurable.
 
 **Rutas HTTP del panel: 40 distintas.** El cliente `ApiLocal` ya tiene las 40
-cubiertas; falta cablear la UI de Configuración, Spotify, OBS y el splash. El
-panel **no** llama a 1234 ni a `/memoria`, `/perfil-qwen` ni `/config` (usa
-`/configuracion`).
+cubiertas; falta cablear OBS, las vistas de rutinas/notas/recordatorios, el
+splash y el Modo Esfera. El panel **no** llama a 1234 ni a `/memoria`,
+`/perfil-qwen` ni `/config` (usa `/configuracion`).

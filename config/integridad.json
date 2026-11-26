@@ -8,7 +8,8 @@
     "app/interfaz/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "app/interfaz/laguna_chat.py": "53ca32cc8955b5cc82a174632cf11b008d8e21bdf0ff0a3108f03fb3e4de8190",
     "app/interfaz/terminal.py": "bcce686ec9377bb82e1c848437f068988d953a37e5f08fc2658d51172b0a3a84",
-    "app/native_ui.py": "1e82ad09b1d0ce2e76ca2c1aae86043a4cdf519611c6c8f8a521ec86745c9ef6",
+    "app/native_config.py": "37243a70215ec6a421d3a5fd6653dbb20f834be99f7d2b55fca0c29596abe9a5",
+    "app/native_ui.py": "099bea62851049a8c5880541c4bce7524f4a1625f049649708c050ed03431047",
     "app/voz/__init__.py": "a1c6c000dc64afa49af88f7c71191962a1279deb105557cd392645e017a8c692",
     "app/voz/ocr_local.py": "88d960dc9371bf2313caa1df4ebd2db0aa50dce7bbdcdd2b803c626a9fa571ad",
     "app/voz/overlay_local.py": "c74c75eec2c51da7f47569932461b2a951bd1e5f53bdf1f7f501c2fc0cbaa87d",
@@ -121,6 +122,7 @@
     "tests/test_orbe_control.py": "b9ad8e88306d1769f3a55442a3c66d7101ea5cb3e97b7e2cec463fd27747566e",
     "tests/test_orbe_emocional_y_whisper_turbo.py": "b03f67d9c647b9815dd0911fe9c7d9de00ef1b2dd4890aa0ba115bf6c02f228e",
     "tests/test_overlay_ocultado.py": "8207d47fa8b0b1e9c2d0482d4db3f3cbe63d8d9cde449dad0e992bdca8cb546a",
+    "tests/test_panel_config_nativo.py": "01d69c9031521b9fb687cdd90c681e4bee37ff820524198faa0fdbaf5943eeb6",
     "tests/test_panel_web.py": "1af2c53edfc6a2e52ffc0d1af6fb4d8a5c2b87a3b4d477fdfe3cf03833d82b2e",
     "tests/test_partidos_y_carga.py": "39ba3c1e0462d6b5e4e04e64d7b99ca975d7e08b25e8fe4a657fff3fd39aebd5",
     "tests/test_perfiles_qwen.py": "8794a4a4e74bbb413e6dc22ae86ad5308b835526607b39146f6bcde7dd4b63dc",
@@ -153,6 +155,6 @@
     "tools/piloto_massive.py": "9442ccbec296740f8d689588241b61fa5bf38740829a755fa63fd502b70d8025",
     "tools/redactar_con_llm.py": "dcd40fefb0e262abd922c0ba96e88e3536e5f1b46e9fc24145d8c23924e39902"
   },
-  "generado": "2026-11-26T19:01:48.251750+00:00",
+  "generado": "2026-11-26T19:07:24.455993+00:00",
   "version": 1
 }
