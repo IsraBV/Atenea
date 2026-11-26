@@ -771,7 +771,7 @@ Causas corregidas, todas locales y sin tocar pesos ni `mmproj`:
   duración), rechazo de colores inexistentes, limpieza en chat/TTS, duración
   dicha automáticamente, reacciones publicadas, endpoint con token y sondeo del
   panel, y declaración en texto natural sin confundir plática. Suite completa
-  **530 passed, 2 skipped**.
+  **534 passed, 2 skipped**.
 
 ### 9.13 Falso «no pude responder con el modelo local» al arrancar
 - Israel recibió ese mensaje justo después de reiniciar Atenea. Causa: al iniciar
@@ -797,3 +797,36 @@ Causas corregidas, todas locales y sin tocar pesos ni `mmproj`:
   un minuto; durante esa ventana Atenea espera en silencio en vez de inventar
   una respuesta. Si el proceso está caído del todo, el mensaje de fallback
   sigue siendo honesto.
+
+### 9.14 Causa real del fallback: el gestor de perfiles mataba el modelo en bucle
+- La auditoría mostró cambios `_perfil_qwen` `juego → trabajo → juego` cada 15 s
+  (motivo `gaming`), cada uno con `reiniciar_llama_server()`: matar el proceso,
+  esperar 25 s y volver a cargar el GGUF de 35 B (~65 s). Atenea casi nunca
+  alcanzaba a responder y el orquestador devolvía el texto genérico. El proceso
+  actual de `llama-server` tenía dos minutos menos que el API, prueba del
+  reinicio en caliente.
+- Dos defectos:
+  1. `core\perfiles_qwen.py`: `aplicar()` asignaba `_ultimo_cambio` sin
+     declararlo `global`, así que la variable del módulo seguía en 0 y el
+     enfriamiento de 45 s nunca se aplicaba. Ahora se declaran `global
+     _perfil, _iniciado, _muestras, _ultimo_cambio` y el enfriamiento sí se
+     respeta.
+  2. El umbral `gaming` de GPU/VRAM contaba la propia inferencia de Atenea:
+     durante una respuesta subía la GPU → perfil juego → matar modelo → bajaba
+     la GPU → perfil trabajo → recargar. Ahora `_evaluar_telemetria()` exige que
+     el umbral se sostenga 10 muestras (~30 s) para contar; un proceso de juego
+     o stream de la lista conocida sigue actuando de inmediato y un override
+     manual se respeta.
+- Además:
+  - `aplicar()` consulta `llm_local.hay_peticiones_activas()` y **difiere** el
+    reinicio mientras haya una petición de chat en curso; no corta respuestas.
+  - `brain\conversacion\llm_local.py`: contador de peticiones en vuelo con
+    decorador `_contar_peticion` en `_peticion()` y `_peticion_stream()`.
+  - `app\desktop_app.py` y `api\local_server.py`: la espera del reinicio pasa de
+    25 s a 120 s para que el perfil aplicado corresponda al motor realmente
+    cargado.
+  - `tests\test_perfiles_qwen.py`: regresiones del enfriamiento, del diferimiento
+    durante una respuesta y del umbral sostenido; `tests\test_llm_local.py`
+    comprueba que el contador se enciende y se apaga.
+- Resultado: el modelo se carga una sola vez al arrancar y se queda; no hay
+  reinicios por telemetría propia. Suite completa **534 passed, 2 skipped**.
