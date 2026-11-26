@@ -918,7 +918,31 @@ Causas corregidas, todas locales y sin tocar pesos ni `mmproj`:
   (`scripts\configurar_atenea.ps1`) y `scripts\iniciar_atenea.vbs` ya no lanzan
   `pythonw -m app.desktop_app` directamente: ambos pasan por
   `iniciar_atenea.ps1`. El mutex de `desktop_app.py` sigue como segunda barrera.
+- La comprobación exige que el proceso sea `python.exe`/`pythonw.exe`; así un
+  PowerShell de diagnóstico que mencione `-m app.desktop_app` en su comando no
+  se cuenta como instancia y no impide arrancar la app.
 - Verificado en vivo: con Atenea corriendo, al ejecutar el lanzador no apareció
   ningún PID nuevo. Regresiones en `tests\test_panel_web.py`: orden de la
-  comprobación antes del arranque, rama «ya arrancada» sin `Start-Process` y
-  todos los accesos enrutados por el lanzador.
+  comprobación antes del arranque, rama «ya arrancada» sin `Start-Process`, filtro
+  de proceso Python y todos los accesos enrutados por el lanzador.
+
+### 9.19 Mutex de arranque: la API y la GUI no pueden lanzar dos modelos
+- Al relanzar la app aparecieron **dos** `llama-server` en el puerto 1234, con el
+  mismo GGUF y `mmproj`, ambos escuchando (en Windows `SO_REUSEADDR` lo permite):
+  el de la API (PID 12856) y el de la GUI (PID 2648). La API había matado al
+  servidor previo para aplicar el perfil y la GUI, en paralelo, vio el puerto
+  libre y lanzó otro. VRAM 9,6 GB y GPU al 41 % con dos modelos residentes.
+- `app\desktop_app.py` añade `_LockModeloUnico()`: mutex con nombre
+  `Local\AteneaModeloUnicoLock` (flock en no Windows). `asegurar_llama_server()`
+  toma el mutex y delega en `_asegurar_llama_server_sin_lock()`, por lo que API,
+  GUI y visión serializan el arranque/reinicio entre procesos.
+- `hay_llama_server_en_puerto_unico()` detecta el proceso aunque el puerto aún
+  no responda durante la carga; así el segundo en llegar reutiliza el modelo
+  en vez de lanzar otro. `matar_llama_servers_duplicados()` conserva el más
+  antiguo si hay dos en 1234 y retira los de otros puertos.
+- Verificado en vivo: al pedir el modelo desde un segundo proceso no apareció
+  ningún PID nuevo (sigue solo el 12148); el lanzador con la app arrancada no
+  creó procesos; `/salud` 200 y un solo overlay (wrapper + proceso real).
+- Regresiones nuevas en `tests\test_servidor_modelo_unico.py`: deduplicación de
+  dos servidores en 1234, no lanzar otro mientras un proceso carga el GGUF y
+  serialización del arranque entre hilos. Suite dirigida: 46 pruebas en verde.
