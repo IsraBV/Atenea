@@ -348,7 +348,7 @@ def asegurar_llama_server(
 
 def reiniciar_llama_server(
     dir_config: Path | None = None,
-    esperar_segundos: float = 20.0,
+    esperar_segundos: float = 120.0,
     overrides: dict[str, Any] | None = None,
 ) -> bool:
     """Reinicia llama-server con la configuración actualizada y espera /health ok."""

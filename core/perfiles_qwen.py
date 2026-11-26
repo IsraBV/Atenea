@@ -35,6 +35,10 @@ _OVERRIDES: dict[str, dict[str, int]] = {
 
 _INTERVALO_SEGUNDOS = 3.0
 _MUESTRAS_DEBOUNCE = 3
+# Un pico de GPU/VRAM de la propia inferencia de Atenea no es un juego: el
+# umbral solo cuenta si se sostiene durante ~30 s. Un proceso de juego/stream
+# conocido cuenta de inmediato.
+_UMBRAL_MUESTRAS_SOSTENIDAS = 10
 _MINIMO_ENTRE_CAMBIOS_SEGUNDOS = 45.0
 
 _log = logging.getLogger(__name__)
@@ -95,29 +99,46 @@ def estado() -> dict[str, Any]:
         }
 
 
+def _modelo_en_uso() -> bool:
+    """True mientras llama-server está atendiendo una petición de chat."""
+    try:
+        from brain.conversacion import llm_local
+
+        return bool(llm_local.hay_peticiones_activas())
+    except Exception:  # noqa: BLE001 - sin telemetria del cliente, no diferimos
+        return False
+
+
 def aplicar(perfil: str, *, forzar: bool = False, motivo: str = "manual") -> bool:
     """Aplica un perfil reiniciando el motor. Devuelve True si quedo activo."""
+    global _perfil, _iniciado, _muestras, _ultimo_cambio
     if perfil not in _PERFILES_VALIDOS:
         raise ValueError(f"perfil Qwen desconocido: {perfil}")
     with _bloqueo:
         if perfil == _perfil and not forzar:
             return False
         anterior = _perfil
+    # Matar el modelo a mitad de una respuesta era la causa del falso
+    # «no pude responder con el modelo local». Se reprograma para el siguiente
+    # muestreo en vez de cortar la generación.
+    if _modelo_en_uso():
+        _auditar(perfil, f"{motivo} (diferido: modelo en uso)", False)
+        return False
     exito = False
     try:
         from app.desktop_app import reiniciar_llama_server
 
         exito = bool(
             reiniciar_llama_server(
-                overrides=dict(_OVERRIDES[perfil]), esperar_segundos=25.0
+                overrides=dict(_OVERRIDES[perfil]), esperar_segundos=120.0
             )
         )
     except Exception:  # noqa: BLE001 - best-effort, nunca tumban la conversacion
         _log.warning("Fallo al reiniciar llama-server para el perfil %s", perfil, exc_info=True)
     with _bloqueo:
         if exito:
-            globals()["_perfil"] = perfil
-            globals()["_iniciado"] = True
+            _perfil = perfil
+            _iniciado = True
             _ultimo_cambio = time.monotonic()
         else:
             _muestras = 0
@@ -152,12 +173,30 @@ def notar_muestra(en_juego: bool) -> None:
             _muestras = 0
 
 
+def _evaluar_telemetria(muestra: Any, consecutivas: int) -> tuple[bool, int]:
+    """Decide si hay juego con criterio conservador (R5).
+
+    Un proceso conocido manda de inmediato. Un umbral de GPU/VRAM alto debe
+    sostenerse para contar: si no, la propia inferencia de Atenea se provoca
+    un reinicio a sí misma en bucle. El ``modo_gaming`` que queda después de
+    descartar proceso y umbral es un override manual.
+    """
+    procesos = tuple(getattr(muestra, "procesos_detectados", ()) or ())
+    if procesos:
+        return True, 0
+    if bool(getattr(muestra, "umbral_alto", False)):
+        consecutivas += 1
+        return consecutivas >= _UMBRAL_MUESTRAS_SOSTENIDAS, consecutivas
+    return bool(getattr(muestra, "modo_gaming", False)), 0
+
+
 def _ciclo(guard: Any) -> None:
+    consecutivas = 0
     while not _parada.wait(_INTERVALO_SEGUNDOS):
         try:
-            activo = bool(guard.muestrear().modo_gaming)
+            activo, consecutivas = _evaluar_telemetria(guard.muestrear(), consecutivas)
         except Exception:  # noqa: BLE001 - telemetria rota => modo juego (R5)
-            activo = True
+            activo, consecutivas = True, 0
         notar_muestra(activo)
 
 
@@ -175,7 +214,7 @@ def iniciar() -> None:
         from monitoring.resource_guard import ResourceGuard
 
         guard = ResourceGuard.desde_config()
-        activo = bool(guard.muestrear().modo_gaming)
+        activo = _evaluar_telemetria(guard.muestrear(), 0)[0]
     except Exception:  # noqa: BLE001 - ante duda, perfil de juego (R5)
         guard = None
         activo = True

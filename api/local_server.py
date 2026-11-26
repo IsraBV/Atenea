@@ -1880,7 +1880,7 @@ def crear_app(
             try:
                 from app.desktop_app import reiniciar_llama_server
                 servidor_reiniciado = True
-                servidor_listo = bool(reiniciar_llama_server(dir_config=base_config, esperar_segundos=25.0))
+                servidor_listo = bool(reiniciar_llama_server(dir_config=base_config, esperar_segundos=120.0))
             except Exception:
                 servidor_listo = False
 

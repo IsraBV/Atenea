@@ -34,10 +34,12 @@ las pruebas y el arranque siguen funcionando solo con plantillas.
 """
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
 import socket
+import threading
 import time
 import tomllib
 from collections import deque
@@ -75,6 +77,33 @@ SERVIDORES_CONTROL = frozenset(
 
 MAX_CARACTERES_ENTRADA = 4_000
 MAX_CARACTERES_SALIDA = 12_000
+
+# Para que el gestor de perfiles no mate el modelo a mitad de una respuesta.
+_peticiones_activas = 0
+_bloqueo_peticiones = threading.Lock()
+
+
+def hay_peticiones_activas() -> bool:
+    """True mientras haya una petición de chat en curso contra llama-server."""
+    with _bloqueo_peticiones:
+        return _peticiones_activas > 0
+
+
+def _contar_peticion(func: Any) -> Any:
+    """Marca el periodo en que el modelo no puede ser reiniciado."""
+
+    @functools.wraps(func)
+    def envoltorio(*args: Any, **kwargs: Any) -> Any:
+        global _peticiones_activas
+        with _bloqueo_peticiones:
+            _peticiones_activas += 1
+        try:
+            return func(*args, **kwargs)
+        finally:
+            with _bloqueo_peticiones:
+                _peticiones_activas -= 1
+
+    return envoltorio
 
 
 def esperar_modelo_listo(puerto: int, segundos: float) -> bool:
@@ -422,6 +451,7 @@ class ClienteLLMLocal:
             segundos = 60.0
         return esperar_modelo_listo(self._puerto, segundos)
 
+    @_contar_peticion
     def _peticion(
         self,
         sufijo: str,
@@ -467,6 +497,7 @@ class ClienteLLMLocal:
             raise ErrorLLM("respuesta inesperada del LLM local")
         return dato
 
+    @_contar_peticion
     def _peticion_stream(
         self,
         sufijo: str,
