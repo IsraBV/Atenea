@@ -88,6 +88,15 @@ def _leer_token() -> str:
     return ""
 
 
+def _factor_volumen_voz(config: dict[str, Any] | None) -> float:
+    """Factor 0.0–1.0 derivado de ``tts_volumen`` para el audio que toca el overlay."""
+    try:
+        pct = int((config or {}).get("tts_volumen", 100))
+    except (TypeError, ValueError):
+        return 1.0
+    return max(0.0, min(1.0, pct / 100.0))
+
+
 def _api_post(
     base: str,
     ruta: str,
@@ -455,6 +464,65 @@ class OverlayLocal:
             token = self._token or self._cfg("auth_token", "") or _leer_token()
             _api_post(self._base, "/voz/volumen", token, {"volumen": nuevo}, timeout=5.0)
         threading.Thread(target=_bg, daemon=True, name="atenea-guardar-volumen").start()
+
+    def _reproducir_audio_respuesta(self, audio_b64: str, msg: str) -> float:
+        """Reproduce el WAV que devuelve /chat aplicando el volumen del dock.
+
+        La API sintetiza las respuestas conversacionales con
+        ``reproducir_local=False`` y entrega el audio en la respuesta; este
+        proceso es el que realmente lo escucha. Sin escalar las muestras aquí,
+        el control -/+ del overlay no tendría efecto sobre la voz.
+        Devuelve la duración estimada en segundos.
+        """
+        dur = max(3.0, min(90.0, len(msg) * 0.075))
+        cfg = dict(self.config or {})
+        if "tts_volumen" not in cfg:
+            try:
+                from core import config_panel
+
+                cfg.update(config_panel.leer_voz())
+            except Exception:
+                pass
+        factor = _factor_volumen_voz(cfg)
+        try:
+            import io
+
+            import sounddevice as sd
+            import soundfile as sf
+
+            data, sr = sf.read(io.BytesIO(base64.b64decode(audio_b64)))
+            dur = float(len(data)) / float(sr)
+            dev_out = str(self._cfg("dispositivo_salida", "") or "").strip()
+            dev_idx = None
+            if dev_out:
+                try:
+                    from app.desktop_app import resolver_dispositivo_audio
+
+                    dev_idx = resolver_dispositivo_audio(dev_out, es_entrada=False)
+                except Exception:
+                    pass
+            if factor < 0.999:
+                data = (data * factor).astype(data.dtype)
+            self.activar_voz(True, duracion=dur)
+            if factor > 0.0:
+                sd.play(data, sr, device=dev_idx)
+            return dur
+        except Exception:
+            try:
+                import io
+
+                import pygame
+
+                if not pygame.mixer.get_init():
+                    pygame.mixer.init()
+                pygame.mixer.music.set_volume(factor)
+                pygame.mixer.music.load(io.BytesIO(base64.b64decode(audio_b64)))
+                pygame.mixer.music.play()
+                dur = max(2.5, min(15.0, len(msg) * 0.08))
+                self.activar_voz(True, duracion=dur)
+            except Exception:
+                self.activar_voz(False)
+            return dur
 
     def _posicion_actual(self) -> str:
         pos = str(self._cfg("overlay_posicion", "top-center")).strip().lower()
@@ -1653,40 +1721,7 @@ class OverlayLocal:
 
                 dur = max(3.0, min(90.0, len(msg) * 0.075))
                 if chat_res and chat_res.get("audio_b64"):
-                    try:
-                        import io
-
-                        import sounddevice as sd
-                        import soundfile as sf
-
-                        raw_audio = base64.b64decode(chat_res["audio_b64"])
-                        data, sr = sf.read(io.BytesIO(raw_audio))
-                        dur = float(len(data)) / float(sr)
-                        dev_out = str(self._cfg("dispositivo_salida", "") or "").strip()
-                        dev_idx = None
-                        if dev_out:
-                            try:
-                                from app.desktop_app import resolver_dispositivo_audio
-                                dev_idx = resolver_dispositivo_audio(dev_out, es_entrada=False)
-                            except Exception:
-                                pass
-                        self.activar_voz(True, duracion=dur)
-                        sd.play(data, sr, device=dev_idx)
-                    except Exception:
-                        try:
-                            import io
-
-                            import pygame
-
-                            raw_audio = base64.b64decode(chat_res["audio_b64"])
-                            if not pygame.mixer.get_init():
-                                pygame.mixer.init()
-                            pygame.mixer.music.load(io.BytesIO(raw_audio))
-                            pygame.mixer.music.play()
-                            dur = max(2.5, min(15.0, len(msg) * 0.08))
-                            self.activar_voz(True, duracion=dur)
-                        except Exception:
-                            self.activar_voz(False)
+                    dur = self._reproducir_audio_respuesta(chat_res["audio_b64"], msg)
                 else:
                     # En modo streaming, el servidor local reproduce la voz oración por oración de forma secuencial.
                     # Activamos el orbe de voz por la duración estimada del discurso.

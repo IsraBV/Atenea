@@ -10,7 +10,7 @@
     "app/interfaz/terminal.py": "bcce686ec9377bb82e1c848437f068988d953a37e5f08fc2658d51172b0a3a84",
     "app/voz/__init__.py": "a1c6c000dc64afa49af88f7c71191962a1279deb105557cd392645e017a8c692",
     "app/voz/ocr_local.py": "88d960dc9371bf2313caa1df4ebd2db0aa50dce7bbdcdd2b803c626a9fa571ad",
-    "app/voz/overlay_local.py": "bfa0d0a86d3fae316fd8dc7a85fa979c8a9970a7a6d9e5ae25ab11d0fcb8d679",
+    "app/voz/overlay_local.py": "d5b9f4924d4681218e0d6066dedb341dec68b8f16051dc591ae05f6cee3f868a",
     "app/voz/stt_local.py": "85fd5ce6a5141c52308ffa669c5eabe156b694287f31ee200178d4552dc92c72",
     "app/voz/tts_local.py": "d660d6f72c1a4a919666204ad61d25925023b22d03b008a40199f447d48727a5",
     "app/voz/vision_local.py": "5898903a30f4c1cc294d5c01271f5d29e2a013de79bdd8c671c543f2e3b3272e",
@@ -100,7 +100,7 @@
     "tests/test_h12_plan_y_monitores.py": "b60bbb3570e99bef4d9e73dc51556fdc700d9ab1dffc555316c929f46af3267a",
     "tests/test_h13_sanitizer_speed_chat.py": "298bb5670db8fbe9d4d914772f8060bf3cb61166da0462b3f447c5d4067add10",
     "tests/test_h14_skills_programacion_y_mcp.py": "313f4f830c8423b5663fc3abfcd63dd944fd01ac9b4820c5a795c640fe9472b5",
-    "tests/test_h15_fixes_interrupcion_volumen_progreso.py": "28eee2d116b2878e654ec785d072cb9603c20d9a75d257d34570ab48ca907771",
+    "tests/test_h15_fixes_interrupcion_volumen_progreso.py": "591e9c229a8a3292e5daf440ce238cb2956dced83cb3015a1c43027cf320311c",
     "tests/test_h5_hardware.py": "7351e64421477e98dbf8e2307a6aeb0067cb032121aea51bc071f2817fe919a0",
     "tests/test_h7_obs.py": "1de08a21523cef0d6b08ef381c4944254ef4d5409eb6575152ae248eccecc6a1",
     "tests/test_h7_screen_capture.py": "316a6c689c7dac83277a7532fb8b6ea2f57b5837992c688a7af0187498946206",
@@ -143,6 +143,6 @@
     "tools/piloto_massive.py": "9442ccbec296740f8d689588241b61fa5bf38740829a755fa63fd502b70d8025",
     "tools/redactar_con_llm.py": "dcd40fefb0e262abd922c0ba96e88e3536e5f1b46e9fc24145d8c23924e39902"
   },
-  "generado": "2026-11-26T04:46:00.503497+00:00",
+  "generado": "2026-11-26T04:56:49.373196+00:00",
   "version": 1
 }
