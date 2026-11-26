@@ -167,16 +167,21 @@ def test_overlay_muestra_el_perfil_que_informa_la_api() -> None:
     assert overlay._texto_perfil() == "🎮 Juego"
 
 
-def test_detener_no_mata_el_servidor_de_vision(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_detener_mata_duplicados_pero_no_toca_otros_llama_server(monkeypatch: pytest.MonkeyPatch) -> None:
     from app import desktop_app
 
     matados: list[int] = []
+    modelo = r"C:\Users\ifgom\Atenea\models\Qwen\Qwen3.6-35B-A3B-Q4_K_M-oficial.gguf"
 
     class Proceso:
-        def __init__(self, pid: int, puerto: str) -> None:
+        def __init__(self, pid: int, puerto: str, nuestro: bool = False) -> None:
             self.pid = pid
             self.info = {"name": "llama-server.exe", "exe": "llama-server.exe"}
-            self._cmd = ["llama-server.exe", "--port", puerto]
+            self._cmd = (
+                ["llama-server.exe", "-m", modelo, "--port", puerto]
+                if nuestro
+                else ["llama-server.exe", "--port", puerto]
+            )
 
         def cmdline(self) -> list[str]:
             return self._cmd
@@ -206,10 +211,14 @@ def test_detener_no_mata_el_servidor_de_vision(monkeypatch: pytest.MonkeyPatch) 
         def Process(pid: int) -> Procesos:
             return Procesos(pid)
 
-    procesos = [Proceso(111, "1234"), Proceso(222, "8081")]
+    procesos = [
+        Proceso(111, "1234"),  # servidor canonico
+        Proceso(222, "8081", nuestro=True),  # duplicado heredado con el mismo GGUF
+        Proceso(333, "9000"),  # llama-server de otra aplicacion
+    ]
     PsutilFalso.process_iter = staticmethod(lambda attrs: procesos)  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "psutil", PsutilFalso)
     monkeypatch.setattr(desktop_app.sys, "platform", "linux")
 
     desktop_app.detener_llama_server()
-    assert matados == [111]
+    assert sorted(matados) == [111, 222]

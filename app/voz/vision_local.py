@@ -353,86 +353,21 @@ def obtener_telemetria() -> dict[str, Any]:
         return {"monitores": [], "ventanas_por_monitor": {}, "activa": ""}
 
 
+PUERTO_MODELO_UNICO = 1234
+
+
 def asegurar_vision_server() -> bool:
-    """Verifica si el servidor de visión multimodal está activo en 127.0.0.1:1234 o 127.0.0.1:8081.
+    """Asegura el UNICO llama-server local: el de 1234 sirve chat y vision.
 
-    Si no, lo inicia directamente en segundo plano con aceleración CUDA.
+    El GGUF y el mmproj son los mismos, asi que lanzar un servidor de vision
+    separado en 8081 duplicaba la carga en VRAM/RAM y saturaba la GPU. Ahora se
+    reutiliza el servidor principal y se retiran duplicados heredados.
     """
-    import socket
-
-    for puerto in (1234, 8081):
-        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        s.settimeout(0.3)
-        try:
-            if s.connect_ex(("127.0.0.1", puerto)) == 0:
-                return True
-        except Exception:
-            pass
-        finally:
-            s.close()
-
-    if sys.platform != "win32":
-        return False
-
     try:
-        import subprocess
+        from app.desktop_app import asegurar_llama_server, matar_llama_servers_duplicados
 
-        localappdata = Path(os.environ.get("LOCALAPPDATA", ""))
-        exe = localappdata / "Atenea" / "llama.cpp" / "bin" / "llama-server.exe"
-        if not exe.exists():
-            lm_backend = (
-                Path.home()
-                / ".lmstudio"
-                / "extensions"
-                / "backends"
-                / "llama.cpp-win-x86_64-nvidia-cuda12-avx2-2.80.1"
-                / "llama-server.exe"
-            )
-            if lm_backend.exists():
-                exe = lm_backend
-
-        # Mismo GGUF oficial que el cerebro; el mmproj queda fijo.
-        model = Path(r"C:\Users\ifgom\Atenea\models\Qwen\Qwen3.6-35B-A3B-Q4_K_M-oficial.gguf")
-        try:
-            from core import config_panel
-
-            configurado = str(config_panel.leer_llm().get("ruta_modelo") or "").strip()
-            candidato = Path(configurado) if configurado else None
-            if candidato is not None and candidato.is_file():
-                model = candidato
-        except Exception:  # noqa: BLE001, S110 - el fallback oficial sigue siendo valido
-            pass
-        mmproj = Path(r"C:\Users\ifgom\Atenea\models\Qwen\mmproj-Qwen_Qwen3.6-35B-A3B-bf16.gguf")
-
-        if not exe.exists() or not model.exists() or not mmproj.exists():
-            return False
-
-        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
-        args = [
-            str(exe),
-            "-m",
-            str(model),
-            "--mmproj",
-            str(mmproj),
-            "--host",
-            "127.0.0.1",
-            "--port",
-            "8081",
-            "-c",
-            "4096",
-            "-ngl",
-            "99",
-            "--flash-attn",
-            "on",
-            "--reasoning",
-            "off",
-            "--reasoning-budget",
-            "0",
-            "--alias",
-            "qwen-vision",
-        ]
-        subprocess.Popen(args, cwd=str(exe.parent), creationflags=creationflags)
-        return True
+        matar_llama_servers_duplicados()
+        return bool(asegurar_llama_server())
     except Exception:
         return False
 
@@ -443,7 +378,7 @@ def analizar_pantalla_multimodal(
     *,
     es_imagen_adjunta: bool = False,
 ) -> str | None:
-    """Analiza una captura de pantalla o imagen adjunta usando el modelo multimodal Gemma Vision local en 127.0.0.1:8081."""
+    """Analiza una captura o imagen adjunta con el unico modelo local en 127.0.0.1:1234."""
     if not b64:
         b64 = capturar_b64({}, max_lado=768, calidad=65)
     if not b64:
@@ -514,7 +449,7 @@ def analizar_pantalla_multimodal(
         "temperature": 0.1,
     }
 
-    for puerto in (1234, 8081):
+    for puerto in (PUERTO_MODELO_UNICO,):
         try:
             req = Request(
                 f"http://127.0.0.1:{puerto}/v1/chat/completions",

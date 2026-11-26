@@ -126,8 +126,59 @@ def matar_procesos_servidor() -> None:
         pass
 
 
+PUERTO_MODELO_UNICO = 1234
+
+
+def _puerto_de_args(cmd: list[str]) -> str:
+    """Lee ``--port N`` o ``--port=N`` de la linea de comandos."""
+    for i, arg in enumerate(cmd):
+        if arg == "--port" and i + 1 < len(cmd):
+            return str(cmd[i + 1])
+        if arg.startswith("--port="):
+            return arg.split("=", 1)[1]
+    return ""
+
+
+def _es_llama_server_de_atenea(cmd: list[str]) -> bool:
+    """Distinguye nuestros llama-server de otros llama.cpp del equipo."""
+    return any(
+        "Qwen3.6-35B" in arg or "mmproj-Qwen" in arg for arg in cmd
+    )
+
+
+def matar_llama_servers_duplicados() -> list[int]:
+    """Retira servidores de Atenea que no sirven en el puerto unico 1234.
+
+    Hubo un servidor de vision en 8081 con el MISMO GGUF y mmproj. Si sobrevive
+    a un reinicio del principal, duplica VRAM/RAM y deja la GPU saturada.
+    Atenea usa un solo llama-server, tambien para vision.
+    """
+    matados: list[int] = []
+    try:
+        import psutil
+
+        for p in psutil.process_iter(["pid", "name", "exe"]):
+            try:
+                nombre = (p.info.get("name") or "").lower()
+                exe = (p.info.get("exe") or "").lower()
+                if "llama-server" not in nombre and "llama-server.exe" not in exe:
+                    continue
+                cmd = [str(x) for x in (p.cmdline() or [])]
+                if not _es_llama_server_de_atenea(cmd):
+                    continue
+                if _puerto_de_args(cmd) == str(PUERTO_MODELO_UNICO):
+                    continue
+                p.kill()
+                matados.append(p.pid)
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return matados
+
+
 def detener_llama_server() -> None:
-    """Detiene el llama-server del puerto 1234 sin tocar el de vision (8081)."""
+    """Detiene el unico llama-server de Atenea y cualquier duplicado heredado."""
     pids_a_matar = set()
     try:
         import psutil
@@ -140,9 +191,9 @@ def detener_llama_server() -> None:
         except Exception:
             pass
 
-        # 2. Solo los llama-server que escuchan el puerto 1234. El servidor de
-        #    vision (8081) usa el mismo ejecutable y debe quedar intacto:
-        #    matarlo recargaria el mmproj/encoder en cada cambio de perfil.
+        # 2. El puerto canonico y cualquier llama-server de Atenea en otro
+        #    puerto. El antiguo servidor de vision (8081) cargaba el mismo
+        #    GGUF: dejarlo vivo duplicaba el modelo y saturaba la GPU.
         for p in psutil.process_iter(["pid", "name", "exe"]):
             try:
                 n = (p.info.get("name") or "").lower()
@@ -153,7 +204,10 @@ def detener_llama_server() -> None:
                 ):
                     continue
                 cmd = [str(x) for x in (p.cmdline() or [])]
-                if "1234" in cmd and any(x.startswith("--port") for x in cmd):
+                if (
+                    _puerto_de_args(cmd) == str(PUERTO_MODELO_UNICO)
+                    or _es_llama_server_de_atenea(cmd)
+                ):
                     pids_a_matar.add(p.pid)
             except Exception:
                 pass
@@ -284,10 +338,14 @@ def asegurar_llama_server(
     """
     import socket
 
+    # Un solo servidor: si quedo un duplicado heredado (8081) se retira antes
+    # de reutilizar o lanzar el modelo principal.
+    matar_llama_servers_duplicados()
+
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     s.settimeout(0.3)
     try:
-        res = s.connect_ex(("127.0.0.1", 1234))
+        res = s.connect_ex(("127.0.0.1", PUERTO_MODELO_UNICO))
         if res == 0:
             return True  # Ya está corriendo
     except Exception:
