@@ -1265,7 +1265,9 @@ def hablar(
     if not isinstance(texto, str) or not texto.strip():
         raise ErrorTTS("texto vacio")
     # Limpieza fonética profunda: remueve emojis y normaliza iniciales/risas para que el TTS nunca distorsione
-    limpio = limpiar_texto_para_tts(texto)[:2000]
+    # Tope alto; en streaming se sintetiza por oración: 2000 caracteres recortaban
+    # respuestas completas de voz. El panel divide en oraciones antes de llegar aquí.
+    limpio = limpiar_texto_para_tts(texto)[:4000]
     if not limpio:
         return {"ok": True, "caracteres": 0, "mensaje": "texto vacio tras limpieza"}
 

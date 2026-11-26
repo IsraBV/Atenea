@@ -541,7 +541,7 @@ _LLM_DEFAULTS: dict[str, Any] = {
     "thinking_en_voz": False,
     "reasoning_budget": 0,
     "max_tokens": 3500,
-    "max_tokens_voz": 160,
+    "max_tokens_voz": 512,
     "max_historial": 12,
     "timeout_segundos": 120.0,
     # Hardware RAM (64 GB) vs VRAM (RTX 3080) y motor llama-server
@@ -581,7 +581,7 @@ def _normalizar_valor_llm(clave: str, valor: Any, defecto: Any) -> Any:
             "seed": (-1, 2_147_483_647),
             "reasoning_budget": (-1, 16384),
             "max_tokens": (128, 16384),
-            "max_tokens_voz": (32, 1024),
+            "max_tokens_voz": (32, 2048),
             "max_historial": (1, 32),
             "n_cpu_moe": (0, 64),
             "moe_cache_mib": (0, 8192),

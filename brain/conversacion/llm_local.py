@@ -191,7 +191,7 @@ class ConfigLLM:
     seed: int = -1
     thinking_en_voz: bool = False
     reasoning_budget: int = -1
-    max_tokens_voz: int = 160
+    max_tokens_voz: int = 512
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "url", validar_url(self.url))
@@ -309,7 +309,7 @@ def config_desde_entorno(ruta: Path | None = None) -> ConfigLLM:
         seed=int(seccion.get("seed", -1)),
         thinking_en_voz=bool(seccion.get("thinking_en_voz", False)),
         reasoning_budget=int(seccion.get("reasoning_budget", -1)),
-        max_tokens_voz=int(seccion.get("max_tokens_voz", 160)),
+        max_tokens_voz=int(seccion.get("max_tokens_voz", 512)),
     )
 
 

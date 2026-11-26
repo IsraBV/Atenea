@@ -110,7 +110,9 @@ ruta_modelo = "C:\\Users\\ifgom\\Atenea\\models\\Qwen\\Qwen3.6-35B-A3B-Q4_K_M-of
 timeout_segundos = 120.0
 max_historial = 12
 max_tokens = 3500
-max_tokens_voz = 160
+# 512 tokens≈~350-400 palabras en español: suficiente para cerrar la idea
+# por voz sin cortes a mitad de frase (160 recortaba respuestas normales).
+max_tokens_voz = 512
 temperatura = 0.7
 top_p = 0.80
 top_k = 20

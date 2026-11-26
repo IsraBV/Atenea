@@ -917,14 +917,15 @@ def crear_app(
             msg = limpiar_texto_para_tts(msg)
         except Exception:
             pass
-        # No cortar a 260 caracteres para que la voz lea la respuesta completa.
-        # Solo se limita en caso de salidas gigantescas (> 1500 caracteres, ej. código largo).
-        if len(msg) > 1500:
+        # La voz lee la respuesta completa: el tope anterior de 1500 caracteres
+        # cortaba respuestas normales de 512 tokens a mitad de frase. Solo se
+        # limitan salidas gigantescas (código/documentos largos), por oración.
+        if len(msg) > 4000:
             partes = [p.strip() for p in re.split(r'(?<=[.!?])\s+', msg) if p.strip()]
             if partes:
                 acum = ""
                 for p in partes:
-                    if len(acum) + len(p) <= 1500:
+                    if len(acum) + len(p) <= 4000:
                         acum = (acum + " " + p).strip()
                     else:
                         break

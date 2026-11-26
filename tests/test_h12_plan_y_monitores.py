@@ -60,6 +60,16 @@ def test_qwen_aumenta_tokens_para_tareas_y_guiones():
     tokens_corto = args_corto[3]
     assert tokens_corto <= 450, f"Se esperaban <= 450 tokens para saludo casual, se obtuvo {tokens_corto}"
 
+    # Una pregunta normal (no un saludo) no debe cortarse a 450 tokens:
+    # era el motivo por el que las respuestas parecían limitadas.
+    cerebro.conversar_detalle(
+        "¿Podrías investigarme los partidos de hoy?",
+        historial=[],
+    )
+    args_pregunta = cerebro._texto_respuesta_detalle.call_args[0]
+    tokens_pregunta = args_pregunta[3]
+    assert tokens_pregunta >= 1000, f"Se esperaba presupuesto completo, se obtuvo {tokens_pregunta}"
+
 
 def test_orquestador_mantiene_historial_en_confirmacion():
     """Verifica que el orquestador no deseche el historial cuando hay continuación conversacional."""

@@ -199,7 +199,7 @@ def test_gemma_personalidad_femenina_y_sin_compa():
 
 
 def test_gemma_max_tokens_optimizados_latencia():
-    """Verifica que la generación de tokens esté acotada para respuestas rápidas y fluidas."""
+    """Verifica que la generación esté acotada, pero sin cortar respuestas por voz a mitad de frase."""
     from brain.conversacion.llm_local import ConfigLLM
     from brain.gemma import CerebroGemma
 
@@ -220,7 +220,9 @@ def test_gemma_max_tokens_optimizados_latencia():
         cerebro.conversar_detalle("Hola", origen_voz=True)
         _, args, kwargs = mock_detalle_voz.mock_calls[0]
         max_tokens_voz = args[3]
-        assert max_tokens_voz <= 90
+        # Antes era 160 (y una versión anterior del test exigía 90): recortaba
+        # respuestas normales. Debe haber presupuesto para cerrar la idea.
+        assert 320 <= max_tokens_voz <= 2048
 
 
 def test_overlay_dock_limpio_y_altura_obs():

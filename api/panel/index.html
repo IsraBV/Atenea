@@ -2845,8 +2845,8 @@
 
               <div style="padding:10px 12px;background:rgba(255,255,255,0.02);border:1px solid var(--border);border-radius:var(--radius);">
                 <label for="cerebro-max-tokens-voz" style="font-weight:600;font-size:12.5px;display:block;margin-bottom:5px;color:var(--text-primary);">🔊 Max Tokens (Voz):</label>
-                <input type="number" id="cerebro-max-tokens-voz" min="32" max="1024" step="16" value="160" style="width:100%;padding:5px 8px;margin-bottom:4px;">
-                <p class="nota" style="font-size:11px;">Tope ágil al responder hablado.</p>
+                <input type="number" id="cerebro-max-tokens-voz" min="32" max="2048" step="16" value="512" style="width:100%;padding:5px 8px;margin-bottom:4px;">
+                <p class="nota" style="font-size:11px;">Presupuesto para cerrar la respuesta hablada (512; antes 160 la cortaba).</p>
               </div>
 
               <div style="padding:10px 12px;background:rgba(255,255,255,0.02);border:1px solid var(--border);border-radius:var(--radius);">
@@ -6948,7 +6948,7 @@
           thinking_en_voz: valChk("cerebro-thinking-en-voz", false),
           reasoning_budget: valNum("cerebro-reasoning-budget", -1, function(x){ return parseInt(x, 10); }),
           max_tokens: valNum("cerebro-max-tokens", 3500, function(x){ return parseInt(x, 10); }),
-          max_tokens_voz: valNum("cerebro-max-tokens-voz", 160, function(x){ return parseInt(x, 10); }),
+          max_tokens_voz: valNum("cerebro-max-tokens-voz", 512, function(x){ return parseInt(x, 10); }),
           max_historial: valNum("cerebro-max-historial", 12, function(x){ return parseInt(x, 10); }),
           timeout_segundos: valNum("cerebro-timeout", 120, parseFloat),
           cpu_moe: valChk("cerebro-cpu-moe", true),

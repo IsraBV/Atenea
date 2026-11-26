@@ -323,6 +323,16 @@ _PATRONES_CHARLA_COTIDIANA = re.compile(
 )
 
 
+def _es_saludo_breve(texto: str) -> bool:
+    """Solo un saludo de una línea merece el tope de 450 tokens por latencia."""
+    t = (texto or "").strip().lower()
+    return (
+        len(t.split()) <= 8
+        and "?" not in t
+        and bool(_PATRONES_CHARLA_COTIDIANA.search(t))
+    )
+
+
 def es_claramente_conversacion(texto: str) -> bool:
     """Detecta de forma instantánea si el mensaje es una charla, narración o pedido de redacción."""
     t = (texto or "").strip().lower()
@@ -850,7 +860,7 @@ class CerebroQwen(Brain):
             {"role": "user", "content": contenido},
         ]
         max_tokens_cfg = self._cfg_int(cfg, "max_tokens", 3500, 128, 16384)
-        max_tokens_voz = self._cfg_int(cfg, "max_tokens_voz", 160, 32, 1024)
+        max_tokens_voz = self._cfg_int(cfg, "max_tokens_voz", 512, 32, 2048)
         es_tarea_o_redaccion = bool(
             es_trabajo_o_tarea_compleja(texto, historial)
             or _PATRONES_CONVERSACION_NARRATIVA.search(texto)
@@ -859,7 +869,9 @@ class CerebroQwen(Brain):
         )
         if origen_voz:
             max_tokens = min(max_tokens_cfg, max_tokens_voz)
-        elif not es_tarea_o_redaccion:
+        elif _es_saludo_breve(texto) and not es_tarea_o_redaccion:
+            # Un "hola"/"cómo estás" sigue siendo rápido; cualquier pregunta
+            # real usa el presupuesto completo para no cortarse a mitad.
             max_tokens = min(max_tokens_cfg, 450)
         else:
             max_tokens = max_tokens_cfg
