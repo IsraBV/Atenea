@@ -239,3 +239,99 @@ def test_panel_incluye_paleta_y_duracion_visible():
     assert "duracion_emocion" in html
     assert "respetarFijado" in html
     assert "actualizarBotonParada(true, false)" in html
+
+
+# --------------------------------------------------------------------------
+# Atenea decide su color sola y el panel lo ve aunque hable por el overlay
+# --------------------------------------------------------------------------
+
+def test_atenea_puede_fijar_su_color_con_marca_invisible():
+    marca = "[orbe: tierna, 25] ¿Ves? Me puse rosa porque me dio ternura."
+    fijado = estado_orbe.aplicar_marca_orbe(marca)
+    assert fijado is not None
+    assert fijado["emocion"] == "tierna"
+    assert fijado["segundos"] == 25
+    vigente = estado_orbe.estado_vigente()
+    assert vigente is not None
+    assert vigente["color"] == "#fb7185"
+    assert 24 <= vigente["segundos"] <= 25
+
+    estado_orbe.limpiar()
+    por_defecto = estado_orbe.aplicar_marca_orbe("[orbe: orgullosa]")
+    assert por_defecto["segundos"] == estado_orbe.duracion_por_defecto("orgullosa")
+
+
+def test_marca_invisible_nunca_adivina_un_color():
+    assert estado_orbe.aplicar_marca_orbe("sin marca") is None
+    assert estado_orbe.aplicar_marca_orbe("[orbe: inexistente, 20]") is None
+    assert estado_orbe.aplicar_marca_orbe("[orbe: automático, 20]") is None
+    assert estado_orbe.estado_vigente() is None
+
+
+def test_marca_invisible_no_se_muestra_ni_se_lee_en_voz():
+    from api.local_server import asegurar_duracion_dicha
+    from app.voz.tts_local import limpiar_texto_para_tts
+    from skills.apps import sanitizar_texto_salida
+
+    original = "[orbe: curiosa, 30] Me entró curiosidad."
+    assert "[orbe:" not in sanitizar_texto_salida(original)
+    assert "[orbe:" not in limpiar_texto_para_tts(original)
+    assert "30 segundos" in asegurar_duracion_dicha("Me entró curiosidad.", 30)
+    assert asegurar_duracion_dicha("Me quedo 30 segundos así.", 30) == "Me quedo 30 segundos así."
+
+
+def test_respuesta_con_marca_devuelve_emocion_y_duracion():
+    from api.local_server import emocion_y_duracion_respuesta
+
+    emocion, duracion = emocion_y_duracion_respuesta(
+        "[orbe: sorpresa, 15] ¡Vaya, me sorprendió!"
+    )
+    assert emocion == "sorpresa"
+    assert 14 <= duracion <= 15
+
+
+def test_reaccion_automatica_tambien_se_publica_para_el_panel(monkeypatch):
+    reloj = [2000.0]
+    monkeypatch.setattr(estado_orbe.time, "time", lambda: reloj[0])
+    estado_orbe.resolver_respuesta("qué bien que todo salió perfecto 🎉")
+    estado = estado_orbe.estado_para_panel()
+    assert estado["emocion"] == "alegre"
+    assert estado["fijado"] is False
+    assert estado["duracion"] == 0
+    version = estado["version"]
+
+    reloj[0] += 9
+    estado = estado_orbe.estado_para_panel()
+    assert estado["emocion"] == "serena"
+    assert estado["version"] > version
+
+
+def test_endpoint_estado_orbe_refleja_color_fijado():
+    from fastapi.testclient import TestClient
+
+    from api.local_server import crear_app
+
+    cliente = TestClient(crear_app(token="prueba-orbe"))
+    headers = {"X-Atenea-Token": "prueba-orbe"}
+    assert cliente.get("/orbe/estado").status_code == 401
+    estado_orbe.fijar("violeta", 40)
+    r = cliente.get("/orbe/estado", headers=headers)
+    assert r.status_code == 200
+    assert r.json()["emocion"] == "orgullosa"
+    assert r.json()["color"] == "#a78bfa"
+    assert r.json()["fijado"] is True
+    assert 39 <= r.json()["duracion"] <= 40
+    estado_orbe.limpiar()
+    r = cliente.get("/orbe/estado", headers=headers)
+    assert r.json()["fijado"] is False
+    assert r.json()["emocion"] == "serena"
+
+
+def test_panel_y_prompt_autorizan_el_control_autonomo():
+    html = (Path(__file__).resolve().parents[1] / "api" / "panel" / "index.html").read_text(encoding="utf-8")
+    assert "/orbe/estado" in html
+    assert "_versionOrbeServidor" in html
+    from brain.qwen import _SISTEMA, _SISTEMA_CONVERSA
+
+    assert "[orbe: <emocion>, <segundos>]" in _SISTEMA_CONVERSA
+    assert "[orbe: <emocion>, <segundos>]" in _SISTEMA
