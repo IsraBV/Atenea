@@ -12,9 +12,12 @@ import sys
 import threading
 import time
 import urllib.request
+from pathlib import Path
 
 from app import desktop_app
 from app.voz import vision_local
+
+RAIZ = Path(__file__).resolve().parents[1]
 
 
 def test_vision_reutiliza_el_servidor_unico_y_no_lanza_otro(monkeypatch) -> None:
@@ -191,3 +194,14 @@ def test_arranque_del_modelo_esta_serializado_entre_hilos(monkeypatch) -> None:
         hilo.join()
 
     assert max_activos == 1
+
+
+def test_la_gui_no_carga_una_segunda_copia_de_la_voz() -> None:
+    """La API transcribe y sintetiza; la GUI solo muestra la ventana."""
+    gui = (RAIZ / "app" / "desktop_app.py").read_text(encoding="utf-8")
+    api = (RAIZ / "api" / "local_server.py").read_text(encoding="utf-8")
+
+    assert "_obtener_modelo_faster_whisper" not in gui
+    assert "precargar_xtts" not in gui
+    assert "stt_local.precargar_modelo()" in api
+    assert "tts_local.precargar_xtts()" in api

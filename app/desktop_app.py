@@ -965,31 +965,17 @@ def main() -> int:
         return 1
     print(f"[Atenea] API lista en http://{HOST}:{PUERTO}", flush=True)
 
-    # Secuencia de inicialización optimizada: primero llama-server (modelo 35B),
-    # luego STT y TTS en orden para evitar contención de disco y CUDA VRAM.
-    def _iniciar_motores_ordenado() -> None:
+    # Solo el modelo de texto se asegura aquí. La voz (Whisper + XTTS) la
+    # precarga la API, que es el único proceso que transcribe y sintetiza; la
+    # GUI no atiende peticiones de voz y cargar una segunda copia solo duplicaba
+    # ~3,8 GB de RAM y presión de VRAM sin mejorar calidad ni latencia.
+    def _asegurar_modelo_al_arrancar() -> None:
         try:
             asegurar_llama_server()
         except Exception:
             pass
 
-        # Precargar STT Faster-Whisper (large-v3-turbo)
-        try:
-            time.sleep(1.0)
-            from app.voz.stt_local import _obtener_modelo_faster_whisper
-            _obtener_modelo_faster_whisper("large-v3-turbo")
-        except Exception:
-            pass
-
-        # Precargar XTTS-v2 una vez que el disco y la GPU hayan procesado el inicio
-        try:
-            time.sleep(1.5)
-            from app.voz.tts_local import precargar_xtts
-            precargar_xtts()
-        except Exception:
-            pass
-
-    threading.Thread(target=_iniciar_motores_ordenado, daemon=True, name="atenea-motores-warmup").start()
+    threading.Thread(target=_asegurar_modelo_al_arrancar, daemon=True, name="atenea-modelo-warmup").start()
 
     # Iniciar automáticamente el overlay en el escritorio una vez que el modelo esté cargado
     try:
