@@ -520,3 +520,45 @@ Causas corregidas, todas locales y sin tocar pesos ni `mmproj`:
   iniciativa interna no la modifica y `/voz/actividad` sí.
 - Commit: `fa79f8e` `fix(iniciativa): no hablar mientras el usuario conversa o
   trabaja` (sin push, merge ni tag).
+
+### 9.6 Investigación del Razer Seiren V2 Pro (reporte de Israel, 2026-11-26)
+- Israel preguntó por qué, al encender la PC y ponerse los audífonos, el Seiren
+  V2 Pro se oía a sí mismo, y pidió revisar el chat porque «no lo hizo bien o lo
+  hizo de una app antigua».
+- `bitacora.jsonl` conserva las dos órdenes exactas (03:37:50 y 04:11:49 UTC),
+  **ambas con `accion="conversacion"`, `nivel=0`**:
+  - «Oye, Atenea, ¿podrías investigarme por qué el Razer Seiren V2 Pro cuando lo
+    enciendo está como que un modo de que me escucho a mí mismo?»
+  - «¿Podrías investigarme por qué el Razer Seiren V2 Pro está como que en modo
+    que me escucho a mí mismo por los audífonos?»
+  El archivo `chats.db` ya no guarda esa conversación (quedó limpio; solo tiene
+  un chat de prueba), pero la bitácora sí conserva el texto y la decisión.
+- Causa real: **no se usó ninguna app, vieja ni nueva**. `es_claramente_conversacion()`
+  en `brain\qwen.py` marcaba como charla cualquier mensaje de ≥15 palabras que
+  no empezara con un imperativo, y `_PATRONES_CONVERSACION_NARRATIVA` incluye
+  «por qué». Como la frase empieza con «oye / ¿podrías...?» y tiene 27–29
+  palabras, se cortaba antes de consultar reglas o a Qwen y nadie abría fuentes.
+  Además, el motor de reglas solo cubría partidos y «investiga <tema>» directo;
+  «¿podrías investigarme por qué...?» caía en el fallback `conversacion`.
+  `atenea-debug.log` confirma que a esas horas solo hubo STT/TTS: sin búsquedas
+  DDGS ni pestañas nuevas. Después, «abro la app y te enseño mi monitor» también
+  quedó como conversación, sin ejecución.
+- Corrección (commit `2920e7c`, sin push, merge ni tag):
+  - `brain\rules.py`: `es_pedido_investigacion()` comparte el patrón de pedidos
+    explícitos (oye/atenea, cortesía, «puedes/podrías...», verbo investigar/
+    averiguar/consultar/buscar con sus enclíticos). Ese pedido se clasifica como
+    `investigar_y_abrir` con `tipo="web"`, `open_results=true`.
+  - `extraer_tema_investigacion()` quita el conector «por qué» antes de los
+    artículos: la consulta queda `razer seiren v2 pro ... audifonos`, sin «por
+    que», «podrías» ni «investigame». GitHub sigue exigiendo mención explícita.
+  - `brain\qwen.py`: el atajo conversacional ya no devuelve `True` para pedidos
+    de investigación, y el system prompt lo refuerza (frase larga + «por qué»
+    sigue siendo `investigar_y_abrir`).
+  - Regresión nueva en `tests\test_partidos_y_carga.py` con las tres frases del
+    Seiren: reglas, atajo de Qwen y `CerebroQwen.interpretar()` devuelven
+    `investigar_y_abrir`; una duda directa sin verbo («¿Por qué me escucho...?»)
+    sigue siendo conversación.
+- Verificación: suite completa **479 passed, 2 skipped**; `core.integrity
+  verificar` → **OK**; clase en vivo con `CerebroQwen` sin cliente →
+  `investigar_y_abrir` y `query='razer seiren v2 pro ...'`. API reiniciada con
+  el código nuevo en `8765`, `llama-server` intacto en `1234`.
