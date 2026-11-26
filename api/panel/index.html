@@ -5506,6 +5506,29 @@
     } catch (_e) {}
   }, 2200);
 
+  // El overlay habla con /chat directamente, sin pasar por este panel. Consultar
+  // el estado publicado por el servidor hace que la esfera cambie también cuando
+  // Atenea responde por voz y cuando ella decide su color por iniciativa propia.
+  var _versionOrbeServidor = -1;
+  setInterval(async function () {
+    if (!token) return;
+    try {
+      var est = await api("/orbe/estado");
+      if (!est || est.version === _versionOrbeServidor) return;
+      _versionOrbeServidor = est.version;
+      var emo = normalizarEmocion(est.emocion);
+      if (est.fijado) {
+        if (_emocionActual === emo && _emocionFijadaHasta > Date.now()) {
+          _pintarContadorOrbe(_emocionFijadaHasta);
+        } else {
+          setOrbeEmocion(emo, "Atenea", true, Number(est.duracion || 0), false);
+        }
+      } else if (!_audioSonando && !enviandoMensaje && _emocionFijadaHasta <= Date.now()) {
+        setOrbeEmocion(emo, "Atenea", false, 0, true);
+      }
+    } catch (_e) {}
+  }, 700);
+
   async function crearNuevoChat() {
     var pid = proyectoActual ? proyectoActual.id : null;
     try {
