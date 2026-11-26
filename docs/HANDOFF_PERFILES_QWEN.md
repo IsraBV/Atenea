@@ -62,16 +62,17 @@ Registrado también en `docs/decisiones.md` como **D29**.
   - `asegurar_llama_server()` acepta `overrides` y usa `ruta_modelo`
     configurada si existe; si no, fallback al GGUF oficial.
   - `reiniciar_llama_server()` propaga `overrides`.
-  - `detener_llama_server()` ahora **solo** mata `llama-server` del puerto
-    1234 (psutil + PowerShell con `-State Listen`); el servidor de visión
-    del puerto 8081 queda intacto.
+  - `detener_llama_server()` mata el `llama-server` del puerto 1234 **y
+    cualquier duplicado de Atenea**; `matar_llama_servers_duplicados()` retira
+    los que usen el GGUF/`mmproj` propio en otros puertos, sin tocar llama.cpp
+    de otras aplicaciones.
   - El `mmproj` sigue fijo; no se tocó ningún peso ni el encoder visual.
 - `scripts\iniciar_llama_server.ps1`
   - Fallback usa el GGUF oficial y lee `ruta_modelo` desde `config_panel`.
   - Banderas por defecto alineadas con trabajo: 2048 / 1024 / 512.
 - `app\voz\vision_local.py`
-  - El servidor de visión de reserva (8081) usa el mismo GGUF oficial y
-    respeta `ruta_modelo`; `mmproj` queda fijo.
+  - La visión reutiliza el único servidor del puerto 1234; ya no lanza el
+    reserva de 8081 con el mismo GGUF/`mmproj`.
   - No se activó captura de pantalla: `config\monitores_vision.json` sigue
     en `[]`. Las imágenes adjuntas siguen siendo consentimiento explícito.
 - `app\voz\overlay_local.py`
@@ -89,7 +90,8 @@ Registrado también en `docs/decisiones.md` como **D29**.
   - Perfil desconocido se rechaza.
   - Debounce de 3 muestras y reset con muestra estable.
   - `ruta_modelo` solo acepta `.gguf` absoluto y el default es el GGUF oficial.
-  - `detener_llama_server()` no mata el proceso del puerto 8081.
+  - `detener_llama_server()` retira también el duplicado heredado del puerto
+    8081.
   - La etiqueta del overlay refleja `trabajo` y `juego` e ignora valores
     desconocidos que pueda devolver la API.
 
@@ -193,8 +195,8 @@ Código terminado y verificado con pruebas automatizadas. Estado actual:
      Medición: total sin llama-server 2.06 GB → con juego 4.65 GB → con trabajo
      6.74 GB. El techo de 4 GB se cumple para el consumo propio de Atenea.
    - ✅ No aparecieron procesos `llama-server` duplicados; se reutilizó el mismo
-     GGUF oficial y el mismo `mmproj` (`--no-mmproj-offload`). El puerto 8081
-     pertenece al servidor de visión y no se tocó.
+     GGUF oficial y el mismo `mmproj` (`--no-mmproj-offload`) en el puerto 1234.
+     El servidor de visión de 8081 se eliminó: cargaba el mismo modelo.
    - ⬜ Repetir una prueba de visión con imagen adjunta y una de personalidad
      en ambos perfiles.
 2. Opcional: añadir el perfil activo también en `api\panel\index.html`
@@ -275,10 +277,10 @@ un conjunto de skills confinadas. No es un agente autónomo de código:
 
 ### 7.3 Tareas pesadas y concurrencia
 
-- Un solo `llama-server` con `parallel=1`: chat, visión, iniciativa y cambio de
-  perfil compiten por el mismo motor. `timeout=120 s` por petición
-  (`config\settings.toml:104`). El servidor de reserva de visión en `8081` usa
-  el mismo GGUF/`mmproj`; **hoy no está escuchando** (solo 1234 y 8765).
+- Un solo `llama-server` en 1234 con `parallel=1`: chat, visión, iniciativa y
+  cambio de perfil compiten por el mismo motor. `timeout=120 s` por petición
+  (`config\settings.toml:104`). No hay servidor de reserva en 8081: cargaba el
+  mismo GGUF/`mmproj` y duplicaba VRAM/RAM.
 - Perfiles en memoria, mismo GGUF: trabajo `2048 MiB / 1024 / 512` (~37,4 t/s,
   ~4,7 GB propios) y juego `0 / 512 / 128` (~30,2 t/s, ~2,6 GB propios, techo
   4 GB). 3 muestras consecutivas, ≥45 s entre cambios, reinicio con espera de
@@ -879,3 +881,44 @@ Causas corregidas, todas locales y sin tocar pesos ni `mmproj`:
 - Regresiones: `tests\test_grounding_temporal.py` (13 pruebas),
   `tests\test_iniciativa.py` y `tests\test_panel_web.py`. Suite completa:
   **550 passed, 2 skipped** (552 recopiladas).
+
+### 9.17 Un solo llama-server: se elimina el duplicado de visión
+- Israel pidió que no se dupliquen procesos de la misma app. Causa real: había
+  **dos caminos** que cargaban el mismo GGUF y el mismo `mmproj`:
+  `app\desktop_app.asegurar_llama_server()` (1234) y
+  `app\voz\vision_local.asegurar_vision_server()` (8081). Si la visión se
+  pedía durante un reinicio del motor principal, 8081 arrancaba y luego 1234
+  volvía: dos modelos de 35 B residentes, GPU al 100 % y RAM al 85 %.
+- `app\voz\vision_local.py`: `asegurar_vision_server()` ya no lanza 8081;
+  delega en `asegurar_llama_server()` (1234), que también sirve imágenes.
+  `analizar_pantalla_multimodal()` solo consulta el puerto 1234. Constante
+  `PUERTO_MODELO_UNICO`.
+- `app\desktop_app.py`: nuevas `matar_llama_servers_duplicados()`,
+  `_puerto_de_args()` y `_es_llama_server_de_atenea()`. Al asegurar o detener el
+  modelo se retira cualquier llama-server que use el GGUF/`mmproj` de Atenea en
+  otro puerto; no se tocan llama.cpp de otras apps ni el puerto 1234.
+- `tests\test_servidor_modelo_unico.py` (nuevo, 4 pruebas) y
+  `tests\test_perfiles_qwen.py` (actualizada): la visión no lanza otro
+  servidor, solo consulta 1234, se retiran los duplicados 8081/9000 y se
+  conserva el canónico y el llama-server ajeno.
+- Los pares `pythonw` del venv + `pythonw` base que se ven en el Administrador
+  de tareas son el lanzador estándar de venv en Windows, no dos instancias de
+  Atenea. La app real (GUI, API, overlay) sigue siendo una sola de cada.
+
+### 9.18 Comprobar instancia antes de arrancar la app
+- Israel pidió que, antes de levantar Atenea otra vez, se compruebe que no esté
+  ya arrancada. `scripts\iniciar_atenea.ps1` añade `Test-AteneaYaArrancada()`:
+  mira la API en 8765 y los procesos `app.desktop_app`, `api.local_server` y
+  `overlay_local.py`. Si hay uno, **no inicia ni la API ni la GUI**: solo trae
+  al frente la ventana existente y termina. La comprobación ocurre antes de
+  cualquier `Start-Process`.
+- `llama-server` solo no cuenta como instancia: si está sirviendo en 1234, se
+  reutiliza al abrir la app; no impide abrir la interfaz.
+- Para que ninguna entrada se salte la comprobación, el acceso directo
+  (`scripts\configurar_atenea.ps1`) y `scripts\iniciar_atenea.vbs` ya no lanzan
+  `pythonw -m app.desktop_app` directamente: ambos pasan por
+  `iniciar_atenea.ps1`. El mutex de `desktop_app.py` sigue como segunda barrera.
+- Verificado en vivo: con Atenea corriendo, al ejecutar el lanzador no apareció
+  ningún PID nuevo. Regresiones en `tests\test_panel_web.py`: orden de la
+  comprobación antes del arranque, rama «ya arrancada» sin `Start-Process` y
+  todos los accesos enrutados por el lanzador.
