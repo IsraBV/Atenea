@@ -125,6 +125,28 @@ def test_trabajo_en_curso_de_api_marca_usuario_ocupado() -> None:
     assert "ocupado" in decision.reason
 
 
+def test_no_habla_sin_senal_real_de_pantalla_o_actividad() -> None:
+    """Sin señal observada no hay contexto compartido que inventar."""
+    d = MotorIniciativa().decidir(
+        _estado(current_activity="", pending_questions=(), recent_topics=()),
+        ahora=AHORA,
+        confianza=0.99,
+    )
+    assert d.should_speak is False
+    assert "señal real" in d.reason
+
+
+def test_tema_reciente_real_abre_seguimiento() -> None:
+    d = MotorIniciativa().decidir(
+        _estado(current_activity="", recent_topics=("guion de causativos",)),
+        ahora=AHORA,
+        confianza=0.9,
+    )
+    assert d.should_speak is True
+    assert d.initiative == "seguimiento"
+    assert "causativos" in d.message
+
+
 def test_no_lanza_frase_generica_de_disponibilidad() -> None:
     """'Aquí ando, lista para lo que ocupes' se descarta, igual que sin contexto."""
 

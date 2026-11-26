@@ -94,7 +94,7 @@ class MotorIniciativa:
         if not tipo:
             if all(t in recientes for t in self.tipos):
                 return no("iniciativa repetida")
-            return no("sin iniciativa contextual")
+            return no("sin señal real de pantalla o actividad")
         if tipo in recientes:
             return no("iniciativa repetida")
 
@@ -110,13 +110,15 @@ class MotorIniciativa:
     def _elegir_tipo(self, estado: EstadoIniciativa) -> str:
         actividad = str(estado.current_activity or "").lower()
         candidatos: list[str] = []
-        if estado.pending_questions:
+        # Solo hay iniciativa si existe una señal real: pregunta pendiente, tema
+        # real del chat, o actividad observada en pantalla. Nunca un reloj ni un
+        # "contexto compartido" inventado para rellenar el silencio.
+        if estado.pending_questions or estado.recent_topics:
             candidatos.append("seguimiento")
         if any(k in actividad for k in ("code", "visual studio", "terminal", "powershell", "python", "git")):
             candidatos.append("ayuda")
         if any(k in actividad for k in ("youtube", "video", "netflix", "twitch", "kick")):
             candidatos.append("curiosidad")
-        candidatos.extend(self.tipos)
         recientes = tuple(estado.historial)[-self.max_repeticion :]
         for tipo in candidatos:
             if tipo in self.tipos and tipo not in recientes:
@@ -126,17 +128,21 @@ class MotorIniciativa:
 
 def construir_evento(estado: EstadoIniciativa, tipo: str) -> str:
     """Evento contextual para Qwen: qué pasó y qué expresar, sin guion fijo."""
-    actividad = str(estado.current_activity or "actividad en pantalla").strip()
+    actividad = str(estado.current_activity or "").strip()
     if tipo == "seguimiento":
-        pendiente = "; ".join(str(p) for p in estado.pending_questions[:2]) or "un tema pendiente"
+        pendiente = "; ".join(str(p) for p in estado.pending_questions[:2])
+        if not pendiente and estado.recent_topics:
+            pendiente = "; ".join(str(p) for p in estado.recent_topics[:2])
+        pendiente = pendiente or "un tema pendiente"
         return f"Quedó pendiente {pendiente}. Retoma el hilo con interés genuino."
+    observado = actividad or "actividad observada en pantalla"
     if tipo == "ayuda":
         return (
-            f"Israel lleva rato concentrado en {actividad}. "
+            f"Se observa {observado}. "
             "Ofrece ayuda concreta solo si de verdad aporta, sin insistir."
         )
     return (
-        f"Israel lleva rato con {actividad}. "
+        f"Se observa {observado}. "
         "Expresa curiosidad genuina por lo que está viendo, sin sonar a notificación."
     )
 
