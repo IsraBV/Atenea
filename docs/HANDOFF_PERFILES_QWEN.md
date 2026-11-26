@@ -2,7 +2,7 @@
 
 Fecha: 2026-11-25
 Directorio: `C:\Users\ifgom\Desktop\Atenea\Atenea`
-Rama: `main` (2 commits locales adelante; cambios sin commitear, sin push)
+Rama: `main` (5 commits locales desde el handoff original; árbol limpio, sin push)
 
 ## 1. Objetivo y decisiones ya aprobadas
 
@@ -448,3 +448,52 @@ Respuesta a la auditoría de la sección 7. Tres decisiones explícitas:
 - `config\integridad.json` regenerado; `core.integrity verificar` → **OK**.
 - Todo el trabajo queda registrado en seis commits locales agrupados por tema;
   sin push, merge ni tag.
+
+## 9. Cierre de sesión 2026-11-25 (estado vigente)
+
+Las cifras de las secciones 3–8 son del momento en que se escribieron; esta
+sección manda.
+
+### 9.1 Commits locales nuevos (sin push, merge ni tag)
+1. `64c167c` — copiar mensaje del panel espera al portapapeles y tiene fallback.
+2. `59193b2` — normalizar fonemas alargados antes de sintetizar (8 pruebas).
+3. `0f4215c` — `/chat/mensaje_asistente` usa el chat reciente sin `chat_activo()`.
+4. `592f103` — investigar busca el tema, no la orden ni repositorios.
+5. `de61f77` — evitar respuestas cortadas por límite de tokens/caracteres.
+
+`git status --short` → limpio.
+
+### 9.2 Investigación en internet vs. repositorios
+- `brain\rules.py` añade `extraer_tema_investigacion()`: quita verbos y
+  cortesías; «¿Podrías investigarme los partidos de hoy?» → `partidos de hoy`.
+- La orden se marca `tipo="web"`; GitHub solo con mención explícita (`repo`,
+  `repositorio`, `GitHub`, `branch`, `pull request`) o `tipo="github"`.
+- `skills\research_and_open.py` aplica una red de seguridad para no abrir
+  pestañas de ortografía/conjugación cuando llegue la orden literal.
+- Regresiones en `tests\test_partidos_y_carga.py` (frase exacta, sin GitHub
+  para `tipo="web"`, limpieza en la skill).
+
+### 9.3 Respuestas que parecían cortadas
+Causas corregidas, todas locales y sin tocar pesos ni `mmproj`:
+- `max_tokens_voz`: **160 → 512** en `config\settings.toml`, defaults de
+  `ConfigLLM`, `brain\qwen.py` y del panel (`max` 1024 → 2048, `value`/fallback
+  160 → 512). La voz ya puede cerrar la idea.
+- Chat escrito: el tope de **450 tokens** queda solo para saludos de una línea
+  (`_es_saludo_breve`, ≤8 palabras y sin `?`). Cualquier pregunta real usa los
+  3500 tokens configurados; antes «los partidos de hoy» caía en 450.
+- TTS y streaming: topes de 1500/2000 caracteres subieron a 4000; la síntesis
+  sigue dividiendo por oración en `api\local_server.py`.
+- Auditoría de límites restante (por diseño): `MAX_CARACTERES_SALIDA=12000` en
+  `brain\conversacion\llm_local.py`, `max_historial=12`, timeout 120 s.
+
+### 9.4 Verificación final
+- `.venv\Scripts\python.exe -m pytest -o addopts="" -q -p no:warnings` →
+  **473 passed, 2 skipped**. Ya no queda el fallo de latencia (`160 <= 90`):
+  la prueba ahora exige 320–2048 tokens de voz y 450 solo para saludos.
+- `core.integrity generar` + `core.integrity verificar` → **OK**.
+- API reiniciada con `.venv\Scripts\pythonw.exe -m app.desktop_app`:
+  `/salud` 200, `/panel` 200, `/app/estado_carga` 100 %, `/estado/modelo`
+  `qwen3.6-35b-a3b` en perfil `trabajo` (2048/1024/512), `/perfil-qwen/estado`
+  iniciado, `/configuracion/cerebro` con `max_tokens=3500`,
+  `max_tokens_voz=512`, `thinking=false`, y `llama-server /health` 200 en 1234.
+- Sin push, merge ni tag.
