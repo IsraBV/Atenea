@@ -64,6 +64,35 @@ function Test-AteneaActiva {
     }
 }
 
+function Test-AteneaYaArrancada {
+    # Comprobar ANTES de lanzar nada. Cuentan la API, la GUI y el overlay;
+    # llama-server solo no cuenta: se reutiliza si la app se abre despues.
+    if (Test-AteneaActiva) { return $true }
+    $procesos = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+        $cmd = [string]$_.CommandLine
+        $cmd -match '(-m\s+app\.desktop_app|-m\s+api\.local_server|overlay_local\.py)'
+    })
+    return ($procesos.Count -gt 0)
+}
+
+if (Test-AteneaYaArrancada) {
+    # Ya hay una instancia: no se inicia ni la API ni otra ventana. Solo se
+    # trae al frente la ventana existente y se termina.
+    $ventana = Get-Process | Where-Object {
+        $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -eq "Atenea"
+    } | Select-Object -First 1
+    if ($ventana) {
+        Initialize-AteneaBarra
+        [void](Set-AteneaAumidEnVentana -Handle $ventana.MainWindowHandle)
+        [void][AteneaBarra.Nativo]::ShowWindow($ventana.MainWindowHandle, 9)
+        if (-not [AteneaBarra.Nativo]::SetForegroundWindow($ventana.MainWindowHandle)) {
+            try { (New-Object -ComObject WScript.Shell).AppActivate($ventana.Id) | Out-Null }
+            catch { }
+        }
+    }
+    return
+}
+
 if (-not (Test-AteneaActiva)) {
     Start-Process -FilePath $python -ArgumentList @("-m", "api.local_server") `
         -WorkingDirectory $raiz -WindowStyle Hidden `
@@ -77,21 +106,6 @@ if (-not (Test-AteneaActiva)) {
     if (-not $levanto) {
         throw "La API no respondió en el puerto $puerto. Revisa $errores"
     }
-}
-
-# Si ya existe la ventana de Atenea, se trae al frente en vez de abrir otra.
-$ventana = Get-Process | Where-Object {
-    $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -eq "Atenea"
-} | Select-Object -First 1
-if ($ventana) {
-    Initialize-AteneaBarra
-    [void](Set-AteneaAumidEnVentana -Handle $ventana.MainWindowHandle)
-    [void][AteneaBarra.Nativo]::ShowWindow($ventana.MainWindowHandle, 9)
-    if (-not [AteneaBarra.Nativo]::SetForegroundWindow($ventana.MainWindowHandle)) {
-        try { (New-Object -ComObject WScript.Shell).AppActivate($ventana.Id) | Out-Null }
-        catch { }
-    }
-    return
 }
 
 # Si la app de escritorio nativa está disponible, se lanza como interfaz principal

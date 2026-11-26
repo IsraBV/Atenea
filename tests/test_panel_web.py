@@ -356,6 +356,33 @@ def test_el_icono_enfoca_la_ventana_existente_sin_duplicarla():
     )
 
 
+def test_el_lanzador_comprueba_instancia_antes_de_arrancar_nada():
+    lanzador = (RAIZ / "scripts" / "iniciar_atenea.ps1").read_text(encoding="utf-8")
+
+    assert "function Test-AteneaYaArrancada" in lanzador
+    comprobacion = lanzador.index("function Test-AteneaYaArrancada")
+    arranque_api = lanzador.index("Start-Process -FilePath $python ")
+    arranque_gui = lanzador.index('Start-Process -FilePath $pythonw -ArgumentList "-m", "app.desktop_app"')
+
+    assert comprobacion < arranque_api < arranque_gui
+
+    rama_ya_arrancada = lanzador[
+        lanzador.index("if (Test-AteneaYaArrancada)") : lanzador.index("if (-not (Test-AteneaActiva))")
+    ]
+    assert "Start-Process" not in rama_ya_arrancada
+    assert "return" in rama_ya_arrancada
+
+
+def test_todos_los_accesos_pasan_por_el_lanzador_con_comprobacion():
+    vbs = (RAIZ / "scripts" / "iniciar_atenea.vbs").read_text(encoding="utf-8")
+    configurador = (RAIZ / "scripts" / "configurar_atenea.ps1").read_text(encoding="utf-8")
+
+    assert "iniciar_atenea.ps1" in vbs
+    assert "-m app.desktop_app" not in vbs
+    assert '-File `"$lanzador`"' in configurador
+    assert "-m app.desktop_app" not in configurador
+
+
 def test_la_barra_de_tareas_usa_una_sola_identidad_para_atenea():
     modulo = (RAIZ / "scripts" / "identidad_barra.ps1").read_text(encoding="utf-8")
     lanzador = (RAIZ / "scripts" / "iniciar_atenea.ps1").read_text(encoding="utf-8")

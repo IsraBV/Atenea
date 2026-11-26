@@ -1,18 +1,16 @@
-' Lanzador silencioso de Atenea (ejecuta pythonw directamente sin ventana de consola)
+' Lanzador silencioso de Atenea.
+' Siempre pasa por iniciar_atenea.ps1, que comprueba primero si ya hay una
+' instancia corriendo y en ese caso solo enfoca la ventana existente.
 Option Explicit
-Dim WshShell, fso, sDirectorio, sRaiz, sPythonw, sCmd
+Dim WshShell, fso, sDirectorio, sRaiz, sLanzador, sCmd
 
 Set WshShell = CreateObject("WScript.Shell")
 Set fso = CreateObject("Scripting.FileSystemObject")
 
 sDirectorio = fso.GetParentFolderName(WScript.ScriptFullName)
 sRaiz = fso.GetParentFolderName(sDirectorio)
-sPythonw = fso.BuildPath(sRaiz, ".venv\Scripts\pythonw.exe")
+sLanzador = fso.BuildPath(sDirectorio, "iniciar_atenea.ps1")
 
-If Not fso.FileExists(sPythonw) Then
-    sPythonw = fso.BuildPath(sRaiz, ".venv\Scripts\python.exe")
-End If
-
-sCmd = """" & sPythonw & """ -m app.desktop_app"
+sCmd = "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File """ & sLanzador & """"
 WshShell.CurrentDirectory = sRaiz
 WshShell.Run sCmd, 0, False
