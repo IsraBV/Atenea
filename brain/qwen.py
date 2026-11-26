@@ -758,7 +758,10 @@ class CerebroQwen(Brain):
                 elif pensamiento and str(pensamiento).strip():
                     limpio = str(pensamiento).strip()
                 else:
-                    limpio = "Aquí estoy, Israel. ¿En qué te puedo apoyar?"
+                    # Nunca inventar un "aquí estoy para lo que necesites": si el
+                    # modelo no entregó texto, el orquestador decide el silencio
+                    # o su mensaje honesto de fallback.
+                    limpio = ""
             from skills.apps import sanitizar_texto_salida
             limpio = sanitizar_texto_salida(limpio)
             if pensamiento:
@@ -772,11 +775,10 @@ class CerebroQwen(Brain):
                 "metricas": metricas,
             }
         except Exception:
-            return {
-                "texto": "Aquí ando, Israel, lista para lo que ocupes.",
-                "pensamiento": "",
-                "metricas": {},
-            }
+            # Antes aquí se soltaba un "Aquí ando, lista para lo que ocupes" a
+            # mitad de la interacción cuando llama-server fallaba o estaba
+            # ocupado. Callar es mejor que inventar disponibilidad.
+            return None
 
     def conversar(self, texto: str) -> str | None:
         """Genera una respuesta conversacional libre (voz de Qwen), sin ejecutar acciones."""

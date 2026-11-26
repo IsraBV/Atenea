@@ -2186,11 +2186,24 @@ class OverlayLocal:
         self._historial_iniciativas = tuple(self._historial_iniciativas) + (
             decision.initiative,
         )
+        # Si el usuario vuelve a interactuar mientras Qwen escribe la frase,
+        # la iniciativa se descarta: no se habla encima de una interacción.
+        inicio_decision = self._ultimo_evento_usuario
 
         def tarea() -> None:
             try:
                 frase = self._generar_frase_iniciativa(decision, actividad, visibles)
                 if not frase:
+                    return
+                ahora = time.time()
+                if (
+                    self._ultimo_evento_usuario > inicio_decision
+                    or self._procesando_voz
+                    or self._grabando_voz
+                    or self._voz_activa
+                    or ahora < self._fin_voz_activa
+                    or self._ocupado_api
+                ):
                     return
 
                 self.mostrar(f"Atenea: {frase}")
@@ -2244,7 +2257,8 @@ class OverlayLocal:
                 f"[INTENCION] {decision.initiative}\n"
                 "[OBJETIVO] expresarlo con una sola frase natural, cercana y genuina.\n"
                 "[RESTRICCION] máximo 25 palabras; sin saludo genérico; sin '¿cómo vas?'; "
-                "sin 'aquí ando', 'lista para lo que ocupes' ni 'en qué puedo ayudarte'; "
+                "sin 'aquí ando', 'aquí estoy', 'lista para lo que ocupes', "
+                "'para lo que necesites' ni 'en qué puedo ayudarte'; "
                 "si no hay algo concreto y observable, devuelve solo texto vacío; "
                 "sin decir que es automática; sin marcas internas ni etiquetas."
             )
@@ -2254,8 +2268,10 @@ class OverlayLocal:
             frase = re.sub(r"\[\[\s*PERFIL[^\]]*\]\]", "", frase, flags=re.IGNORECASE)
             frase = re.sub(r"\[emocion:[^\]]+\]", "", frase, flags=re.IGNORECASE).strip()
             if re.search(
-                r"(aqu[ií]\s+ando|aki\s+ando|lista\s+para\s+lo\s+que|lo\s+que\s+ocupes|"
-                r"en\s+qu[eé]\s+puedo\s+ayudar|a\s+sus\s+[oó]rdenes)",
+                r"(aqu[ií]\s+ando|aqu[ií]\s+estoy|aki\s+ando|lista\s+para\s+lo\s+que|"
+                r"lo\s+que\s+ocupes|para\s+lo\s+que\s+necesites|"
+                r"en\s+qu[eé]\s+(?:te\s+)?puedo\s+(?:ayudar|apoyar)|"
+                r"a\s+sus\s+[oó]rdenes)",
                 frase,
                 re.IGNORECASE,
             ):
@@ -2310,7 +2326,7 @@ class OverlayLocal:
             opciones = [
                 "Israel, si ocupas que te redacte algo para esa presentación o te arme un guion, me dices y le damos.",
                 "Oye Israel, ¿de qué materia es esa tarea? Si quieres una mano con las ideas me avisas.",
-                "¿Qué tal ese documento, Israel? Si quieres que le eche un ojo a la redacción aquí ando.",
+                "¿Qué tal ese documento, Israel? Si quieres que le eche un ojo a la redacción, dime.",
             ]
         else:
             opciones = [

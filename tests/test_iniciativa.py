@@ -139,3 +139,61 @@ def test_no_lanza_frase_generica_de_disponibilidad() -> None:
     with patch("brain.qwen.crear_cerebro_qwen", return_value=CerebroFalso()):
         assert overlay._generar_frase_iniciativa(decision, "Visual Studio", True) == ""
     assert overlay._generar_frase_iniciativa(decision, "", False) == ""
+
+
+def test_fallo_del_modelo_no_suelta_frase_de_disponibilidad(monkeypatch):
+    """Si llama-server falla a media interacción, Atenea calla: no dice 'aquí ando'."""
+    from unittest.mock import MagicMock
+
+    from brain.conversacion.llm_local import ConfigLLM
+    from brain.qwen import CerebroQwen
+
+    cliente = MagicMock()
+    cliente.config = ConfigLLM(habilitado=True, modelo="qwen3.6-35b-a3b")
+    cliente._peticion.side_effect = RuntimeError("llama-server ocupado")
+    cliente._peticion_stream.side_effect = RuntimeError("llama-server ocupado")
+    cerebro = CerebroQwen(cliente=cliente)
+
+    detalle = cerebro._texto_respuesta_detalle(
+        cliente, [{"role": "user", "content": "¿qué tal?"}], 0.7, 100
+    )
+    assert detalle is None
+    assert cerebro.conversar("¿qué tal?") is None
+
+
+def test_iniciativa_se_cancela_si_el_usuario_interactua_mientras_se_genera(monkeypatch):
+    import time
+    import types
+
+    import app.voz.overlay_local as modulo
+    from app.voz import tts_local
+
+    overlay = OverlayLocal()
+    overlay._token = ""
+    overlay._ultimo_evento_usuario = AHORA
+    decision = DecisionIniciativa(
+        True, "contexto", "curiosidad", "Retoma el hilo.", 0.9, "low"
+    )
+
+    def generar(*_args: object, **_kwargs: object) -> str:
+        # El usuario vuelve a hablar mientras Qwen está escribiendo.
+        overlay._ultimo_evento_usuario = time.time() + 1
+        return "Oye Israel, ¿qué estás viendo?"
+
+    monkeypatch.setattr(overlay, "_generar_frase_iniciativa", generar)
+    monkeypatch.setattr(modulo, "_leer_token", lambda: "")
+    hablado: list[object] = []
+    monkeypatch.setattr(tts_local, "hablar", lambda *a, **k: hablado.append(a))
+
+    class HiloSincrono:
+        def __init__(self, target: object, **_kwargs: object) -> None:
+            self._target = target
+
+        def start(self) -> None:
+            self._target()  # type: ignore[operator]
+
+    monkeypatch.setattr(
+        modulo, "threading", types.SimpleNamespace(Thread=HiloSincrono)
+    )
+    overlay._disparar_iniciativa(decision, "youtube", True)
+    assert hablado == []
