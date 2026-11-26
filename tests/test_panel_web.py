@@ -64,6 +64,20 @@ def test_el_panel_se_sirve_y_es_instalable(tmp_path):
     assert "<title>Atenea</title>" in pagina.text
 
 
+def test_el_titulo_del_chat_no_aparece_arriba_solo_en_lateral(tmp_path):
+    cliente, _, _ = _cliente(tmp_path)
+
+    pagina = cliente.get("/panel").text
+
+    assert "ocultar-titulo-chat" in pagina
+    assert "#stage-main-title" in pagina
+    assert "display: none !important" in pagina
+    assert 'class="stage-topbar ocultar-titulo-chat"' in pagina
+    assert 'id="lista-chats-atenea"' in pagina
+    # El titulo superior existe en el DOM solo por compatibilidad y se oculta.
+    assert 'class="chat-activo-lateral"' not in pagina
+
+
 def test_la_configuracion_muestra_apps_y_permiso_multimedia(tmp_path):
     cliente, _, _ = _cliente(tmp_path)
 
