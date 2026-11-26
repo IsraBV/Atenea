@@ -13,6 +13,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from core import estado_orbe
+
 
 class Nivel(IntEnum):
     N0 = 0  # informativo
@@ -29,6 +31,8 @@ ACCIONES: dict[str, Nivel] = {
     "conversacion": Nivel.N0,
     "abrir_aplicacion": Nivel.N1,
     "control_multimedia": Nivel.N1,
+    # Cambiar el color de tu propia esfera es solo visual: no toca la PC.
+    "control_orbe": Nivel.N0,
     "proponer_app": Nivel.N0,
     "listar_archivos": Nivel.N1,
     "leer_archivo": Nivel.N1,
@@ -133,6 +137,36 @@ class ParamControlMultimedia(_Parametros):
         ):
             return "video"
         return ""
+
+
+class ParamControlOrbe(_Parametros):
+    """Color de la esfera de Atenea y cuantos segundos se mantiene."""
+
+    emocion: str = Field(min_length=1, max_length=40)
+    duracion: int = Field(default=30, ge=1, le=600)
+
+    @field_validator("emocion", mode="before")
+    @classmethod
+    def _limpiar_emocion_orbe(cls, v: Any) -> str:
+        valor = str(v or "").strip().lower()
+        if estado_orbe._sin_acentos(valor) in ("automatico", "auto", "normal"):
+            return "automatico"
+        clave = estado_orbe.resolver_emocion(valor)
+        if not clave or clave == "automatico":
+            raise ValueError("color de orbe no reconocido")
+        return clave
+
+    @field_validator("duracion", mode="before")
+    @classmethod
+    def _limpiar_duracion_orbe(cls, v: Any) -> int:
+        if v is None or v == "":
+            return 30
+        if isinstance(v, str):
+            return estado_orbe.duracion_en_texto(v) or 30
+        try:
+            return min(600, max(1, int(v)))
+        except Exception:
+            return 30
 
 
 class ParamSpotifyReproducir(_Parametros):
@@ -317,6 +351,7 @@ MODELOS: dict[str, type[_Parametros]] = {
     "desambiguar": ParamDesambiguar,
     "abrir_aplicacion": ParamAbrirAplicacion,
     "control_multimedia": ParamControlMultimedia,
+    "control_orbe": ParamControlOrbe,
     "proponer_app": ParamProponerApp,
     "listar_archivos": ParamCarpeta,
     "leer_archivo": ParamRuta,

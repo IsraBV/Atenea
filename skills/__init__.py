@@ -24,6 +24,7 @@ from skills.mcp_bridge import mcp_ejecutar_herramienta, mcp_listar_herramientas
 from skills.memory import consultar_memoria_usuario, olvidar, recordar
 from skills.multimedia import control_multimedia
 from skills.notes import guardar_nota
+from skills.orbe import control_orbe
 from skills.obs import cambiar_escena as obs_cambiar_escena
 from skills.obs import control_obs as obs_control
 from skills.research_and_open import investigar_y_abrir
@@ -54,6 +55,7 @@ REGISTRO: dict[str, Skill] = {
     # N1
     "abrir_aplicacion": abrir_aplicacion,
     "control_multimedia": control_multimedia,
+    "control_orbe": control_orbe,
     "listar_archivos": listar_archivos,
     "leer_archivo": leer_archivo,
     "recordar": recordar,
