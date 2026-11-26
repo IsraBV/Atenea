@@ -677,3 +677,55 @@ Causas corregidas, todas locales y sin tocar pesos ni `mmproj`:
   `pausa spotify`/`pausame la musica` → `app='spotify'`,
   `pausa el video` → `app='video'`. Sin cambios en GGUF, `mmproj`, permisos ni
   confirmaciones.
+
+### 9.11 Control total del color del Orbe (reporte de Israel)
+- Israel pidió que Atenea maneje ella el color de su esfera, que antes solo se
+  veían `pensativa` y `serena`, y que **cuando cambie el color diga cuánto
+  dura**. Se eligió la opción conservadora: **paleta emocional ampliada**, no
+  colores arbitrarios en hexadecimal/RGB.
+- Causa raíz de que solo se vieran dos colores: en `api\panel\index.html`,
+  `mostrar()` aplicaba la emoción de la respuesta, pero en cuanto arrancaba el
+  audio `_siguienteAudio()` llamaba a `actualizarBotonParada(true)`, que volvía
+  a pintar `pensativa`; a los 4 s volvía a `serena`. Además,
+  `setOrbeEmocion()` retornaba solo a los 8500 ms. Segunda causa: en
+  `api\local_server.py` se sanitizaba el texto (quitando `[emocion: …]`) antes
+  de clasificarlo, así que el detector siempre veía `serena`.
+- Cambios (commits por tema, sin push, merge ni tag):
+  - `core\estado_orbe.py` (nuevo): única fuente de verdad de la paleta de 10
+    estados (`serena`, `pensativa`, `alegre`, `triste`, `enojada`, `sorpresa`,
+    `curiosa`, `orgullosa`, `tierna`, `nerviosa`), alias en español (incluye
+    compuestos como `cian eléctrico` → `sorpresa`, `azul marino` → `triste`),
+    extracción de duración (`45 segundos`, `2 minutos`, tope 600 s) y estado
+    compartido con expiración. Nada de esto lanza procesos ni toca la GPU.
+  - `core\schemas.py`: acción `control_orbe` en `ACCIONES`/`MODELOS`, nivel N0
+    (solo visual), `ParamControlOrbe(emocion, duracion)` con validación de alias
+    y duración.
+  - `brain\rules.py`: `interpretar_orbe()` captura «pon tu esfera en rojo 45
+    segundos», «deja tu orbe en automático», etc. No captura preguntas ni
+    plática («¿por qué tu orbe está rojo?» sigue siendo conversación).
+  - `brain\qwen.py`: catálogo, regla de conversión de colores y Instruction de
+    que, si Israel manda cambiar el color, se diga cuántos segundos durará
+    (única excepción a la regla de no narrar el estado emocional).
+  - `skills\orbe.py` (nuevo) + `skills\__init__.py`: skill registrada que fija
+    el color y responde «…durante N segundos», o devuelve el orbe al modo
+    automático.
+  - `api\local_server.py`: `emocion_y_duracion_respuesta()` captura la etiqueta
+    `[emocion: …]` **antes** de sanitizar; respuestas y comandos llevan
+    `emocion` y `duracion_emocion`; auditoría registra `orb_color`. Solo el
+    color fijado por orden lleva duración: la emoción automática devuelve 0
+    para no bloquear los estados «Escuchando»/«Transcribiendo» del panel.
+  - `app\voz\tts_local.py`: perfiles acústicos para los 5 estados nuevos y
+    corrección de `obtener_perfil_emocional()` (antes `curiosa` se modelaba
+    como `pensativa`; ahora cada tag usa su propio perfil).
+  - `api\panel\index.html`: CSS y badge de los 5 colores nuevos, contador
+    `⏱ Ns`, `setOrbeEmocion(emocion, motivo, mantenerFijo, duracion,
+    respetarFijado)`, y `actualizarBotonParada(true, false)` en_audio para que
+    el audio ya no repinte de pensativa ni borre un color fijado.
+  - Regresiones en `tests\test_orbe_control.py`: paleta, alias compuestos,
+    duraciones/tope, reglas (incluye no capturar preguntas), esquema, skill y
+    expiración, prioridad del color fijado, detección backend, perfiles de voz
+    y presencia de CSS/contador en el panel.
+- Verificación: suite completa **519 passed, 2 skipped** (un fallo aislado por
+  orden de timestamps en `test_chat_store…` pasó al repetirse; no relacionado),
+  `core.integrity generar` + `verificar` → **OK**. Sin cambios en GGUF,
+  `mmproj`, N0–N3, permisos ni confirmaciones.
