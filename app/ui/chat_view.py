@@ -1,0 +1,1688 @@
+"""Vista de Chat completa de Atenea: Subpanel Chats/Proyectos, Burbujas Markdown,
+razonamiento en streaming, cola TTS secuencial, drag & drop nativo y micrófono.
+"""
+from __future__ import annotations
+
+import base64
+import html
+import io
+import mimetypes
+import queue
+import re
+import threading
+import uuid
+import wave
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from PySide6.QtCore import QBuffer, QIODevice, Qt, QTimer, Signal
+from PySide6.QtGui import QDragEnterEvent, QDropEvent, QGuiApplication, QKeyEvent
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QDialog,
+    QFileDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMenu,
+    QPlainTextEdit,
+    QProgressBar,
+    QPushButton,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+)
+
+from app.ui.api_client import _hora_relativa
+from app.ui.icons import svg_icon, svg_pixmap
+from app.ui.theme import (
+    ACCENT,
+    ACCENT_BRIGHT,
+    BG_BASE,
+    BG_CODE,
+    BG_ELEVATED,
+    BG_SURFACE,
+    BORDER_HOVER,
+    BORDER_SUBTLE,
+    CYAN,
+    DANGER,
+    SUCCESS,
+    TEXT_MUTED,
+    TEXT_PRIMARY,
+    TEXT_SECONDARY,
+    WARNING,
+)
+from app.ui.widgets import ConfirmModal, PuenteHilos
+
+_EXT_IMAGEN = (".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp")
+_EXT_TEXTO = {
+    ".txt", ".md", ".py", ".js", ".ts", ".tsx", ".jsx", ".json", ".csv",
+    ".html", ".xml", ".yaml", ".yml", ".sql", ".toml", ".ini", ".css", ".log",
+}
+_BLOQUE_CODIGO_RE = re.compile(r"```([a-zA-Z0-9_+-]*)\n?(.*?)```", re.DOTALL)
+
+
+def _inline_markdown_html(texto: str) -> str:
+    """Convierte inline markdown básico a HTML escapado sin alterar el texto fuente."""
+    escapado = html.escape(texto)
+    escapado = re.sub(
+        r"`([^`]+)`",
+        rf'<code style="background:{BG_CODE}; color:{CYAN}; padding:1px 5px; border-radius:4px; font-family:Consolas, monospace;">\1</code>',
+        escapado,
+    )
+    escapado = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", escapado)
+    escapado = re.sub(r"(?<!\*)\*([^*]+?)\*(?!\*)", r"<i>\1</i>", escapado)
+    return escapado
+
+
+def _fragmento_markdown_a_html(texto: str) -> str:
+    """Convierte párrafos, encabezados, listas y citas a HTML limpio."""
+    lineas_html: list[str] = []
+    en_lista = False
+    for linea in texto.splitlines():
+        s = linea.strip()
+        if s.startswith(("- ", "* ")) or re.match(r"^\d+\.\s+", s):
+            if not en_lista:
+                lineas_html.append('<ul style="margin:4px 0 4px 18px; padding:0;">')
+                en_lista = True
+            cuerpo = re.sub(r"^(?:[-*]|\d+\.)\s+", "", s)
+            lineas_html.append(f"<li style='margin:2px 0;'>{_inline_markdown_html(cuerpo)}</li>")
+            continue
+        if en_lista:
+            lineas_html.append("</ul>")
+            en_lista = False
+        if s.startswith("### "):
+            lineas_html.append(f"<div style='font-size:14px; font-weight:700; margin:6px 0 3px; color:{ACCENT_BRIGHT};'>{_inline_markdown_html(s[4:])}</div>")
+        elif s.startswith("## "):
+            lineas_html.append(f"<div style='font-size:15px; font-weight:700; margin:8px 0 4px; color:{TEXT_PRIMARY};'>{_inline_markdown_html(s[3:])}</div>")
+        elif s.startswith("# "):
+            lineas_html.append(f"<div style='font-size:16.5px; font-weight:800; margin:8px 0 4px; color:{TEXT_PRIMARY};'>{_inline_markdown_html(s[2:])}</div>")
+        elif s.startswith("> "):
+            lineas_html.append(
+                f"<div style='border-left:3px solid {ACCENT}; padding-left:10px; margin:4px 0; color:{TEXT_SECONDARY};'>{_inline_markdown_html(s[2:])}</div>"
+            )
+        elif not s:
+            lineas_html.append("<div style='height:6px;'></div>")
+        else:
+            lineas_html.append(f"<div style='margin:2px 0; line-height:1.45;'>{_inline_markdown_html(linea)}</div>")
+    if en_lista:
+        lineas_html.append("</ul>")
+    return "".join(lineas_html)
+
+
+class CodeBlockCard(QFrame):
+    """Tarjeta de bloque de código con etiqueta de lenguaje y botón copiar inline."""
+
+    def __init__(
+        self,
+        codigo: str,
+        lenguaje: str,
+        al_copiar: Callable[[str], None],
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("CodeBlock")
+        self._codigo = codigo
+        self._al_copiar = al_copiar
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+
+        head = QFrame()
+        head.setStyleSheet(
+            f"QFrame {{ background-color: #161329; border-bottom: 1px solid {BORDER_SUBTLE}; "
+            "border-top-left-radius: 10px; border-top-right-radius: 10px; }}"
+        )
+        h_lay = QHBoxLayout(head)
+        h_lay.setContentsMargins(12, 5, 8, 5)
+        lbl_lang = QLabel((lenguaje or "código").lower())
+        lbl_lang.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11.5px; font-family: Consolas, monospace; background: transparent;")
+        self._btn_copy = QPushButton("Copiar código")
+        self._btn_copy.setProperty("variant", "ghost")
+        self._btn_copy.setIcon(svg_icon("copy", TEXT_SECONDARY, 14))
+        self._btn_copy.setStyleSheet("padding: 3px 8px; font-size: 11.5px;")
+        self._btn_copy.clicked.connect(self._copiar)
+        h_lay.addWidget(lbl_lang)
+        h_lay.addStretch(1)
+        h_lay.addWidget(self._btn_copy)
+        lay.addWidget(head)
+
+        lbl_code = QLabel(codigo.rstrip("\n"))
+        lbl_code.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        lbl_code.setWordWrap(True)
+        lbl_code.setStyleSheet(
+            "color: #C8BFFF; font-family: 'Cascadia Code', Consolas, monospace; "
+            "font-size: 12.5px; padding: 10px 12px; background: transparent;"
+        )
+        lay.addWidget(lbl_code)
+
+    def _copiar(self) -> None:
+        self._al_copiar(self._codigo)
+        self._btn_copy.setText("Copiado")
+        self._btn_copy.setIcon(svg_icon("check", SUCCESS, 14))
+        QTimer.singleShot(1600, self._restaurar)
+
+    def _restaurar(self) -> None:
+        try:
+            self._btn_copy.setText("Copiar código")
+            self._btn_copy.setIcon(svg_icon("copy", TEXT_SECONDARY, 14))
+        except Exception:
+            pass
+
+
+class PasoReasoningAccordion(QFrame):
+    """Acordeón colapsable de pasos / razonamiento (Thought & Steps)."""
+
+    def __init__(
+        self,
+        titulo: str,
+        pasos: list[dict[str, Any]],
+        abierto: bool = False,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setStyleSheet(
+            f"QFrame {{ background-color: {BG_ELEVATED}; border: 1px solid {BORDER_SUBTLE}; border-radius: 10px; }}"
+        )
+        self._abierto = abierto
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(10, 6, 10, 6)
+        lay.setSpacing(6)
+
+        self._btn_toggle = QPushButton(titulo)
+        self._btn_toggle.setProperty("variant", "ghost")
+        self._btn_toggle.setIcon(svg_icon("chevron_down" if abierto else "chevron_right", ACCENT_BRIGHT, 14))
+        self._btn_toggle.setStyleSheet(
+            f"text-align: left; font-size: 12px; font-weight: 600; color: {ACCENT_BRIGHT}; padding: 2px 4px;"
+        )
+        self._btn_toggle.clicked.connect(self._alternar)
+        lay.addWidget(self._btn_toggle)
+
+        self._cuerpo = QWidget()
+        self._cuerpo.setStyleSheet("background: transparent;")
+        self._cuerpo_lay = QVBoxLayout(self._cuerpo)
+        self._cuerpo_lay.setContentsMargins(6, 2, 4, 4)
+        self._cuerpo_lay.setSpacing(4)
+        self._cuerpo.setVisible(abierto)
+        lay.addWidget(self._cuerpo)
+        self.actualizar_pasos(pasos)
+
+    def _alternar(self) -> None:
+        self._abierto = not self._abierto
+        self._cuerpo.setVisible(self._abierto)
+        self._btn_toggle.setIcon(
+            svg_icon("chevron_down" if self._abierto else "chevron_right", ACCENT_BRIGHT, 14)
+        )
+
+    def actualizar_pasos(self, pasos: list[dict[str, Any]], titulo: str | None = None) -> None:
+        if titulo:
+            self._btn_toggle.setText(titulo)
+        while self._cuerpo_lay.count():
+            item = self._cuerpo_lay.takeAt(0)
+            if item and item.widget():
+                item.widget().deleteLater()
+        for paso in pasos[-25:]:
+            if not isinstance(paso, dict):
+                continue
+            estado = str(paso.get("estado") or "listo")
+            texto = str(paso.get("texto") or paso.get("etapa") or "Paso")
+            detalle = str(paso.get("detalle") or "")
+            ms = paso.get("ms")
+            color = {
+                "en_curso": CYAN,
+                "error": DANGER,
+                "ack": ACCENT_BRIGHT,
+            }.get(estado, SUCCESS)
+            fila = QHBoxLayout()
+            fila.setSpacing(6)
+            dot = QLabel("●")
+            dot.setStyleSheet(f"color: {color}; font-size: 9px; background: transparent;")
+            txt_str = f"{texto}" + (f" — {detalle[:120]}" if detalle else "")
+            if isinstance(ms, (int, float)) and ms > 0 and estado != "en_curso":
+                txt_str += f" ({int(ms)} ms)"
+            lbl = QLabel(txt_str)
+            lbl.setWordWrap(True)
+            lbl.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11.5px; background: transparent;")
+            w = QWidget()
+            w.setStyleSheet("background: transparent;")
+            fila.addWidget(dot, 0, Qt.AlignmentFlag.AlignTop)
+            fila.addWidget(lbl, 1)
+            w.setLayout(fila)
+            self._cuerpo_lay.addWidget(w)
+
+
+class MessageBubbleWidget(QFrame):
+    """Burbuja real de mensaje con Markdown, bloques de código, meta y acciones."""
+
+    def __init__(
+        self,
+        mensaje: dict[str, Any],
+        *,
+        al_copiar: Callable[[str], None],
+        al_editar: Callable[[dict[str, Any]], None],
+        al_borrar: Callable[[dict[str, Any]], None],
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.mensaje = mensaje
+        self.texto_original = str(mensaje.get("texto") or "")
+        self.rol = str(mensaje.get("rol") or mensaje.get("role") or "assistant")
+        self._al_copiar = al_copiar
+        self._al_editar = al_editar
+        self._al_borrar = al_borrar
+
+        if self.rol == "user":
+            self.setObjectName("UserBubble")
+        elif self.rol == "assistant":
+            self.setObjectName("AssistantBubble")
+        else:
+            self.setObjectName("SystemBubble")
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 12, 16, 10)
+        lay.setSpacing(8)
+
+        # Cabecera de la burbuja
+        head = QHBoxLayout()
+        head.setSpacing(8)
+        nombre = "Tú" if self.rol == "user" else "Atenea" if self.rol == "assistant" else "Sistema"
+        color_nom = CYAN if self.rol == "user" else ACCENT_BRIGHT if self.rol == "assistant" else WARNING
+        ico = QLabel()
+        ico.setPixmap(svg_pixmap("user" if self.rol == "user" else "atenea", color_nom, 15))
+        ico.setStyleSheet("background: transparent; border: none;")
+        lbl_nom = QLabel(nombre)
+        lbl_nom.setStyleSheet(f"color: {color_nom}; font-weight: 700; font-size: 12.5px; background: transparent; border: none;")
+        hora = _hora_relativa(str(mensaje.get("creado") or ""))
+        lbl_hora = QLabel(hora)
+        lbl_hora.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11.5px; background: transparent; border: none;")
+        head.addWidget(ico)
+        head.addWidget(lbl_nom)
+        head.addWidget(lbl_hora)
+        head.addStretch(1)
+
+        btn_copy = QPushButton()
+        btn_copy.setProperty("variant", "ghost")
+        btn_copy.setIcon(svg_icon("copy", TEXT_SECONDARY, 14))
+        btn_copy.setToolTip("Copiar mensaje")
+        btn_copy.setStyleSheet("padding: 3px 6px;")
+        btn_copy.clicked.connect(lambda: self._al_copiar(self.texto_original))
+        head.addWidget(btn_copy)
+
+        if self.rol == "user" and mensaje.get("id"):
+            btn_edit = QPushButton()
+            btn_edit.setProperty("variant", "ghost")
+            btn_edit.setIcon(svg_icon("edit", TEXT_SECONDARY, 14))
+            btn_edit.setToolTip("Editar y retroceder desde aquí")
+            btn_edit.setStyleSheet("padding: 3px 6px;")
+            btn_edit.clicked.connect(lambda: self._al_editar(self.mensaje))
+            head.addWidget(btn_edit)
+
+        if mensaje.get("id"):
+            btn_del = QPushButton()
+            btn_del.setProperty("variant", "ghost")
+            btn_del.setIcon(svg_icon("trash", TEXT_MUTED, 14))
+            btn_del.setToolTip("Eliminar mensaje")
+            btn_del.setStyleSheet("padding: 3px 6px;")
+            btn_del.clicked.connect(lambda: self._al_borrar(self.mensaje))
+            head.addWidget(btn_del)
+
+        lay.addLayout(head)
+
+        # Acordeón de pasos guardados en meta
+        meta = mensaje.get("meta") if isinstance(mensaje.get("meta"), dict) else {}
+        pasos = meta.get("pasos") if isinstance(meta.get("pasos"), list) else []
+        if pasos:
+            lay.addWidget(PasoReasoningAccordion(f"Proceso · {len(pasos)} pasos", pasos, abierto=False))
+
+        # Cuerpo con Markdown y bloques de código sin modificar self.texto_original
+        self._renderizar_cuerpo(lay, self.texto_original)
+
+        # Pie con tok/s
+        if meta.get("tps"):
+            lbl_tps = QLabel(f"⚡ {meta['tps']} tok/s")
+            lbl_tps.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11px; background: transparent; border: none;")
+            lay.addWidget(lbl_tps, 0, Qt.AlignmentFlag.AlignRight)
+
+        self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.customContextMenuRequested.connect(self._abrir_menu)
+
+    def _renderizar_cuerpo(self, lay: QVBoxLayout, texto: str) -> None:
+        pos = 0
+        for m in _BLOQUE_CODIGO_RE.finditer(texto):
+            previo = texto[pos:m.start()].strip("\n")
+            if previo:
+                lay.addWidget(self._crear_label_html(previo))
+            lang = m.group(1) or ""
+            cod = m.group(2) or ""
+            lay.addWidget(CodeBlockCard(cod, lang, self._al_copiar))
+            pos = m.end()
+        resto = texto[pos:].strip("\n")
+        if resto:
+            lay.addWidget(self._crear_label_html(resto))
+
+    def _crear_label_html(self, fragmento: str) -> QLabel:
+        lbl = QLabel(_fragmento_markdown_a_html(fragmento))
+        lbl.setTextFormat(Qt.TextFormat.RichText)
+        lbl.setWordWrap(True)
+        lbl.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+            | Qt.TextInteractionFlag.LinksAccessibleByMouse
+        )
+        lbl.setStyleSheet(f"color: {TEXT_PRIMARY}; font-size: 13.5px; background: transparent; border: none;")
+        return lbl
+
+    def _abrir_menu(self, punto) -> None:
+        menu = QMenu(self)
+        act_copy = menu.addAction(svg_icon("copy", TEXT_PRIMARY, 14), "Copiar mensaje")
+        act_code = None
+        if "```" in self.texto_original:
+            act_code = menu.addAction(svg_icon("copy", CYAN, 14), "Copiar código")
+        act_edit = None
+        if self.rol == "user" and self.mensaje.get("id"):
+            act_edit = menu.addAction(svg_icon("edit", ACCENT_BRIGHT, 14), "Editar y retroceder")
+        act_del = None
+        if self.mensaje.get("id"):
+            act_del = menu.addAction(svg_icon("trash", DANGER, 14), "Eliminar")
+        elegida = menu.exec(self.mapToGlobal(punto))
+        if elegida is act_copy:
+            self._al_copiar(self.texto_original)
+        elif act_code is not None and elegida is act_code:
+            bloques = [m.group(2).strip("\n") for m in _BLOQUE_CODIGO_RE.finditer(self.texto_original)]
+            if bloques:
+                self._al_copiar("\n\n".join(bloques))
+        elif act_edit is not None and elegida is act_edit:
+            self._al_editar(self.mensaje)
+        elif act_del is not None and elegida is act_del:
+            self._al_borrar(self.mensaje)
+
+
+class ComposerTextEdit(QPlainTextEdit):
+    """Caja de entrada del chat: Enter envía, Mayús+Enter salta línea, Ctrl+V pega imagen."""
+
+    enviar_solicitado = Signal()
+    imagen_pegada = Signal()
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setPlaceholderText("Escribe a Atenea… (Enter envía · Mayús+Enter nueva línea · Arrastra archivos)")
+        self.setMinimumHeight(46)
+        self.setMaximumHeight(140)
+        self.setStyleSheet(
+            f"QPlainTextEdit {{ background: transparent; border: none; color: {TEXT_PRIMARY}; "
+            "font-size: 13.5px; padding: 8px 4px; }}"
+        )
+        self.textChanged.connect(self._ajustar_altura)
+        self._ajustar_altura()
+
+    def _ajustar_altura(self) -> None:
+        doc = self.document()
+        lineas = max(1, min(6, int(doc.blockCount())))
+        self.setFixedHeight(max(46, 28 + lineas * 21))
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+                super().keyPressEvent(event)
+                return
+            self.enviar_solicitado.emit()
+            return
+        if (event.modifiers() & Qt.KeyboardModifier.ControlModifier) and event.key() == Qt.Key.Key_V:
+            cb = QGuiApplication.clipboard()
+            if cb and not cb.image().isNull():
+                self.imagen_pegada.emit()
+                return
+        super().keyPressEvent(event)
+
+
+class NuevoProyectoModal(QDialog):
+    """Modal estilizado para crear un proyecto con selector de carpeta vía API."""
+
+    def __init__(self, parent: QWidget | None, api: Any) -> None:
+        super().__init__(parent)
+        self.api = api
+        self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setModal(True)
+
+        raiz = QVBoxLayout(self)
+        raiz.setContentsMargins(12, 12, 12, 12)
+        card = QFrame()
+        card.setStyleSheet(
+            f"QFrame {{ background-color: {BG_SURFACE}; border: 1px solid {ACCENT}; border-radius: 16px; }}"
+        )
+        raiz.addWidget(card)
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(22, 20, 22, 18)
+        lay.setSpacing(12)
+
+        tit = QLabel("Nuevo proyecto")
+        tit.setStyleSheet(f"color: {TEXT_PRIMARY}; font-size: 16px; font-weight: 700; background: transparent;")
+        lay.addWidget(tit)
+
+        lay.addWidget(QLabel("Nombre del proyecto"))
+        self.inp_nombre = QLineEdit()
+        self.inp_nombre.setPlaceholderText("Ej. Atenea UI")
+        self.inp_nombre.setMinimumWidth(340)
+        lay.addWidget(self.inp_nombre)
+
+        lay.addWidget(QLabel("Carpeta de trabajo (opcional)"))
+        fila = QHBoxLayout()
+        self.inp_carpeta = QLineEdit()
+        self.inp_carpeta.setPlaceholderText("C:\\ruta\\proyecto")
+        btn_ex = QPushButton("Examinar…")
+        btn_ex.setIcon(svg_icon("folder", ACCENT_BRIGHT, 15))
+        btn_ex.clicked.connect(self._examinar)
+        fila.addWidget(self.inp_carpeta, 1)
+        fila.addWidget(btn_ex)
+        lay.addLayout(fila)
+
+        btns = QHBoxLayout()
+        btns.addStretch(1)
+        b_can = QPushButton("Cancelar")
+        b_can.clicked.connect(self.reject)
+        b_ok = QPushButton("Crear proyecto")
+        b_ok.setProperty("variant", "primary")
+        b_ok.clicked.connect(self._aceptar)
+        btns.addWidget(b_can)
+        btns.addWidget(b_ok)
+        lay.addLayout(btns)
+        self.inp_nombre.setFocus()
+
+    def _examinar(self) -> None:
+        try:
+            carpeta = self.api.elegir_carpeta()
+            if carpeta:
+                self.inp_carpeta.setText(carpeta)
+        except Exception:
+            pass
+
+    def _aceptar(self) -> None:
+        if self.inp_nombre.text().strip():
+            self.accept()
+
+
+class VistaChat(QWidget):
+    """Vista completa de conversación + subpanel de chats y proyectos."""
+
+    estado_microfono = Signal(bool, float)
+    estado_generando = Signal(bool)
+
+    def __init__(
+        self,
+        api: Any,
+        puente: PuenteHilos,
+        *,
+        avisar: Callable[[str, str], None],
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.api = api
+        self._puente = puente
+        self._avisar = avisar
+
+        self._tab_lista = "chats"
+        self._chat_actual: str | None = None
+        self._proyecto_actual: str | None = None
+        self._proyecto_nombre = ""
+        self._chats_cache: list[dict[str, Any]] = []
+        self._proyectos_cache: list[dict[str, Any]] = []
+        self._mensajes_cache: list[dict[str, Any]] = []
+        self._adjuntos: list[dict[str, Any]] = []
+
+        self._enviando = False
+        self._pid_actual = ""
+        self._progreso_cursor = 0
+        self._pasos_vivos: list[dict[str, Any]] = []
+        self._sondeando_progreso = False
+        self._audio_streaming_visto = False
+
+        self._grabando = False
+        self._audio_bloques: list[bytes] = []
+        self._stream_mic: Any = None
+        self._rms_actual = 0.0
+
+        self._cola_audio: queue.Queue[str | None] = queue.Queue()
+        self._hilo_audio_iniciado = False
+        self._detener_audio_evento = threading.Event()
+
+        self.setAcceptDrops(True)
+        self._construir()
+
+        self._mic_meter_timer = QTimer(self)
+        self._mic_meter_timer.setInterval(60)
+        self._mic_meter_timer.timeout.connect(self._actualizar_medidor_mic)
+
+    def _en_hilo(self, fn: Callable[[], None], nombre: str) -> None:
+        threading.Thread(target=fn, daemon=True, name=nombre).start()
+
+    def _construir(self) -> None:
+        raiz = QHBoxLayout(self)
+        raiz.setContentsMargins(0, 0, 0, 0)
+        raiz.setSpacing(0)
+
+        # ---- Subpanel izquierdo (Chats / Proyectos) ----
+        self.subpanel = QWidget()
+        self.subpanel.setObjectName("SubpanelChats")
+        self.subpanel.setFixedWidth(268)
+        sub_lay = QVBoxLayout(self.subpanel)
+        sub_lay.setContentsMargins(12, 12, 12, 12)
+        sub_lay.setSpacing(10)
+
+        # Pestañas segmentadas
+        seg = QFrame()
+        seg.setStyleSheet(f"QFrame {{ background-color: {BG_BASE}; border: 1px solid {BORDER_SUBTLE}; border-radius: 10px; }}")
+        seg_lay = QHBoxLayout(seg)
+        seg_lay.setContentsMargins(3, 3, 3, 3)
+        seg_lay.setSpacing(4)
+        self.btn_tab_chats = QPushButton("Chats")
+        self.btn_tab_chats.setProperty("variant", "seg")
+        self.btn_tab_chats.setProperty("active", True)
+        self.btn_tab_chats.clicked.connect(lambda: self._cambiar_tab_lista("chats"))
+        self.btn_tab_proyectos = QPushButton("Proyectos")
+        self.btn_tab_proyectos.setProperty("variant", "seg")
+        self.btn_tab_proyectos.setProperty("active", False)
+        self.btn_tab_proyectos.clicked.connect(lambda: self._cambiar_tab_lista("proyectos"))
+        seg_lay.addWidget(self.btn_tab_chats, 1)
+        seg_lay.addWidget(self.btn_tab_proyectos, 1)
+        sub_lay.addWidget(seg)
+
+        # Buscador
+        busc_row = QHBoxLayout()
+        busc_row.setSpacing(6)
+        self.inp_buscar = QLineEdit()
+        self.inp_buscar.setPlaceholderText("Buscar chats o proyectos…")
+        self.inp_buscar.setClearButtonEnabled(True)
+        self.inp_buscar.addAction(svg_icon("search", TEXT_MUTED, 15), QLineEdit.ActionPosition.LeadingPosition)
+        self.inp_buscar.textChanged.connect(self._filtrar_lista)
+        self.btn_multi = QPushButton()
+        self.btn_multi.setProperty("variant", "ghost")
+        self.btn_multi.setIcon(svg_icon("select_multi", TEXT_SECONDARY, 16))
+        self.btn_multi.setToolTip("Selección múltiple")
+        self.btn_multi.setFixedSize(34, 34)
+        self.btn_multi.clicked.connect(lambda: self._cambiar_modo_seleccion(not self._modo_seleccion))
+        busc_row.addWidget(self.inp_buscar, 1)
+        busc_row.addWidget(self.btn_multi)
+        sub_lay.addLayout(busc_row)
+
+        # Chip de filtro de proyecto activo
+        self.chip_proyecto = QFrame()
+        self.chip_proyecto.setStyleSheet(
+            f"QFrame {{ background-color: rgba(124, 92, 255, 0.16); border: 1px solid {ACCENT}; border-radius: 10px; }}"
+        )
+        cp_lay = QHBoxLayout(self.chip_proyecto)
+        cp_lay.setContentsMargins(10, 4, 6, 4)
+        self.lbl_chip_proy = QLabel("Proyecto")
+        self.lbl_chip_proy.setStyleSheet(f"color: {TEXT_PRIMARY}; font-size: 12px; font-weight: 600; background: transparent;")
+        btn_quitar_proy = QPushButton()
+        btn_quitar_proy.setProperty("variant", "ghost")
+        btn_quitar_proy.setIcon(svg_icon("close", TEXT_PRIMARY, 12))
+        btn_quitar_proy.setFixedSize(22, 22)
+        btn_quitar_proy.clicked.connect(self._limpiar_filtro_proyecto)
+        cp_lay.addWidget(self.lbl_chip_proy, 1)
+        cp_lay.addWidget(btn_quitar_proy)
+        self.chip_proyecto.setVisible(False)
+        sub_lay.addWidget(self.chip_proyecto)
+
+        # Barra de selección múltiple
+        self._modo_seleccion = False
+        self.barra_seleccion = QFrame()
+        self.barra_seleccion.setStyleSheet(
+            f"QFrame {{ background-color: {BG_ELEVATED}; border: 1px solid {BORDER_HOVER}; border-radius: 10px; }}"
+        )
+        bs_lay = QHBoxLayout(self.barra_seleccion)
+        bs_lay.setContentsMargins(8, 5, 8, 5)
+        self.chk_todos = QCheckBox("Todos")
+        self.chk_todos.stateChanged.connect(self._marcar_todos)
+        self.lbl_sel_count = QLabel("0")
+        self.lbl_sel_count.setStyleSheet(f"color: {ACCENT_BRIGHT}; font-weight: 700; background: transparent;")
+        btn_del_sel = QPushButton("Eliminar")
+        btn_del_sel.setProperty("variant", "danger")
+        btn_del_sel.setStyleSheet("padding: 4px 10px; font-size: 12px;")
+        btn_del_sel.clicked.connect(self._eliminar_seleccion)
+        btn_can_sel = QPushButton()
+        btn_can_sel.setProperty("variant", "ghost")
+        btn_can_sel.setIcon(svg_icon("close", TEXT_SECONDARY, 14))
+        btn_can_sel.setFixedSize(26, 26)
+        btn_can_sel.clicked.connect(lambda: self._cambiar_modo_seleccion(False))
+        bs_lay.addWidget(self.chk_todos)
+        bs_lay.addWidget(self.lbl_sel_count)
+        bs_lay.addStretch(1)
+        bs_lay.addWidget(btn_del_sel)
+        bs_lay.addWidget(btn_can_sel)
+        self.barra_seleccion.setVisible(False)
+        sub_lay.addWidget(self.barra_seleccion)
+
+        # Lista de chats / proyectos
+        self.lista = QListWidget()
+        self.lista.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.lista.setWordWrap(True)
+        self.lista.itemClicked.connect(self._al_clic_item)
+        self.lista.itemSelectionChanged.connect(self._al_cambiar_seleccion)
+        self.lista.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.lista.customContextMenuRequested.connect(self._menu_item_lista)
+        sub_lay.addWidget(self.lista, 1)
+
+        # CTA contextual
+        self.btn_cta = QPushButton("Nuevo chat")
+        self.btn_cta.setProperty("variant", "primary")
+        self.btn_cta.setIcon(svg_icon("plus", "#FFFFFF", 16))
+        self.btn_cta.clicked.connect(self._cta_contextual)
+        sub_lay.addWidget(self.btn_cta)
+
+        raiz.addWidget(self.subpanel)
+
+        # ---- Área derecha (Conversación) ----
+        conv = QWidget()
+        conv.setStyleSheet(f"background-color: {BG_BASE};")
+        conv_lay = QVBoxLayout(conv)
+        conv_lay.setContentsMargins(16, 10, 16, 14)
+        conv_lay.setSpacing(10)
+
+        # Subcabecera del chat
+        sub_head = QHBoxLayout()
+        btn_toggle_sub = QPushButton()
+        btn_toggle_sub.setProperty("variant", "ghost")
+        btn_toggle_sub.setIcon(svg_icon("menu_collapse", TEXT_SECONDARY, 16))
+        btn_toggle_sub.setToolTip("Mostrar u ocultar lista de chats")
+        btn_toggle_sub.setFixedSize(32, 32)
+        btn_toggle_sub.clicked.connect(lambda: self.subpanel.setVisible(not self.subpanel.isVisible()))
+        self.lbl_titulo_chat = QLabel("Conversación local")
+        self.lbl_titulo_chat.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 13px; font-weight: 600;")
+        sub_head.addWidget(btn_toggle_sub)
+        sub_head.addWidget(self.lbl_titulo_chat, 1)
+        conv_lay.addLayout(sub_head)
+
+        # Scroll de burbujas
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._cont_msgs = QWidget()
+        self._cont_msgs.setStyleSheet("background: transparent;")
+        self._lay_msgs = QVBoxLayout(self._cont_msgs)
+        self._lay_msgs.setContentsMargins(4, 6, 8, 6)
+        self._lay_msgs.setSpacing(12)
+        self._lay_msgs.addStretch(1)
+        self.scroll.setWidget(self._cont_msgs)
+        conv_lay.addWidget(self.scroll, 1)
+
+        # Panel vivo de pasos/razonamiento
+        self.marco_progreso = QFrame()
+        self.marco_progreso.setVisible(False)
+        mp_lay = QVBoxLayout(self.marco_progreso)
+        mp_lay.setContentsMargins(0, 0, 0, 0)
+        self._acordeon_vivo = PasoReasoningAccordion("Atenea está procesando…", [], abierto=True)
+        mp_lay.addWidget(self._acordeon_vivo)
+        conv_lay.addWidget(self.marco_progreso)
+
+        # Indicador de escucha activa
+        self.banner_mic = QFrame()
+        self.banner_mic.setVisible(False)
+        self.banner_mic.setStyleSheet(
+            f"QFrame {{ background-color: rgba(255, 83, 112, 0.14); border: 1px solid {DANGER}; border-radius: 12px; }}"
+        )
+        bm_lay = QHBoxLayout(self.banner_mic)
+        bm_lay.setContentsMargins(12, 6, 12, 6)
+        bm_ico = QLabel()
+        bm_ico.setPixmap(svg_pixmap("mic", DANGER, 16))
+        bm_ico.setStyleSheet("background: transparent; border: none;")
+        bm_lbl = QLabel("Escuchando… habla ahora (pulsa de nuevo para enviar)")
+        bm_lbl.setStyleSheet(f"color: {TEXT_PRIMARY}; font-weight: 600; font-size: 12.5px; background: transparent; border: none;")
+        self.barra_rms = QProgressBar()
+        self.barra_rms.setRange(0, 100)
+        self.barra_rms.setTextVisible(False)
+        self.barra_rms.setFixedSize(110, 6)
+        self.barra_rms.setStyleSheet(
+            f"QProgressBar {{ background: {BG_BASE}; border-radius: 3px; border: none; }}"
+            f"QProgressBar::chunk {{ background: {DANGER}; border-radius: 3px; }}"
+        )
+        bm_lay.addWidget(bm_ico)
+        bm_lay.addWidget(bm_lbl, 1)
+        bm_lay.addWidget(self.barra_rms)
+        conv_lay.addWidget(self.banner_mic)
+
+        # Tira de adjuntos
+        self.visor_adjuntos = QFrame()
+        self.visor_adjuntos.setVisible(False)
+        self._lay_adjuntos = QHBoxLayout(self.visor_adjuntos)
+        self._lay_adjuntos.setContentsMargins(0, 0, 0, 0)
+        self._lay_adjuntos.setSpacing(8)
+        self._lay_adjuntos.addStretch(1)
+        conv_lay.addWidget(self.visor_adjuntos)
+
+        # Composer flotante
+        composer = QFrame()
+        composer.setObjectName("ComposerBox")
+        comp_lay = QHBoxLayout(composer)
+        comp_lay.setContentsMargins(10, 6, 10, 6)
+        comp_lay.setSpacing(6)
+
+        btn_img = QPushButton()
+        btn_img.setProperty("variant", "ghost")
+        btn_img.setIcon(svg_icon("image", TEXT_SECONDARY, 18))
+        btn_img.setToolTip("Adjuntar imagen (o Ctrl+V / arrastrar)")
+        btn_img.setFixedSize(36, 36)
+        btn_img.clicked.connect(self._adjuntar_imagen)
+
+        btn_doc = QPushButton()
+        btn_doc.setProperty("variant", "ghost")
+        btn_doc.setIcon(svg_icon("document", TEXT_SECONDARY, 18))
+        btn_doc.setToolTip("Adjuntar documento local")
+        btn_doc.setFixedSize(36, 36)
+        btn_doc.clicked.connect(self._adjuntar_documento)
+
+        self.btn_mic = QPushButton()
+        self.btn_mic.setProperty("variant", "ghost")
+        self.btn_mic.setIcon(svg_icon("mic", TEXT_SECONDARY, 18))
+        self.btn_mic.setToolTip("Micrófono local (Whisper)")
+        self.btn_mic.setFixedSize(36, 36)
+        self.btn_mic.clicked.connect(self.alternar_microfono)
+
+        self.entrada = ComposerTextEdit()
+        self.entrada.enviar_solicitado.connect(self.enviar)
+        self.entrada.imagen_pegada.connect(self._pegar_imagen_portapapeles)
+
+        self.btn_detener = QPushButton("Detener")
+        self.btn_detener.setProperty("variant", "danger")
+        self.btn_detener.setIcon(svg_icon("stop", "#FFFFFF", 14))
+        self.btn_detener.setVisible(False)
+        self.btn_detener.clicked.connect(self.detener)
+
+        self.btn_enviar = QPushButton("Enviar")
+        self.btn_enviar.setProperty("variant", "primary")
+        self.btn_enviar.setIcon(svg_icon("send", "#FFFFFF", 15))
+        self.btn_enviar.clicked.connect(self.enviar)
+
+        comp_lay.addWidget(btn_img, 0, Qt.AlignmentFlag.AlignBottom)
+        comp_lay.addWidget(btn_doc, 0, Qt.AlignmentFlag.AlignBottom)
+        comp_lay.addWidget(self.btn_mic, 0, Qt.AlignmentFlag.AlignBottom)
+        comp_lay.addWidget(self.entrada, 1)
+        comp_lay.addWidget(self.btn_detener, 0, Qt.AlignmentFlag.AlignBottom)
+        comp_lay.addWidget(self.btn_enviar, 0, Qt.AlignmentFlag.AlignBottom)
+        conv_lay.addWidget(composer)
+
+        raiz.addWidget(conv, 1)
+        self._mostrar_estado_vacio("Escribe para hablar con Atenea o usa el micrófono local.")
+
+    # --- Mensajes en el área de conversación ------------------------------------
+    def _limpiar_burbujas(self) -> None:
+        while self._lay_msgs.count() > 1:
+            item = self._lay_msgs.takeAt(0)
+            if item and item.widget():
+                item.widget().deleteLater()
+
+    def _mostrar_estado_vacio(self, texto: str) -> None:
+        self._limpiar_burbujas()
+        card = QFrame()
+        card.setObjectName("Card")
+        c_lay = QVBoxLayout(card)
+        c_lay.setContentsMargins(24, 24, 24, 24)
+        c_lay.setSpacing(8)
+        c_lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        ico = QLabel()
+        ico.setPixmap(svg_pixmap("atenea", ACCENT_BRIGHT, 36))
+        ico.setStyleSheet("background: transparent; border: none;")
+        lbl = QLabel(texto)
+        lbl.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 13.5px; background: transparent; border: none;")
+        lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lbl.setWordWrap(True)
+        c_lay.addWidget(ico, 0, Qt.AlignmentFlag.AlignCenter)
+        c_lay.addWidget(lbl)
+        self._lay_msgs.insertWidget(0, card)
+
+    def _mensaje_aviso(self, texto: str) -> None:
+        lbl = QLabel(texto)
+        lbl.setWordWrap(True)
+        lbl.setStyleSheet(
+            f"color: {TEXT_SECONDARY}; background-color: {BG_SURFACE}; border: 1px solid {BORDER_SUBTLE}; "
+            "border-radius: 10px; padding: 8px 12px; font-size: 12.5px;"
+        )
+        self._lay_msgs.insertWidget(max(0, self._lay_msgs.count() - 1), lbl)
+        self._bajar_scroll()
+
+    def _bajar_scroll(self) -> None:
+        QTimer.singleShot(
+            30,
+            lambda: self.scroll.verticalScrollBar().setValue(
+                self.scroll.verticalScrollBar().maximum()
+            ),
+        )
+
+    def aplicar_mensajes(self, mensajes: list[dict[str, Any]]) -> None:
+        self._mensajes_cache = mensajes
+        self._limpiar_burbujas()
+        if not mensajes:
+            self._mostrar_estado_vacio("Chat vacío. Escribe el primer mensaje para iniciar.")
+            return
+        for mensaje in mensajes:
+            contenido = str(mensaje.get("texto") or "")
+            if not contenido:
+                continue
+            burbuja = MessageBubbleWidget(
+                mensaje,
+                al_copiar=self._copiar_texto,
+                al_editar=self._editar_mensaje,
+                al_borrar=self._borrar_mensaje,
+            )
+            self._lay_msgs.insertWidget(max(0, self._lay_msgs.count() - 1), burbuja)
+        self._bajar_scroll()
+
+    def _copiar_texto(self, texto: str) -> None:
+        cb = QGuiApplication.clipboard()
+        if cb is not None:
+            cb.setText(texto)
+        self._avisar("Copiado al portapapeles", "ok")
+
+    # --- Chats y Proyectos -----------------------------------------------------
+    def _cambiar_tab_lista(self, tab: str) -> None:
+        self._tab_lista = tab
+        self.btn_tab_chats.setProperty("active", tab == "chats")
+        self.btn_tab_proyectos.setProperty("active", tab == "proyectos")
+        for b in (self.btn_tab_chats, self.btn_tab_proyectos):
+            b.style().unpolish(b)
+            b.style().polish(b)
+        self.btn_cta.setText("Nuevo chat" if tab == "chats" else "Nuevo proyecto")
+        self._cambiar_modo_seleccion(False, recargar=False)
+        if tab == "chats":
+            self.cargar_chats()
+        else:
+            self.cargar_proyectos()
+
+    def _cta_contextual(self) -> None:
+        if self._tab_lista == "chats":
+            self._nuevo_chat()
+        else:
+            self._nuevo_proyecto()
+
+    def _limpiar_filtro_proyecto(self) -> None:
+        self._proyecto_actual = None
+        self._proyecto_nombre = ""
+        self.chip_proyecto.setVisible(False)
+        self.lbl_titulo_chat.setText("Conversación local")
+        self.cargar_chats()
+
+    def cargar_chats(self, seleccionar_actual: bool = True) -> None:
+        pid = self._proyecto_actual
+
+        def tarea() -> None:
+            try:
+                chats = self.api.listar_chats(pid)
+            except Exception:
+                chats = []
+            self._puente.publicar(self._aplicar_chats, chats, seleccionar_actual)
+
+        self._en_hilo(tarea, "atenea-chats-ui")
+
+    def _aplicar_chats(self, chats: list[dict[str, Any]], seleccionar_actual: bool) -> None:
+        self._chats_cache = chats
+        if self._tab_lista != "chats":
+            return
+        self._filtrar_lista()
+        if seleccionar_actual and self._chat_actual:
+            self._seleccionar_id_en_lista(self._chat_actual)
+        elif not self._chat_actual and chats:
+            cid = str(chats[0].get("id") or "")
+            if cid:
+                self._seleccionar_id_en_lista(cid)
+                self.abrir_chat(cid)
+
+    def cargar_proyectos(self) -> None:
+        def tarea() -> None:
+            try:
+                proyectos = self.api.proyectos()
+            except Exception:
+                proyectos = []
+            self._puente.publicar(self._aplicar_proyectos, proyectos)
+
+        self._en_hilo(tarea, "atenea-proyectos-ui")
+
+    def _aplicar_proyectos(self, proyectos: list[dict[str, Any]]) -> None:
+        self._proyectos_cache = proyectos
+        if self._tab_lista == "proyectos":
+            self._filtrar_lista()
+
+    def _filtrar_lista(self) -> None:
+        filtro = self.inp_buscar.text().strip().lower()
+        self.lista.blockSignals(True)
+        self.lista.clear()
+        if self._tab_lista == "chats":
+            for chat in self._chats_cache:
+                titulo = str(chat.get("titulo") or "Sin título")
+                if filtro and filtro not in titulo.lower():
+                    continue
+                fecha = _hora_relativa(str(chat.get("actualizado") or chat.get("creado") or ""))
+                texto = f"{titulo[:46]}" + (f"\n{fecha}" if fecha else "")
+                item = QListWidgetItem(svg_icon("chat", ACCENT_BRIGHT, 15), texto)
+                item.setData(Qt.ItemDataRole.UserRole, str(chat.get("id") or ""))
+                self.lista.addItem(item)
+        else:
+            for proy in self._proyectos_cache:
+                nombre = str(proy.get("nombre") or "Proyecto")
+                carpeta = str(proy.get("carpeta") or "")
+                if filtro and filtro not in nombre.lower() and filtro not in carpeta.lower():
+                    continue
+                texto = f"{nombre[:42]}" + (f"\n{carpeta[:40]}" if carpeta else "")
+                item = QListWidgetItem(svg_icon("folder", CYAN, 15), texto)
+                item.setData(Qt.ItemDataRole.UserRole, str(proy.get("id") or ""))
+                item.setData(Qt.ItemDataRole.UserRole + 1, nombre)
+                self.lista.addItem(item)
+        self.lista.blockSignals(False)
+
+    def _seleccionar_id_en_lista(self, target_id: str) -> None:
+        for i in range(self.lista.count()):
+            it = self.lista.item(i)
+            if str(it.data(Qt.ItemDataRole.UserRole) or "") == target_id:
+                self.lista.setCurrentItem(it)
+                break
+
+    def _al_clic_item(self, item: QListWidgetItem) -> None:
+        if self._modo_seleccion:
+            self._actualizar_contador_seleccion()
+            return
+        oid = str(item.data(Qt.ItemDataRole.UserRole) or "")
+        if not oid:
+            return
+        if self._tab_lista == "proyectos":
+            nombre = str(item.data(Qt.ItemDataRole.UserRole + 1) or "Proyecto")
+            self._proyecto_actual = oid
+            self._proyecto_nombre = nombre
+            self._chat_actual = None
+            self.lbl_chip_proy.setText(f"Proyecto: {nombre[:22]}")
+            self.chip_proyecto.setVisible(True)
+            self._cambiar_tab_lista("chats")
+            return
+        self.abrir_chat(oid)
+
+    def _al_cambiar_seleccion(self) -> None:
+        if self._modo_seleccion:
+            self._actualizar_contador_seleccion()
+
+    def _cambiar_modo_seleccion(self, activo: bool, recargar: bool = True) -> None:
+        self._modo_seleccion = activo
+        self.barra_seleccion.setVisible(activo)
+        self.lista.setSelectionMode(
+            QListWidget.SelectionMode.MultiSelection if activo else QListWidget.SelectionMode.SingleSelection
+        )
+        if not activo:
+            self.chk_todos.setChecked(False)
+            self.lista.clearSelection()
+            self.lbl_sel_count.setText("0")
+            if recargar:
+                self.cargar_chats(seleccionar_actual=True) if self._tab_lista == "chats" else self.cargar_proyectos()
+
+    def salir_modo_seleccion(self) -> bool:
+        if self._modo_seleccion:
+            self._cambiar_modo_seleccion(False)
+            return True
+        return False
+
+    def _marcar_todos(self) -> None:
+        if self.chk_todos.isChecked():
+            self.lista.selectAll()
+        else:
+            self.lista.clearSelection()
+        self._actualizar_contador_seleccion()
+
+    def _actualizar_contador_seleccion(self) -> None:
+        self.lbl_sel_count.setText(str(len(self.lista.selectedItems())))
+
+    def _menu_item_lista(self, punto) -> None:
+        item = self.lista.itemAt(punto)
+        if item is None:
+            return
+        oid = str(item.data(Qt.ItemDataRole.UserRole) or "")
+        menu = QMenu(self)
+        act_del = menu.addAction(svg_icon("trash", DANGER, 14), "Eliminar")
+        if menu.exec(self.lista.mapToGlobal(punto)) is act_del and oid:
+            self._borrar_items([oid])
+
+    def _eliminar_seleccion(self) -> None:
+        ids = [str(it.data(Qt.ItemDataRole.UserRole) or "") for it in self.lista.selectedItems()]
+        ids = [i for i in ids if i]
+        if ids:
+            self._borrar_items(ids)
+
+    def _borrar_items(self, ids: list[str]) -> None:
+        es_proy = self._tab_lista == "proyectos"
+        sust = "proyecto" if es_proy else "chat"
+        et = sust if len(ids) == 1 else f"{sust}s"
+        if not ConfirmModal.preguntar(
+            self,
+            f"¿Eliminar {len(ids)} {et}?",
+            "Esta acción eliminará el historial seleccionado de forma permanente.",
+            "Eliminar",
+            peligro=True,
+            icono="trash",
+        ):
+            return
+
+        def tarea() -> None:
+            for oid in ids:
+                try:
+                    if es_proy:
+                        self.api.borrar_proyecto(oid)
+                    else:
+                        self.api.borrar_chat(oid)
+                except Exception:
+                    pass
+            self._puente.publicar(self._fin_borrar_items, ids, es_proy)
+
+        self._en_hilo(tarea, "atenea-borrar-items")
+
+    def _fin_borrar_items(self, ids: list[str], es_proy: bool) -> None:
+        self._cambiar_modo_seleccion(False, recargar=False)
+        if es_proy:
+            if self._proyecto_actual in ids:
+                self._limpiar_filtro_proyecto()
+            self.cargar_proyectos()
+        else:
+            if self._chat_actual in ids:
+                self._chat_actual = None
+                self._mostrar_estado_vacio("Chat eliminado. Crea o abre otra conversación.")
+            self.cargar_chats()
+
+    def abrir_chat(self, chat_id: str) -> None:
+        self._chat_actual = chat_id
+
+        def tarea() -> None:
+            try:
+                datos = self.api.obtener_chat(chat_id)
+                try:
+                    self.api.marcar_chat_activo(chat_id)
+                except Exception:
+                    pass
+            except Exception as exc:
+                self._puente.publicar(self._mensaje_aviso, f"No pude abrir el chat: {exc}")
+                return
+            mensajes = datos.get("mensajes")
+            proyecto = datos.get("proyecto") or {}
+            chat_obj = datos.get("chat") or {}
+            contexto = str(chat_obj.get("titulo") or "Chat")
+            if isinstance(proyecto, dict) and proyecto.get("nombre"):
+                contexto = f"{proyecto['nombre']} · {contexto}"
+            self._puente.publicar(self.lbl_titulo_chat.setText, contexto)
+            self._puente.publicar(
+                self.aplicar_mensajes,
+                [m for m in mensajes if isinstance(m, dict)] if isinstance(mensajes, list) else [],
+            )
+
+        self._en_hilo(tarea, "atenea-abrir-chat")
+
+    def _nuevo_chat(self) -> None:
+        pid = self._proyecto_actual if self._tab_lista == "chats" else None
+
+        def tarea() -> None:
+            try:
+                chat = self.api.crear_chat(proyecto_id=pid)
+            except Exception as exc:
+                self._puente.publicar(self._avisar, f"No pude crear el chat: {exc}", "error")
+                return
+            if chat:
+                cid = str(chat.get("id") or "")
+                self._puente.publicar(self.abrir_chat, cid)
+            self._puente.publicar(self.cargar_chats, True)
+
+        self._en_hilo(tarea, "atenea-nuevo-chat")
+
+    def _nuevo_proyecto(self) -> None:
+        dlg = NuevoProyectoModal(self, self.api)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        nombre = dlg.inp_nombre.text().strip()
+        carpeta = dlg.inp_carpeta.text().strip()
+
+        def tarea() -> None:
+            try:
+                proy = self.api.crear_proyecto(nombre, carpeta)
+                if proy:
+                    self.api.crear_chat(proyecto_id=str(proy.get("id") or ""))
+            except Exception as exc:
+                self._puente.publicar(self._avisar, f"No pude crear el proyecto: {exc}", "error")
+            self._puente.publicar(self.cargar_proyectos)
+
+        self._en_hilo(tarea, "atenea-nuevo-proyecto")
+
+    # --- Envío, progreso en streaming y cola TTS -------------------------------
+    def enviar_texto_directo(self, texto: str) -> None:
+        if self._enviando:
+            self._avisar("Espera a que termine la respuesta actual", "warn")
+            return
+        self.entrada.setPlainText(texto)
+        self.enviar()
+
+    def enviar(self, origen_voz: bool = False) -> None:
+        if self._enviando:
+            return
+        texto_usuario = self.entrada.toPlainText().strip()
+        adjuntos = list(self._adjuntos)
+        if not texto_usuario and not adjuntos:
+            return
+
+        partes: list[str] = [texto_usuario] if texto_usuario else []
+        imagenes: list[str] = []
+        archivos: list[dict[str, Any]] = []
+        for idx, adj in enumerate(adjuntos, 1):
+            if adj.get("tipo") == "imagen":
+                imagenes.append(str(adj.get("dato") or ""))
+            else:
+                nombre = str(adj.get("nombre") or "archivo")
+                contenido = str(adj.get("texto") or "")[:120_000]
+                partes.append(f"### Archivo {idx}: {nombre}\n{contenido}")
+                archivos.append({
+                    "nombre": nombre,
+                    "formato": str(adj.get("formato") or ""),
+                    "tamano": int(adj.get("tamano") or 0),
+                    "paginas": adj.get("paginas"),
+                })
+
+        texto = "\n\n".join(partes)
+        pid = uuid.uuid4().hex[:12]
+        self._enviando = True
+        self._pid_actual = pid
+        self._progreso_cursor = 0
+        self._pasos_vivos = []
+        self._audio_streaming_visto = False
+        self._detener_audio_evento.clear()
+        self.estado_generando.emit(True)
+
+        self.btn_enviar.setEnabled(False)
+        self.btn_detener.setVisible(True)
+        self.entrada.clear()
+        self._limpiar_adjuntos()
+        self.marco_progreso.setVisible(True)
+        self._acordeon_vivo.actualizar_pasos([], "Atenea está procesando…")
+
+        chat_id = self._chat_actual
+        proyecto_id = self._proyecto_actual
+
+        def tarea() -> None:
+            try:
+                resp = self.api.enviar(
+                    texto, chat_id, proyecto_id, imagenes, archivos, origen_voz, pid
+                )
+                self._puente.publicar(self._respuesta_lista, resp)
+            except Exception as exc:
+                self._puente.publicar(self._respuesta_error, str(exc))
+
+        self._en_hilo(tarea, "atenea-enviar")
+        self._sondear_progreso(pid)
+
+    def _sondear_progreso(self, pid: str) -> None:
+        if not self._enviando or pid != self._pid_actual or self._sondeando_progreso:
+            return
+        self._sondeando_progreso = True
+
+        def tarea() -> None:
+            try:
+                datos = self.api.progreso(pid, self._progreso_cursor)
+                self._puente.publicar(self._aplicar_progreso, pid, datos)
+            except Exception:
+                self._puente.publicar(self._fin_sondeo_progreso, pid)
+
+        self._en_hilo(tarea, "atenea-progreso")
+
+    def _fin_sondeo_progreso(self, pid: str) -> None:
+        self._sondeando_progreso = False
+        if self._enviando and pid == self._pid_actual:
+            QTimer.singleShot(220, lambda: self._sondear_progreso(pid))
+
+    def _aplicar_progreso(self, pid: str, datos: dict[str, Any]) -> None:
+        self._sondeando_progreso = False
+        if pid != self._pid_actual:
+            return
+        siguiente = datos.get("siguiente")
+        if isinstance(siguiente, int) and siguiente > self._progreso_cursor:
+            self._progreso_cursor = siguiente
+
+        eventos = datos.get("eventos")
+        if isinstance(eventos, list):
+            for ev in eventos:
+                if not isinstance(ev, dict):
+                    continue
+                tipo = str(ev.get("tipo") or "")
+                if tipo == "etapa":
+                    self._integrar_etapa(ev)
+                elif tipo == "ack" and ev.get("texto"):
+                    self._pasos_vivos.append({
+                        "texto": str(ev.get("texto")),
+                        "estado": "ack",
+                        "detalle": "",
+                    })
+                elif tipo == "audio" and ev.get("audio_b64"):
+                    self._audio_streaming_visto = True
+                    self._encolar_audio(str(ev["audio_b64"]))
+
+        # Respaldo por si un mock devuelve 'pasos'
+        pasos_compat = datos.get("pasos")
+        if isinstance(pasos_compat, list) and not eventos:
+            self._pasos_vivos = [
+                {
+                    "texto": str(p.get("etapa") or p.get("tipo") or p.get("texto") or "Paso"),
+                    "estado": str(p.get("estado") or "listo"),
+                    "detalle": str(p.get("detalle") or ""),
+                }
+                for p in pasos_compat
+                if isinstance(p, dict)
+            ]
+
+        if self._pasos_vivos:
+            self._acordeon_vivo.actualizar_pasos(
+                self._pasos_vivos, f"Razonamiento en vivo ({len(self._pasos_vivos)})"
+            )
+        if self._enviando and not bool(datos.get("fin")):
+            QTimer.singleShot(220, lambda: self._sondear_progreso(pid))
+
+    def _integrar_etapa(self, ev: dict[str, Any]) -> None:
+        nombre = str(ev.get("texto") or "Paso").strip()
+        estado = str(ev.get("estado") or "en_curso")
+        detalle = str(ev.get("detalle") or "")
+        ms = ev.get("ms")
+        for p in self._pasos_vivos:
+            if p.get("texto") == nombre:
+                p["estado"] = estado
+                if detalle:
+                    p["detalle"] = detalle
+                if ms is not None:
+                    p["ms"] = ms
+                return
+        self._pasos_vivos.append({
+            "texto": nombre, "estado": estado, "detalle": detalle, "ms": ms or 0
+        })
+
+    def detener(self) -> None:
+        self._pid_actual = ""
+        self._enviando = False
+        self._sondeando_progreso = False
+        self.estado_generando.emit(False)
+        self.btn_detener.setVisible(False)
+        self.btn_enviar.setEnabled(True)
+        self.marco_progreso.setVisible(False)
+        self._vaciar_cola_audio()
+
+        def tarea() -> None:
+            try:
+                self.api.cancelar_progreso()
+            except Exception:
+                pass
+            try:
+                self.api.detener_voz()
+            except Exception:
+                pass
+
+        self._en_hilo(tarea, "atenea-detener")
+
+    def _respuesta_lista(self, respuesta: dict[str, Any]) -> None:
+        self._pid_actual = ""
+        self._enviando = False
+        self._sondeando_progreso = False
+        self.estado_generando.emit(False)
+        self.btn_detener.setVisible(False)
+        self.btn_enviar.setEnabled(True)
+        self.marco_progreso.setVisible(False)
+
+        chat_id = str(respuesta.get("chat_id") or self._chat_actual or "")
+        self._chat_actual = chat_id or None
+
+        if str(respuesta.get("decision") or "") == "pendiente_confirmacion":
+            pendiente = str(respuesta.get("id") or "")
+            mensaje = str(respuesta.get("mensaje") or "¿Confirmas la acción?")
+            nivel = respuesta.get("nivel", "?")
+            self._mensaje_aviso(f"(Nivel N{nivel}) {mensaje}")
+            if pendiente and ConfirmModal.preguntar(
+                self, f"Confirmación requerida (N{nivel})", mensaje, "Sí, confirmar", icono="shield"
+            ):
+                def confirmar() -> None:
+                    try:
+                        r = self.api.confirmar(pendiente, "s")
+                        if chat_id:
+                            self._puente.publicar(self.abrir_chat, chat_id)
+                        if isinstance(r, dict) and r.get("audio_b64"):
+                            self._puente.publicar(self._encolar_audio, str(r["audio_b64"]))
+                    except Exception as exc:
+                        self._puente.publicar(self._mensaje_aviso, f"No pude confirmar: {exc}")
+
+                self._en_hilo(confirmar, "atenea-confirmar")
+            return
+
+        if chat_id:
+            self.abrir_chat(chat_id)
+        self.cargar_chats(seleccionar_actual=True)
+        if respuesta.get("audio_b64") and not self._audio_streaming_visto:
+            self._encolar_audio(str(respuesta["audio_b64"]))
+
+    def _respuesta_error(self, error: str) -> None:
+        self._pid_actual = ""
+        self._enviando = False
+        self._sondeando_progreso = False
+        self.estado_generando.emit(False)
+        self.btn_detener.setVisible(False)
+        self.btn_enviar.setEnabled(True)
+        self.marco_progreso.setVisible(False)
+        self._mensaje_aviso(f"No pude responder: {error}")
+
+    def _encolar_audio(self, audio_b64: str) -> None:
+        if not audio_b64:
+            return
+        if not self._hilo_audio_iniciado:
+            self._hilo_audio_iniciado = True
+            self._en_hilo(self._bucle_audio, "atenea-tts-queue")
+        self._cola_audio.put(audio_b64)
+
+    def _vaciar_cola_audio(self) -> None:
+        self._detener_audio_evento.set()
+        while True:
+            try:
+                self._cola_audio.get_nowait()
+            except queue.Empty:
+                break
+        try:
+            import pygame
+
+            if pygame.mixer.get_init():
+                pygame.mixer.music.stop()
+        except Exception:
+            pass
+
+    def _bucle_audio(self) -> None:
+        import time
+
+        while True:
+            item = self._cola_audio.get()
+            if item is None or self._detener_audio_evento.is_set():
+                continue
+            try:
+                import pygame
+
+                if not pygame.mixer.get_init():
+                    pygame.mixer.init()
+                pygame.mixer.music.load(io.BytesIO(base64.b64decode(item)))
+                pygame.mixer.music.play()
+                while pygame.mixer.music.get_busy():
+                    if self._detener_audio_evento.is_set():
+                        pygame.mixer.music.stop()
+                        break
+                    time.sleep(0.08)
+            except Exception:
+                pass
+
+    # --- Editar / Borrar mensajes ----------------------------------------------
+    def _editar_mensaje(self, mensaje: dict[str, Any]) -> None:
+        mid = str(mensaje.get("id") or "")
+        chat_id = self._chat_actual or ""
+        if not mid or not chat_id:
+            return
+        self.entrada.setPlainText(str(mensaje.get("texto") or ""))
+        self.entrada.setFocus()
+
+        def tarea() -> None:
+            try:
+                self.api.retroceder(chat_id, mid)
+            except Exception as exc:
+                self._puente.publicar(self._mensaje_aviso, f"No pude retroceder: {exc}")
+            self._puente.publicar(self.abrir_chat, chat_id)
+            self._puente.publicar(self.cargar_chats, False)
+
+        self._en_hilo(tarea, "atenea-retroceder")
+
+    def _borrar_mensaje(self, mensaje: dict[str, Any]) -> None:
+        mid = str(mensaje.get("id") or "")
+        chat_id = self._chat_actual or ""
+        if not mid or not chat_id:
+            return
+
+        def tarea() -> None:
+            try:
+                self.api.borrar_mensaje(chat_id, mid)
+            except Exception as exc:
+                self._puente.publicar(self._mensaje_aviso, f"No pude borrar el mensaje: {exc}")
+            self._puente.publicar(self.abrir_chat, chat_id)
+
+        self._en_hilo(tarea, "atenea-borrar-mensaje")
+
+    # --- Adjuntos, Ctrl+V y Drag & Drop nativo ---------------------------------
+    def _limpiar_adjuntos(self) -> None:
+        self._adjuntos.clear()
+        while self._lay_adjuntos.count() > 1:
+            item = self._lay_adjuntos.takeAt(0)
+            if item and item.widget():
+                item.widget().deleteLater()
+        self.visor_adjuntos.setVisible(False)
+
+    def _anadir_adjunto(self, adjunto: dict[str, Any]) -> None:
+        self._adjuntos.append(adjunto)
+        self.visor_adjuntos.setVisible(True)
+        chip = QFrame()
+        chip.setStyleSheet(
+            f"QFrame {{ background-color: {BG_ELEVATED}; border: 1px solid {BORDER_HOVER}; border-radius: 10px; }}"
+        )
+        lay = QHBoxLayout(chip)
+        lay.setContentsMargins(8, 4, 6, 4)
+        lay.setSpacing(6)
+        ico = QLabel()
+        ico.setPixmap(svg_pixmap("image" if adjunto.get("tipo") == "imagen" else "document", CYAN, 14))
+        ico.setStyleSheet("background: transparent; border: none;")
+        lbl = QLabel(str(adjunto.get("nombre") or "adjunto")[:28])
+        lbl.setStyleSheet(f"color: {TEXT_PRIMARY}; font-size: 12px; background: transparent; border: none;")
+        btn_x = QPushButton()
+        btn_x.setProperty("variant", "ghost")
+        btn_x.setIcon(svg_icon("close", TEXT_SECONDARY, 12))
+        btn_x.setFixedSize(20, 20)
+        btn_x.clicked.connect(lambda: self._quitar_adjunto(adjunto, chip))
+        lay.addWidget(ico)
+        lay.addWidget(lbl)
+        lay.addWidget(btn_x)
+        self._lay_adjuntos.insertWidget(max(0, self._lay_adjuntos.count() - 1), chip)
+
+    def _quitar_adjunto(self, adjunto: dict[str, Any], chip: QFrame) -> None:
+        try:
+            self._adjuntos.remove(adjunto)
+        except ValueError:
+            pass
+        chip.deleteLater()
+        if not self._adjuntos:
+            self.visor_adjuntos.setVisible(False)
+
+    def _adjuntar_imagen(self) -> None:
+        rutas, _ = QFileDialog.getOpenFileNames(
+            self, "Adjuntar imágenes", "", "Imágenes (*.png *.jpg *.jpeg *.gif *.bmp *.webp)"
+        )
+        for ruta in rutas:
+            self._agregar_imagen_archivo(ruta)
+
+    def _agregar_imagen_archivo(self, ruta: str) -> None:
+        try:
+            datos = Path(ruta).read_bytes()
+            tipo = mimetypes.guess_type(ruta)[0] or "image/png"
+            self._anadir_adjunto({
+                "tipo": "imagen",
+                "nombre": Path(ruta).name,
+                "dato": f"data:{tipo};base64,{base64.b64encode(datos).decode('ascii')}",
+            })
+        except Exception as exc:
+            self._avisar(f"No pude adjuntar la imagen: {exc}", "error")
+
+    def _adjuntar_documento(self) -> None:
+        rutas, _ = QFileDialog.getOpenFileNames(self, "Adjuntar documento")
+        for ruta in rutas:
+            self._procesar_documento(ruta)
+
+    def _pegar_imagen_portapapeles(self) -> None:
+        cb = QGuiApplication.clipboard()
+        if cb is None:
+            return
+        img = cb.image()
+        if img.isNull():
+            return
+        buf = QBuffer()
+        buf.open(QIODevice.OpenModeFlag.WriteOnly)
+        img.save(buf, "PNG")
+        b64 = base64.b64encode(bytes(buf.data())).decode("ascii")
+        self._anadir_adjunto({
+            "tipo": "imagen",
+            "nombre": "imagen_portapapeles.png",
+            "dato": f"data:image/png;base64,{b64}",
+        })
+        self._avisar("Imagen pegada del portapapeles", "ok")
+
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+            return
+        super().dragEnterEvent(event)
+
+    def dropEvent(self, event: QDropEvent) -> None:
+        urls = event.mimeData().urls()
+        if not urls:
+            return
+        for u in urls:
+            ruta = u.toLocalFile()
+            if not ruta:
+                continue
+            if ruta.lower().endswith(_EXT_IMAGEN):
+                self._agregar_imagen_archivo(ruta)
+            else:
+                self._procesar_documento(ruta)
+        event.acceptProposedAction()
+
+    def _procesar_documento(self, ruta: str) -> None:
+        def tarea() -> None:
+            try:
+                p = Path(ruta)
+                datos = p.read_bytes()
+                if len(datos) < 10_000_000 and p.suffix.lower() in _EXT_TEXTO:
+                    adj = {
+                        "tipo": "documento",
+                        "nombre": p.name,
+                        "formato": p.suffix.lstrip("."),
+                        "tamano": len(datos),
+                        "paginas": None,
+                        "texto": datos.decode("utf-8", errors="replace"),
+                    }
+                else:
+                    extraido = self.api.extraer_archivo(p.name, datos)
+                    adj = {
+                        "tipo": "documento",
+                        "nombre": str(extraido.get("nombre") or p.name),
+                        "formato": str(extraido.get("formato") or ""),
+                        "tamano": int(extraido.get("tamano") or len(datos)),
+                        "paginas": extraido.get("paginas"),
+                        "texto": str(extraido.get("texto") or ""),
+                    }
+                self._puente.publicar(self._anadir_adjunto, adj)
+            except Exception as exc:
+                self._puente.publicar(self._avisar, f"No pude leer el documento: {exc}", "error")
+
+        self._en_hilo(tarea, "atenea-documento")
+
+    # --- Micrófono local (PTT / Toggle + RMS en vivo) --------------------------
+    def alternar_microfono(self) -> None:
+        if self._grabando:
+            self._parar_grabacion()
+            return
+
+        def tarea() -> None:
+            try:
+                self.api.actividad_voz()
+            except Exception:
+                pass
+            self._puente.publicar(self._iniciar_grabacion)
+
+        self._en_hilo(tarea, "atenea-mic-prep")
+
+    def _iniciar_grabacion(self) -> None:
+        try:
+            import numpy as np
+            import sounddevice as sd
+
+            self._grabando = True
+            self._audio_bloques = []
+            self._rms_actual = 0.0
+            self.btn_mic.setIcon(svg_icon("mic_off", DANGER, 18))
+            self.banner_mic.setVisible(True)
+            self._mic_meter_timer.start()
+            self.estado_microfono.emit(True, 0.0)
+
+            def entrada(datos, _frames, _tiempo, _estado) -> None:
+                if self._grabando:
+                    self._audio_bloques.append(bytes(datos))
+                    arr = np.frombuffer(datos, dtype=np.int16).astype(np.float32)
+                    if arr.size:
+                        rms = float(np.sqrt(np.mean(arr * arr))) / 6500.0
+                        self._rms_actual = min(1.0, max(0.0, rms))
+
+            stream = sd.InputStream(samplerate=16000, channels=1, dtype="int16", callback=entrada)
+            stream.start()
+            self._stream_mic = stream
+            self._beep(440, 880)
+        except Exception as exc:
+            self._grabando = False
+            self._mic_meter_timer.stop()
+            self.banner_mic.setVisible(False)
+            self.estado_microfono.emit(False, 0.0)
+            self._avisar(f"Micrófono no disponible: {exc}", "error")
+
+    def _actualizar_medidor_mic(self) -> None:
+        if not self._grabando:
+            return
+        self.barra_rms.setValue(int(self._rms_actual * 100))
+        self.estado_microfono.emit(True, self._rms_actual)
+
+    def _parar_grabacion(self) -> None:
+        self._grabando = False
+        self._mic_meter_timer.stop()
+        self.btn_mic.setIcon(svg_icon("mic", TEXT_SECONDARY, 18))
+        self.banner_mic.setVisible(False)
+        self.barra_rms.setValue(0)
+        self.estado_microfono.emit(False, 0.0)
+        self._beep(660, 330)
+        try:
+            if self._stream_mic is not None:
+                self._stream_mic.stop()
+                self._stream_mic.close()
+        except Exception:
+            pass
+        bloques = list(self._audio_bloques)
+        if not bloques:
+            return
+
+        def tarea() -> None:
+            try:
+                buffer = io.BytesIO()
+                with wave.open(buffer, "wb") as wav:
+                    wav.setnchannels(1)
+                    wav.setsampwidth(2)
+                    wav.setframerate(16000)
+                    wav.writeframes(b"".join(bloques))
+                resp = self.api.transcribir(
+                    base64.b64encode(buffer.getvalue()).decode("ascii"), "wav", "es"
+                )
+                texto = str(resp.get("texto") or "").strip()
+                if texto:
+                    self._puente.publicar(self._transcripcion_lista, texto)
+                else:
+                    self._puente.publicar(self._avisar, "No se entendió el audio", "warn")
+            except Exception as exc:
+                self._puente.publicar(self._avisar, f"No pude transcribir: {exc}", "error")
+
+        self._en_hilo(tarea, "atenea-mic-transcribir")
+
+    def _transcripcion_lista(self, texto: str) -> None:
+        self.entrada.setPlainText(texto)
+        self._avisar(f"Comando recibido: {texto[:55]}", "ok")
+        self.enviar(origen_voz=True)
+
+    def _beep(self, desde: int, hasta: int) -> None:
+        def tarea() -> None:
+            try:
+                import winsound
+
+                winsound.Beep(desde, 60)
+                winsound.Beep(hasta, 60)
+            except Exception:
+                pass
+
+        self._en_hilo(tarea, "atenea-ptt-beep")

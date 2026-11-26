@@ -1,4 +1,4 @@
-﻿# Configuración única de Atenea en este equipo.
+# Configuración única de Atenea en este equipo.
 # La ejecuta Israel una vez: crea la clave, la protege y deja el icono en el escritorio.
 $ErrorActionPreference = "Stop"
 
@@ -9,7 +9,7 @@ $python = Join-Path $raiz ".venv\Scripts\python.exe"
 $directorioDatos = Join-Path $env:LOCALAPPDATA "Atenea"
 $rutaToken = Join-Path $directorioDatos "token.txt"
 $lanzador = Join-Path $PSScriptRoot "iniciar_atenea.ps1"
-$icono = Join-Path $raiz "api\panel\icon.ico"
+$icono = Join-Path $raiz "api\panel\icon-atenea.ico"
 
 if (-not (Test-Path $python)) {
     throw "No encuentro el entorno virtual en $python"

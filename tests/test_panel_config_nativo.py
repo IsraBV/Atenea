@@ -1,8 +1,12 @@
 """El panel de configuración nativo usa la API local y confirmación explícita."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
+
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QApplication
 
 from app import native_config
 
@@ -53,7 +57,7 @@ class _ApiFalsa:
 
 
 def test_el_panel_config_no_escribe_archivos_ni_necesita_keyboard() -> None:
-    codigo = (RAIZ / "app" / "native_config.py").read_text(encoding="utf-8")
+    codigo = (RAIZ / "app" / "ui" / "config_panel.py").read_text(encoding="utf-8")
     assert "import keyboard" not in codigo
     assert "config_panel.guardar_" not in codigo
     assert "webbrowser" not in codigo
@@ -61,40 +65,39 @@ def test_el_panel_config_no_escribe_archivos_ni_necesita_keyboard() -> None:
         "Permisos", "Apps", "Spotify", "Voz y Audio", "Modo juego", "Cerebro", "Inicio"
     ):
         assert f'"{pestana}"' in codigo
-    # Toda escritura debe llevar la confirmación que exige el backend.
-    assert codigo.count('datos["confirmar"] = True') >= 2
-    assert '"confirmar": True' in codigo
+    assert codigo.count('"confirmar": True') >= 2
+    assert 'datos["confirmar"] = True' in codigo
 
 
 def test_el_panel_config_se_construye_con_la_api_falsa() -> None:
-    import tkinter as tk
-
-    root = tk.Tk()
-    root.withdraw()
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    app = QApplication.instance() or QApplication(["Atenea"])
     avisos: list[str] = []
     panel = native_config.PanelConfiguracion(
-        root,
+        None,
         _ApiFalsa(),
         confirmar=lambda *_args: True,
         avisar=avisos.append,
         enviar_chat=lambda _texto: None,
         salir_app=lambda: None,
     )
-    panel.pack(fill="both", expand=True)
     estado: dict[str, Any] = {}
 
     def comprobar() -> None:
-        estado["tabs"] = len(panel.notebook.tabs())
-        estado["apps"] = panel.lista_apps.size()
-        estado["playlist"] = panel.lista_playlists.get(0)
-        estado["voz"] = str(panel._vars["tts_voz"].get())
-        estado["entradas"] = tuple(panel._vars["dispositivo_entrada"]["values"])
-        estado["temperatura"] = float(panel._cerebro_vars["temperatura"].get())
-        root.destroy()
+        try:
+            estado["tabs"] = panel.stack.count()
+            estado["apps"] = panel.lista_apps.count()
+            estado["playlist"] = panel.lista_playlists.item(0).text() if panel.lista_playlists.count() else ""
+            estado["voz"] = panel._controles["tts_voz"].currentText()
+            cmb_in = panel._controles["dispositivo_entrada"]
+            estado["entradas"] = tuple(cmb_in.itemText(i) for i in range(cmb_in.count()))
+            estado["temperatura"] = float(panel._cerebro_controles["temperatura"].value())
+        finally:
+            panel.close()
+            app.quit()
 
-    # Los resultados llegan en hilos y se aplican con after(): hace falta mainloop.
-    root.after(400, comprobar)
-    root.mainloop()
+    QTimer.singleShot(300, comprobar)
+    app.exec()
 
     assert estado["tabs"] == 7
     assert estado["apps"] == 1

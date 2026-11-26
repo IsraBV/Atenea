@@ -1,0 +1,585 @@
+"""Motor de animaciones del Orbe Atenea, Splash de arranque y Modo Esfera (60 FPS)."""
+from __future__ import annotations
+
+import math
+import random
+from collections.abc import Callable
+from typing import Any
+
+from PySide6.QtCore import (
+    QEasingCurve,
+    QPointF,
+    QPropertyAnimation,
+    QRectF,
+    Qt,
+    QTimer,
+    Signal,
+)
+from PySide6.QtGui import (
+    QColor,
+    QConicalGradient,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QRadialGradient,
+)
+from PySide6.QtWidgets import (
+    QDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QProgressBar,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from app.ui.icons import svg_icon
+from app.ui.theme import (
+    ACCENT,
+    BG_BASE,
+    BG_ELEVATED,
+    BG_SURFACE,
+    BORDER_HOVER,
+    BORDER_SUBTLE,
+    CYAN,
+    SUCCESS,
+    TEXT_MUTED,
+    TEXT_PRIMARY,
+    TEXT_SECONDARY,
+    WARNING,
+    resolver_paleta_emocion,
+)
+
+
+def _lerp_color(c1: QColor, c2: QColor, t: float) -> QColor:
+    t = max(0.0, min(1.0, t))
+    return QColor(
+        int(c1.red() + (c2.red() - c1.red()) * t),
+        int(c1.green() + (c2.green() - c1.green()) * t),
+        int(c1.blue() + (c2.blue() - c1.blue()) * t),
+        int(c1.alpha() + (c2.alpha() - c1.alpha()) * t),
+    )
+
+
+class AteneaOrbWidget(QWidget):
+    """Orbe vectorial animado a 60 FPS con 11 emociones y auto-pausa inteligente."""
+
+    clicked = Signal()
+
+    def __init__(
+        self,
+        size: int = 38,
+        *,
+        interactivo: bool = False,
+        mostrar_particulas: bool = True,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._base_size = size
+        self._interactivo = interactivo
+        self._mostrar_particulas = mostrar_particulas and size >= 72
+        self.setMinimumSize(size, size)
+        if size <= 64:
+            self.setFixedSize(size, size)
+        if interactivo:
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        self._emocion = "serena"
+        self._pattern = "orbital"
+        paleta = resolver_paleta_emocion("serena")
+        self._c_prim = QColor(paleta["primary"])
+        self._c_sec = QColor(paleta["secondary"])
+        self._c_glow = QColor(paleta["glow"])
+        self._target_prim = QColor(self._c_prim)
+        self._target_sec = QColor(self._c_sec)
+        self._target_glow = QColor(self._c_glow)
+
+        self._fase = 0.0
+        self._audio_level = 0.0
+        self._audio_suave = 0.0
+        self._animaciones_activas = True
+        self._modo_juego = False
+
+        rng = random.Random(42)
+        self._particulas: list[dict[str, float]] = [
+            {
+                "ang": rng.uniform(0, math.tau),
+                "dist": rng.uniform(0.55, 1.15),
+                "vel": rng.uniform(0.35, 1.15) * (1 if i % 2 == 0 else -1),
+                "radio": rng.uniform(1.4, 3.2),
+                "fase": rng.uniform(0, math.tau),
+            }
+            for i in range(18)
+        ]
+
+        self._timer = QTimer(self)
+        self._timer.setInterval(16 if size >= 72 else 33)
+        self._timer.timeout.connect(self._tick)
+
+    def set_emocion(self, emocion: str, color_hex: str = "") -> None:
+        paleta = resolver_paleta_emocion(emocion, color_hex)
+        self._emocion = str(emocion or "serena").strip().lower()
+        self._pattern = paleta["pattern"]
+        self._target_prim = QColor(paleta["primary"])
+        self._target_sec = QColor(paleta["secondary"])
+        self._target_glow = QColor(paleta["glow"])
+        if not self._timer.isActive():
+            self._c_prim = QColor(self._target_prim)
+            self._c_sec = QColor(self._target_sec)
+            self._c_glow = QColor(self._target_glow)
+            self.update()
+
+    def set_audio_level(self, level: float) -> None:
+        self._audio_level = max(0.0, min(1.0, float(level)))
+
+    def set_modo_juego(self, activo: bool) -> None:
+        self._modo_juego = bool(activo)
+        self._evaluar_timer()
+
+    def set_animaciones_activas(self, activo: bool) -> None:
+        self._animaciones_activas = bool(activo)
+        self._evaluar_timer()
+
+    def _evaluar_timer(self) -> None:
+        debe_correr = (
+            self._animaciones_activas
+            and not self._modo_juego
+            and self.isVisible()
+        )
+        if debe_correr and not self._timer.isActive():
+            self._timer.start()
+        elif not debe_correr and self._timer.isActive():
+            self._timer.stop()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._evaluar_timer()
+
+    def hideEvent(self, event) -> None:
+        self._timer.stop()
+        super().hideEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if self._interactivo and event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+        super().mouseReleaseEvent(event)
+
+    def _tick(self) -> None:
+        dt = self._timer.interval() / 1000.0
+        vel_mul = {
+            "nerviosa": 2.1,
+            "enojada": 1.8,
+            "sorpresa": 1.6,
+            "escuchando": 1.9,
+            "generando": 1.5,
+            "triste": 0.55,
+        }.get(self._emocion, 1.0)
+        self._fase += dt * 1.45 * vel_mul
+        self._audio_suave += (self._audio_level - self._audio_suave) * 0.28
+        self._c_prim = _lerp_color(self._c_prim, self._target_prim, 0.14)
+        self._c_sec = _lerp_color(self._c_sec, self._target_sec, 0.14)
+        self._c_glow = _lerp_color(self._c_glow, self._target_glow, 0.14)
+        self.update()
+
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        w, h = float(self.width()), float(self.height())
+        cx, cy = w / 2.0, h / 2.0
+        radio = min(w, h) * 0.34
+        respiracion = 1.0 + 0.045 * math.sin(self._fase * 1.8) + 0.16 * self._audio_suave
+        r_core = radio * respiracion
+
+        # Halo ambiental externo
+        halo = QRadialGradient(QPointF(cx, cy), radio * 1.45)
+        g1 = QColor(self._c_glow)
+        g1.setAlpha(int(95 + 75 * self._audio_suave))
+        g2 = QColor(self._c_sec)
+        g2.setAlpha(35)
+        g3 = QColor(self._c_prim)
+        g3.setAlpha(0)
+        halo.setColorAt(0.0, g1)
+        halo.setColorAt(0.55, g2)
+        halo.setColorAt(1.0, g3)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(halo)
+        p.drawEllipse(QPointF(cx, cy), radio * 1.45, radio * 1.45)
+
+        # Anillos orbitales o giroscópicos según patrón emocional
+        deg = math.degrees(self._fase)
+        pen1 = QPen(QColor(self._c_prim.red(), self._c_prim.green(), self._c_prim.blue(), 170))
+        pen1.setWidthF(max(1.3, radio * 0.045))
+        pen1.setCapStyle(Qt.PenCapStyle.RoundCap)
+        p.setPen(pen1)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+
+        r_orb1 = radio * (1.14 + 0.06 * math.sin(self._fase))
+        rect1 = QRectF(cx - r_orb1, cy - r_orb1, r_orb1 * 2, r_orb1 * 2)
+        if self._pattern in ("gyro", "radar", "jitter"):
+            p.drawArc(rect1, int((deg * 28) % 360) * 16, 110 * 16)
+            p.drawArc(rect1, int((deg * 28 + 180) % 360) * 16, 95 * 16)
+        elif self._pattern in ("ripple", "voice"):
+            for k in range(2):
+                prog = ((self._fase * 0.65 + k * 0.5) % 1.0)
+                rr = r_core * (1.0 + prog * (0.48 + self._audio_suave * 0.4))
+                c_rip = QColor(self._c_prim)
+                c_rip.setAlpha(int(190 * (1.0 - prog)))
+                p.setPen(QPen(c_rip, max(1.2, radio * 0.035)))
+                p.drawEllipse(QPointF(cx, cy), rr, rr)
+        else:
+            p.drawArc(rect1, int((deg * 18) % 360) * 16, 220 * 16)
+
+        if radio >= 20:
+            pen2 = QPen(QColor(self._c_sec.red(), self._c_sec.green(), self._c_sec.blue(), 145))
+            pen2.setWidthF(max(1.1, radio * 0.032))
+            pen2.setCapStyle(Qt.PenCapStyle.RoundCap)
+            p.setPen(pen2)
+            r_orb2 = radio * 1.27
+            rect2 = QRectF(cx - r_orb2, cy - r_orb2, r_orb2 * 2, r_orb2 * 2)
+            p.drawArc(rect2, int((-deg * 22) % 360) * 16, 140 * 16)
+
+        # Núcleo bioluminiscente multicapa
+        grad_core = QRadialGradient(QPointF(cx - r_core * 0.25, cy - r_core * 0.28), r_core * 1.2)
+        c_centro = QColor("#FFFFFF")
+        c_centro.setAlpha(235)
+        grad_core.setColorAt(0.0, c_centro)
+        grad_core.setColorAt(0.28, self._c_prim)
+        grad_core.setColorAt(0.85, self._c_sec)
+        c_borde = QColor(self._c_sec).darker(140)
+        grad_core.setColorAt(1.0, c_borde)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(grad_core)
+        p.drawEllipse(QPointF(cx, cy), r_core, r_core)
+
+        # Vórtice cónico interior sutil
+        if radio >= 18:
+            conico = QConicalGradient(QPointF(cx, cy), deg * 30.0)
+            c_a = QColor(self._c_glow)
+            c_a.setAlpha(90)
+            c_b = QColor(self._c_sec)
+            c_b.setAlpha(15)
+            conico.setColorAt(0.0, c_a)
+            conico.setColorAt(0.5, c_b)
+            conico.setColorAt(1.0, c_a)
+            p.setBrush(conico)
+            p.drawEllipse(QPointF(cx, cy), r_core * 0.92, r_core * 0.92)
+
+        # Corona o pétalos suaves para emociones específicas en orbe grande
+        if radio >= 40 and self._pattern in ("crown", "bloom", "flare"):
+            punt = 8 if self._pattern == "flare" else 6
+            path = QPainterPath()
+            for i in range(punt * 2):
+                ang = (i * math.pi / punt) + self._fase * 0.4
+                r_p = r_core * (1.12 if i % 2 == 0 else 0.96)
+                px = cx + math.cos(ang) * r_p
+                py = cy + math.sin(ang) * r_p
+                if i == 0:
+                    path.moveTo(px, py)
+                else:
+                    path.lineTo(px, py)
+            path.closeSubpath()
+            c_fl = QColor(self._c_glow)
+            c_fl.setAlpha(65)
+            p.setPen(QPen(c_fl, 1.4))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawPath(path)
+
+        # Partículas orbitales en orbes medianos/grandes
+        if self._mostrar_particulas:
+            for pt in self._particulas:
+                ang = pt["ang"] + self._fase * pt["vel"]
+                dist = radio * (pt["dist"] + 0.08 * math.sin(self._fase * 1.4 + pt["fase"]))
+                if self._pattern == "rain":
+                    px = cx + math.cos(pt["ang"]) * radio * 0.9
+                    fall = ((self._fase * 0.45 + pt["fase"]) % 2.0) - 1.0
+                    py = cy + fall * radio * 1.2
+                elif self._pattern == "spark":
+                    px = cx + math.cos(ang) * dist * 1.1
+                    py = cy + math.sin(ang) * dist * 1.1 - abs(math.sin(self._fase + pt["fase"])) * 12
+                else:
+                    px = cx + math.cos(ang) * dist
+                    py = cy + math.sin(ang) * dist
+                alpha = int(120 + 100 * math.sin(self._fase * 2 + pt["fase"]))
+                c_pt = QColor(self._c_glow if int(pt["fase"]) % 2 == 0 else self._c_prim)
+                c_pt.setAlpha(max(30, min(230, alpha)))
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(c_pt)
+                p.drawEllipse(QPointF(px, py), pt["radio"], pt["radio"])
+
+        p.end()
+
+
+class _HardwareChip(QFrame):
+    def __init__(self, texto: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(10, 5, 10, 5)
+        lay.setSpacing(6)
+        self._dot = QLabel("●")
+        self._lbl = QLabel(texto)
+        self._lbl.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11.5px; font-weight: 500; background: transparent;")
+        lay.addWidget(self._dot)
+        lay.addWidget(self._lbl)
+        self.set_estado("pendiente")
+
+    def set_estado(self, estado: str) -> None:
+        color = {
+            "listo": SUCCESS,
+            "cargando": WARNING,
+            "iniciando": ACCENT,
+        }.get(estado, TEXT_MUTED)
+        self.setObjectName("HwChip")
+        self.setStyleSheet(
+            f"QFrame#HwChip {{ background-color: {BG_ELEVATED}; border: 1px solid {BORDER_SUBTLE}; border-radius: 11px; }}"
+        )
+        self._dot.setStyleSheet(f"color: {color}; font-size: 9px; background: transparent; border: none;")
+
+
+class SplashAtenea(QWidget):
+    """Splash screen animado con Orbe, chips de hardware y progreso /app/estado_carga."""
+
+    completado = Signal()
+
+    def __init__(self, api: Any, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.api = api
+        self._intentos = 0
+        self._cerrando = False
+        self.setWindowFlags(
+            Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.SplashScreen
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setFixedSize(660, 410)
+
+        raiz = QVBoxLayout(self)
+        raiz.setContentsMargins(16, 16, 16, 16)
+        card = QFrame()
+        card.setObjectName("SplashCard")
+        card.setStyleSheet(
+            f"QFrame#SplashCard {{ background-color: {BG_BASE}; border: 1px solid {BORDER_HOVER}; border-radius: 22px; }}"
+        )
+        raiz.addWidget(card)
+
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(32, 26, 32, 24)
+        lay.setSpacing(10)
+        lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        self.orbe = AteneaOrbWidget(112, mostrar_particulas=True)
+        self.orbe.set_emocion("serena")
+        lay.addWidget(self.orbe, 0, Qt.AlignmentFlag.AlignCenter)
+
+        titulo = QLabel("A T E N E A")
+        titulo.setStyleSheet(
+            f"color: {TEXT_PRIMARY}; font-size: 26px; font-weight: 800; letter-spacing: 5px; background: transparent;"
+        )
+        titulo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lay.addWidget(titulo)
+
+        sub = QLabel("Presencia local · 100 % en tu equipo")
+        sub.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12.5px; background: transparent;")
+        sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lay.addWidget(sub)
+
+        chips_row = QHBoxLayout()
+        chips_row.setSpacing(8)
+        chips_row.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._chip_gpu = _HardwareChip("RTX 3080 · 64 GB")
+        self._chip_llm = _HardwareChip("Qwen 3.6 35B")
+        self._chip_tts = _HardwareChip("XTTS-v2")
+        self._chip_stt = _HardwareChip("Whisper")
+        for c in (self._chip_gpu, self._chip_llm, self._chip_tts, self._chip_stt):
+            chips_row.addWidget(c)
+        lay.addSpacing(4)
+        lay.addLayout(chips_row)
+
+        prog_row = QHBoxLayout()
+        prog_row.setSpacing(12)
+        self.barra = QProgressBar()
+        self.barra.setRange(0, 100)
+        self.barra.setValue(10)
+        self.barra.setTextVisible(False)
+        self.barra.setFixedHeight(8)
+        self.barra.setStyleSheet(
+            f"QProgressBar {{ background-color: {BG_ELEVATED}; border-radius: 4px; border: none; }}"
+            f"QProgressBar::chunk {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {ACCENT}, stop:1 {CYAN}); border-radius: 4px; }}"
+        )
+        self.lbl_pct = QLabel("10 %")
+        self.lbl_pct.setStyleSheet(f"color: {CYAN}; font-size: 12.5px; font-weight: 700; min-width: 42px; background: transparent;")
+        prog_row.addWidget(self.barra, 1)
+        prog_row.addWidget(self.lbl_pct)
+        lay.addSpacing(8)
+        lay.addLayout(prog_row)
+
+        self.lbl_mensaje = QLabel("Iniciando servidores locales…")
+        self.lbl_mensaje.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12.5px; background: transparent;")
+        self.lbl_mensaje.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_mensaje.setWordWrap(True)
+        lay.addWidget(self.lbl_mensaje)
+
+        self._centrar()
+
+    def _centrar(self) -> None:
+        pantalla = self.screen()
+        if pantalla is not None:
+            geo = pantalla.availableGeometry()
+            self.move(
+                geo.x() + (geo.width() - self.width()) // 2,
+                geo.y() + (geo.height() - self.height()) // 2,
+            )
+
+    def aplicar_estado(self, datos: dict[str, Any]) -> bool:
+        """Actualiza barra, chips y devuelve True cuando debe desbloquearse."""
+        porcentaje = int(datos.get("porcentaje") or 0)
+        listo = bool(datos.get("listo"))
+        if not listo and porcentaje >= 90:
+            porcentaje = 88
+        self.barra.setValue(max(0, min(100, porcentaje)))
+        self.lbl_pct.setText(f"{self.barra.value()} %")
+        self.lbl_mensaje.setText(str(datos.get("mensaje") or "Cargando…"))
+
+        motores = datos.get("motores") if isinstance(datos.get("motores"), dict) else {}
+        estado_llm = str(motores.get("llama_server") or ("listo" if listo else "iniciando"))
+        estado_tts = str(motores.get("tts") or "cargando")
+        estado_stt = str(motores.get("stt") or "cargando")
+        self._chip_gpu.set_estado("listo" if listo else "cargando")
+        self._chip_llm.set_estado(estado_llm)
+        self._chip_tts.set_estado(estado_tts)
+        self._chip_stt.set_estado(estado_stt)
+        if listo:
+            self.orbe.set_emocion("alegre")
+
+        self._intentos += 1
+        return (listo and porcentaje >= 100) or self._intentos >= 240
+
+    def cerrar_suave(self) -> None:
+        if self._cerrando:
+            return
+        self._cerrando = True
+        self.orbe.set_animaciones_activas(False)
+        anim = QPropertyAnimation(self, b"windowOpacity", self)
+        anim.setDuration(180)
+        anim.setStartValue(1.0)
+        anim.setEndValue(0.0)
+        anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        anim.finished.connect(self._finalizar)
+        self._anim_cierre = anim
+        anim.start()
+
+    def _finalizar(self) -> None:
+        self.hide()
+        self.completado.emit()
+        self.deleteLater()
+
+
+class ModoEsferaDialog(QDialog):
+    """Modo Esfera a pantalla completa sincronizado con /orbe/estado y micrófono."""
+
+    def __init__(
+        self,
+        parent: QWidget | None,
+        *,
+        al_enviar: Callable[[str], None],
+        al_mic: Callable[[], None],
+    ) -> None:
+        super().__init__(parent)
+        self._al_enviar = al_enviar
+        self._al_mic = al_mic
+        self.setWindowTitle("Atenea · Modo Esfera")
+        self.setModal(False)
+        self.setStyleSheet("QDialog { background-color: #05040B; }")
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(36, 28, 36, 28)
+        lay.setSpacing(14)
+
+        top = QHBoxLayout()
+        self.lbl_emocion = QLabel("●  Serena")
+        self.lbl_emocion.setStyleSheet(
+            f"color: {CYAN}; font-size: 14px; font-weight: 700; background: {BG_SURFACE}; "
+            f"border: 1px solid {BORDER_SUBTLE}; border-radius: 14px; padding: 6px 14px;"
+        )
+        top.addWidget(self.lbl_emocion)
+        top.addStretch(1)
+        btn_salir = QPushButton("Salir de Esfera (Esc)")
+        btn_salir.setIcon(svg_icon("close", TEXT_PRIMARY, 16))
+        btn_salir.clicked.connect(self.close)
+        top.addWidget(btn_salir)
+        lay.addLayout(top)
+
+        lay.addStretch(1)
+        self.orbe = AteneaOrbWidget(340, mostrar_particulas=True)
+        lay.addWidget(self.orbe, 0, Qt.AlignmentFlag.AlignCenter)
+        lay.addStretch(1)
+
+        barra = QFrame()
+        barra.setStyleSheet(
+            f"QFrame {{ background-color: {BG_SURFACE}; border: 1px solid {BORDER_HOVER}; border-radius: 20px; }}"
+        )
+        barra.setMaximumWidth(720)
+        b_lay = QHBoxLayout(barra)
+        b_lay.setContentsMargins(12, 10, 12, 10)
+        b_lay.setSpacing(10)
+
+        self.btn_mic = QPushButton("Hablar")
+        self.btn_mic.setIcon(svg_icon("mic", TEXT_PRIMARY, 18))
+        self.btn_mic.clicked.connect(self._al_mic)
+        b_lay.addWidget(self.btn_mic)
+
+        self.entrada = QLineEdit()
+        self.entrada.setPlaceholderText("Háblale o escribe a Atenea…")
+        self.entrada.setMinimumWidth(360)
+        self.entrada.returnPressed.connect(self._enviar)
+        b_lay.addWidget(self.entrada, 1)
+
+        btn_send = QPushButton("Enviar")
+        btn_send.setProperty("variant", "primary")
+        btn_send.setIcon(svg_icon("send", "#FFFFFF", 16))
+        btn_send.clicked.connect(self._enviar)
+        b_lay.addWidget(btn_send)
+
+        lay.addWidget(barra, 0, Qt.AlignmentFlag.AlignCenter)
+        ayuda = QLabel("Escape para volver · Todo procesado 100 % en local")
+        ayuda.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px; background: transparent;")
+        ayuda.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lay.addWidget(ayuda)
+
+    def actualizar_orbe(self, emocion: str, color: str, etiqueta: str, restante: int) -> None:
+        self.orbe.set_emocion(emocion, color)
+        suf = f"  ·  ⏱ {restante}s" if restante > 0 else ""
+        self.lbl_emocion.setText(f"●  {etiqueta}{suf}")
+        self.lbl_emocion.setStyleSheet(
+            f"color: {color or CYAN}; font-size: 14px; font-weight: 700; background: {BG_SURFACE}; "
+            f"border: 1px solid {BORDER_SUBTLE}; border-radius: 14px; padding: 6px 14px;"
+        )
+
+    def marcar_grabando(self, grabando: bool) -> None:
+        if grabando:
+            self.btn_mic.setText("Detener")
+            self.btn_mic.setProperty("variant", "danger")
+            self.btn_mic.setIcon(svg_icon("mic_off", "#FFFFFF", 18))
+            self.orbe.set_emocion("escuchando")
+        else:
+            self.btn_mic.setText("Hablar")
+            self.btn_mic.setProperty("variant", "")
+            self.btn_mic.setIcon(svg_icon("mic", TEXT_PRIMARY, 18))
+        self.btn_mic.style().unpolish(self.btn_mic)
+        self.btn_mic.style().polish(self.btn_mic)
+
+    def _enviar(self) -> None:
+        txt = self.entrada.text().strip()
+        if not txt:
+            return
+        self.entrada.clear()
+        self._al_enviar(txt)
+        self.close()
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() == Qt.Key.Key_Escape:
+            self.close()
+            return
+        super().keyPressEvent(event)

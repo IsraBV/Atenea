@@ -382,8 +382,10 @@ class OverlayLocal:
         self._obs_expandido = False
         self._vision_expandido = False
         self._base_height = 54
-        self._obs_height = 160
-        self._vision_height = 148
+        self._obs_height = 168
+        self._vision_height = 162
+        self._qt_dock: Any = None
+        self._habilitado_api: bool = True
         self._vision_subframe: Any = None
         self._lbl_vision_resumen: Any = None
         self._mon_cards_frame: Any = None
@@ -420,7 +422,11 @@ class OverlayLocal:
         self._actividad_actual: str = ""
 
     def disponible(self) -> bool:
-        return tk is not None
+        try:
+            import PySide6.QtWidgets  # noqa: F401
+            return True
+        except Exception:
+            return tk is not None
 
     def iniciar(self) -> bool:
         if not self.disponible():
@@ -448,6 +454,13 @@ class OverlayLocal:
     def _aplicar_config(self, cfg: dict[str, Any] | None = None) -> None:
         if cfg is not None:
             self.config = cfg
+        if (
+            self._root is not None
+            and self._ui_thread is not None
+            and threading.current_thread() != self._ui_thread
+        ):
+            self._root.after(0, lambda: self._aplicar_config(None))
+            return
         dock = self._dock
         if dock is None:
             return
@@ -455,7 +468,11 @@ class OverlayLocal:
             dock.attributes("-topmost", bool(self._cfg("overlay_siempre_visible", True)))
             op = float(self._cfg("overlay_opacidad", 0.96))
             self._dock_target_alpha = max(0.3, min(1.0, op))
-            if hasattr(self, "_lbl_volumen_voz") and self._lbl_volumen_voz is not None:
+            if self._qt_dock is not None:
+                vol = int(self._cfg("tts_volumen", getattr(self, "_volumen_voz", 100)))
+                self._volumen_voz = vol
+                self._qt_dock.set_volumen(vol)
+            elif hasattr(self, "_lbl_volumen_voz") and self._lbl_volumen_voz is not None:
                 vol = int(self._cfg("tts_volumen", self._volumen_voz))
                 if vol != self._volumen_voz:
                     self._volumen_voz = vol
@@ -666,6 +683,11 @@ class OverlayLocal:
                 return
             self._cur_y = target_y
             self._dock_visible = mostrar
+            if not mostrar:
+                try:
+                    self._dock.withdraw()
+                except Exception:
+                    pass
 
         step()
 
@@ -673,18 +695,17 @@ class OverlayLocal:
         self._voz_activa = activo
         if activo:
             self._fin_voz_activa = time.time() + duracion
-            if self._status_dot is not None:
-                try:
-                    self._status_dot.config(fg="#35D07F")
-                except Exception:
-                    pass
         else:
             self._fin_voz_activa = 0.0
-            if self._status_dot is not None:
-                try:
-                    self._status_dot.config(fg=PURPLE)
-                except Exception:
-                    pass
+        if self._qt_dock is not None and self._root is not None:
+            grab = bool(self._grabando_voz)
+            self._root.after(0, lambda a=bool(activo), g=grab: self._qt_dock.set_voz_activa(a, g))
+            return
+        if self._status_dot is not None:
+            try:
+                self._status_dot.config(fg="#35D07F" if activo else PURPLE)
+            except Exception:
+                pass
 
     def _es_juego_o_cursor_capturado(self) -> bool:
         """Detecta si un juego está activo o el cursor está capturado/restringido en pantalla."""
@@ -758,7 +779,11 @@ class OverlayLocal:
             if self._obs_subframe is not None:
                 self._obs_subframe.pack_forget()
 
-        if self._vision_subframe is not None:
+        if self._qt_dock is not None:
+            self._qt_dock.mostrar_subpanel(self._vision_expandido, self._obs_expandido)
+            if self._vision_expandido:
+                self._actualizar_ui_monitores()
+        elif self._vision_subframe is not None:
             if self._vision_expandido:
                 self._vision_subframe.pack(fill="x", pady=(6, 2))
                 self._actualizar_ui_monitores()
@@ -774,7 +799,7 @@ class OverlayLocal:
             self._activar_lectura_pantalla()
 
     def _actualizar_boton_vision(self) -> None:
-        if self._btn_vision is None:
+        if self._qt_dock is None and self._btn_vision is None:
             return
         try:
             from app.voz import vision_local
@@ -782,38 +807,38 @@ class OverlayLocal:
             total = len(vision_local.obtener_telemetria().get("monitores", [])) or 3
             if visibles:
                 self._vision_activa = True
-                self._btn_vision.config(
-                    text=f"👁️ Visión: {len(visibles)}/{total}",
-                    bg="#059669",
-                    fg="#FFFFFF",
-                )
             elif self._vision_expandido:
                 self._vision_activa = True
-                self._btn_vision.config(
-                    text="👁️ Visión: Monitores",
-                    bg="#B45309",
-                    fg="#FEF3C7",
-                )
             else:
                 self._vision_activa = False
-                self._btn_vision.config(
-                    text="👁️ Visión: OFF",
-                    bg="#7F1D1D" if self._vision_expandido else BG_CARD,
-                    fg="#FECACA" if self._vision_expandido else TEXT_MUTED,
-                )
+
+            if self._qt_dock is not None:
+                self._qt_dock.actualizar_boton_vision(len(visibles), total, self._vision_expandido)
+            elif self._btn_vision is not None and hasattr(self._btn_vision, "config"):
+                if visibles:
+                    self._btn_vision.config(
+                        text=f"👁️ Visión: {len(visibles)}/{total}",
+                        bg="#059669",
+                        fg="#FFFFFF",
+                    )
+                elif self._vision_expandido:
+                    self._btn_vision.config(
+                        text="👁️ Visión: Monitores",
+                        bg="#B45309",
+                        fg="#FEF3C7",
+                    )
+                else:
+                    self._btn_vision.config(
+                        text="👁️ Visión: OFF",
+                        bg="#7F1D1D" if self._vision_expandido else BG_CARD,
+                        fg="#FECACA" if self._vision_expandido else TEXT_MUTED,
+                    )
         except Exception:
             pass
 
     def _actualizar_ui_monitores(self) -> None:
-        if self._mon_cards_frame is None:
+        if self._qt_dock is None and self._mon_cards_frame is None:
             return
-        for w in self._mon_cards_frame.winfo_children():
-            try:
-                w.destroy()
-            except Exception:
-                pass
-        self._mon_card_btns.clear()
-
         try:
             from app.voz import vision_local
             tel = vision_local.obtener_telemetria()
@@ -822,6 +847,18 @@ class OverlayLocal:
         except Exception:
             monitores = []
             visibles = set()
+
+        if self._qt_dock is not None:
+            self._qt_dock.actualizar_monitores(monitores, visibles)
+            self._actualizar_boton_vision()
+            return
+
+        for w in self._mon_cards_frame.winfo_children():
+            try:
+                w.destroy()
+            except Exception:
+                pass
+        self._mon_card_btns.clear()
 
         total = len(monitores) or 3
         activos_cnt = len([i for i in range(total) if i in visibles])
@@ -954,6 +991,8 @@ class OverlayLocal:
     def _toggle_modo_stream(self) -> None:
         """Alterna entre Modo Captura Manual y Modo Transmisión En Vivo adaptativo."""
         self._vision_modo_en_vivo = not getattr(self, "_vision_modo_en_vivo", False)
+        if self._qt_dock is not None:
+            self._qt_dock.actualizar_modo_stream(self._vision_modo_en_vivo)
         if self._vision_modo_en_vivo:
             self._activar_lectura_pantalla()
             if self._btn_modo_stream is not None:
@@ -963,7 +1002,7 @@ class OverlayLocal:
                     fg="#FFFFFF",
                     activebackground="#DC2626",
                 )
-            self.mostrar("🔴 Transmisión en vivo activada: Atenea ve tus pantallas en tiempo real", color="#34D399")
+            self.mostrar("Transmisión en vivo activada: Atenea ve tus pantallas", color="#34D399")
             self._iniciar_bucle_stream_en_vivo()
         else:
             if self._btn_modo_stream is not None:
@@ -973,7 +1012,7 @@ class OverlayLocal:
                     fg="#A78BFA",
                     activebackground=PURPLE,
                 )
-            self.mostrar("📸 Modo Captura Manual activado (Atenea solo captura cuando lo solicites)", color="#C4B5FD")
+            self.mostrar("Modo Captura Manual activado", color="#C4B5FD")
 
     def _iniciar_bucle_stream_en_vivo(self) -> None:
         """Mantiene un bucle en segundo plano que actualiza fotogramas adaptativos de las pantallas verdes."""
@@ -1037,7 +1076,11 @@ class OverlayLocal:
             if self._vision_subframe is not None:
                 self._vision_subframe.pack_forget()
             self._actualizar_boton_vision()
-        if self._obs_subframe is not None:
+        if self._qt_dock is not None:
+            self._qt_dock.mostrar_subpanel(self._vision_expandido, self._obs_expandido)
+            if self._obs_expandido:
+                self._actualizar_escenas_obs()
+        elif self._obs_subframe is not None:
             if self._obs_expandido:
                 self._obs_subframe.pack(fill="x", pady=(6, 2))
                 self._actualizar_escenas_obs()
@@ -1064,6 +1107,9 @@ class OverlayLocal:
                 return
 
             def actualizar_ui() -> None:
+                if self._qt_dock is not None:
+                    self._qt_dock.actualizar_escenas_obs(escenas, escena_actual, conectado)
+                    return
                 if self._obs_sc_row is None:
                     return
                 for w in self._obs_sc_row.winfo_children():
@@ -1818,7 +1864,94 @@ class OverlayLocal:
                 elif not presionado:
                     presionado_prev = False
 
-    def _run(self) -> None:
+    def _abrir_ventana_principal(self) -> None:
+        token = self._token or _leer_token()
+        def _t() -> None:
+            if token:
+                r = _api_post(self._base, "/app/mostrar", token, {}, timeout=2.0)
+                if isinstance(r, dict) and r.get("ok"):
+                    return
+            try:
+                webbrowser.open(self._base)
+            except Exception:
+                pass
+        threading.Thread(target=_t, daemon=True, name="atenea-overlay-abrir").start()
+
+    def _cambiar_volumen_delta(self, delta: int) -> None:
+        nuevo = max(0, min(100, getattr(self, "_volumen_voz", 100) + delta))
+        self._volumen_voz = nuevo
+        if self._qt_dock is not None:
+            self._qt_dock.set_volumen(nuevo)
+        self._guardar_volumen_async(nuevo)
+
+    def _construir_dock_qt(self) -> Any:
+        from app.ui.overlay_dock import DockOverlayQt
+
+        self._volumen_voz = max(0, min(100, int(self._cfg("tts_volumen", 100))))
+        en_juego = self._perfil_solicitado == perfiles_qwen.JUEGO
+        dock = DockOverlayQt(
+            volumen_inicial=self._volumen_voz,
+            texto_perfil=self._texto_perfil(),
+            en_juego=en_juego,
+            al_abrir_app=self._abrir_ventana_principal,
+            al_parar=self._interrumpir_atenea,
+            al_toggle_obs=self._toggle_obs_panel,
+            al_toggle_vision=self._toggle_vision,
+            al_cambiar_volumen=self._cambiar_volumen_delta,
+            al_accion_obs=self._ejecutar_accion_obs,
+            al_actualizar_obs=self._actualizar_escenas_obs,
+            al_comentar_partida=self._comentar_partida_directo,
+            al_toggle_modo_stream=self._toggle_modo_stream,
+            al_chat_lg=self._hablar_con_seguidores_lg,
+            al_actualizar_monitores=self._actualizar_ui_monitores,
+            al_ver_todos=self._activar_todos_monitores,
+            al_ocultar_todos=self._bloquear_todos_monitores,
+            al_toggle_monitor=self._toggle_monitor_click,
+        )
+        self._qt_dock = dock
+        self._status_label = dock.status_label
+        self._onda_canvas = None
+        self._posicionar_dock(dock, oculto=True)
+        dock.attributes("-alpha", 0.0)
+        dock.withdraw()
+        try:
+            self._actualizar_escenas_obs()
+        except Exception:
+            pass
+        return dock
+
+    def ejecutar_en_hilo_principal(self) -> None:
+        """Ejecuta el bucle gráfico (Qt en el hilo principal, o Tkinter si Qt falta)."""
+        try:
+            from PySide6.QtWidgets import QApplication
+
+            from app.ui.overlay_dock import RootQtAdapter
+            from app.ui.theme import construir_qss
+            tiene_qt = True
+        except Exception:
+            tiene_qt = False
+
+        if tiene_qt:
+            app = QApplication.instance()
+            if app is None:
+                app = QApplication(["AteneaOverlay"])
+            app.setStyle("Fusion")
+            app.setStyleSheet(construir_qss())
+            root = RootQtAdapter(app)
+            self._ui_thread = threading.current_thread()
+            self._root = root
+            self._dock = self._construir_dock_qt()
+            self._aplicar_config(self.config)
+            self._iniciar_hilos_y_loops(root)
+            try:
+                app.exec()
+            except Exception:
+                pass
+            return
+
+        self._run_tk()
+
+    def _run_tk(self) -> None:
         if tk is None:
             return
         self._ui_thread = threading.current_thread()
@@ -1833,7 +1966,19 @@ class OverlayLocal:
 
         self._dock = self._construir_dock(root)
         self._aplicar_config(self.config)
+        self._iniciar_hilos_y_loops(root)
+        try:
+            root.mainloop()
+        except Exception:
+            pass
 
+    def _run(self) -> None:
+        if threading.current_thread() is threading.main_thread():
+            self.ejecutar_en_hilo_principal()
+            return
+        self._run_tk()
+
+    def _iniciar_hilos_y_loops(self, root: Any) -> None:
         # Iniciar escucha de tecla PTT global en Windows
         threading.Thread(target=self._loop_hotkey_ptt, daemon=True, name="atenea-overlay-ptt").start()
         # Iniciar bucle de curiosidad proactiva
@@ -1845,6 +1990,26 @@ class OverlayLocal:
             self._mostrar_dock()
         except Exception:
             pass
+
+        def tick_orbe() -> None:
+            if self._stop.is_set():
+                return
+            if self._qt_dock is not None and self._dock_visible:
+                token = self._token or _leer_token()
+                if token:
+                    def _fetch() -> None:
+                        est = _api_get(self._base, "/orbe/estado", token)
+                        if isinstance(est, dict) and self._root is not None:
+                            emo = str(est.get("emocion") or "serena")
+                            col = str(est.get("color") or "")
+                            self._root.after(0, lambda e=emo, c=col: self._qt_dock.set_emocion_orbe(e, c))
+                    threading.Thread(target=_fetch, daemon=True, name="atenea-ov-orbe").start()
+            try:
+                root.after(1500, tick_orbe)
+            except Exception:
+                pass
+
+        root.after(600, tick_orbe)
 
         def tick_onda() -> None:
             if self._stop.is_set():
@@ -1898,15 +2063,21 @@ class OverlayLocal:
         def tick_perfil() -> None:
             if self._stop.is_set():
                 return
-            lbl = self._lbl_perfil
-            if lbl is not None:
+            en_juego = self._perfil_solicitado == perfiles_qwen.JUEGO
+            texto = self._texto_perfil()
+            if self._qt_dock is not None:
                 try:
-                    en_juego = self._perfil_solicitado == perfiles_qwen.JUEGO
-                    texto = self._texto_perfil()
-                    if lbl.cget("text") != texto:
-                        lbl.config(text=texto, fg=SUCCESS if en_juego else PURPLE_SOFT)
-                except Exception:  # noqa: BLE001, S110  # nosec B110 - la etiqueta nunca tumba el overlay
+                    self._qt_dock.set_perfil(texto, en_juego)
+                except Exception:  # noqa: BLE001, S110  # nosec B110
                     pass
+            else:
+                lbl = self._lbl_perfil
+                if lbl is not None:
+                    try:
+                        if lbl.cget("text") != texto:
+                            lbl.config(text=texto, fg=SUCCESS if en_juego else PURPLE_SOFT)
+                    except Exception:  # noqa: BLE001, S110  # nosec B110 - la etiqueta nunca tumba el overlay
+                        pass
             try:
                 root.after(1000, tick_perfil)
             except Exception:  # noqa: BLE001, S110  # nosec B110
@@ -1925,6 +2096,11 @@ class OverlayLocal:
                 return
 
             try:
+                if not getattr(self, "_habilitado_api", True):
+                    if self._target_visible:
+                        self._ocultar_dock()
+                    root.after(250, tick)
+                    return
                 modo_lectura = bool(getattr(self, "_vision_lectura_oculta", False))
                 bloquear_juegos = bool(self._cfg("overlay_bloquear_juegos", True))
                 if bloquear_juegos and self._es_juego_o_cursor_capturado():
@@ -2025,9 +2201,8 @@ class OverlayLocal:
             except Exception:
                 pass
 
-        root.after(40, tick)
         try:
-            root.mainloop()
+            root.after(40, tick)
         except Exception:
             pass
 
@@ -2054,12 +2229,18 @@ class OverlayLocal:
 
         full_text = f"{prefijo}{limpio}"
 
+        def _aplicar_lbl(txt: str, c: str) -> None:
+            if self._qt_dock is not None:
+                self._qt_dock.set_status(txt, c)
+            else:
+                lbl.config(text=txt, fg=c)
+
         def paso(i: int) -> None:
             if anim_id != self._subtitulo_anim_id or self._root is None:
                 return
             if i <= len(full_text):
                 try:
-                    lbl.config(text=full_text[:i], fg=color)
+                    _aplicar_lbl(full_text[:i], color)
                 except Exception:
                     pass
                 if i < len(full_text):
@@ -2069,7 +2250,7 @@ class OverlayLocal:
             root.after(0, lambda: paso(1))
         except Exception:
             try:
-                lbl.config(text=full_text, fg=color)
+                _aplicar_lbl(full_text, color)
             except Exception:
                 pass
 
@@ -2077,14 +2258,21 @@ class OverlayLocal:
         self._subtitulo_anim_id += 1  # Cancela animación de subtítulo previa
         msg = (texto or "").strip()[:140] or "Atenea lista"
         lbl = self._status_label
-        if lbl is None or self._root is None:
+        if (lbl is None and self._qt_dock is None) or self._root is None:
             return
         col = color or TEXT_MUTED
+
+        def _set(m: str = msg, c: str = col) -> None:
+            if self._qt_dock is not None:
+                self._qt_dock.set_status(m, c)
+            elif lbl is not None:
+                lbl.config(text=m, fg=c)
+
         try:
-            self._root.after(0, lambda m=msg, c=col: lbl.config(text=m, fg=c))
+            self._root.after(0, _set)
         except Exception:
             try:
-                lbl.config(text=msg, fg=col)
+                _set()
             except Exception:
                 pass
 
@@ -2413,7 +2601,8 @@ def _liberar_instancia_unica(sock: Any) -> None:
 
 
 def main() -> int:
-    if tk is None:
+    overlay = OverlayLocal()
+    if not overlay.disponible():
         return 1
     bloqueo = _adquirir_instancia_unica()
     if bloqueo is None:
@@ -2431,20 +2620,29 @@ def main() -> int:
     except Exception:
         pass
 
-    overlay = OverlayLocal()
-    visible = False
-    ultimo = ""
-    fallos_consecutivos = 0
-    servidor_detectado = False
+    overlay._base = base
+    overlay._token = token
+    # Lectura inicial síncrona para abrir con la configuración real desde el frame 0
+    if token:
+        try:
+            est_ini = _api_get(base, "/voz/overlay", token)
+            if isinstance(est_ini, dict):
+                overlay.config = est_ini.get("voz") or {}
+                overlay.registrar_perfil(est_ini.get("perfil"))
+                overlay._habilitado_api = bool(overlay.config.get("overlay_habilitado", True))
+        except Exception:
+            pass
 
-    try:
-        while True:
-            # Si el proceso padre de Atenea ya no existe, apagar de inmediato
+    def _bucle_polling() -> None:
+        nonlocal token
+        ultimo = ""
+        while not overlay._stop.is_set():
             if padre_pid is not None:
                 try:
                     import psutil
                     if not psutil.pid_exists(padre_pid):
                         print(f"Proceso padre de Atenea (PID {padre_pid}) no existe. Cerrando overlay.")
+                        overlay.detener()
                         break
                 except Exception:
                     pass
@@ -2454,50 +2652,35 @@ def main() -> int:
             estado = _api_get(base, "/voz/overlay", token) if token else None
 
             if estado is None:
-                fallos_consecutivos += 1
-                # Si se conoce el PID del proceso padre y este ya no existe, cerrar inmediatamente.
-                # Si el proceso padre aún existe, NO cerrar el overlay aunque la API esté momentáneamente ocupada.
                 if padre_pid is not None:
                     try:
                         import psutil
                         if not psutil.pid_exists(padre_pid):
                             print(f"Proceso padre (PID {padre_pid}) terminado. Cerrando overlay.")
+                            overlay.detener()
                             break
                     except Exception:
                         pass
-                # No auto-cerrar por fallos transitorios de red o alta carga del LLM/TTS
                 time.sleep(1.0)
                 continue
-            else:
-                servidor_detectado = True
-                fallos_consecutivos = 0
-                # Actividad real de la API: chat, voz o trabajo en curso.
-                overlay.registrar_actividad_api(
-                    float(estado.get("ultima_interaccion") or 0.0),
-                    bool(estado.get("ocupado")),
-                )
+
+            overlay.registrar_actividad_api(
+                float(estado.get("ultima_interaccion") or 0.0),
+                bool(estado.get("ocupado")),
+            )
 
             voz = estado.get("voz") or {}
             habilitado = bool(voz.get("overlay_habilitado", True))
+            overlay._habilitado_api = habilitado
             if not habilitado:
-                if visible:
-                    overlay.detener()
-                    visible = False
-                    overlay = OverlayLocal()
                 time.sleep(1.2)
                 continue
 
-            overlay.config = voz
             overlay.registrar_perfil(estado.get("perfil"))
             overlay._base = base
             overlay._token = token
-            if not visible:
-                overlay.iniciar()
-                visible = True
-                time.sleep(0.2)
             overlay._aplicar_config(voz)
 
-            # Sincronizar actividad de voz
             if estado.get("voz_activa"):
                 overlay.activar_voz(True, duracion=3.5)
 
@@ -2511,6 +2694,11 @@ def main() -> int:
                 overlay.mostrar(msg)
                 ultimo = msg
             time.sleep(0.8)
+
+    threading.Thread(target=_bucle_polling, daemon=True, name="atenea-overlay-poll").start()
+
+    try:
+        overlay.ejecutar_en_hilo_principal()
     except KeyboardInterrupt:
         pass
     finally:

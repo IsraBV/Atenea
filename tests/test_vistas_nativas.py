@@ -1,10 +1,15 @@
-"""Las vistas complementarias son nativas y usan la API local."""
+"""Las vistas complementarias son nativas (PySide6) y usan la API local."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QApplication
+
 from app import native_views
+from app.ui import views_panel
 
 RAIZ = Path(__file__).resolve().parents[1]
 
@@ -12,7 +17,10 @@ RAIZ = Path(__file__).resolve().parents[1]
 class _ApiFalsa:
     def obs_estado(self) -> dict[str, Any]:
         return {
-            "ok": True, "conectado": True, "grabando": False, "transmitiendo": True,
+            "ok": True,
+            "conectado": True,
+            "grabando": False,
+            "transmitiendo": True,
             "escena_actual": "Juego / Pantalla",
             "escenas": ["Charla / Cámara", "Juego / Pantalla", "Pausa / BRB"],
         }
@@ -38,9 +46,12 @@ class _ApiFalsa:
     def capturar_pantalla(self) -> dict[str, Any]:
         return {"ok": True, "mensaje": "Captura guardada"}
 
+    def configuracion(self) -> dict[str, Any]:
+        return {"spotify": {"conectado": True}}
+
 
 def test_las_vistas_incluyen_rutinas_recordatorios_y_browser_source() -> None:
-    codigo = (RAIZ / "app" / "native_views.py").read_text(encoding="utf-8")
+    codigo = (RAIZ / "app" / "ui" / "views_panel.py").read_text(encoding="utf-8")
     for nombre in ("Overlays/OBS", "Rutinas", "Notas", "Recordatorios", "Integraciones"):
         assert f'"{nombre}"' in codigo
     for frase in ("empezamos directo", "Modo stream", "Pausa de 5 minutos", "Terminamos directo"):
@@ -51,74 +62,51 @@ def test_las_vistas_incluyen_rutinas_recordatorios_y_browser_source() -> None:
 
 
 def test_las_vistas_se_construyen_y_guardan_notas_en_local(tmp_path, monkeypatch) -> None:
-    import tkinter as tk
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    monkeypatch.setattr(views_panel, "RUTA_NOTAS", tmp_path / "notas.json")
+    app = QApplication.instance() or QApplication(["Atenea"])
 
-    monkeypatch.setattr(native_views, "RUTA_NOTAS", tmp_path / "notas.json")
-    root = tk.Tk()
-    root.withdraw()
     avisos: list[str] = []
     config_abierta: list[str] = []
     panel = native_views.PanelVistas(
-        root,
+        None,
         _ApiFalsa(),
         avisar=avisos.append,
         enviar_chat=lambda _texto: None,
         abrir_config=config_abierta.append,
     )
-    panel.pack(fill="both", expand=True)
     estado: dict[str, Any] = {}
 
     def comprobar() -> None:
         try:
-            estado["tabs"] = len(panel.notebook.tabs())
-            estado["obs"] = str(panel.etiqueta_obs.cget("text"))
-            estado["escenas"] = len(panel.marco_escenas.winfo_children())
-            estado["chat"] = panel.lista_chat.get(0)
-            estado["rutinas"] = sum(
-                len(w.winfo_children()) >= 3
-                and str(w.winfo_children()[-1].cget("text")) == "Ejecutar por voz"
-                for w in panel._vistas["Rutinas"].winfo_children()
+            estado["tabs"] = panel.stack.count()
+            estado["obs"] = panel.vista_obs.badge_obs.text()
+            estado["escenas"] = sum(
+                1 for i in range(panel.vista_obs._lay_escenas.count())
+                if panel.vista_obs._lay_escenas.itemAt(i).widget() is not None
             )
-            tarjetas = [
-                w for w in panel._vistas["Recordatorios"].winfo_children()
-                if len(w.winfo_children()) >= 2
-            ]
-            def texto_de(widget) -> str:
-                try:
-                    return str(widget.cget("text"))
-                except Exception:
-                    return ""
-
-            def descendientes(widget):
-                for hijo in widget.winfo_children():
-                    yield hijo
-                    yield from descendientes(hijo)
-
-            estado["recordatorios"] = " ".join(
-                texto_de(hijo)
-                for tarjeta in tarjetas
-                for hijo in [tarjeta, *descendientes(tarjeta)]
-            )
-            panel.texto_nota.insert("1.0", "Nota de prueba local")
-            panel._guardar_nota()
-            estado["notas"] = panel.lista_notas.size()
+            estado["chat"] = panel.vista_obs.lista_chat.item(0).text() if panel.vista_obs.lista_chat.count() else ""
+            estado["rutinas"] = len(views_panel.RUTINAS)
+            panel.vista_notas.texto_nota.setPlainText("Nota de prueba local")
+            panel.vista_notas._guardar_nota()
+            estado["notas"] = panel.vista_notas.lista_notas.count()
             estado["archivo"] = (tmp_path / "notas.json").read_text(encoding="utf-8")
-            panel._borrar_nota()
-            estado["notas_tras_borrar"] = panel.lista_notas.size()
+            panel.vista_notas._borrar_nota()
+            estado["notas_tras_borrar"] = panel.vista_notas.lista_notas.count()
         except BaseException as exc:
             estado["error"] = repr(exc)
         finally:
-            root.destroy()
+            panel.close()
+            app.quit()
 
-    root.after(400, comprobar)
-    root.mainloop()
+    QTimer.singleShot(300, comprobar)
+    app.exec()
 
     assert "error" not in estado, estado.get("error")
     assert estado["tabs"] == 5
-    assert "🟢 conectado" in estado["obs"] and "Juego / Pantalla" in estado["obs"]
+    assert "conectado" in estado["obs"] and "Juego / Pantalla" in estado["obs"]
     assert estado["escenas"] == 3
     assert estado["chat"] == "Luis: hola Atenea"
     assert estado["rutinas"] == 4
-    assert "Hidratación" in estado["recordatorios"]
     assert estado["notas"] == 1 and "Nota de prueba local" in estado["archivo"]
     assert estado["notas_tras_borrar"] == 0

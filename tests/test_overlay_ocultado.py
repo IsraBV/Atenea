@@ -70,3 +70,98 @@ def test_toggle_vision_auto_vs_usuario(monkeypatch: Any) -> None:
     assert ov._vision_expandido is False
     assert ov._vision_lectura_oculta is False
     assert ocultados == [True]
+
+
+def test_dock_overlay_qt_estados_y_auto_pausa() -> None:
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+
+    from app.ui.overlay_dock import DockOverlayQt
+    from app.ui.theme import construir_qss
+
+    app = QApplication.instance() or QApplication(["AteneaOverlayTest"])
+    app.setStyle("Fusion")
+    app.setStyleSheet(construir_qss())
+
+    dock = DockOverlayQt(
+        volumen_inicial=80,
+        texto_perfil="Trabajo",
+        en_juego=False,
+        al_abrir_app=lambda: None,
+        al_parar=lambda: None,
+        al_toggle_obs=lambda: None,
+        al_toggle_vision=lambda: None,
+        al_cambiar_volumen=lambda _d: None,
+        al_accion_obs=lambda _t, _p: None,
+        al_actualizar_obs=lambda: None,
+        al_comentar_partida=lambda: None,
+        al_toggle_modo_stream=lambda: None,
+        al_chat_lg=lambda: None,
+        al_actualizar_monitores=lambda: None,
+        al_ver_todos=lambda: None,
+        al_ocultar_todos=lambda: None,
+        al_toggle_monitor=lambda _i: None,
+    )
+    dock.geometry("820x54+100+8")
+    assert dock.winfo_width() == 820
+    assert dock.winfo_height() == 54
+
+    dock.actualizar_monitores(
+        [{"nombre": "Principal"}, {"nombre": "LG"}], {0}
+    )
+    dock.actualizar_boton_vision(1, 2, True)
+    assert dock.btn_vision.text() == "Visión: 1/2"
+
+    dock.actualizar_escenas_obs(["Charla", "Juego"], "Juego", True)
+    dock.show()
+    dock.mostrar_subpanel(vision=False, obs=True)
+    assert dock.panel_obs.isVisible() is True
+    assert dock.panel_vision.isVisible() is False
+
+    dock.set_emocion_orbe("curiosa", "#34d399")
+    dock.set_perfil("Juego", True)
+    assert not dock.orbe._timer.isActive()
+    assert not dock.onda._timer.isActive()
+    dock.close()
+
+
+def test_animacion_mostrar_overlay_qt_llega_a_visible(monkeypatch: Any) -> None:
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication
+
+    from app.ui.overlay_dock import RootQtAdapter
+    from app.ui.theme import construir_qss
+    from app.voz import overlay_local
+
+    monkeypatch.setattr(
+        overlay_local, "_obtener_dimensiones_pantalla", lambda root=None: (1920, 1080)
+    )
+    app = QApplication.instance() or QApplication(["AteneaOverlayAnim"])
+    app.setStyle("Fusion")
+    app.setStyleSheet(construir_qss())
+
+    ov = overlay_local.OverlayLocal({"overlay_posicion": "top-center"})
+    ov._root = RootQtAdapter(app)
+    ov._dock = ov._construir_dock_qt()
+    ov._mostrar_dock()
+
+    estado: dict[str, Any] = {}
+
+    def comprobar() -> None:
+        estado["visible"] = ov._dock_visible
+        estado["alpha"] = float(ov._dock.attributes("-alpha") or 0.0)
+        estado["y"] = int(ov._dock.y())
+        ov._dock.close()
+        app.quit()
+
+    QTimer.singleShot(350, comprobar)
+    app.exec()
+
+    assert estado["visible"] is True
+    assert estado["alpha"] > 0.8
+    assert estado["y"] == 8

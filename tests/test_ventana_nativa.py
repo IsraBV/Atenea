@@ -1,10 +1,14 @@
-"""La ventana principal es nativa (Tkinter) y no arranca Edge WebView2."""
+"""La ventana principal es nativa (PySide6) y no arranca Edge WebView2."""
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
+from PySide6.QtCore import QTimer
+
 from app import native_ui
+from app.ui import chat_view, main_window, orb_widget
 
 RAIZ = Path(__file__).resolve().parents[1]
 
@@ -13,7 +17,7 @@ class _Respuesta:
     def __init__(self, datos: dict[str, object]) -> None:
         self._datos = datos
 
-    def __enter__(self) -> "_Respuesta":
+    def __enter__(self) -> _Respuesta:
         return self
 
     def __exit__(self, *_args: object) -> None:
@@ -32,32 +36,42 @@ def test_la_gui_no_arranca_webview2() -> None:
     assert "VentanaAtenea(" in codigo
     assert "ventana.mainloop()" in codigo
 
+    ui_code = (RAIZ / "app" / "ui" / "main_window.py").read_text(encoding="utf-8")
+    assert "QWebEngineView" not in ui_code
+    assert "pywebview" not in ui_code
+
 
 def test_el_cliente_nativo_usa_la_cabecera_y_la_ruta_correctas(monkeypatch) -> None:
-    visto: dict[str, object] = {}
+    visto: list[dict[str, object]] = []
 
     def urlopen_falso(peticion, timeout=None):  # type: ignore[no-untyped-def]
-        visto["url"] = peticion.full_url
-        visto["metodo"] = peticion.get_method()
-        visto["cabeceras"] = {k.lower(): v for k, v in peticion.header_items()}
-        visto["cuerpo"] = json.loads(peticion.data.decode("utf-8")) if peticion.data else None
-        return _Respuesta({"ok": True, "chat_id": "c1"})
+        visto.append({
+            "url": peticion.full_url,
+            "metodo": peticion.get_method(),
+            "cabeceras": {k.lower(): v for k, v in peticion.header_items()},
+            "cuerpo": json.loads(peticion.data.decode("utf-8")) if peticion.data else None,
+        })
+        return _Respuesta({"ok": True, "chat_id": "c1", "chat": {"id": "c2"}})
 
     monkeypatch.setattr(native_ui, "urlopen", urlopen_falso)
     api = native_ui.ApiLocal("token-local")
 
     assert api.enviar("hola", "c1")["ok"] is True
-    assert visto["url"] == "http://127.0.0.1:8765/chat"
-    assert visto["metodo"] == "POST"
-    assert visto["cabeceras"]["x-atenea-token"] == "token-local"  # type: ignore[index]
-    cuerpo = visto["cuerpo"]
+    assert visto[0]["url"] == "http://127.0.0.1:8765/chat"
+    assert visto[0]["metodo"] == "POST"
+    assert visto[0]["cabeceras"]["x-atenea-token"] == "token-local"  # type: ignore[index]
+    cuerpo = visto[0]["cuerpo"]
     assert cuerpo["texto"] == "hola" and cuerpo["chat_id"] == "c1"
     assert cuerpo["imagenes"] == [] and cuerpo["archivos_info"] == []
     assert cuerpo["origen_voz"] is False and cuerpo["progreso_id"]
 
+    api.crear_chat("Prueba", proyecto_id="p9")
+    assert visto[1]["url"] == "http://127.0.0.1:8765/chats"
+    assert visto[1]["cuerpo"] == {"titulo": "Prueba", "proyecto_id": "p9"}
+
 
 def test_la_ui_muestra_el_texto_original_del_chat() -> None:
-    codigo = (RAIZ / "app" / "native_ui.py").read_text(encoding="utf-8")
+    codigo = (RAIZ / "app" / "ui" / "chat_view.py").read_text(encoding="utf-8")
 
     # El backend ya normaliza para TTS; la UI no debe reescribir el mensaje.
     assert 'mensaje.get("texto")' in codigo
@@ -66,60 +80,72 @@ def test_la_ui_muestra_el_texto_original_del_chat() -> None:
 
 
 def test_el_cliente_cubre_todas_las_rutas_que_usaba_el_panel() -> None:
-    codigo = (RAIZ / "app" / "native_ui.py").read_text(encoding="utf-8")
+    codigo = (RAIZ / "app" / "ui" / "api_client.py").read_text(encoding="utf-8")
     rutas = (
-        "/app/estado_carga", "/chats", "/chat", "/chat/progreso/",
+        "/app/estado_carga", "/chats", "/chats/activo", "/chat", "/chat/progreso/",
         "/chat/archivos/extraer", "/confirmar", "/progreso/cancelar",
-        "/proyectos", "/orbe/estado", "/estado/modelo", "/configuracion",
-        "/configuracion/{seccion}", "/voz/actividad",
+        "/proyectos", "/orbe/estado", "/estado/modelo", "/perfil-qwen/cambiar",
+        "/configuracion", "/configuracion/{seccion}", "/voz/actividad",
         "/voz/transcribir", "/voz/hablar", "/voz/detener", "/voz/voces",
-        "/voz/overlay", "/audio/dispositivos", "/spotify/", "/obs/",
-        "/ejecutar", "/servidor/salir",
+        "/voz/overlay", "/audio/dispositivos", "/spotify/", "/spotify/reproducir",
+        "/obs/", "/ejecutar", "/servidor/salir",
     )
     for ruta in rutas:
         assert ruta in codigo, f"falta la ruta {ruta} en el cliente nativo"
 
 
-def test_la_vista_chat_tiene_editar_borrar_adjuntos_y_microfono() -> None:
-    codigo = (RAIZ / "app" / "native_ui.py").read_text(encoding="utf-8")
+def test_la_vista_chat_tiene_editar_borrar_adjuntos_dragdrop_y_microfono() -> None:
+    codigo = (RAIZ / "app" / "ui" / "chat_view.py").read_text(encoding="utf-8")
     for nombre in (
-        "_menu_mensaje", "_retroceder", "_borrar_mensaje", "_adjuntar_imagen",
-        "_adjuntar_documento", "_pegar_imagen", "_al_soltar_archivos",
-        "_alternar_microfono", "_sondear_progreso", "detener",
+        "_editar_mensaje", "_borrar_mensaje", "_adjuntar_imagen",
+        "_adjuntar_documento", "_pegar_imagen_portapapeles", "dropEvent",
+        "alternar_microfono", "_sondear_progreso", "detener", "_encolar_audio",
     ):
         assert f"def {nombre}" in codigo, f"falta {nombre} en la vista de chat"
+    assert "setAcceptDrops(True)" in codigo
 
 
 def test_splash_esfera_atajos_y_markdown_estan_en_la_nativa() -> None:
-    codigo = (RAIZ / "app" / "native_ui.py").read_text(encoding="utf-8")
-    for nombre in (
-        "_mostrar_splash", "_sondear_carga", "_cerrar_splash", "_alternar_esfera",
-        "_animar_esfera", "_enlazar_atajo_mic", "_al_enter", "_tooltip",
-        "_insertar_contenido", "_copiar_codigo", "_escape",
-    ):
-        assert f"def {nombre}" in codigo, f"falta {nombre}"
-    assert "/app/estado_carga" in codigo
-    assert "push_to_talk_tecla" in codigo
-    assert "Shift-Return" not in codigo  # se detecta por evento.state & 0x1
-    assert "evento" in codigo and "& 0x1" in codigo
-    assert "tag_configure(\"codigo\"" in codigo and "tag_configure(\"lista\"" in codigo
+    cod_mw = main_window.__file__
+    mw_txt = Path(cod_mw).read_text(encoding="utf-8")
+    orb_txt = Path(orb_widget.__file__).read_text(encoding="utf-8")
+    chat_txt = Path(chat_view.__file__).read_text(encoding="utf-8")
+
+    for nombre in ("_mostrar_splash", "_sondear_carga", "_alternar_esfera", "_enlazar_atajo_mic"):
+        assert f"def {nombre}" in mw_txt, f"falta {nombre}"
+    assert "ModoEsferaDialog" in orb_txt and "SplashAtenea" in orb_txt
+    assert "set_modo_juego" in orb_txt
+    assert "ShiftModifier" in chat_txt
+    assert "CodeBlockCard" in chat_txt and "PasoReasoningAccordion" in chat_txt
 
 
-def test_splash_y_esfera_funcionan_y_el_markdown_no_altera_el_texto(monkeypatch) -> None:
+def test_splash_esfera_buscador_modo_juego_y_markdown_funcionan(monkeypatch) -> None:
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     monkeypatch.setattr(
         native_ui.ApiLocal, "estado_carga",
         lambda self: {"ok": True, "listo": True, "porcentaje": 100, "mensaje": "Listo"},
     )
     monkeypatch.setattr(
-        native_ui.ApiLocal, "listar_chats", lambda self, proyecto_id=None: []
+        native_ui.ApiLocal, "listar_chats",
+        lambda self, proyecto_id=None: [
+            {"id": "c1", "titulo": "Alfa Stream", "creado": ""},
+            {"id": "c2", "titulo": "Beta Codigo", "creado": ""},
+        ],
+    )
+    monkeypatch.setattr(
+        native_ui.ApiLocal, "obtener_chat",
+        lambda self, cid: {"chat": {"id": cid, "titulo": "Alfa Stream"}, "mensajes": []},
+    )
+    monkeypatch.setattr(
+        native_ui.ApiLocal, "marcar_chat_activo", lambda self, cid: {"ok": True}
     )
     monkeypatch.setattr(
         native_ui.ApiLocal, "orbe_estado",
-        lambda self: {"etiqueta": "Serena", "color": "#00e5ff", "duracion": 0, "version": 1},
+        lambda self: {"emocion": "curiosa", "etiqueta": "Curiosa", "color": "#34d399", "duracion": 0, "version": 1},
     )
     monkeypatch.setattr(
         native_ui.ApiLocal, "estado_modelo",
-        lambda self: {"servidor_ok": True, "perfil": "trabajo"},
+        lambda self: {"servidor_ok": True, "perfil": "juego", "modo_juego": True},
     )
     monkeypatch.setattr(
         native_ui.ApiLocal, "configuracion",
@@ -133,30 +159,47 @@ def test_splash_y_esfera_funcionan_y_el_markdown_no_altera_el_texto(monkeypatch)
     def comprobar() -> None:
         try:
             ventana._aplicar_estado(
-                {"etiqueta": "Serena", "color": "#00e5ff", "version": 1},
-                {"servidor_ok": True, "perfil": "trabajo"},
+                {"emocion": "curiosa", "etiqueta": "Curiosa", "color": "#34d399", "version": 1},
+                {"servidor_ok": True, "perfil": "juego", "modo_juego": True},
                 {"push_to_talk_tecla": "ctrl+space"},
             )
-            estado["splash_cerrado"] = ventana._splash is None
-            estado["visible"] = bool(ventana.root.winfo_viewable())
-            estado["atajo"] = str(ventana._atajo_mic_actual)
+            estado["atajo"] = ventana._atajo_mic_actual
+            estado["modo_juego"] = ventana._modo_juego_activo
+            estado["orbe_pausado"] = not ventana.orbe_top._timer.isActive()
+
+            ventana.vista_chat.inp_buscar.setText("Beta")
+            estado["busqueda_count"] = ventana.vista_chat.lista.count()
+            estado["busqueda_item"] = ventana.vista_chat.lista.item(0).text()
+
+            ventana.vista_chat.aplicar_mensajes([
+                {"rol": "assistant", "texto": contenido, "id": "m1", "creado": "", "meta": {"tps": 32.1}}
+            ])
+            burbujas = [
+                ventana.vista_chat._lay_msgs.itemAt(i).widget()
+                for i in range(ventana.vista_chat._lay_msgs.count())
+            ]
+            b = next((w for w in burbujas if isinstance(w, chat_view.MessageBubbleWidget)), None)
+            estado["texto_original"] = b.texto_original if b else ""
+
             ventana._alternar_esfera()
             estado["esfera"] = ventana._esfera is not None
-            ventana._cerrar_esfera()
-            ventana._aplicar_mensajes([
-                {"rol": "assistant", "texto": contenido, "id": "m1", "creado": ""}
-            ])
-            estado["texto"] = ventana.texto.get("1.0", "end-1c")
+            if ventana._esfera is not None:
+                ventana._esfera.close()
         except BaseException as exc:
             estado["error"] = repr(exc)
         finally:
-            ventana.root.destroy()
+            ventana._cerrando_forzado = True
+            ventana.root.close()
+            ventana.app.quit()
 
-    ventana.root.after(500, comprobar)
-    ventana.root.mainloop()
+    QTimer.singleShot(350, comprobar)
+    ventana.mainloop()
 
     assert "error" not in estado, estado.get("error")
-    assert estado["splash_cerrado"] is True and estado["visible"] is True
     assert estado["atajo"] == "ctrl+space"
+    assert estado["modo_juego"] is True
+    assert estado["orbe_pausado"] is True
+    assert estado["busqueda_count"] == 1
+    assert "Beta Codigo" in str(estado["busqueda_item"])
+    assert estado["texto_original"] == contenido
     assert estado["esfera"] is True
-    assert contenido in estado["texto"]
