@@ -1055,3 +1055,23 @@ Fuente: `api\panel\index.html` (7597 líneas) y `sw.js`. Leyenda: ✅ recuperada
 cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
 `tkdnd`. El panel **no** llama a 1234 ni a `/memoria`, `/perfil-qwen` ni
 `/config` (usa `/configuracion`).
+
+**Verificación en vivo (26/11/2026, después de los commits `793e83c` y `827e188`)**
+- Se comprobó primero que no hubiera instancia previa: solo `llama-server` en
+  1234, sin 8765 y sin `msedgewebview2.exe` de Atenea. Se arrancó **una sola
+  vez** con `scripts/iniciar_atenea.ps1` (salida 0).
+- Procesos: **1** `llama-server` (PID 18520, puerto 1234), **1** API en 8765,
+  **1** `app.desktop_app` y **1** `overlay_local.py`. Los cuatro procesos extra
+  que aparecen con la ruta base `Python312\pythonw.exe` son los *shims* del
+  entorno virtual (4,3 MB de working set cada uno, padres de los reales), no
+  una segunda app: el lanzador y el mutex siguen viendo una sola instancia.
+- `WebView2_Atenea=0`. Los `msedgewebview2.exe` visibles pertenecen a PC Manager,
+  no a Atenea.
+- `GET /salud` → `{"estado":"ok","servicio":"atenea"}`.
+- `GET /app/estado_carga` → `listo:true`, `porcentaje:100`, motores
+  `llama_server/tts/stt = listo`.
+- `POST /chat` real con `{"texto":"Responde exactamente: OK"}` → `ok:true`,
+  `decision:"aceptada"`, `mensaje:"OK"`, `nivel:0`, `emocion:"serena"`,
+  `tokens_por_segundo:25.3`, `audio_b64` local. Un solo modelo residente.
+- Consumo en reposo tras el arranque: `llama-server` ~20,0 GB WS, API ~6,0 GB
+  WS (STT/TTS en el único proceso que los usa), GUI ~96 MB, overlay ~95 MB.
