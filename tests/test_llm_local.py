@@ -21,6 +21,7 @@ from brain.conversacion.llm_local import (
     VozLocal,
     config_desde_entorno,
     crear_voz,
+    esperar_modelo_listo,
     validar_url,
 )
 from brain.persona import Conversador
@@ -488,3 +489,66 @@ def test_el_prompt_lleva_la_voz_y_no_promete_acciones() -> None:
     assert "No afirmes que ejecutaste" in sistema
     assert "amistad" in sistema
     assert "obs" in sistema
+
+
+# --------------------------------------------------------------------------
+# Espera al modelo local mientras carga (evita el falso "no pude responder")
+# --------------------------------------------------------------------------
+
+def test_esperar_modelo_listo_usa_health_y_acepta_ok(monkeypatch) -> None:
+    from brain.conversacion import llm_local
+
+    class Respuesta:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+    vistos: list[str] = []
+
+    def urlopen_falso(url, timeout):  # noqa: ANN001 - doble falso de prueba
+        vistos.append(str(url))
+        return Respuesta()
+
+    monkeypatch.setattr(llm_local, "urlopen", urlopen_falso)
+    assert esperar_modelo_listo(1234, 1.0) is True
+    assert vistos == ["http://127.0.0.1:1234/health"]
+    assert esperar_modelo_listo(1234, 0) is False
+
+
+def test_peticion_reintenta_tras_http_503_del_modelo(monkeypatch) -> None:
+    from brain.conversacion import llm_local
+
+    peticiones: list[int] = []
+
+    class Respuesta:
+        def __init__(self, estado: int) -> None:
+            self.status = estado
+
+        def read(self) -> bytes:
+            return b'{"ok": true}'
+
+    class Conexion:
+        def __init__(self, estado: int) -> None:
+            self.estado = estado
+
+        def request(self, *_args, **_kwargs) -> None:
+            peticiones.append(1)
+
+        def getresponse(self) -> Respuesta:
+            return Respuesta(self.estado)
+
+        def close(self) -> None:
+            return None
+
+    cola = [Conexion(503), Conexion(200)]
+    monkeypatch.setattr(llm_local, "HTTPConnection", lambda *_a, **_k: cola.pop(0))
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    monkeypatch.setattr(llm_local, "esperar_modelo_listo", lambda _p, _s: True)
+
+    cliente = ClienteLLMLocal(ConfigLLM(timeout=2.0))
+    assert cliente._peticion("/chat/completions", {"model": "qwen"}) == {"ok": True}
+    assert len(peticiones) == 2
