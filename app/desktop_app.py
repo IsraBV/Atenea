@@ -632,7 +632,6 @@ def obtener_dispositivos_audio() -> dict[str, Any]:
 
 HOST = "127.0.0.1"
 PUERTO = 8765
-PANEL_URL = f"http://{HOST}:{PUERTO}/panel?desktop=1"
 ICONO = RAIZ / "api" / "panel" / "icon-atenea.ico"
 APP_USER_MODEL_ID = "Atenea.App.1"
 
@@ -780,28 +779,6 @@ class ServidorLocal:
             hilo.join(timeout=3.0)
 
 
-def _inyectar_token_js(token: str) -> str:
-    payload = json.dumps(token)
-    return f"""
-(() => {{
-  try {{
-    const t = {payload};
-    localStorage.setItem('atenea_token', t);
-    if (window.__establecerToken) {{
-      window.__establecerToken(t);
-    }}
-    window.dispatchEvent(new CustomEvent('atenea-token', {{ detail: t }}));
-    // Evita SW/cache viejo dentro de la app desktop.
-    if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {{
-      navigator.serviceWorker.getRegistrations().then(rs => rs.forEach(r => r.unregister())).catch(() => {{}});
-    }}
-    const inp = document.getElementById('token');
-    if (inp && !inp.value) inp.value = t;
-  }} catch (e) {{}}
-}})();
-"""
-
-
 def _cargar_icono_tray():
     try:
         from PIL import Image
@@ -864,70 +841,14 @@ def _configurar_logging() -> Path:
     return log_path
 
 
-def _parchear_permisos_webview2() -> None:
-    """Configura WebView2 en Windows para conceder permisos de micrófono sin mostrar el diálogo nativo de Edge."""
-    if sys.platform != "win32":
-        return
-    try:
-        import clr
-        from webview.platforms import edgechromium
-        from webview.util import interop_dll_path
-
-        clr.AddReference(interop_dll_path("Microsoft.Web.WebView2.Core.dll"))
-        from Microsoft.Web.WebView2.Core import (
-            CoreWebView2PermissionKind,
-            CoreWebView2PermissionState,
-        )
-
-        _orig_on_ready = getattr(edgechromium.EdgeChrome, "on_webview_ready", None)
-        if _orig_on_ready is None:
-            return
-
-        def _nuevo_on_ready(self: Any, sender: Any, args: Any) -> None:
-            _orig_on_ready(self, sender, args)
-            try:
-                core = getattr(sender, "CoreWebView2", None) or getattr(self.webview, "CoreWebView2", None)
-                if core is not None:
-                    def _al_pedir_permiso(_s: Any, p_args: Any) -> None:
-                        try:
-                            kind = getattr(p_args, "PermissionKind", None)
-                            if kind in (
-                                CoreWebView2PermissionKind.Microphone,
-                                CoreWebView2PermissionKind.Autoplay,
-                                CoreWebView2PermissionKind.Notifications,
-                            ):
-                                p_args.set_State(CoreWebView2PermissionState.Allow)
-                                try:
-                                    p_args.set_SavesInProfile(True)
-                                except Exception:
-                                    pass
-                                try:
-                                    p_args.set_Handled(True)
-                                except Exception:
-                                    pass
-                        except Exception:
-                            pass
-
-                    core.PermissionRequested += _al_pedir_permiso
-            except Exception:
-                pass
-
-        edgechromium.EdgeChrome.on_webview_ready = _nuevo_on_ready
-    except Exception as exc:
-        logging.getLogger("atenea.desktop").debug("No se pudo configurar permisos silenciosos WebView2: %s", exc)
-
-
 def main() -> int:
     log_path = _configurar_logging()
     print(f"[Atenea] Log: {log_path}", flush=True)
     try:
-        import webview
+        from app.native_ui import VentanaAtenea
     except Exception as exc:
-        print(f"Falta pywebview: {exc}", file=sys.stderr)
-        print("Instala con: .\\.venv\\Scripts\\python.exe -m pip install pywebview", file=sys.stderr)
+        print(f"No pude cargar la ventana nativa: {exc}", file=sys.stderr)
         return 1
-
-    _parchear_permisos_webview2()
 
     _set_app_user_model_id()
     print(f"[Atenea] Iniciando en http://{HOST}:{PUERTO} ...", flush=True)
@@ -999,39 +920,9 @@ def main() -> int:
     except Exception:
         pass
 
-    ventana = webview.create_window(
-        "Atenea",
-        PANEL_URL,
-        width=1280,
-        height=860,
-        min_size=(980, 680),
-        background_color="#0D0B14",
-        text_select=True,
-    )
-
     cerrando = {"valor": False}
     tray_icon = {"icon": None}
-
-    def mostrar_ventana() -> None:
-        try:
-            ventana.show()
-        except Exception:
-            pass
-        try:
-            ventana.restore()
-        except Exception:
-            pass
-        try:
-            if sys.platform == "win32":
-                import ctypes
-
-                user32 = ctypes.windll.user32
-                hwnd = user32.FindWindowW(None, "Atenea")
-                if hwnd:
-                    user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-                    user32.SetForegroundWindow(hwnd)
-        except Exception:
-            pass
+    ventana: Any = None
 
     def detener_audio_global() -> None:
         try:
@@ -1041,10 +932,18 @@ def main() -> int:
         except Exception:
             pass
 
+    def mostrar_ventana() -> None:
+        try:
+            if ventana is not None:
+                ventana.mostrar()
+        except Exception:
+            pass
+
     def ocultar_ventana() -> None:
         detener_audio_global()
         try:
-            ventana.hide()
+            if ventana is not None:
+                ventana.ocultar()
         except Exception:
             pass
 
@@ -1054,12 +953,7 @@ def main() -> int:
         cerrando["valor"] = True
 
         # 1. Ocultar inmediatamente la ventana nativa (feedback instantáneo al usuario)
-        try:
-            ventana.hide()
-        except Exception:
-            pass
-
-        detener_audio_global()
+        ocultar_ventana()
 
         # 2. Detener icono del tray inmediatamente
         icon = tray_icon.get("icon")
@@ -1091,16 +985,9 @@ def main() -> int:
         # Fallback de seguridad incondicional: salir en máx 250ms
         threading.Timer(0.25, lambda: os._exit(0)).start()
 
-    def al_cargar() -> None:
-        try:
-            ventana.evaluate_js(_inyectar_token_js(token))
-        except Exception:
-            pass
-        threading.Thread(target=_aplicar_icono_ventana_win, args=("Atenea",), daemon=True).start()
-
-    def al_cerrar() -> bool:
+    def al_cerrar() -> None:
         if cerrando["valor"]:
-            return True
+            return
         try:
             from core.config_panel import leer_sistema
             cfg_sis = leer_sistema(RAIZ / "config")
@@ -1109,13 +996,23 @@ def main() -> int:
             debe_minimizar = True
 
         if debe_minimizar:
-            ocultar_ventana()
-            return False  # Cancela el cierre en pywebview: se oculta y sigue en bandeja
+            ocultar_ventana()  # Se oculta y sigue en la bandeja
+            return
         salir_app(liberar_memoria=False)
-        return True
 
-    ventana.events.loaded += al_cargar
-    ventana.events.closing += al_cerrar
+    try:
+        ventana = VentanaAtenea(
+            token,
+            al_salir=lambda: salir_app(liberar_memoria=False),
+            al_cerrar=al_cerrar,
+        )
+    except Exception as exc:
+        print(f"No pude abrir la ventana nativa: {exc}", file=sys.stderr)
+        return 1
+    threading.Thread(
+        target=_aplicar_icono_ventana_win, args=("Atenea",), daemon=True
+    ).start()
+
     try:
         # Permite que la API local pida mostrar la ventana (single-instance).
         app = getattr(srv, "app", None)
@@ -1166,7 +1063,7 @@ def main() -> int:
     iniciar_tray()
     atexit.register(matar_procesos_overlay)
     atexit.register(matar_procesos_servidor)
-    webview.start(debug=False)
+    ventana.mainloop()
     cerrando["valor"] = True
     try:
         _api_post_local("/servidor/salir", token)
