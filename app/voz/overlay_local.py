@@ -394,6 +394,7 @@ class OverlayLocal:
         self._ui_thread: threading.Thread | None = None
         self._obs_sc_row: Any = None
         self._ultimo_evento_usuario: float = time.time()
+        self._ocupado_api: bool = False
         self._ultima_curiosidad: float = time.time()
         self._curiosidad_en_curso: bool = False
         self._ultima_iniciativa: str = ""
@@ -2012,6 +2013,38 @@ class OverlayLocal:
         """Reinicia el temporizador de inactividad cuando el usuario interactúa."""
         self._ultimo_evento_usuario = time.time()
 
+    def registrar_actividad_api(
+        self, ultima_interaccion: float, ocupado: bool = False
+    ) -> None:
+        """Sincroniza la actividad real que reporta la API local.
+
+        El overlay corre en otro proceso: sin esto, un chat reciente no reseteba
+        el silencio y Atenea soltaba una frase proactiva en medio del trabajo.
+        """
+        if float(ultima_interaccion or 0.0) > self._ultimo_evento_usuario:
+            self._ultimo_evento_usuario = float(ultima_interaccion)
+        self._ocupado_api = bool(ocupado)
+
+    def _estado_para_iniciativa(self, actividad: str) -> EstadoIniciativa:
+        """Estado del motor: ocupado también si hay voz, trabajo en API o generando."""
+        ahora = time.time()
+        return EstadoIniciativa(
+            last_interaction=self._ultimo_evento_usuario,
+            current_activity=actividad,
+            recent_topics=tuple(self._temas_recientes),
+            last_initiative=self._ultima_iniciativa,
+            last_initiative_at=self._ultima_curiosidad,
+            user_is_busy=bool(
+                self._procesando_voz
+                or self._grabando_voz
+                or self._voz_activa
+                or ahora < self._fin_voz_activa
+                or self._curiosidad_en_curso
+                or self._ocupado_api
+            ),
+            historial=tuple(self._historial_iniciativas),
+        )
+
     def _loop_curiosidad_proactiva(self) -> None:
         """Curiosity Engine: decide con contexto, no por reloj ni por NPC."""
         from core import config_panel
@@ -2051,15 +2084,7 @@ class OverlayLocal:
                 self._actividad_actual = actividad
                 confianza = 0.86 if (actividad or visibles) else 0.55
 
-                estado = EstadoIniciativa(
-                    last_interaction=self._ultimo_evento_usuario,
-                    current_activity=actividad,
-                    recent_topics=tuple(self._temas_recientes),
-                    last_initiative=self._ultima_iniciativa,
-                    last_initiative_at=self._ultima_curiosidad,
-                    user_is_busy=bool(self._procesando_voz or self._grabando_voz),
-                    historial=tuple(self._historial_iniciativas),
-                )
+                estado = self._estado_para_iniciativa(actividad)
                 decision = motor.decidir(
                     estado,
                     confianza=confianza,
@@ -2125,17 +2150,23 @@ class OverlayLocal:
         self, decision: DecisionIniciativa, actividad: str, visibles: bool
     ) -> str:
         """Qwen local escribe la frase desde el evento; nunca un guion fijo."""
+        # Sin algo concreto que observar, callarse: así nunca sale un
+        # "aquí ando, lista para lo que ocupes" a mitad de un trabajo.
+        if not str(actividad or "").strip():
+            return ""
         try:
             from brain.qwen import crear_cerebro_qwen
 
             cerebro = crear_cerebro_qwen()
             prompt = (
                 f"[EVENTO CONTEXTUAL] {decision.message}\n"
-                f"[ACTIVIDAD OBSERVADA] {actividad or 'desconocida'}\n"
+                f"[ACTIVIDAD OBSERVADA] {actividad}\n"
                 f"[MONITORES COMPARTIDOS] {'si' if visibles else 'no'}\n"
                 f"[INTENCION] {decision.initiative}\n"
                 "[OBJETIVO] expresarlo con una sola frase natural, cercana y genuina.\n"
                 "[RESTRICCION] máximo 25 palabras; sin saludo genérico; sin '¿cómo vas?'; "
+                "sin 'aquí ando', 'lista para lo que ocupes' ni 'en qué puedo ayudarte'; "
+                "si no hay algo concreto y observable, devuelve solo texto vacío; "
                 "sin decir que es automática; sin marcas internas ni etiquetas."
             )
             r = cerebro.conversar_detalle(prompt, origen_voz=True)
@@ -2143,6 +2174,13 @@ class OverlayLocal:
             frase = str(frase or "").strip()
             frase = re.sub(r"\[\[\s*PERFIL[^\]]*\]\]", "", frase, flags=re.IGNORECASE)
             frase = re.sub(r"\[emocion:[^\]]+\]", "", frase, flags=re.IGNORECASE).strip()
+            if re.search(
+                r"(aqu[ií]\s+ando|aki\s+ando|lista\s+para\s+lo\s+que|lo\s+que\s+ocupes|"
+                r"en\s+qu[eé]\s+puedo\s+ayudar|a\s+sus\s+[oó]rdenes)",
+                frase,
+                re.IGNORECASE,
+            ):
+                return ""
             if 3 <= len(frase) <= 220:
                 return frase
         except Exception:  # noqa: BLE001, S110  # nosec B110 - fallback determinista
@@ -2329,6 +2367,11 @@ def main() -> int:
             else:
                 servidor_detectado = True
                 fallos_consecutivos = 0
+                # Actividad real de la API: chat, voz o trabajo en curso.
+                overlay.registrar_actividad_api(
+                    float(estado.get("ultima_interaccion") or 0.0),
+                    bool(estado.get("ocupado")),
+                )
 
             voz = estado.get("voz") or {}
             habilitado = bool(voz.get("overlay_habilitado", True))

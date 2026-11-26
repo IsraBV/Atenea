@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from core.iniciativa import EstadoIniciativa, MotorIniciativa
+from unittest.mock import patch
+
+from app.voz.overlay_local import OverlayLocal
+from core.iniciativa import DecisionIniciativa, EstadoIniciativa, MotorIniciativa
 
 AHORA = 1_000_000.0
 
@@ -93,3 +96,46 @@ def test_configuracion_personalizada() -> None:
         _estado(last_interaction=AHORA - 90), ahora=AHORA, confianza=0.7, en_juego=True
     )
     assert d.should_speak is True
+
+
+def test_actividad_real_de_api_reinicia_el_silencio() -> None:
+    """Un chat reciente en la API no debe contar como silencio para iniciativa."""
+    overlay = OverlayLocal()
+    overlay._ultimo_evento_usuario = AHORA - 20 * 60
+    overlay.registrar_actividad_api(AHORA - 10, ocupado=False)
+
+    assert overlay._ultimo_evento_usuario == AHORA - 10
+    estado = overlay._estado_para_iniciativa("youtube")
+    assert estado.user_is_busy is False
+    decision = MotorIniciativa().decidir(estado, ahora=AHORA, confianza=0.9)
+    assert decision.should_speak is False
+    assert "silencio" in decision.reason
+
+
+def test_trabajo_en_curso_de_api_marca_usuario_ocupado() -> None:
+    """Mientras la API genera o reproduce voz, no se lanza iniciativa."""
+    overlay = OverlayLocal()
+    overlay._ultimo_evento_usuario = AHORA - 20 * 60
+    overlay.registrar_actividad_api(AHORA - 20 * 60, ocupado=True)
+
+    estado = overlay._estado_para_iniciativa("visual studio")
+    assert estado.user_is_busy is True
+    decision = MotorIniciativa().decidir(estado, ahora=AHORA, confianza=0.9)
+    assert decision.should_speak is False
+    assert "ocupado" in decision.reason
+
+
+def test_no_lanza_frase_generica_de_disponibilidad() -> None:
+    """'Aquí ando, lista para lo que ocupes' se descarta, igual que sin contexto."""
+
+    class CerebroFalso:
+        def conversar_detalle(self, texto: str, **kwargs: object) -> dict[str, str]:
+            return {"texto": "Aquí ando Israel lista para lo que ocupes"}
+
+    decision = DecisionIniciativa(
+        True, "contexto", "curiosidad", "Retoma el hilo.", 0.9, "low"
+    )
+    overlay = OverlayLocal()
+    with patch("brain.qwen.crear_cerebro_qwen", return_value=CerebroFalso()):
+        assert overlay._generar_frase_iniciativa(decision, "Visual Studio", True) == ""
+    assert overlay._generar_frase_iniciativa(decision, "", False) == ""

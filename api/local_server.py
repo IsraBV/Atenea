@@ -222,6 +222,10 @@ def crear_app(
     proceso_overlay: list[Any] = [None]
     ultimo_evento_voz: list[float] = [0.0]
     ultimo_chat_activo: list[str | None] = [None]
+    # Actividad real del usuario con Atenea (chat, voz, configuración...). El
+    # overlay la lee para no lanzar iniciativa mientras se está hablando o
+    # trabajando con ella. Arranca "ahora" para ser conservador tras reinicio.
+    ultima_interaccion_usuario: list[float] = [time.time()]
 
     app = FastAPI(title="Atenea 0.1", docs_url=None, redoc_url=None)
 
@@ -236,6 +240,17 @@ def crear_app(
             raise HTTPException(status_code=401, detail="token invalido")
 
     dependencia = [Depends(verificar_token)]
+
+    @app.middleware("http")
+    async def registrar_interaccion_usuario(request: Request, call_next: Any) -> Response:
+        # Solo una acción real cuenta: los sondeos GET del panel/overlay no.
+        # /chat/mensaje_asistente es la propia iniciativa, no la del usuario.
+        if (
+            request.method in {"POST", "PUT", "PATCH", "DELETE"}
+            and request.url.path != "/chat/mensaje_asistente"
+        ):
+            ultima_interaccion_usuario[0] = time.time()
+        return await call_next(request)
 
     @app.get("/salud")
     def salud() -> dict[str, str]:
@@ -1889,6 +1904,12 @@ def crear_app(
         voz_activa = (time.time() - ultimo_evento_voz[0] < 4.5)
         proceso_activo = bool(proceso_overlay[0] is not None and proceso_overlay[0].poll() is None)
         try:
+            from app.voz import tts_local
+
+            hablando = bool(tts_local.esta_reproduciendo())
+        except Exception:  # noqa: BLE001, S110  # nosec B110 - TTS opcional
+            hablando = False
+        try:
             from core import perfiles_qwen
 
             perfil_actual = perfiles_qwen.nombre_activo()
@@ -1900,6 +1921,10 @@ def crear_app(
             "voz_activa": voz_activa,
             "proceso_activo": proceso_activo,
             "perfil": perfil_actual,
+            # El overlay usa estos dos campos para callarse si el usuario está
+            # hablando con Atenea o hay trabajo en curso.
+            "ultima_interaccion": ultima_interaccion_usuario[0],
+            "ocupado": bool(progreso.hay_activos() or hablando),
         }
 
     @app.on_event("startup")

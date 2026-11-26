@@ -142,6 +142,14 @@ def cancelar(pid: str | None = None) -> None:
             canal["cancelado"] = True
 
 
+def hay_activos() -> bool:
+    """Indica si hay peticiones en curso (no finalizadas ni canceladas)."""
+    ahora = time.time()
+    with _LOCK:
+        _limpiar()
+        return any(not canal.get("fin") for canal in _CANALES.values())
+
+
 def cancelado(pid: str | None = None) -> bool:
     pid = pid or _ACTUAL.get()
     with _LOCK:

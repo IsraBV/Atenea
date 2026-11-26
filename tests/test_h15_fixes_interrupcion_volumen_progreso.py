@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
+import time
 import pytest
 from starlette.testclient import TestClient
 
@@ -70,6 +71,45 @@ def test_fijar_volumen_persiste_y_no_se_resetea(cliente_app):
     # 3. Verificar que settings.toml realmente se actualizó
     voz = config_panel.leer_voz(tmp_path)
     assert int(voz.get("tts_volumen", 0)) == 30
+
+
+def test_overlay_ve_actividad_real_y_trabajo_en_curso(cliente_app):
+    """El overlay debe saber si el usuario habló o si hay trabajo en la API."""
+    client, _ = cliente_app
+    cab = {"X-Atenea-Token": "tok-123"}
+
+    antes = client.get("/voz/overlay", headers=cab).json()
+    assert 0 < antes["ultima_interaccion"] <= time.time()
+    assert antes["ocupado"] is False
+
+    pid = progreso.iniciar("p_actividad_iniciativa_test")
+    try:
+        en_trabajo = client.get("/voz/overlay", headers=cab).json()
+        assert en_trabajo["ocupado"] is True
+    finally:
+        progreso.finalizar(pid)
+
+    t0 = time.time()
+    client.post("/voz/actividad", headers=cab)
+    despues = client.get("/voz/overlay", headers=cab).json()
+    assert despues["ultima_interaccion"] >= t0
+
+
+def test_mensaje_proactivo_no_cuenta_como_interaccion(cliente_app):
+    """La frase que lanza Atenea no debe resetear su propio temporizador."""
+    client, _ = cliente_app
+    cab = {"X-Atenea-Token": "tok-123"}
+    r_chat = client.post("/chats", json={"titulo": "Proactivo reloj"}, headers=cab)
+    cid = r_chat.json()["chat"]["id"]
+
+    antes = client.get("/voz/overlay", headers=cab).json()["ultima_interaccion"]
+    client.post(
+        "/chat/mensaje_asistente",
+        json={"mensaje": "Vine sola", "chat_id": cid},
+        headers=cab,
+    )
+    despues = client.get("/voz/overlay", headers=cab).json()["ultima_interaccion"]
+    assert despues == antes
 
 
 def test_mensaje_asistente_sin_chat_id_usa_el_reciente(cliente_app):
