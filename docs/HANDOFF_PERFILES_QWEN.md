@@ -830,3 +830,52 @@ Causas corregidas, todas locales y sin tocar pesos ni `mmproj`:
     comprueba que el contador se enciende y se apaga.
 - Resultado: el modelo se carga una sola vez al arrancar y se queda; no hay
   reinicios por telemetría propia. Suite completa **534 passed, 2 skipped**.
+
+### 9.15 Título del chat solo en la columna lateral
+- Israel pidió quitar el título del chat de la barra superior y dejar solo el
+  que ya existe en la lista lateral. No se añadió ningún bloque nuevo.
+- `api\panel\index.html`: `.stage-topbar.ocultar-titulo-chat #stage-main-title`
+  y `#contexto-chat` se ocultan con `display: none !important`; la barra arranca
+  con esa clase y `mostrarVista()` / `cambiarSeccionAtenea()` la alternan. En
+  Configuración el título superior vuelve a verse; en Chat permanece oculto y
+  `lista-chats-atenea` sigue igual.
+- Verificado en el panel en vivo (Chat oculto / Configuración visible) y con
+  regresión en `tests\test_panel_web.py`. Commit `df7e247`.
+
+### 9.16 Memory Grounding Layer + Temporal Consistency Checker
+- Problema: sin memoria fechada, Qwen podía afirmar "cuando nos conocimos",
+  "la última vez" o "hace un año" aunque no hubiera respaldo. Se priorizó esto
+  antes de ampliar emociones, curiosidad o repos.
+- `memory\grounding.py` (nuevo): SQLite fuera del repo en
+  `%LOCALAPPDATA%\Atenea\grounding.db`. Esquema de hecho
+  `{fact, date, source, confidence, last_verified, caducidad, categoria}`;
+  `categoria` sale de la confianza (≥0.8 confirmado, ≥0.5 incierto, resto
+  inferencia). La caducidad solo existe si se declara explícitamente (la edad
+  se re-verifica al año). `corregir()` guarda siempre `priority="high"` y gana
+  sobre cualquier recuerdo previo. `resumir_turno()` extrae SOLO afirmaciones
+  explícitas en primera persona; nunca guarda el historial completo.
+- `core\validacion_temporal.py` (nuevo): `validar_respuesta()` detecta fechas
+  y frases sensibles ("cuando nos conocimos", "la última vez", "me dijiste",
+  "ya hicimos", "llevamos X tiempo"). Sin respaldo en memoria confirmada ni en
+  la conversación actual: fecha → **"No tengo registrada esa fecha."**,
+  relación ambigua → **"¿Te refieres a...?"**, recuerdo directo →
+  **"Creo que..."**. Respeta texto ya hedgeado y no toca la duración del orbe.
+- Prompt: `brain\qwen.py` añade `_GROUNDING_REGLAS` a `_SISTEMA_CONVERSA` y
+  inyecta el bloque dinámico con cuatro secciones separadas:
+  `[CONTEXTO_CONFIRMADO]`, `[RECUERDOS INCIERTOS]`, `[INFERENCIAS]` y
+  `[CONVERSACIÓN ACTUAL]`, además de `[CORRECCIONES PRIORITARIAS]`. La fecha
+  del sistema sigue viniendo de `obtener_contexto_temporal()`. La voz
+  (`brain\conversacion\llm_local.py`) lleva las mismas reglas en compacto.
+- Cableado: `core\orchestrator.py` y `api\local_server.py` pasan el turno actual
+  al prompt y ejecutan `_validar_temporal()` en las tres rutas que terminan en
+  TTS (conversación, confirmación ejecutada y acción ejecutada), antes de
+  guardar el mensaje y antes de sintetizar. Los cambios se exponen como
+  `grounding_cambios` para auditoría. `app\voz\overlay_local.py` valida también
+  la frase de iniciativa antes de hablarla.
+- Iniciativa sin contexto inventado: `core\iniciativa.py` ya no elige un tipo
+  por relleno. Solo habla si hay pregunta pendiente, tema real del chat o
+  actividad observada en pantalla; `construir_evento()` no afirma "llevas rato
+  con...". Sin señal real, calla.
+- Regresiones: `tests\test_grounding_temporal.py` (13 pruebas),
+  `tests\test_iniciativa.py` y `tests\test_panel_web.py`. Suite completa:
+  **550 passed, 2 skipped** (552 recopiladas).
