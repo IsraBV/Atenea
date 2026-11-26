@@ -88,3 +88,75 @@ def test_la_vista_chat_tiene_editar_borrar_adjuntos_y_microfono() -> None:
         "_alternar_microfono", "_sondear_progreso", "detener",
     ):
         assert f"def {nombre}" in codigo, f"falta {nombre} en la vista de chat"
+
+
+def test_splash_esfera_atajos_y_markdown_estan_en_la_nativa() -> None:
+    codigo = (RAIZ / "app" / "native_ui.py").read_text(encoding="utf-8")
+    for nombre in (
+        "_mostrar_splash", "_sondear_carga", "_cerrar_splash", "_alternar_esfera",
+        "_animar_esfera", "_enlazar_atajo_mic", "_al_enter", "_tooltip",
+        "_insertar_contenido", "_copiar_codigo", "_escape",
+    ):
+        assert f"def {nombre}" in codigo, f"falta {nombre}"
+    assert "/app/estado_carga" in codigo
+    assert "push_to_talk_tecla" in codigo
+    assert "Shift-Return" not in codigo  # se detecta por evento.state & 0x1
+    assert "evento" in codigo and "& 0x1" in codigo
+    assert "tag_configure(\"codigo\"" in codigo and "tag_configure(\"lista\"" in codigo
+
+
+def test_splash_y_esfera_funcionan_y_el_markdown_no_altera_el_texto(monkeypatch) -> None:
+    monkeypatch.setattr(
+        native_ui.ApiLocal, "estado_carga",
+        lambda self: {"ok": True, "listo": True, "porcentaje": 100, "mensaje": "Listo"},
+    )
+    monkeypatch.setattr(
+        native_ui.ApiLocal, "listar_chats", lambda self, proyecto_id=None: []
+    )
+    monkeypatch.setattr(
+        native_ui.ApiLocal, "orbe_estado",
+        lambda self: {"etiqueta": "Serena", "color": "#00e5ff", "duracion": 0, "version": 1},
+    )
+    monkeypatch.setattr(
+        native_ui.ApiLocal, "estado_modelo",
+        lambda self: {"servidor_ok": True, "perfil": "trabajo"},
+    )
+    monkeypatch.setattr(
+        native_ui.ApiLocal, "configuracion",
+        lambda self: {"voz": {"push_to_talk_tecla": "ctrl+space"}},
+    )
+
+    ventana = native_ui.VentanaAtenea("token-local")
+    estado: dict[str, object] = {}
+    contenido = "```py\nprint(1)\n```\n- uno"
+
+    def comprobar() -> None:
+        try:
+            ventana._aplicar_estado(
+                {"etiqueta": "Serena", "color": "#00e5ff", "version": 1},
+                {"servidor_ok": True, "perfil": "trabajo"},
+                {"push_to_talk_tecla": "ctrl+space"},
+            )
+            estado["splash_cerrado"] = ventana._splash is None
+            estado["visible"] = bool(ventana.root.winfo_viewable())
+            estado["atajo"] = str(ventana._atajo_mic_actual)
+            ventana._alternar_esfera()
+            estado["esfera"] = ventana._esfera is not None
+            ventana._cerrar_esfera()
+            ventana._aplicar_mensajes([
+                {"rol": "assistant", "texto": contenido, "id": "m1", "creado": ""}
+            ])
+            estado["texto"] = ventana.texto.get("1.0", "end-1c")
+        except BaseException as exc:
+            estado["error"] = repr(exc)
+        finally:
+            ventana.root.destroy()
+
+    ventana.root.after(500, comprobar)
+    ventana.root.mainloop()
+
+    assert "error" not in estado, estado.get("error")
+    assert estado["splash_cerrado"] is True and estado["visible"] is True
+    assert estado["atajo"] == "ctrl+space"
+    assert estado["esfera"] is True
+    assert contenido in estado["texto"]

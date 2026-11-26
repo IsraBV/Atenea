@@ -985,8 +985,11 @@ Fuente: `api\panel\index.html` (7597 líneas) y `sw.js`. Leyenda: ✅ recuperada
 🔄 en curso · ⬜ pendiente · ⚠️ visible en el panel pero sin cablear en el original.
 
 **Arranque y acceso**
-- ⬜ Splash con progreso, chips de hardware y timeout (`/app/estado_carga`).
-- ⬜ Login por clave y «olvidar clave» (en nativo llega el token del lanzador).
+- ✅ Splash nativo con progreso, chips de hardware y timeout de 120 s
+  (`/app/estado_carga`); nunca desbloquea por encima del 88 % si el modelo no
+  está listo. Se cierra solo y deja la ventana visible.
+- ⚠️ Login por clave: no aplica en nativo (llega el token del lanzador); ✅
+  «olvidar clave» en Configuración → Inicio.
 - ✅ Inyección de token (por constructor en vez de JS).
 
 **Navegación y layout**
@@ -1001,8 +1004,9 @@ Fuente: `api\panel\index.html` (7597 líneas) y `sw.js`. Leyenda: ✅ recuperada
 **Chat**
 - ✅ Listar/crear/abrir chats (`/chats`, `/chats/{id}`), enviar texto (`/chat`),
   ver mensajes con hora relativa, `tok/s` y número de pasos.
-- 🔄 Markdown en burbujas: bloques de código y listas aún sin render enriquecido; ✅
-  copiar por menú contextual y ✅ tiempo relativo/`tok/s`.
+- ✅ Markdown en burbujas: bloques de código y listas resaltados con tags sin
+  modificar el texto original; ✅ copiar mensaje/código por menú contextual y
+  ✅ tiempo relativo/`tok/s`.
 - ✅ Editar/retroceder (`POST /chats/{id}/retroceder`) y borrar mensaje
   (`DELETE /chats/{id}/mensajes/{mid}`), sin revertir archivos (igual que el panel).
 - ✅ Pasos en streaming (`/chat/progreso/{pid}`) y Detener (`/progreso/cancelar`,
@@ -1012,7 +1016,8 @@ Fuente: `api\panel\index.html` (7597 líneas) y `sw.js`. Leyenda: ✅ recuperada
   🔄 drag & drop (solo si tkdnd está disponible).
 - ✅ Micrófono local con `sounddevice` (`/voz/actividad`, `/voz/transcribir`),
   indicador y beep PTT; ✅ audio TTS desde `audio_b64` sin resintetizar.
-- 🔄 Orbe: etiqueta/color/⏱ sincronizados con `/orbe/estado`; ⬜ Modo Esfera.
+- ✅ Orbe: etiqueta/color/⏱ sincronizados con `/orbe/estado`; ✅ Modo Esfera a
+  pantalla completa con micrófono, envío y Escape.
 - ✅ Proyectos (`/proyectos`, `/proyectos/elegir-carpeta`, `DELETE
   /proyectos/{id}`) y borrado múltiple (`DELETE /chats/{id}`).
 
@@ -1041,11 +1046,12 @@ Fuente: `api\panel\index.html` (7597 líneas) y `sw.js`. Leyenda: ✅ recuperada
   directo a la pestaña Spotify.
 
 **Modales y atajos**
-- ✅ Modales de confirmación/eliminación y toasts; ⬜ tooltips y copiar código.
-- ✅ Enter y Ctrl+V imagen; 🔄 drag & drop; ⬜ Shift+Enter, Escape y
-  Ctrl+Space configurable.
+- ✅ Modales de confirmación/eliminación, toasts, tooltips y copiar código.
+- ✅ Enter envía, Mayús+Enter salta línea, Escape cierra Esfera/selección/config,
+  Ctrl+Space (o la tecla configurada en `/configuracion/voz`) alterna el micrófono.
+- ✅ Ctrl+V imagen; 🔄 drag & drop solo si `tkdnd` está instalado.
 
 **Rutas HTTP del panel: 40 distintas.** El cliente `ApiLocal` ya tiene las 40
-cubiertas; falta el splash, el Modo Esfera y los atajos/tooltips. El panel
-**no** llama a 1234 ni a `/memoria`,
-`/perfil-qwen` ni `/config` (usa `/configuracion`).
+cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
+`tkdnd`. El panel **no** llama a 1234 ni a `/memoria`, `/perfil-qwen` ni
+`/config` (usa `/configuracion`).

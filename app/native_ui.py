@@ -325,6 +325,12 @@ class VentanaAtenea:
         self.root.after(80, self._drenar_cola)
         self._programar_estado()
         self._cargar_chats()
+        self._splash = None
+        self._esfera = None
+        self._atajos_mic: list[str] = []
+        self.root.withdraw()
+        self.root.after(0, self._mostrar_splash)
+        self.root.bind("<Escape>", self._escape)
 
     def _publicar(self, funcion: Callable[..., None], *argumentos: Any) -> None:
         """Encola una acción de UI para ejecutarla en el hilo de Tkinter."""
@@ -342,9 +348,12 @@ class VentanaAtenea:
                 pass
         self.root.after(80, self._drenar_cola)
 
-    def _boton(self, madre, texto: str, comando, *, principal: bool = False, ancho: int = 0):
+    def _boton(
+        self, madre, texto: str, comando, *,
+        principal: bool = False, ancho: int = 0, tooltip: str | None = None,
+    ):
         tk = self._tk
-        return tk.Button(
+        boton = tk.Button(
             madre, text=texto, command=comando, width=ancho or 0,
             bg=ACENTO if principal else FONDO_TARJETA,
             fg="#FFFFFF" if principal else TEXTO_SUAVE,
@@ -352,6 +361,36 @@ class VentanaAtenea:
             activeforeground="#FFFFFF", relief="flat", borderwidth=0,
             cursor="hand2", font=("Segoe UI", 9),
         )
+        if tooltip:
+            self._tooltip(boton, tooltip)
+        return boton
+
+    def _tooltip(self, widget, texto: str) -> None:
+        tk = self._tk
+        aviso: list[Any] = []
+
+        def mostrar() -> None:
+            if aviso:
+                return
+            ayuda = tk.Toplevel(self.root)
+            ayuda.overrideredirect(True)
+            ayuda.configure(bg="#2A2440")
+            tk.Label(
+                ayuda, text=texto, bg="#2A2440", fg=TEXTO,
+                font=("Segoe UI", 9), padx=8, pady=4,
+            ).pack()
+            ayuda.geometry(
+                f"+{widget.winfo_pointerx() + 14}+{widget.winfo_pointery() + 16}"
+            )
+            aviso.append(ayuda)
+
+        def ocultar() -> None:
+            if aviso and aviso[0].winfo_exists():
+                aviso[0].destroy()
+            aviso.clear()
+
+        widget.bind("<Enter>", lambda _e: mostrar())
+        widget.bind("<Leave>", lambda _e: ocultar())
 
     def _construir(self) -> None:
         tk = self._tk
@@ -463,10 +502,16 @@ class VentanaAtenea:
             cabecera, text="Voz: …", bg=FONDO_PANEL, fg=TEXTO_SUAVE, font=("Segoe UI", 9)
         )
         self.etiqueta_voz.pack(side="left", padx=(10, 0), pady=6)
-        self._boton(cabecera, "⚙ Configuración", self._abrir_configuracion).pack(
-            side="right", padx=(2, 4), pady=4, ipady=3
-        )
-        self._boton(cabecera, "Salir", self._salir).pack(side="right", padx=8, pady=4)
+        self._boton(
+            cabecera, "◉ Esfera", self._alternar_esfera, tooltip="Modo Esfera a pantalla completa (Escape para salir)"
+        ).pack(side="right", padx=(2, 4), pady=4, ipady=3)
+        self._boton(
+            cabecera, "⚙ Configuración", self._abrir_configuracion,
+            tooltip="Permisos, voz, OBS, Spotify, cerebro e inicio",
+        ).pack(side="right", padx=(2, 4), pady=4, ipady=3)
+        self._boton(
+            cabecera, "Salir", self._salir, tooltip="Cerrar Atenea definitivamente"
+        ).pack(side="right", padx=8, pady=4)
         self.titulo_chat = tk.Label(
             derecha, text="", bg=FONDO, fg=TEXTO_SUAVE, font=("Segoe UI", 10), anchor="w"
         )
@@ -490,6 +535,8 @@ class VentanaAtenea:
             ("sistema", "#F0B866"), ("codigo", "#B8A9FF"), ("pasos", TEXTO_SUAVE),
         ):
             self.texto.tag_configure(etiqueta, foreground=color)
+        self.texto.tag_configure("codigo", lmargin1=14, lmargin2=14, background="#161426")
+        self.texto.tag_configure("lista", lmargin1=18, lmargin2=18)
         self.texto.tag_configure("titulo_usuario", foreground=USUARIO, font=("Segoe UI", 9, "bold"))
         self.texto.tag_configure("titulo_atenea", foreground=ACENTO, font=("Segoe UI", 9, "bold"))
         self.texto.bind("<Button-3>", self._menu_mensaje)
@@ -515,20 +562,47 @@ class VentanaAtenea:
 
         entrada_marco = ttk.Frame(derecha, style="Panel.TFrame")
         entrada_marco.pack(fill="x", pady=(6, 0))
-        self._boton(entrada_marco, "🖼", self._adjuntar_imagen).pack(side="left", padx=(8, 2), pady=8, ipady=4)
-        self._boton(entrada_marco, "📎", self._adjuntar_documento).pack(side="left", padx=2, pady=8, ipady=4)
-        self.boton_mic = self._boton(entrada_marco, "🎤", self._alternar_microfono)
+        self._boton(
+            entrada_marco, "🖼", self._adjuntar_imagen, tooltip="Adjuntar imagen (o Ctrl+V)"
+        ).pack(side="left", padx=(8, 2), pady=8, ipady=4)
+        self._boton(
+            entrada_marco, "📎", self._adjuntar_documento, tooltip="Adjuntar documento local"
+        ).pack(side="left", padx=2, pady=8, ipady=4)
+        self.boton_mic = self._boton(
+            entrada_marco, "🎤", self._alternar_microfono,
+            tooltip="Micrófono local: habla y Atenea transcribe con Whisper",
+        )
         self.boton_mic.pack(side="left", padx=2, pady=8, ipady=4)
-        self.entrada = ttk.Entry(entrada_marco, style="Atenea.TEntry", font=("Segoe UI", 11))
-        self.entrada.pack(side="left", fill="x", expand=True, padx=6, pady=10, ipady=7)
-        self.boton_detener = self._boton(entrada_marco, "⏹", self.detener)
+        class EntradaChat(tk.Text):
+            """Text de una línea con API de Entry: Enter envía, Mayús+Enter salta línea."""
+
+            def get(self, *_args: Any) -> str:
+                return super().get("1.0", "end-1c")
+
+            def delete(self, *args: Any) -> None:
+                return super().delete("1.0", "end") if not args else super().delete(*args)
+
+            def insert(self, indice: Any, texto: str, *etiquetas: Any) -> None:
+                inicio = "1.0" if indice in (0, "0", "end") else indice
+                return super().insert(inicio, texto, *etiquetas)
+
+        self.entrada = EntradaChat(
+            entrada_marco, bg=FONDO_TARJETA, fg=TEXTO, relief="flat",
+            highlightthickness=0, font=("Segoe UI", 11), wrap="word", height=1,
+        )
+        self.entrada.pack(side="left", fill="x", expand=True, padx=6, pady=10, ipady=5)
+        self.boton_detener = self._boton(
+            entrada_marco, "⏹", self.detener, tooltip="Detener la respuesta en curso"
+        )
         self.boton_detener.pack(side="left", padx=2, pady=8, ipady=4)
         self.boton_detener.pack_forget()
         self.boton_enviar = self._boton(
-            entrada_marco, "Enviar", self.enviar, principal=True
+            entrada_marco, "Enviar", self.enviar, principal=True,
+            tooltip="Enviar (Enter). Mayús+Enter añade salto de línea",
         )
         self.boton_enviar.pack(side="right", padx=(2, 8), pady=8, ipady=5, ipadx=8)
-        self.entrada.bind("<Return>", lambda _evento: self.enviar())
+        self.entrada.bind("<Return>", self._al_enter)
+        self.entrada.bind("<Control-Return>", self._al_enter)
         self.entrada.bind("<Control-v>", self._pegar_imagen)
         try:
             self.root.tk.call("package", "require", "tkdnd")
@@ -547,6 +621,152 @@ class VentanaAtenea:
 
     def _en_hilo(self, objetivo: Callable[[], None], nombre: str) -> None:
         threading.Thread(target=objetivo, daemon=True, name=nombre).start()
+
+    # --- Splash de arranque ---------------------------------------------------------
+    def _mostrar_splash(self) -> None:
+        tk = self._tk
+        ttk = self._ttk
+        splash = tk.Toplevel(self.root)
+        splash.overrideredirect(True)
+        splash.configure(bg=FONDO)
+        splash.geometry("640x330")
+        splash.tk.eval(f"tk::PlaceWindow {splash} center")
+        tk.Label(
+            splash, text="Atenea", bg=FONDO, fg=ACENTO, font=("Segoe UI", 28, "bold")
+        ).pack(pady=(34, 4))
+        tk.Label(
+            splash, text="Asistente local · 100 % en tu equipo",
+            bg=FONDO, fg=TEXTO_SUAVE, font=("Segoe UI", 10),
+        ).pack()
+        tk.Label(
+            splash,
+            text="🎮 RTX 3080   🧠 Qwen 3.6 35B-A3B   ⚡ 64 GB RAM (CPU-MoE)   🎙️ XTTS-v2",
+            bg=FONDO, fg=TEXTO_SUAVE, font=("Segoe UI", 9),
+        ).pack(pady=(18, 14))
+        barra = ttk.Progressbar(splash, mode="determinate", maximum=100, length=520)
+        barra.pack()
+        mensaje = tk.Label(
+            splash, text="Iniciando servidores locales…", bg=FONDO, fg=TEXTO,
+            font=("Segoe UI", 10), wraplength=540,
+        )
+        mensaje.pack(pady=16)
+        self._splash = splash
+        self._splash_barra = barra
+        self._splash_mensaje = mensaje
+        self._splash_intentos = 0
+        self._sondear_carga()
+
+    def _sondear_carga(self) -> None:
+        def tarea() -> None:
+            datos: dict[str, Any] = {}
+            try:
+                datos = self.api.estado_carga()
+            except Exception:
+                datos = {"porcentaje": 20, "mensaje": "Iniciando API y entorno de Atenea…"}
+            self._publicar(self._aplicar_carga, datos)
+
+        self._en_hilo(tarea, "atenea-splash-carga")
+
+    def _aplicar_carga(self, datos: dict[str, Any]) -> None:
+        splash = getattr(self, "_splash", None)
+        if splash is None or not splash.winfo_exists():
+            return
+        porcentaje = int(datos.get("porcentaje") or 0)
+        if not bool(datos.get("listo")) and porcentaje >= 90:
+            porcentaje = 88  # no desbloquear antes de que el modelo esté listo
+        self._splash_barra["value"] = porcentaje
+        self._splash_mensaje.configure(text=str(datos.get("mensaje") or "Cargando…"))
+        self._splash_intentos += 1
+        if (bool(datos.get("listo")) and porcentaje >= 100) or self._splash_intentos >= 240:
+            self._cerrar_splash()
+        else:
+            self.root.after(500, self._sondear_carga)
+
+    def _cerrar_splash(self) -> None:
+        splash = getattr(self, "_splash", None)
+        self._splash = None
+        if splash is not None and splash.winfo_exists():
+            splash.destroy()
+        self.root.deiconify()
+        self.root.lift()
+        self.entrada.focus_set()
+
+    # --- Modo Esfera ----------------------------------------------------------------
+    def _alternar_esfera(self) -> None:
+        if getattr(self, "_esfera", None) is not None and self._esfera.winfo_exists():
+            self._esfera.destroy()
+            self._esfera = None
+            return
+        tk = self._tk
+        ventana = tk.Toplevel(self.root)
+        ventana.attributes("-fullscreen", True)
+        ventana.configure(bg="#05040A")
+        self._esfera = ventana
+        lienzo = tk.Canvas(ventana, bg="#05040A", highlightthickness=0)
+        lienzo.pack(fill="both", expand=True)
+        ancho, alto = 900, 560
+        self._orbe_base = (
+            (ventana.winfo_screenwidth() - ancho) // 2,
+            (ventana.winfo_screenheight() - alto) // 2,
+            (ventana.winfo_screenwidth() + ancho) // 2,
+            (ventana.winfo_screenheight() + alto) // 2,
+        )
+        self._orbe_circulo = lienzo.create_oval(*self._orbe_base, fill=ACENTO, outline="")
+        self._orbe_lienzo = lienzo
+        self._orbe_fase = 0
+        barra = tk.Frame(ventana, bg="#05040A")
+        barra.place(relx=0.5, rely=0.93, anchor="center")
+        self._boton(barra, "🎤 Hablar", self._alternar_microfono).pack(side="left", padx=8, ipady=8)
+        entrada = tk.Entry(barra, bg=FONDO_TARJETA, fg=TEXTO, relief="flat", width=52, font=("Segoe UI", 12))
+        entrada.pack(side="left", ipady=8)
+        entrada.bind("<Return>", lambda _e: self._enviar_desde_esfera(entrada))
+        self._boton(barra, "Enviar", lambda: self._enviar_desde_esfera(entrada), principal=True).pack(
+            side="left", padx=8, ipady=8
+        )
+        self._boton(barra, "✕ Salir", self._cerrar_esfera).pack(side="left", padx=8, ipady=8)
+        tk.Label(
+            ventana, text="Escape para volver · Atenea te escucha en local",
+            bg="#05040A", fg=TEXTO_SUAVE, font=("Segoe UI", 10),
+        ).place(relx=0.5, rely=0.97, anchor="center")
+        ventana.bind("<Escape>", lambda _e: self._cerrar_esfera())
+        self._animar_esfera()
+
+    def _enviar_desde_esfera(self, entrada) -> None:
+        texto = entrada.get().strip()
+        if not texto:
+            return
+        entrada.delete(0, "end")
+        self._enviar_texto_chat(texto)
+        self._cerrar_esfera()
+
+    def _cerrar_esfera(self) -> None:
+        ventana = getattr(self, "_esfera", None)
+        self._esfera = None
+        if ventana is not None and ventana.winfo_exists():
+            ventana.destroy()
+
+    def _animar_esfera(self) -> None:
+        ventana = getattr(self, "_esfera", None)
+        if ventana is None or not ventana.winfo_exists():
+            return
+        self._orbe_fase = (self._orbe_fase + 1) % 60
+        factor = 1.0 + 0.05 * (1 if self._orbe_fase < 30 else -1)
+        x0, y0, x1, y1 = self._orbe_base
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        rx, ry = (x1 - x0) / 2 * factor, (y1 - y0) / 2 * factor
+        self._orbe_lienzo.coords(self._orbe_circulo, cx - rx, cy - ry, cx + rx, cy + ry)
+        self.root.after(90, self._animar_esfera)
+
+    def _escape(self, _evento: Any = None) -> None:
+        if getattr(self, "_esfera", None) is not None:
+            self._cerrar_esfera()
+        elif self._seleccion:
+            self._cambiar_modo_seleccion(False)
+        elif (
+            getattr(self, "_ventana_config", None) is not None
+            and self._ventana_config.winfo_exists()
+        ):
+            self._ventana_config.destroy()
 
     def _programar_estado(self) -> None:
         self.root.after(1000, self._consultar_estado)
@@ -597,6 +817,11 @@ class VentanaAtenea:
             sufijo = f" · ⏱ {self._restante_orbe}s" if getattr(self, "_restante_orbe", 0) > 0 else ""
             self.etiqueta_estado.configure(text=f"●  Orbe: {emocion}{sufijo}", fg=color)
             self.etiqueta_tiempo.configure(text="")
+            if getattr(self, "_esfera", None) is not None and self._esfera.winfo_exists():
+                try:
+                    self._orbe_lienzo.itemconfigure(self._orbe_circulo, fill=color)
+                except Exception:
+                    pass
 
         if modelo:
             listo = bool(modelo.get("servidor_ok"))
@@ -608,7 +833,11 @@ class VentanaAtenea:
         if isinstance(voz, dict):
             stt = bool(voz.get("stt_habilitado", True))
             tts = bool(voz.get("tts_habilitado", True))
+            tecla = str(voz.get("push_to_talk_tecla") or "ctrl+space")
             self.etiqueta_voz.configure(text=f"Voz: {'STT' if stt else '—'}+{'TTS' if tts else '—'}+Dock")
+            if tecla != getattr(self, "_atajo_mic_actual", ""):
+                self._atajo_mic_actual = tecla
+                self._enlazar_atajo_mic(tecla)
 
     def _al_cambiar_seccion(self, _evento: Any = None) -> None:
         try:
@@ -830,6 +1059,20 @@ class VentanaAtenea:
 
         self._en_hilo(tarea, "atenea-abrir-chat")
 
+    def _insertar_contenido(self, contenido: str, etiqueta: str) -> None:
+        """Resalta código y listas sin cambiar ni una coma del texto original."""
+        dentro_codigo = False
+        for linea in contenido.splitlines(keepends=True):
+            if linea.lstrip().startswith("```"):
+                dentro_codigo = not dentro_codigo
+                self.texto.insert("end", linea, ("codigo",))
+            elif dentro_codigo:
+                self.texto.insert("end", linea, ("codigo",))
+            elif linea.lstrip().startswith(("- ", "* ", "1. ")):
+                self.texto.insert("end", linea, ("lista", etiqueta))
+            else:
+                self.texto.insert("end", linea, (etiqueta,))
+
     def _aplicar_mensajes(self, mensajes: list[dict[str, Any]]) -> None:
         self._mensajes_cache = mensajes
         self._lineas_mensajes: list[tuple[str, str, str, str]] = []
@@ -849,7 +1092,8 @@ class VentanaAtenea:
             hora = _hora_relativa(str(mensaje.get("creado") or ""))
             inicio = self.texto.index("end-1c")
             self.texto.insert("end", f"{cabecera}  {hora}\n", (etiqueta,))
-            self.texto.insert("end", contenido + "\n", ("usuario" if rol == "user" else "atenea",))
+            self._insertar_contenido(contenido, "usuario" if rol == "user" else "atenea")
+            self.texto.insert("end", "\n")
             meta = mensaje.get("meta") or {}
             if isinstance(meta, dict):
                 if meta.get("tps"):
@@ -1094,6 +1338,8 @@ class VentanaAtenea:
         mensaje = self._mensaje_en(self.texto.index(f"@{evento.x},{evento.y}"))
         menu = tk.Menu(self.root, tearoff=0, bg=FONDO_TARJETA, fg=TEXTO)
         menu.add_command(label="Copiar", command=lambda: self._copiar_mensaje(mensaje))
+        if mensaje is not None and "```" in str(mensaje.get("texto") or ""):
+            menu.add_command(label="Copiar código", command=lambda: self._copiar_codigo(mensaje))
         if mensaje is not None and str(mensaje.get("rol") or "") == "user":
             menu.add_command(label="Editar y retroceder", command=lambda: self._editar_mensaje(mensaje))
         menu.add_command(label="Eliminar", command=lambda: self._borrar_mensaje(mensaje))
@@ -1119,6 +1365,16 @@ class VentanaAtenea:
         self.root.clipboard_append(texto)
         self.root.update_idletasks()
         self._toast("¡Copiado!")
+
+    def _copiar_codigo(self, mensaje: dict[str, Any]) -> None:
+        partes = str(mensaje.get("texto") or "").split("```")
+        bloques = [parte.strip("\n") for parte in partes[1::2]]
+        if not bloques:
+            return
+        self.root.clipboard_clear()
+        self.root.clipboard_append("\n\n".join(bloques))
+        self.root.update_idletasks()
+        self._toast("Código copiado")
 
     def _editar_mensaje(self, mensaje: dict[str, Any]) -> None:
         self.entrada.delete(0, "end")
@@ -1394,6 +1650,32 @@ class VentanaAtenea:
 
     def minimizar(self) -> None:
         self._publicar(self.root.iconify)
+
+    def _al_enter(self, evento: Any) -> str | None:
+        if int(getattr(evento, "state", 0)) & 0x1:  # Mayús+Enter = salto de línea
+            return None
+        self.enviar()
+        return "break"
+
+    def _enlazar_atajo_mic(self, tecla: str) -> None:
+        for secuencia in self._atajos_mic:
+            try:
+                self.root.unbind_all(secuencia)
+            except Exception:
+                pass
+        mapeo = {
+            "ctrl": "Control", "control": "Control", "alt": "Alt",
+            "shift": "Shift", "win": "Super", "space": "space", "esc": "Escape",
+        }
+        partes = [mapeo.get(p.strip().lower(), p.strip()) for p in tecla.split("+") if p.strip()]
+        if not partes:
+            return
+        secuencia = f"<{'-'.join(partes)}>" if len(partes) > 1 else f"<Key-{partes[0]}>"
+        try:
+            self.root.bind_all(secuencia, lambda _e: self._alternar_microfono())
+            self._atajos_mic = [secuencia]
+        except Exception:
+            self._atajos_mic = []
 
     def _enviar_texto_chat(self, texto: str) -> None:
         """La configuración puede lanzar acciones por el mismo conductor del chat."""
