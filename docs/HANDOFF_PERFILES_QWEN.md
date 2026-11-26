@@ -946,3 +946,21 @@ Causas corregidas, todas locales y sin tocar pesos ni `mmproj`:
 - Regresiones nuevas en `tests\test_servidor_modelo_unico.py`: deduplicación de
   dos servidores en 1234, no lanzar otro mientras un proceso carga el GGUF y
   serialización del arranque entre hilos. Suite dirigida: 46 pruebas en verde.
+
+### 9.20 La GUI deja de cargar una segunda copia de la voz
+- Israel preguntó por qué se usaban GPU/RAM sin estar usando Atenea. Medición:
+  `llama-server` 22,7 GB de RAM; API 3836 MB; GUI 3870 MB; overlay 97 MB.
+- La GUI (`app\desktop_app.py`) importaba `stt_local` y `tts_local` **solo** para
+  precargar Whisper `large-v3-turbo` y XTTS-v2 al arrancar y para llamar a
+  `detener_audio()` al cerrar. Nunca transcribe ni sintetiza: el micrófono lo
+  captura el panel y el trabajo real está en `api\local_server.py`
+  (`/voz/transcribir` → `stt_local.transcribir_audio()`, `/voz/hablar` →
+  `tts_local.hablar()`). La copia de la GUI no mejoraba calidad ni latencia y
+  añadía presión de VRAM/RAM.
+- Se eliminó el warm-up de voz de la GUI; ahora solo asegura `llama-server` en
+  el hilo `atenea-modelo-warmup`. La API conserva `_precargar_recursos()` con
+  `stt_local.precargar_modelo()` y `tts_local.precargar_xtts()`, que es la
+  precarga útil. Las llamadas a `detener_audio()` al cerrar quedan como
+  seguridad inofensiva.
+- Regresión en `tests\test_servidor_modelo_unico.py`: la GUI no carga modelos de
+  voz y la API sí mantiene la precarga.
