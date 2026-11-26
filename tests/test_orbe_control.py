@@ -268,6 +268,34 @@ def test_marca_invisible_nunca_adivina_un_color():
     assert estado_orbe.estado_vigente() is None
 
 
+def test_atenea_puede_decir_su_color_en_texto_natural():
+    fijado = estado_orbe.aplicar_declaracion_orbe(
+        "¡A la orden! Me entró un momento de nostalgia, así que me puse azul marino por 30 segundos."
+    )
+    assert fijado is not None
+    assert fijado["emocion"] == "triste"
+    assert fijado["color"] == "#60a5fa"
+    assert fijado["segundos"] == 30
+
+    estado_orbe.limpiar()
+    sin_duracion = estado_orbe.aplicar_declaracion_orbe("Me pongo verde esmeralda.")
+    assert sin_duracion is not None
+    assert sin_duracion["emocion"] == "curiosa"
+    assert sin_duracion["segundos"] == estado_orbe.duracion_por_defecto("curiosa")
+
+
+def test_declaracion_natural_no_confunde_platica_ni_negacion():
+    for texto in (
+        "Me gustó el color rojo de tu esfera.",
+        "¿Por qué tu orbe está rojo?",
+        "No me puse rojo, fue un malentendido.",
+        "Me puse a revisar el archivo y vi que está en rojo.",
+    ):
+        estado_orbe.limpiar()
+        assert estado_orbe.aplicar_declaracion_orbe(texto) is None
+        assert estado_orbe.estado_vigente() is None
+
+
 def test_marca_invisible_no_se_muestra_ni_se_lee_en_voz():
     from api.local_server import asegurar_duracion_dicha
     from app.voz.tts_local import limpiar_texto_para_tts
