@@ -2,6 +2,11 @@
 
 Se envian unicamente codigos virtuales de tecla fijos con la API de Win32,
 o se fija el volumen a un porcentaje exacto (0-100) usando CoreAudio COM nativo.
+Las ordenes de reproduccion (pausa/play/siguiente/anterior) se dirigen a una
+ventana concreta con WM_APPCOMMAND: así "pausa la musica" no le pausa a un
+video que este sonando al mismo tiempo. Sin objetivo explícito se elige la app
+en primer plano; si hay varias y ninguna tiene el foco, se pide aclaracion en
+lugar de adivinar.
 No se acepta texto libre ni se lanza ningun proceso: la skill solo puede
 hacer las operaciones de su lista cerrada (C3/R5).
 """
@@ -30,6 +35,24 @@ _MENSAJES: dict[str, str] = {
     "siguiente": "Pase a la siguiente cancion.",
     "anterior": "Volvi a la cancion anterior.",
 }
+
+# APPCOMMAND_MEDIA_* (winuser.h) -> se pasa en la palabra alta de lParam de WM_APPCOMMAND.
+_APPCOMMAND: dict[str, int] = {
+    "pausar": 14,  # APPCOMMAND_MEDIA_PLAY_PAUSE
+    "reanudar": 14,
+    "siguiente": 11,  # APPCOMMAND_MEDIA_NEXTTRACK
+    "anterior": 12,  # APPCOMMAND_MEDIA_PREVIOUSTRACK
+}
+
+_PROCESOS: dict[str, tuple[str, ...]] = {
+    "spotify": ("spotify.exe",),
+    "video": (
+        "msedge.exe", "chrome.exe", "firefox.exe", "opera.exe", "brave.exe",
+        "vlc.exe", "mpv.exe", "potplayer.exe", "wmplayer.exe", "tvp.exe",
+    ),
+}
+_TODOS_PROCESOS = frozenset(p for procesos in _PROCESOS.values() for p in procesos)
+_WM_APPCOMMAND = 0x0319
 
 
 def _enviar_tecla(codigo: int) -> None:
@@ -101,18 +124,188 @@ def _fijar_volumen(nivel: int) -> int:
         ole32.CoUninitialize()
 
 
+def _ventanas_media() -> list[tuple[int, str]]:
+    """Ventanas visibles de reproductores conocidos: (hwnd, ejecutable)."""
+    if sys.platform != "win32":
+        return []
+    import ctypes  # nosec B404 - solo enumeracion de ventanas, sin procesos nuevos
+    from ctypes import wintypes
+    from pathlib import Path
+
+    user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+    kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+    encontradas: list[tuple[int, str]] = []
+    proc_tipo = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def _callback(hwnd: int, _: int) -> bool:
+        try:
+            if not user32.IsWindowVisible(hwnd):
+                return True
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if not pid.value:
+                return True
+            proceso = kernel32.OpenProcess(0x1000, False, pid.value)  # QUERY_LIMITED_INFORMATION
+            if not proceso:
+                return True
+            try:
+                buffer = ctypes.create_unicode_buffer(260)
+                tamano = wintypes.DWORD(260)
+                if kernel32.QueryFullProcessImageNameW(
+                    proceso, 0, buffer, ctypes.byref(tamano)
+                ):
+                    exe = Path(buffer.value).name.lower()
+                    if exe in _TODOS_PROCESOS:
+                        encontradas.append((int(hwnd), exe))
+            finally:
+                kernel32.CloseHandle(proceso)
+        except Exception:
+            pass
+        return True
+
+    user32.EnumWindows(proc_tipo(_callback), 0)
+    return encontradas
+
+
+def _foreground_hwnd() -> int:
+    """Ventana con el foco; las pruebas pueden sustituirla."""
+    if sys.platform != "win32":
+        return -1
+    import ctypes  # nosec B404 - solo lectura del foco
+
+    try:
+        return int(ctypes.windll.user32.GetForegroundWindow())
+    except Exception:
+        return -1
+
+
+def _familia(exe: str) -> str:
+    for familia, procesos in _PROCESOS.items():
+        if exe in procesos:
+            return familia
+    return ""
+
+
+def _elegir_ventana(app: str) -> tuple[int, str]:
+    """Elige el reproductor. Etiqueta: spotify|video|ambiguo|no_encontrada|sin_ventanas|spotify_sin_ventana."""
+    ventanas = _ventanas_media()
+    if not ventanas:
+        return 0, "sin_ventanas"
+    if app in _PROCESOS:
+        candidatas = [(h, exe) for h, exe in ventanas if exe in _PROCESOS[app]]
+        if not candidatas:
+            return 0, "no_encontrada"
+        foco = _foreground_hwnd()
+        for hwnd, _exe in candidatas:
+            if hwnd == foco:
+                return hwnd, app
+        return candidatas[0][0], app
+    foco = _foreground_hwnd()
+    for hwnd, exe in ventanas:
+        if hwnd == foco:
+            return hwnd, _familia(exe)
+    familias = {_familia(exe) for _hwnd, exe in ventanas}
+    # Spotify en bandeja no tiene ventana, pero si está sonando también cuenta:
+    # así "pausa" con música + video abiertos pregunta, no elige el video.
+    if not app and "spotify" not in familias and _spotify_reproduciendo():
+        familias.add("spotify")
+    if len(familias) == 1:
+        familia = familias.pop()
+        if familia == "spotify" and not any(exe == "spotify.exe" for _h, exe in ventanas):
+            return 0, "spotify_sin_ventana"
+        return ventanas[0][0], familia
+    return 0, "ambiguo"
+
+
+def _enviar_appcommand(hwnd: int, comando: int) -> bool:
+    """Manda un APPCOMMAND directo a la ventana; True si la app lo aceptó."""
+    if sys.platform != "win32" or not hwnd:
+        return False
+    import ctypes  # nosec B404 - mensaje fijo, sin shell ni punteros arbitrarios
+
+    try:
+        resultado = ctypes.windll.user32.SendMessageW(
+            hwnd, _WM_APPCOMMAND, 0, ctypes.LPARAM(comando << 16)
+        )
+        return int(resultado) != 0
+    except Exception:
+        return False
+
+
+def _controlar_spotify_api(accion: str) -> bool:
+    """Ultimo recurso para Spotify (cuando no hay ventana visible)."""
+    try:
+        from skills import spotify
+
+        return bool(spotify.control_reproduccion(accion))
+    except Exception:
+        return False
+
+
+def _spotify_reproduciendo() -> bool:
+    """Spotify puede estar sonando en la bandeja, sin ventana visible."""
+    try:
+        from skills import spotify
+
+        return bool(spotify.esta_reproduciendo())
+    except Exception:
+        return False
+
+
+def _mensaje_dirigido(accion: str, etiqueta: str) -> str:
+    objeto = "Spotify" if etiqueta == "spotify" else "el video"
+    if accion == "pausar":
+        return f"Pausé {objeto}."
+    if accion == "reanudar":
+        return f"Reanudé {objeto}."
+    if accion == "siguiente":
+        return "Pasé a la siguiente canción." if etiqueta == "spotify" else "Pasé al siguiente video."
+    return "Volví a la canción anterior." if etiqueta == "spotify" else "Volví al video anterior."
+
+
 def control_multimedia(parametros: Any, _permisos: Any) -> str:
     """Ejecuta una operacion multimedia de la lista cerrada."""
     accion = str(getattr(parametros, "accion", ""))
     nivel = getattr(parametros, "nivel", None)
-    if accion == "fijar_volumen" or (accion in ("subir_volumen", "bajar_volumen") and nivel is not None):
-        if nivel is None:
-            raise ValueError("nivel de volumen no especificado")
-        real = _fijar_volumen(int(nivel))
-        return f"Puse el volumen al {real}%."
+    app = str(getattr(parametros, "app", "") or "").strip().lower()
+    if accion in ("fijar_volumen", "subir_volumen", "bajar_volumen", "silenciar"):
+        if accion == "fijar_volumen":
+            if nivel is None:
+                raise ValueError("nivel de volumen no especificado")
+            real = _fijar_volumen(int(nivel))
+            return f"Puse el volumen al {real}%."
+        codigo_vol = _TECLAS.get(accion)
+        if codigo_vol is None:
+            raise ValueError(f"operacion multimedia no permitida: {accion}")
+        _enviar_tecla(codigo_vol)
+        return _MENSAJES[accion]
 
     codigo = _TECLAS.get(accion)
-    if codigo is None:
+    if codigo is None or accion not in _APPCOMMAND:
         raise ValueError(f"operacion multimedia no permitida: {accion}")
-    _enviar_tecla(codigo)
-    return _MENSAJES[accion]
+
+    hwnd, etiqueta = _elegir_ventana(app)
+    if etiqueta == "ambiguo":
+        # Nunca adivinar: con musica y video abiertos, preguntar.
+        return "Tengo Spotify y un video abiertos. ¿Cuál pauso: la música o el video?"
+    if etiqueta in ("no_encontrada", "spotify_sin_ventana"):
+        if _controlar_spotify_api(accion):
+            return _mensaje_dirigido(accion, "spotify")
+        if etiqueta == "spotify_sin_ventana":
+            return "Spotify está sonando pero no pude pausarlo; no toqué el video."
+        return f"No encontré {app} abierto, así que no toqué los otros reproductores."
+    if etiqueta == "sin_ventanas":
+        # No hay reproductor identificable: conservar la tecla global de siempre.
+        _enviar_tecla(codigo)
+        return _MENSAJES[accion]
+    if not hwnd:
+        return "No pude identificar qué reproductor controlar, así que no hice nada."
+    if _enviar_appcommand(hwnd, _APPCOMMAND[accion]):
+        return _mensaje_dirigido(accion, etiqueta)
+    if etiqueta == "spotify" and _controlar_spotify_api(accion):
+        return _mensaje_dirigido(accion, "spotify")
+    # La tecla global solo es segura si el objetivo ya tiene el foco.
+    if hwnd == _foreground_hwnd():
+        _enviar_tecla(codigo)
+        return _mensaje_dirigido(accion, etiqueta)
+    return f"No pude controlar {etiqueta} sin afectar a otros reproductores."

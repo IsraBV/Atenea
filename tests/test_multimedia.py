@@ -9,28 +9,39 @@ from skills import multimedia
 pytestmark = pytest.mark.interfaz
 
 
+@pytest.fixture(autouse=True)
+def _sin_ventanas_reales(monkeypatch):
+    """Las pruebas no deben tocar los reproductores abiertos en la máquina."""
+    monkeypatch.setattr(multimedia, "_ventanas_media", lambda: [])
+    monkeypatch.setattr(multimedia, "_foreground_hwnd", lambda: -1)
+    monkeypatch.setattr(multimedia, "_spotify_reproduciendo", lambda: False)
+
+
 @pytest.mark.parametrize(
-    ("frase", "accion"),
+    ("frase", "accion", "app"),
     [
-        ("baja el volumen", "bajar_volumen"),
-        ("sube el volumen", "subir_volumen"),
-        ("silencia", "silenciar"),
-        ("pausa la musica", "pausar"),
-        ("reanuda la musica", "reanudar"),
-        ("siguiente cancion", "siguiente"),
-        ("siguiente", "siguiente"),
-        ("cancion anterior", "anterior"),
-        ("volver a la cancion anterior", "anterior"),
-        ("volumen arriba", "subir_volumen"),
-        ("volumen abajo", "bajar_volumen"),
+        ("baja el volumen", "bajar_volumen", ""),
+        ("sube el volumen", "subir_volumen", ""),
+        ("silencia", "silenciar", ""),
+        ("pausa la musica", "pausar", "spotify"),
+        ("reanuda la musica", "reanudar", "spotify"),
+        ("siguiente cancion", "siguiente", "spotify"),
+        ("siguiente", "siguiente", ""),
+        ("cancion anterior", "anterior", "spotify"),
+        ("volver a la cancion anterior", "anterior", "spotify"),
+        ("volumen arriba", "subir_volumen", ""),
+        ("volumen abajo", "bajar_volumen", ""),
     ],
 )
-def test_matcher_multimedia_devuelve_solo_la_lista_cerrada(frase, accion):
+def test_matcher_multimedia_devuelve_solo_la_lista_cerrada(frase, accion, app):
     propuesta = interpretar(frase)
 
     assert propuesta is not None
     assert propuesta.accion == "control_multimedia"
-    assert propuesta.parametros == {"accion": accion}
+    esperado = {"accion": accion}
+    if app:
+        esperado["app"] = app
+    assert propuesta.parametros == esperado
 
 
 @pytest.mark.parametrize(
@@ -147,4 +158,116 @@ def test_matcher_diferencia_abrir_vs_reproducir_playlist():
     assert p_rep.accion == "spotify_reproducir"
     assert p_rep.parametros.get("playlist") == "gym"
     assert p_rep.parametros.get("solo_abrir") is not True
+
+
+@pytest.mark.parametrize(
+    ("frase", "app"),
+    [
+        ("pausa spotify", "spotify"),
+        ("pausame la musica", "spotify"),
+        ("para la cancion", "spotify"),
+        ("pausa el video", "video"),
+        ("pausa el youtube", "video"),
+        ("pausa", ""),
+    ],
+)
+def test_matcher_identifica_el_reproductor(frase, app):
+    propuesta = interpretar(frase)
+    assert propuesta is not None
+    assert propuesta.accion == "control_multimedia"
+    assert propuesta.parametros.get("app", "") == app
+
+
+def _dos_reproductores(monkeypatch, foco=22):
+    monkeypatch.setattr(
+        multimedia, "_ventanas_media", lambda: [(11, "spotify.exe"), (22, "msedge.exe")]
+    )
+    monkeypatch.setattr(multimedia, "_foreground_hwnd", lambda: foco)
+    dirigidos: list[tuple[int, int]] = []
+    globales: list[int] = []
+    monkeypatch.setattr(multimedia, "_enviar_appcommand", lambda h, c: dirigidos.append((h, c)) or True)
+    monkeypatch.setattr(multimedia, "_enviar_tecla", globales.append)
+    return dirigidos, globales
+
+
+def test_pausar_musica_no_toca_el_video(monkeypatch):
+    dirigidos, globales = _dos_reproductores(monkeypatch)
+
+    mensaje = multimedia.control_multimedia(
+        ParamControlMultimedia(accion="pausar", app="spotify"), Permisos(Config())
+    )
+
+    assert dirigidos == [(11, 14)]  # APPCOMMAND_MEDIA_PLAY_PAUSE a Spotify
+    assert globales == []
+    assert "Spotify" in mensaje
+
+
+def test_pausar_video_no_toca_spotify(monkeypatch):
+    dirigidos, globales = _dos_reproductores(monkeypatch)
+
+    mensaje = multimedia.control_multimedia(
+        ParamControlMultimedia(accion="pausar", app="video"), Permisos(Config())
+    )
+
+    assert dirigidos == [(22, 14)]  # la ventana de Edge, no la de Spotify
+    assert globales == []
+    assert "video" in mensaje.lower()
+
+
+def test_pausa_sin_objetivo_usa_la_app_en_primer_plano(monkeypatch):
+    dirigidos, globales = _dos_reproductores(monkeypatch)
+
+    multimedia.control_multimedia(
+        ParamControlMultimedia(accion="pausar"), Permisos(Config())
+    )
+
+    assert dirigidos == [(22, 14)]
+    assert globales == []
+
+
+def test_pausa_ambigua_pregunta_y_no_pausa_nada(monkeypatch):
+    dirigidos, globales = _dos_reproductores(monkeypatch, foco=999)
+
+    mensaje = multimedia.control_multimedia(
+        ParamControlMultimedia(accion="pausar"), Permisos(Config())
+    )
+
+    assert dirigidos == []
+    assert globales == []
+    assert "música o el video" in mensaje
+
+
+def test_pausa_con_spotify_en_bandeja_y_video_visible_pregunta(monkeypatch):
+    monkeypatch.setattr(multimedia, "_ventanas_media", lambda: [(22, "msedge.exe")])
+    monkeypatch.setattr(multimedia, "_foreground_hwnd", lambda: -1)
+    monkeypatch.setattr(multimedia, "_spotify_reproduciendo", lambda: True)
+    globales: list[int] = []
+    monkeypatch.setattr(multimedia, "_enviar_tecla", globales.append)
+
+    mensaje = multimedia.control_multimedia(
+        ParamControlMultimedia(accion="pausar"), Permisos(Config())
+    )
+
+    assert globales == []
+    assert "música o el video" in mensaje
+
+
+def test_spotify_sin_ventana_usa_api_y_no_toca_otros(monkeypatch):
+    monkeypatch.setattr(multimedia, "_ventanas_media", lambda: [(22, "msedge.exe")])
+    globales: list[int] = []
+    monkeypatch.setattr(multimedia, "_enviar_tecla", globales.append)
+    monkeypatch.setattr(multimedia, "_controlar_spotify_api", lambda accion: True)
+
+    mensaje = multimedia.control_multimedia(
+        ParamControlMultimedia(accion="pausar", app="spotify"), Permisos(Config())
+    )
+
+    assert globales == []
+    assert "Spotify" in mensaje
+
+
+def test_schema_normaliza_objetivo_multimedia():
+    assert ParamControlMultimedia(accion="pausar", app="música").app == "spotify"
+    assert ParamControlMultimedia(accion="pausar", app="YouTube").app == "video"
+    assert ParamControlMultimedia(accion="pausar", app="formatear_disco").app == ""
 

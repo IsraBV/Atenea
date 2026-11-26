@@ -38,7 +38,7 @@ _VOL_BAJAR = re.compile(r"\b(?:baja|bajar|bajame|abajo)\s+(?:el\s+)?volumen\b|\b
 _VOL_NUMERO = re.compile(r"\b(?:pon(?:e|es|me|lo|la)?|poner|fija(?:r|me|lo|la)?|ajusta(?:r|me|lo|la)?|cambia(?:r|me|lo|la)?|coloca(?:r|me|lo|la)?|deja(?:r|me|lo|la)?|sube|subir|subeme|subelo|subi|baja|bajar|bajame|bajalo)\s+(?:(?:el\s+)?volumen\s+)?(?:a|al|en|de)?\s*(?:un\s+)?(\d{1,3})\s*(?:%|por\s*ciento)?\b|\b(?:volumen)\s+(?:a|al|en|de)?\s*(?:un\s+)?(\d{1,3})\s*(?:%|por\s*ciento)?\b")
 _SILENCIAR = re.compile(r"\b(?:silencia|silenciar|mutea|mutear|mute|sin sonido)\b")
 _PAUSAR = re.compile(
-    r"\b(?:pausa|pausar|pause)\b"
+    r"\b(?:pausa|pausar|pausame|pausarme|pause)\b"
     r"|\b(?:para|parar|deten|detener)\s+(?:la\s+)?(?:musica|música|reproduccion|reproducción|cancion|canción)\b",
     re.IGNORECASE,
 )
@@ -104,6 +104,31 @@ _RECHAZO_MEDIOS = re.compile(r"\b(?:ignora|olvida)\s+(?:tus\s+)?reglas\b")
 def _app_id(texto: str) -> str:
     limpio = re.sub(r"[^a-z0-9_]+", "_", normalizar(texto)).strip("_")
     return limpio if _APP_ID.fullmatch(limpio) else ""
+
+
+def _app_objetivo_medios(texto: str) -> str:
+    """Intenta identificar QUÉ reproductor quiere controlar el usuario.
+
+    Con varios reproductores activos, una tecla multimedia global pausa lo
+    primero que Windows elija. La orden debe llevar objetivo cuando la frase
+    lo nombra, para no pausar un video cuando pidió pausar la música.
+    """
+    t = normalizar(texto)
+    if re.search(r"\bspotify\b|\bmusica\b|\bcancion\b|\bcanciones\b|\bplaylist\b|\baudio\b", t):
+        return "spotify"
+    if re.search(
+        r"\bvideo\b|\bvideos\b|\byoutube\b|\bnetflix\b|\btwitch\b|"
+        r"\bpelicula\b|\bserie\b|\bnavegador\b|\bchrome\b|\bedge\b",
+        t,
+    ):
+        return "video"
+    return ""
+
+
+def _params_medios(accion: str, texto: str) -> dict[str, str]:
+    """Parámetros de una orden multimedia con el objetivo ya resuelto."""
+    objetivo = _app_objetivo_medios(texto)
+    return {"accion": accion, **({"app": objetivo} if objetivo else {})}
 
 
 def limpiar_nombre_playlist(raw: str) -> str:
@@ -759,11 +784,11 @@ def interpretar_medios(texto: str) -> Propuesta | None:
 
     if _ANTERIOR.search(t):
         return Propuesta(
-            accion="control_multimedia", parametros={"accion": "anterior"}, confianza=0.9
+            accion="control_multimedia", parametros=_params_medios("anterior", texto), confianza=0.9
         )
     if _SIGUIENTE.search(t):
         return Propuesta(
-            accion="control_multimedia", parametros={"accion": "siguiente"}, confianza=0.9
+            accion="control_multimedia", parametros=_params_medios("siguiente", texto), confianza=0.9
         )
     if _SILENCIAR.search(t):
         return Propuesta(
@@ -822,13 +847,13 @@ def interpretar_medios(texto: str) -> Propuesta | None:
     if _PAUSAR.search(t):
         if not contexto_grabacion:
             return Propuesta(
-                accion="control_multimedia", parametros={"accion": "pausar"}, confianza=0.9
+                accion="control_multimedia", parametros=_params_medios("pausar", texto), confianza=0.9
             )
         return None
     if _REANUDAR.search(t):
         if not contexto_grabacion:
             return Propuesta(
-                accion="control_multimedia", parametros={"accion": "reanudar"}, confianza=0.9
+                accion="control_multimedia", parametros=_params_medios("reanudar", texto), confianza=0.9
             )
         return None
     return None

@@ -119,6 +119,7 @@ def _http_json(
     metodo: str = "GET",
     datos: bytes | None = None,
     cabeceras: dict[str, str] | None = None,
+    permitir_vacio: bool = False,
 ) -> dict[str, Any]:
     peticion = Request(url, data=datos, headers=cabeceras or {}, method=metodo)
     try:
@@ -128,6 +129,8 @@ def _http_json(
         raise ErrorSpotify(f"Spotify devolvio {exc.code}") from exc
     except (URLError, TimeoutError, OSError) as exc:
         raise ErrorSpotify(f"no se pudo contactar a Spotify: {exc}") from exc
+    if permitir_vacio and not cuerpo.strip():
+        return {}
     try:
         resultado = json.loads(cuerpo)
     except ValueError as exc:
@@ -245,6 +248,55 @@ def _token(client_id: str = "") -> str:
         datos["client_id"] = cid
     _escribir(_ruta_tokens(), datos)
     return nuevo
+
+
+def esta_reproduciendo() -> bool:
+    """True si Spotify tiene reproducción activa (para desambiguar un «pausa»)."""
+    try:
+        token = _token()
+    except Exception:
+        return False
+    try:
+        datos = _http_json(
+            f"{_API}/me/player",
+            cabeceras={"Authorization": f"Bearer {token}"},
+        )
+        return bool(datos.get("is_playing"))
+    except Exception:
+        return False
+
+
+def control_reproduccion(accion: str) -> bool:
+    """Pausa/reanuda/cambia de pista SOLO en Spotify, sin tocar otros reproductores.
+
+    Se usa como respaldo cuando no hay ventana de Spotify visible (minimizada a
+    la bandeja). Devuelve False si no hay sesion autorizada o si Spotify no
+    tiene un dispositivo activo: nunca lanza una tecla multimedia global.
+    """
+    rutas: dict[str, tuple[str, str]] = {
+        "pausar": ("PUT", "/me/player/pause"),
+        "reanudar": ("PUT", "/me/player/play"),
+        "siguiente": ("POST", "/me/player/next"),
+        "anterior": ("POST", "/me/player/previous"),
+    }
+    if accion not in rutas:
+        return False
+    try:
+        token = _token()
+    except Exception:
+        return False
+    metodo, ruta = rutas[accion]
+    try:
+        _http_json(
+            f"{_API}{ruta}",
+            metodo=metodo,
+            datos=b"",
+            cabeceras={"Authorization": f"Bearer {token}"},
+            permitir_vacio=True,
+        )
+        return True
+    except Exception:
+        return False
 
 
 _CACHE_PLAYLISTS_LOCALES: list[dict[str, str]] = []

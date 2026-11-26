@@ -1492,7 +1492,11 @@ def crear_app(
             "leer_chat_stream": f"Reading stream chat (channel='{_params.get('canal', 'israel_stream')}')",
             "spotify_reproducir": f"Ran spotify_reproducir ({', '.join(f'{k}={v}' for k, v in _params.items()) or 'play'})",
             "abrir_aplicacion": f"Ran start process {_params.get('app', 'app')}",
-            "control_multimedia": f"Ran media_control ({_params.get('accion', '')})",
+            "control_multimedia": (
+                f"Ran media_control ({_params.get('accion', '')}"
+                + (f" -> {_params.get('app')}" if _params.get("app") else "")
+                + ")"
+            ),
             "captura_pantalla": f"Ran screen_capture -> {_params.get('guardar_en', 'desktop')}",
             "grabar_pantalla": f"Ran screen_record ({_params.get('accion', '')})",
             "consultar_recursos": f"Ran check system resources ({_params.get('recurso', 'all')})",

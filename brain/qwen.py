@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from collections.abc import Callable
 from typing import Any
 
@@ -31,7 +32,7 @@ _CATALOGO = (
     "investigar_y_abrir(query, open_results?=true, max_results?=3); "
     "guardar_nota(titulo, contenido); "
     "abrir_pestanas(urls=[...]); "
-    "control_multimedia(accion='subir_volumen'|'bajar_volumen'|'fijar_volumen'|'silenciar'|'pausar'|'reanudar'|'siguiente'|'anterior', nivel?); "
+    "control_multimedia(accion='subir_volumen'|'bajar_volumen'|'fijar_volumen'|'silenciar'|'pausar'|'reanudar'|'siguiente'|'anterior', nivel?, app?=''|'spotify'|'video'); "
     "proponer_app(app); "
     "listar_archivos(carpeta); leer_archivo(ruta); "
     "control_luz(estado='on'|'off', dispositivo?); captura_pantalla(guardar_en); "
@@ -62,7 +63,7 @@ _SISTEMA = (
     "  * Si pide 'investigarme por qué...' (aunque la frase sea larga o mencione un dispositivo), usa investigar_y_abrir con query = solo el tema y tipo web en parametros; NO lo trates como conversación.\n"
     "- guardar_nota(titulo, contenido): guardar notas, apuntes o listas en notas y memoria local (ej: 'anota que mañana tengo stream', 'guarda una nota con el resumen'). Acepta alias save_note.\n"
     "- abrir_pestanas(urls): abrir directamente una lista de URLs en pestañas del navegador. Acepta alias open_tabs.\n"
-    "- control_multimedia(accion='subir_volumen'|'bajar_volumen'|'fijar_volumen'|'silenciar'|'pausar'|'reanudar'|'siguiente'|'anterior', nivel?): volumen/reproducción. Para fijar un nivel exacto (ej: 'baja el volumen al 20%', 'pon el volumen al 50%', 'volumen a 80'), usa accion='fijar_volumen' y nivel=20. Para play/despausar, usa accion='reanudar'.\n"
+    "- control_multimedia(accion='subir_volumen'|'bajar_volumen'|'fijar_volumen'|'silenciar'|'pausar'|'reanudar'|'siguiente'|'anterior', nivel?, app?=''|'spotify'|'video'): volumen/reproducción. Para fijar un nivel exacto (ej: 'baja el volumen al 20%', 'pon el volumen al 50%', 'volumen a 80'), usa accion='fijar_volumen' y nivel=20. Para play/despausar, usa accion='reanudar'. Si dicen 'música', 'canción', 'playlist' o 'Spotify', pon app='spotify'; si dicen 'video', 'YouTube', 'Netflix' o similar, pon app='video'. Si no identifican el reproductor, deja app vacío: se usará la app en primer plano o se preguntará cual. NUNCA pauses un video cuando pidieron pausar la música.\n"
     "- grabar_pantalla(accion='iniciar'|'detener', motor='obs'|'ffmpeg'): ÚNICAMENTE cuando pida explícitamente grabar video de la pantalla ('graba la pantalla', 'inicia grabación'). NUNCA lo uses para ver, mirar, revisar o comentar la pantalla o monitor.\n"
     "- captura_pantalla(guardar_en?): tomar captura de pantalla y guardarla.\n"
     "- obs_cambiar_escena(escena): cambiar de escena en OBS Studio ('cambiar escena juego', 'pon la escena charla', etc.). PROHIBIDO usar obs_cambiar_escena si dice 'modo stream'.\n"
@@ -537,6 +538,22 @@ class CerebroQwen(Brain):
             params["app"] = str(params["app"]).strip().lower().replace(" ", "_")
         if accion == "control_multimedia" and "accion" in params:
             params["accion"] = str(params["accion"]).strip().lower()
+            # Objetivo del control: solo Spotify (música) o video (navegador/
+            # reproductor). Cualquier otro valor se deja vacío para no actuar
+            # sobre un reproductor que el usuario no pidió.
+            objetivo = "".join(
+                c
+                for c in unicodedata.normalize(
+                    "NFKD", str(params.get("app", "") or "").strip().lower()
+                )
+                if not unicodedata.combining(c)
+            )
+            if re.search(r"spotify|musica|cancion|playlist|audio", objetivo):
+                params["app"] = "spotify"
+            elif re.search(r"video|youtube|netflix|twitch|pelicula|serie|navegador|chrome|edge", objetivo):
+                params["app"] = "video"
+            else:
+                params["app"] = ""
         if accion == "proponer_app" and "app" in params:
             params["app"] = str(params["app"]).strip().lower().replace(" ", "_")
         if accion == "obs_cambiar_escena":

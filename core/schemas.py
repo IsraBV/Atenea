@@ -6,6 +6,8 @@ nunca en el prompt (decision C1).
 """
 from __future__ import annotations
 
+import re
+import unicodedata
 from enum import IntEnum
 from typing import Any, Literal
 
@@ -102,6 +104,9 @@ class ParamControlMultimedia(_Parametros):
         "anterior",
     ]
     nivel: int | None = Field(default=None, ge=0, le=100)
+    # Reproductor al que va dirigida la orden. "" = sin objetivo explícito: la
+    # skill decide por la ventana en primer plano o pide aclaración.
+    app: Literal["", "spotify", "video"] = ""
 
     @field_validator("nivel", mode="before")
     @classmethod
@@ -112,6 +117,22 @@ class ParamControlMultimedia(_Parametros):
             return int(v)
         except Exception:
             return None
+
+    @field_validator("app", mode="before")
+    @classmethod
+    def _limpiar_app_multimedia(cls, v: Any) -> str:
+        texto = "".join(
+            c
+            for c in unicodedata.normalize("NFKD", str(v or "").strip().lower())
+            if not unicodedata.combining(c)
+        )
+        if re.search(r"spotify|musica|cancion|playlist|audio", texto):
+            return "spotify"
+        if re.search(
+            r"video|youtube|netflix|twitch|pelicula|serie|navegador|chrome|edge", texto
+        ):
+            return "video"
+        return ""
 
 
 class ParamSpotifyReproducir(_Parametros):
