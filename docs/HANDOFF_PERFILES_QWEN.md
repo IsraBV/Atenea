@@ -729,3 +729,39 @@ Causas corregidas, todas locales y sin tocar pesos ni `mmproj`:
   orden de timestamps en `test_chat_store…` pasó al repetirse; no relacionado),
   `core.integrity generar` + `verificar` → **OK**. Sin cambios en GGUF,
   `mmproj`, N0–N3, permisos ni confirmaciones.
+
+### 9.12 Atenea elige su color sola y el overlay mueve la esfera del panel
+- Israel probó «que lo intente cambiar ella misma, sin decirle color ni
+  duración». El backend ya respondía, pero el panel no se enteraba: cuando se
+  habla por el overlay, es el overlay quien llama a `/chat`, no el panel. Por
+  eso el color fijado por Atenea no llegaba a la esfera del panel.
+- Mecanismo nuevo (sin color arbitrario ni hex/RGB):
+  - `brain\qwen.py` autoriza a Atenea a decidir por iniciativa propia escribiendo
+    al inicio de su respuesta la marca invisible `[orbe: <emocion>, <segundos>]`
+    (ej. `[orbe: curiosa, 30]`, `[orbe: tierna, 20]`). No la menciona: el sistema
+    la ejecuta y la borra antes de mostrarla o leérsela. Si no dice la duración
+    en el texto visible, el backend la añade («Me quedo N segundos así»).
+  - `core\estado_orbe.py`: `aplicar_marca_orbe()` fija el color (duración por
+    defecto 12 s, 10 s si es pensativa, tope 600 s); `registrar_reaccion()` y
+    `estado_para_panel()` publican también las emociones automáticas con un
+    número de versión monotónico.
+  - `api\local_server.py`: `aplicar_marca_orbe_respuesta()` y
+    `asegurar_duracion_dicha()` capturan la marca **antes** de sanitizar, en las
+    3 rutas de respuesta; `emocion_y_duracion_respuesta()` también aplica la marca
+    para que ninguna ruta se la salte. Endpoint nuevo `GET /orbe/estado`
+    (con token) expone el color al panel.
+  - `skills\apps.py` y `app\voz\tts_local.py`: quitan `[orbe: …]` junto con
+    `[emocion: …]`; el chat nunca muestra la marca y la voz nunca la lee.
+  - `api\panel\index.html`: sondeo de `/orbe/estado` cada 700 ms; solo repinta
+    cuando cambia la versión. Un color fijado se aplica aunque esté sonando el
+    audio; una reacción automática respeta «Escuchando», «Transcribiendo» y el
+    color fijado vigente.
+- Procedimiento para probarlo: decir por chat o voz «cambia el color por ti
+  misma», «a ver si de verdad lo controlas» o simplemente dejar que reaccione;
+  Atenea elige un estado de la paleta, dice cuánto durará y la esfera cambia.
+  Para forzar un color: «pon tu esfera en rojo 45 segundos». Para volver al modo
+  reactivo: «deja tu orbe en automático».
+- Regresiones nuevas en `tests\test_orbe_control.py`: marca invisible (con y sin
+  duración), rechazo de colores inexistentes, limpieza en chat/TTS, duración
+  dicha automáticamente, reacciones publicadas, endpoint con token y sondeo del
+  panel. Suite completa **526 passed, 2 skipped**.
