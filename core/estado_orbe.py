@@ -55,7 +55,20 @@ _DURACION_DEFECTO = {"serena": 0, "pensativa": 10}
 _DURACION_GENERAL = 12
 _MAX_SEGUNDOS = 600
 
+# Tiempo que una reaccion automatica se muestra antes de volver a serena.
+_DURACION_REACCION = 8.5
+
+# Marca invisible con la que Atenea elige su propio color: [orbe: curiosa, 30].
+_MARCA_ORBE = re.compile(
+    r"\[orbe:\s*([A-Za-zÁÉÍÓÚáéíóúÑñ]+)\s*(?:[,;]\s*(\d{1,3}))?\]",
+    re.IGNORECASE,
+)
+
 _estado: dict[str, Any] = {"emocion": "", "inicio": 0.0, "segundos": 0}
+# Ultima emocion automatica, para que el panel la vea aunque el mensaje haya
+# llegado por el overlay en vez de por el chat del panel.
+_reaccion: dict[str, Any] = {"emocion": "serena", "inicio": 0.0}
+_version = 0
 
 
 def _sin_acentos(texto: str) -> str:
@@ -133,15 +146,84 @@ def fijar(emocion: str, segundos: int = 0) -> dict[str, Any]:
     if dur < 1:
         dur = duracion_por_defecto(clave)
     dur = min(_MAX_SEGUNDOS, max(1, dur))
-    global _estado
+    global _estado, _version
     _estado = {"emocion": clave, "inicio": time.time(), "segundos": dur}
+    _version += 1
     return informacion(clave) | {"segundos": dur}
 
 
 def limpiar() -> None:
     """Vuelve al modo automatico: el orbe reacciona segun la emocion del momento."""
-    global _estado
+    global _estado, _reaccion, _version
     _estado = {"emocion": "", "inicio": 0.0, "segundos": 0}
+    _reaccion = {"emocion": "serena", "inicio": time.time()}
+    _version += 1
+
+
+def aplicar_marca_orbe(texto: str) -> dict[str, Any] | None:
+    """Ejecuta la marca [orbe: emocion, segundos] que Atenea escribió sola.
+
+    Si no hay marca o el color no existe, no hace nada: nunca adivina. La
+    duración por defecto es la de la paleta (12 s, 10 s si es pensativa).
+    """
+    m = _MARCA_ORBE.search(str(texto or ""))
+    if not m:
+        return None
+    clave = resolver_emocion(m.group(1))
+    if not clave or clave == "automatico":
+        return None
+    segundos = int(m.group(2)) if m.group(2) else duracion_por_defecto(clave)
+    return fijar(clave, segundos)
+
+
+def registrar_reaccion(emocion: str) -> None:
+    """Publica la emocion de una respuesta aunque venga del overlay por voz.
+
+    No pisa un color fijado por orden explicita: mientras ese color este
+    vigente, el panel debe seguir viéndolo.
+    """
+    global _reaccion, _version
+    if estado_vigente() is not None:
+        return
+    clave = resolver_emocion(emocion) or "serena"
+    _reaccion = {"emocion": clave, "inicio": time.time()}
+    _version += 1
+
+
+def estado_para_panel() -> dict[str, Any]:
+    """Estado completo que el panel consulta para pintar el orbe.
+
+    Incluye una version monotona: el panel solo repinta cuando cambia, para
+    no pelear con sus propios estados transitorios (escuchando/generando).
+    """
+    global _reaccion, _version
+    vigente = estado_vigente()
+    if vigente is not None:
+        return {
+            "emocion": vigente["emocion"],
+            "color": vigente["color"],
+            "etiqueta": vigente["etiqueta"],
+            "duracion": vigente["segundos"],
+            "fijado": True,
+            "version": _version,
+        }
+    ahora = time.time()
+    if ahora - _reaccion["inicio"] > _DURACION_REACCION:
+        if _reaccion["emocion"] != "serena":
+            _reaccion = {"emocion": "serena", "inicio": ahora}
+            _version += 1
+        reaccion = "serena"
+    else:
+        reaccion = _reaccion["emocion"]
+    info = informacion(reaccion) or informacion("serena")
+    return {
+        "emocion": info["emocion"],
+        "color": info["color"],
+        "etiqueta": info["etiqueta"],
+        "duracion": 0,
+        "fijado": False,
+        "version": _version,
+    }
 
 
 def estado_vigente() -> dict[str, Any] | None:
@@ -174,6 +256,7 @@ def resolver_respuesta(texto: str) -> tuple[str, int]:
         emocion = detectar_emocion_texto(texto)
     except Exception:
         emocion = "serena"
+    registrar_reaccion(emocion)
     # Reaccion automatica: el panel aplica su retorno corto de siempre (8,5 s)
     # y sigue pudiendo mostrar "Escuchando". Solo un color FIJADO por orden
     # explicita bloquea los estados transitorios y lleva duracion.

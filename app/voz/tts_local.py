@@ -253,7 +253,7 @@ def preprocesar_prosodia_expresiva(texto: str, backend: str = "chatterbox", emoc
     t = normalizar_expresiones(texto)
 
     # Retirar cualquier etiqueta de emoción residual
-    t = re.sub(r"\[emocion:\s*[^\]]+\]", "", t, flags=re.IGNORECASE).strip()
+    t = re.sub(r"\[(?:emocion|orbe):\s*[^\]]+\]", "", t, flags=re.IGNORECASE).strip()
 
     perfil = obtener_perfil_emocional(emocion or t)
     emo = perfil["emocion"]
@@ -350,8 +350,8 @@ def limpiar_texto_para_tts(texto: str) -> str:
         return ""
     t = texto.strip()
 
-    # 0. Limpiar etiquetas de emoción interna (ej: [emocion: alegre])
-    t = re.sub(r"\[emocion:\s*[^\]]+\]", "", t, flags=re.IGNORECASE).strip()
+    # 0. Limpiar etiquetas internas: [emocion: alegre] y [orbe: curiosa, 30]
+    t = re.sub(r"\[(?:emocion|orbe):\s*[^\]]+\]", "", t, flags=re.IGNORECASE).strip()
 
     # 0.1 Normalizar fonemas alargados ANTES de dividir en oraciones: así una risa
     # o una palabra exagerada nunca se parte por la mitad entre fragmentos.

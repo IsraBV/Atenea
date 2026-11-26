@@ -230,18 +230,42 @@ def detectar_emocion_texto(texto: str) -> str:
     return "serena"
 
 
-def emocion_y_duracion_respuesta(texto: str) -> tuple[str, int]:
+def emocion_y_duracion_respuesta(
+    texto: str, aplicar_marca: bool = True
+) -> tuple[str, int]:
     """Color que debe mostrar el orbe y cuántos segundos se mantiene.
 
-    Si Israel fijó un color, manda mientras esté vigente; si no, se clasifica
-    el texto y se usa la duración corta por defecto de la paleta.
+    Si Atenea escribió su marca `[orbe: ...]` o Israel fijó un color, manda
+    mientras esté vigente; si no, se clasifica el texto y se usa la duración
+    corta por defecto de la paleta.
     """
     try:
         from core import estado_orbe
 
+        if aplicar_marca:
+            estado_orbe.aplicar_marca_orbe(texto)
         return estado_orbe.resolver_respuesta(texto)
     except Exception:
         return detectar_emocion_texto(texto), 0
+
+
+def aplicar_marca_orbe_respuesta(texto: str) -> dict[str, Any] | None:
+    """Atenea puede decidir su color escribiendo [orbe: emocion, segundos]."""
+    try:
+        from core import estado_orbe
+
+        return estado_orbe.aplicar_marca_orbe(texto)
+    except Exception:
+        return None
+
+
+def asegurar_duracion_dicha(texto: str, segundos: int) -> str:
+    """Si Atenea cambió su orbe, el texto SIEMPRE dice cuánto dura."""
+    if not texto or segundos <= 0:
+        return texto
+    if re.search(rf"\b{segundos}\s*(?:segundos?|s)\b", texto.lower()):
+        return texto
+    return f"{texto.rstrip()} Me quedo {segundos} segundos así."
 
 
 def crear_app(
@@ -406,6 +430,17 @@ def crear_app(
             "confirmaciones_pendientes": len(pendientes),
             "parada_activa": orch.parada_activa(),
         }
+
+    @app.get("/orbe/estado", dependencies=dependencia)
+    def estado_orbe_panel() -> dict[str, Any]:
+        """Color vigente del orbe, para que el panel lo vea también por voz.
+
+        El overlay habla directamente con /chat, sin pasar por el panel: publicar
+        el estado en el servidor evita que la esfera del panel se quede quieta.
+        """
+        from core import estado_orbe
+
+        return estado_orbe.estado_para_panel()
 
     @app.get("/estado/modelo", dependencies=dependencia)
     def estado_modelo() -> dict[str, Any]:
@@ -1300,11 +1335,15 @@ def crear_app(
                 if isinstance(_tps, (int, float)) and not isinstance(_tps, bool) and float(_tps) > 0
                 else None
             )
-            # Capturar la etiqueta [emocion: ...] ANTES de sanitizar: si se
-            # limpia primero, el detector solo ve serena y el orbe no cambia.
-            emo_resp, dur_resp = emocion_y_duracion_respuesta(respuesta)
+            # Capturar [emocion: ...] y [orbe: ...] ANTES de sanitizar: si se
+            # limpia primero, el detector solo ve serena y ella no puede
+            # decidir su propio color.
+            _marca_orbe = aplicar_marca_orbe_respuesta(respuesta)
+            emo_resp, dur_resp = emocion_y_duracion_respuesta(respuesta, aplicar_marca=False)
             from skills.apps import sanitizar_texto_salida
             respuesta = sanitizar_texto_salida(respuesta)
+            if _marca_orbe:
+                respuesta = asegurar_duracion_dicha(respuesta, _marca_orbe["segundos"])
             respuesta, perfil_voz = _preparar_respuesta_voz(
                 str(peticion.texto_usuario or texto), respuesta, peticion.origen_voz
             )
@@ -1367,9 +1406,12 @@ def crear_app(
                 )
                 msg_ej = res_ej.mensaje or "Acción confirmada y ejecutada."
                 pen_ej = res_ej.pensamiento or ""
-                emo_ej, dur_ej = emocion_y_duracion_respuesta(msg_ej)
+                _marca_ej = aplicar_marca_orbe_respuesta(msg_ej)
+                emo_ej, dur_ej = emocion_y_duracion_respuesta(msg_ej, aplicar_marca=False)
                 from skills.apps import sanitizar_texto_salida
                 msg_ej = sanitizar_texto_salida(msg_ej)
+                if _marca_ej:
+                    msg_ej = asegurar_duracion_dicha(msg_ej, _marca_ej["segundos"])
                 pasos_hist = progreso.obtener_pasos(pid)
                 m_a = chats.agregar_mensaje(chat_id, "assistant", msg_ej, pensamiento=pen_ej, meta={"accion": res_ej.accion, "decision": "aceptada", "pasos": pasos_hist})
                 msg_a_id = str(m_a.get("id") or "") if isinstance(m_a, dict) else ""
@@ -1583,12 +1625,18 @@ def crear_app(
             peticion.texto, propuesta.accion, resultado.decision, resultado.nivel
         )
         d = resultado.to_dict()
-        # La etiqueta de expresividad se captura antes de limpiar el texto.
-        emo_msg, dur_msg = emocion_y_duracion_respuesta(str(d.get("mensaje") or ""))
+        # La etiqueta de expresividad y la marca de color se capturan antes
+        # de limpiar el texto (si no, Atenea pierde el control de su orbe).
+        _marca_msg = aplicar_marca_orbe_respuesta(str(d.get("mensaje") or ""))
+        emo_msg, dur_msg = emocion_y_duracion_respuesta(
+            str(d.get("mensaje") or ""), aplicar_marca=False
+        )
         from skills.apps import sanitizar_texto_salida
         msg = sanitizar_texto_salida(str(d.get("mensaje") or ""))
         if not msg:
             msg = "Operación completada exitosamente."
+        if _marca_msg:
+            msg = asegurar_duracion_dicha(msg, _marca_msg["segundos"])
         d["mensaje"] = msg
         d["emocion"] = emo_msg
         d["duracion_emocion"] = dur_msg
