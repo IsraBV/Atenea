@@ -1143,8 +1143,9 @@ def crear_app(
         conversacion_actual = " | ".join(
             [f"Israel: {texto[:300]}"]
             + [
-                f"{m['role']}: {str(m['content'])[:160]}"
+                f"Israel: {str(m['content'])[:160]}"
                 for m in reversed(historial[-2:])
+                if m["role"] == "user"
             ]
         )[:800]
 
