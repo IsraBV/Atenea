@@ -780,7 +780,14 @@ def crear_app(
     @app.post("/chat/mensaje_asistente", dependencies=dependencia)
     def chat_mensaje_asistente(p: dict[str, Any]) -> dict[str, Any]:
         msg = str(p.get("mensaje", "")).strip()
-        cid = str(p.get("chat_id", "")).strip() or chats.chat_activo()
+        cid = str(p.get("chat_id", "")).strip()
+        if not cid and ultimo_chat_activo[0]:
+            cid = str(ultimo_chat_activo[0]).strip()
+        if not cid:
+            existentes = chats.listar_chats()
+            if existentes:
+                cid = str(existentes[0].get("id") or "")
+                ultimo_chat_activo[0] = cid or None
         if msg and cid:
             chats.agregar_mensaje(cid, "assistant", msg, meta={"proactivo": True})
             return {"ok": True, "chat_id": cid}

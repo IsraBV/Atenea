@@ -72,6 +72,24 @@ def test_fijar_volumen_persiste_y_no_se_resetea(cliente_app):
     assert int(voz.get("tts_volumen", 0)) == 30
 
 
+def test_mensaje_asistente_sin_chat_id_usa_el_reciente(cliente_app):
+    """La iniciativa proactiva no debe llamar a ChatStore.chat_activo (no existe)."""
+    client, _ = cliente_app
+    cab = {"X-Atenea-Token": "tok-123"}
+
+    r_chat = client.post("/chats", json={"titulo": "Proactivo"}, headers=cab)
+    cid = r_chat.json()["chat"]["id"]
+
+    r = client.post(
+        "/chat/mensaje_asistente",
+        json={"mensaje": "Hola, vine sola"},
+        headers=cab,
+    )
+    assert r.status_code == 200
+    assert r.json()["ok"] is True
+    assert r.json()["chat_id"] == cid
+
+
 def test_cancelacion_impide_guardado_de_mensaje_asistente(cliente_app):
     client, _ = cliente_app
     cab = {"X-Atenea-Token": "tok-123"}
