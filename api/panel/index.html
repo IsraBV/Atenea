@@ -1728,6 +1728,73 @@
     animation: orbSpinReverse 1.5s linear infinite;
   }
 
+  /* ------------------------------------------------------------
+      6-10. PALETA EMOCIONAL AMPLIADA
+      (cada estado define solo sus variables de color y velocidad)
+      ------------------------------------------------------------ */
+  .jarvis-orb.sorpresa { --orb-c1:#cffafe; --orb-c2:#22d3ee; --orb-c3:#0e7490; --orb-a:rgba(34,211,238,0.65); --orb-b:rgba(8,145,178,0.35); --orb-speed:1.5s; }
+  .jarvis-orb.curiosa   { --orb-c1:#d1fae5; --orb-c2:#34d399; --orb-c3:#047857; --orb-a:rgba(52,211,153,0.6);  --orb-b:rgba(4,120,87,0.3);  --orb-speed:2.4s; }
+  .jarvis-orb.orgullosa { --orb-c1:#ede9fe; --orb-c2:#a78bfa; --orb-c3:#6d28d9; --orb-a:rgba(167,139,250,0.6); --orb-b:rgba(109,40,217,0.35); --orb-speed:2.8s; }
+  .jarvis-orb.tierna    { --orb-c1:#ffe4e6; --orb-c2:#fb7185; --orb-c3:#be123c; --orb-a:rgba(251,113,133,0.55);--orb-b:rgba(190,18,60,0.3);  --orb-speed:3.2s; }
+  .jarvis-orb.nerviosa  { --orb-c1:#ffedd5; --orb-c2:#fb923c; --orb-c3:#c2410c; --orb-a:rgba(251,146,60,0.65); --orb-b:rgba(194,65,12,0.35); --orb-speed:0.9s; }
+
+  .jarvis-orb.sorpresa .orb-aura,
+  .jarvis-orb.curiosa .orb-aura,
+  .jarvis-orb.orgullosa .orb-aura,
+  .jarvis-orb.tierna .orb-aura,
+  .jarvis-orb.nerviosa .orb-aura {
+    background: radial-gradient(circle, var(--orb-a) 0%, var(--orb-b) 65%, transparent 100%);
+    opacity: 0.72;
+  }
+  .jarvis-orb.sorpresa .orb-core,
+  .jarvis-orb.curiosa .orb-core,
+  .jarvis-orb.orgullosa .orb-core,
+  .jarvis-orb.tierna .orb-core,
+  .jarvis-orb.nerviosa .orb-core {
+    background: radial-gradient(circle at 35% 35%, var(--orb-c1) 0%, var(--orb-c2) 45%, var(--orb-c3) 100%);
+    box-shadow: 0 0 22px var(--orb-a), 0 0 44px var(--orb-b), inset 0 0 8px rgba(255, 255, 255, 0.65);
+    animation: orbPulseSerena var(--orb-speed) ease-in-out infinite;
+  }
+  .jarvis-orb.sorpresa .orb-ring.ring-1,
+  .jarvis-orb.curiosa .orb-ring.ring-1,
+  .jarvis-orb.orgullosa .orb-ring.ring-1,
+  .jarvis-orb.tierna .orb-ring.ring-1,
+  .jarvis-orb.nerviosa .orb-ring.ring-1 {
+    border-top-color: var(--orb-c2);
+    border-bottom-color: var(--orb-c3);
+    animation: orbSpin var(--orb-speed) linear infinite;
+  }
+  .jarvis-orb.sorpresa .orb-ring.ring-2,
+  .jarvis-orb.curiosa .orb-ring.ring-2,
+  .jarvis-orb.orgullosa .orb-ring.ring-2,
+  .jarvis-orb.tierna .orb-ring.ring-2,
+  .jarvis-orb.nerviosa .orb-ring.ring-2 {
+    border-left-color: var(--orb-c1);
+    border-right-color: var(--orb-c2);
+    animation: orbSpinReverse calc(var(--orb-speed) * 1.7) linear infinite;
+  }
+  .jarvis-orb.sorpresa .orb-ring.ring-3,
+  .jarvis-orb.curiosa .orb-ring.ring-3,
+  .jarvis-orb.orgullosa .orb-ring.ring-3,
+  .jarvis-orb.tierna .orb-ring.ring-3,
+  .jarvis-orb.nerviosa .orb-ring.ring-3 {
+    border-color: var(--orb-a);
+    animation: orbSpin calc(var(--orb-speed) * 3) linear infinite;
+  }
+
+  /* Contador de segundos del color fijado */
+  #orbe-duracion {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.3px;
+    color: #c4b5fd;
+    background: rgba(124, 92, 255, 0.12);
+    border: 1px solid rgba(124, 92, 255, 0.35);
+    border-radius: 10px;
+    padding: 2px 7px;
+    display: none;
+  }
+
   /* Reactividad de voz hablando */
   .jarvis-orb.hablando .orb-core {
     animation: orbScaleAudio 0.5s ease-in-out infinite alternate !important;
@@ -1801,6 +1868,11 @@
   .emocion-badge.alegre { background: rgba(251, 191, 36, 0.14); color: #fbbf24; border: 1px solid rgba(251, 191, 36, 0.4); }
   .emocion-badge.triste { background: rgba(96, 165, 250, 0.12); color: #93c5fd; border: 1px solid rgba(96, 165, 250, 0.35); }
   .emocion-badge.enojada { background: rgba(255, 0, 55, 0.14); color: #ff4d6d; border: 1px solid rgba(255, 0, 55, 0.45); }
+  .emocion-badge.sorpresa { background: rgba(34, 211, 238, 0.14); color: #67e8f9; border: 1px solid rgba(34, 211, 238, 0.42); }
+  .emocion-badge.curiosa { background: rgba(52, 211, 153, 0.14); color: #6ee7b7; border: 1px solid rgba(52, 211, 153, 0.42); }
+  .emocion-badge.orgullosa { background: rgba(167, 139, 250, 0.14); color: #c4b5fd; border: 1px solid rgba(167, 139, 250, 0.42); }
+  .emocion-badge.tierna { background: rgba(251, 113, 133, 0.14); color: #fda4af; border: 1px solid rgba(251, 113, 133, 0.42); }
+  .emocion-badge.nerviosa { background: rgba(251, 146, 60, 0.14); color: #fdba74; border: 1px solid rgba(251, 146, 60, 0.42); }
 
   /* ============================================================
      MODO ESFERA INMERSIVO (SOLO LA ESFERA ESTILO JARVIS)
@@ -2358,6 +2430,7 @@
           <div style="display:flex;align-items:center;gap:8px;">
             <h1 class="stage-title" id="stage-main-title">Chat principal</h1>
             <span class="emocion-badge serena" id="orbe-emocion-badge" title="Estado emocional reactivo (Clic en el orbe para explorar)">Serena</span>
+            <span id="orbe-duracion" title="Segundos que falta para volver al modo automático"></span>
           </div>
           <div class="stage-subtitle" id="contexto-chat">Conversar</div>
         </div>
@@ -4108,15 +4181,54 @@
       clase: "enojada",
       color: "#ff1744",
       desc: ""
+    },
+    sorpresa: {
+      label: "Sorprendida",
+      clase: "sorpresa",
+      color: "#22d3ee",
+      desc: "Cian eléctrico"
+    },
+    curiosa: {
+      label: "Curiosa",
+      clase: "curiosa",
+      color: "#34d399",
+      desc: "Verde esmeralda"
+    },
+    orgullosa: {
+      label: "Orgullosa",
+      clase: "orgullosa",
+      color: "#a78bfa",
+      desc: "Violeta"
+    },
+    tierna: {
+      label: "Tierna",
+      clase: "tierna",
+      color: "#fb7185",
+      desc: "Rosa"
+    },
+    nerviosa: {
+      label: "Nerviosa",
+      clase: "nerviosa",
+      color: "#fb923c",
+      desc: "Naranja"
     }
   };
 
+  var _emocionFijadaHasta = 0;
+  var _intervaloDuracionOrbe = null;
+
   function normalizarEmocion(emocion) {
     var e = (emocion || "serena").toLowerCase().trim();
-    if (e === "firme" || e === "alerta") return "enojada";
-    if (e === "melancolica" || e === "pesar") return "triste";
-    if (e === "entusiasta" || e === "feliz" || e === "joy") return "alegre";
-    if (e === "duda" || e === "hmm" || e === "pensando") return "pensativa";
+    if (e === "firme" || e === "alerta" || e === "rojo" || e === "roja" || e === "carmesi" || e === "rubi") return "enojada";
+    if (e === "melancolica" || e === "pesar" || e === "azul") return "triste";
+    if (e === "entusiasta" || e === "feliz" || e === "joy" || e === "oro" || e === "dorado" || e === "amarillo") return "alegre";
+    if (e === "duda" || e === "hmm" || e === "pensando" || e === "magenta" || e === "morado" || e === "fucsia") return "pensativa";
+    if (e === "cian" || e === "neutro" || e === "lista") return "serena";
+    if (e === "electrico" || e === "asombro") return "sorpresa";
+    if (e === "verde" || e === "esmeralda") return "curiosa";
+    if (e === "violeta" || e === "lila") return "orgullosa";
+    if (e === "rosa" || e === "cariñosa") return "tierna";
+    if (e === "naranja" || e === "ansiosa") return "nerviosa";
     if (e in CONFIG_EMOCIONES) return e;
     return "serena";
   }
@@ -4145,23 +4257,72 @@
     }
 
     // 4. Pensativa / Duda ("hmm...", contemplación, análisis)
-    if (/\b(hmm|veamos|déjame revisar|analizando|evaluando|reflexion|curioso|quizás|tal vez|contemplando|interesante)\b/i.test(t) ||
+    if (/\b(hmm|veamos|déjame revisar|analizando|evaluando|reflexion|quizás|tal vez|contemplando|interesante)\b/i.test(t) ||
         /^(hmm|veamos|déjame ver)\b/i.test(t) ||
         /[🤔🧐]/.test(t)) {
       return "pensativa";
     }
 
+    // 5. Paleta emocional ampliada
+    if (/\b(sorpresa|asombro|asombrada|asombrado|wow|uau)\b/i.test(t) || /[😱🤩]/.test(t)) return "sorpresa";
+    if (/\b(curiosa|curioso|con interés|explorando|indagando)\b/i.test(t)) return "curiosa";
+    if (/\b(orgullosa|orgulloso|un logro|bien hecho)\b/i.test(t)) return "orgullosa";
+    if (/\b(tierna|tierno|cariñosa|cariñoso|un mimo|un abrazo)\b/i.test(t)) return "tierna";
+    if (/\b(nerviosa|nervioso|ansiosa|ansioso|inquiet[oa]|preocupad[oa])\b/i.test(t)) return "nerviosa";
+
     return "serena";
   }
   window.clasificarEmocionTexto = clasificarEmocionTexto;
 
-  function setOrbeEmocion(emocion, motivo, mantenerFijo) {
+  function _pintarContadorOrbe(fin) {
+    var el = $("orbe-duracion");
+    if (_intervaloDuracionOrbe) {
+      clearInterval(_intervaloDuracionOrbe);
+      _intervaloDuracionOrbe = null;
+    }
+    if (!el) return;
+    if (!fin || fin <= Date.now()) {
+      el.style.display = "none";
+      el.textContent = "";
+      return;
+    }
+    el.style.display = "inline-flex";
+    function pintar() {
+      var faltan = Math.ceil((fin - Date.now()) / 1000);
+      if (faltan <= 0) {
+        el.style.display = "none";
+        el.textContent = "";
+        if (_intervaloDuracionOrbe) {
+          clearInterval(_intervaloDuracionOrbe);
+          _intervaloDuracionOrbe = null;
+        }
+        return;
+      }
+      el.textContent = "⏱ " + faltan + "s";
+    }
+    pintar();
+    _intervaloDuracionOrbe = setInterval(pintar, 1000);
+  }
+
+  function setOrbeEmocion(emocion, motivo, mantenerFijo, duracion, respetarFijado) {
+    var ahora = Date.now();
+    var seg = Math.max(0, Number(duracion || 0));
+
+    // Las actualizaciones transitorias (generando, escuchando, transcribiendo)
+    // NO pueden borrar un color que Atenea fijó por orden con duración.
+    if (respetarFijado !== false && _emocionFijadaHasta > ahora) {
+      _pintarContadorOrbe(_emocionFijadaHasta);
+      return;
+    }
+
     var emo = normalizarEmocion(emocion);
     _emocionActual = emo;
     if (_temporizadorRetornoEmocion) {
       clearTimeout(_temporizadorRetornoEmocion);
       _temporizadorRetornoEmocion = null;
     }
+    _emocionFijadaHasta = seg > 0 ? ahora + seg * 1000 : 0;
+    _pintarContadorOrbe(_emocionFijadaHasta);
 
     var info = CONFIG_EMOCIONES[emo];
     var orb = $("jarvis-orb");
@@ -4171,7 +4332,8 @@
     var esferaBadge = $("modo-esfera-badge");
     var esferaSub = $("modo-esfera-subtitulo");
 
-    var todosLosEstados = ["serena", "pensando", "pensativa", "alegre", "triste", "enojada"];
+    var todosLosEstados = ["serena", "pensando", "pensativa", "alegre", "triste", "enojada",
+                           "sorpresa", "curiosa", "orgullosa", "tierna", "nerviosa"];
 
     [orb, esferaOrb, hudOrb].forEach(function(el) {
       if (!el) return;
@@ -4183,10 +4345,12 @@
     if (badge) {
       badge.textContent = info.label;
       badge.className = "emocion-badge " + emo;
-      badge.title = "Atenea: " + info.label + (motivo ? " (" + motivo + ")" : "");
+      badge.title = "Atenea: " + info.label
+        + (motivo ? " (" + motivo + ")" : "")
+        + (seg > 0 ? " · " + seg + " segundos" : "");
     }
     if (esferaBadge) {
-      esferaBadge.textContent = "✦ ATENEA · " + info.label.toUpperCase();
+      esferaBadge.textContent = "✦ ATENEA · " + info.label.toUpperCase() + (seg > 0 ? " · " + seg + "s" : "");
       esferaBadge.style.color = info.color;
       esferaBadge.style.borderColor = info.color;
       esferaBadge.style.boxShadow = "0 0 16px " + info.color + "44";
@@ -4195,11 +4359,16 @@
       esferaSub.textContent = "";
     }
 
-    // Retornar automáticamente a serena tras 8.5s si no se solicitó mantenerlo fijo
-    if (emo !== "serena" && !mantenerFijo && emo !== "pensativa") {
+    if (seg > 0) {
+      _temporizadorRetornoEmocion = setTimeout(function() {
+        _emocionFijadaHasta = 0;
+        setOrbeEmocion("serena", "Fin del color fijado", false, 0, false);
+      }, seg * 1000);
+    } else if (emo !== "serena" && !mantenerFijo && emo !== "pensativa") {
+      // Sin orden explícita: retorno corto a serena (comportamiento de siempre).
       _temporizadorRetornoEmocion = setTimeout(function() {
         if (!_audioSonando && !enviandoMensaje) {
-          setOrbeEmocion("serena", "Reposo armónico");
+          setOrbeEmocion("serena", "Reposo armónico", false, 0, false);
         }
       }, 8500);
     }
@@ -4302,10 +4471,12 @@
   var _controladorAbortActual = null;
   var _seguimientoActual = null;
 
-  function actualizarBotonParada(activo) {
+  function actualizarBotonParada(activo, cambiarEmocion) {
     var btnEnviar = $("enviar");
     var btnStop = $("btn-stop");
-    if (activo) {
+    // Al sonar el audio de la respuesta NO se debe repintar de pensativa:
+    // eso era lo que hacía que nunca se vieran alegre/triste/firme.
+    if (activo && cambiarEmocion !== false) {
       setOrbeEmocion("pensativa", "Generando respuesta...");
     }
     if (!btnEnviar || !btnStop) return;
@@ -4386,8 +4557,9 @@
       if (!enviandoMensaje) {
         actualizarBotonParada(false);
         setTimeout(function() {
-          if (!_audioSonando && !enviandoMensaje) {
-            setOrbeEmocion("serena", "Fin de locución");
+          // Si hay un color fijado con duración, su propio temporizador manda.
+          if (!_audioSonando && !enviandoMensaje && Date.now() >= _emocionFijadaHasta) {
+            setOrbeEmocion("serena", "Fin de locución", false, 0, false);
           }
         }, 4000);
       }
@@ -4395,7 +4567,7 @@
     }
     _audioSonando = true;
     [orb, hudOrb].forEach(function(el) { if (el) el.classList.add("hablando"); });
-    actualizarBotonParada(true);
+    actualizarBotonParada(true, false);
     try {
       var mime = (it.formato === "wav") ? "audio/wav" : "audio/mp3";
       var snd = new Audio("data:" + mime + ";base64," + it.b64);
@@ -4616,7 +4788,8 @@
 
   function mostrar(r, yaTienePasosVivo) {
     var emo = (r && r.emocion) || clasificarEmocionTexto((r && (r.mensaje || (r.datos ? JSON.stringify(r.datos) : ""))) || "");
-    setOrbeEmocion(emo, "Respuesta");
+    var segEmo = Math.max(0, Number((r && r.duracion_emocion) || 0));
+    setOrbeEmocion(emo, "Respuesta", segEmo > 0, segEmo, false);
     if (r && r.audio_b64) {
       encolarAudio(r.audio_b64, r.formato);
     }
