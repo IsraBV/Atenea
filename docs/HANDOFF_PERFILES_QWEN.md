@@ -1516,3 +1516,10 @@ cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
   `/discord/estado` muestre `reconectar_en: 0` y entonces una sola prueba por
   voz o DM. Si vuelve el 4021, la causa ya no es davey y toca revisar el límite
   de la cuenta de Discord, sin seguir reintentando.
+- Prueba final con davey 0.1.7 ya cargado: sin auto-conexión, `reconectar_en=0`
+  y `error=""` al arrancar, pero el voice handshake devolvió **4006** cinco
+  veces seguidas en el endpoint `c-ord14` (el mismo que había funcionado antes)
+  y la llamada expiró en ~68 s. Ya no hubo 4021. Como el 4006 venía en el
+  traceback y no en `getMessage()`, `/discord/estado` mostraba `error=""`; el
+  capturador ahora también lee `record.exc_info` y lo deja visible con la pista
+  de cambiar la región del canal.

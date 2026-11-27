@@ -21,6 +21,7 @@ import queue
 import struct
 import threading
 import time
+import traceback
 from pathlib import Path
 from typing import Any, Callable
 
@@ -216,11 +217,16 @@ class _CapturadorErrorVoz(logging.Handler):
         self._gestor = gestor
 
     def emit(self, record: logging.LogRecord) -> None:
+        # discord.py deja el 4006 en el traceback; `getMessage()` no lo ve.
+        # Al sumar exc_info el error «región rechazada» llega a /discord/estado.
         mensaje = record.getMessage()
+        if record.exc_info:
+            mensaje += " " + "".join(traceback.format_exception(*record.exc_info))
         if "4006" in mensaje:
             self._gestor._ultimo_error = (
-                "Discord rechazó la voz (4006) en esta región. "
-                "Cambia la región del canal de voz a Rotterdam o Japón y vuelve a intentarlo."
+                "Discord rechazó la voz (4006) en este servidor de voz. "
+                "Cambia la región del canal (Rotterdam o Japón) y espera un momento "
+                "antes de volver a intentarlo."
             )
         elif "4021" in mensaje or "ratelimited" in mensaje.lower():
             # La doc oficial de Discord dice expresamente: "Should not reconnect".

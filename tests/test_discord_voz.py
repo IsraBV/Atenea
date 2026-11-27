@@ -6,6 +6,7 @@ import base64
 import io
 import logging
 import struct
+import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -431,6 +432,26 @@ def test_arranque_no_auto_conecta_al_canal_guardado(monkeypatch: pytest.MonkeyPa
 
     asyncio.run(escena())
     assert vistos == []
+
+
+def test_4006_en_traceback_tambien_se_hace_visible():
+    gestor = discord_voz.GestorVozDiscord()
+    try:
+        raise RuntimeError("WebSocket closed with 4006")
+    except RuntimeError:
+        exc_info = sys.exc_info()
+    registro = logging.LogRecord(
+        "discord.voice_state",
+        logging.ERROR,
+        "",
+        0,
+        "Failed to connect to voice... Retrying...",
+        (),
+        exc_info,
+    )
+    discord_voz._CapturadorErrorVoz(gestor).emit(registro)
+    assert "4006" in gestor._ultimo_error
+    assert "región" in gestor._ultimo_error
 
 
 def test_rate_limit_4021_se_hace_visible_y_limpia_el_voice_client():
