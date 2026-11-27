@@ -75,11 +75,51 @@ _SOLICITUD_CHARLA = re.compile(
     re.IGNORECASE,
 )
 
+# Actualidad + tema volátil. General, sin equipos ni frases concretas: cualquier
+# pregunta que necesite datos de ahora debe pasar por clasificación/herramienta.
+_PATRON_ACTUALIDAD = re.compile(
+    r"\b(?:hoy|ahora|actualmente|en\s+vivo|ma[nñ]ana|ayer|anoche|"
+    r"esta\s+(?:tarde|noche|semana)|pr[oó]ximo|siguiente|cu[aá]ndo|"
+    r"qu[eé]\s+fecha|qu[eé]\s+hora|qu[eé]\s+d[ií]a|a\s+qu[eé]\s+hora)\b",
+    re.IGNORECASE,
+)
+_PATRON_EVENTO = re.compile(
+    r"\b(?:partid(?:o|os)|jueg(?:o|os|an|ga|ara)|encuentros?|"
+    r"resultad(?:o|os)|marcador|calendario|horario|horas?|noticias?|clima|tiempo|"
+    r"precios?|cotizaci[oó]n|estrenos?|elecciones?|torneo|liga|temporada)\b",
+    re.IGNORECASE,
+)
+
+
+def requiere_datos_actuales(texto: Any) -> bool:
+    """True si la pregunta necesita fecha/hora o datos que cambian hoy."""
+    limpio = str(texto or "").strip()
+    if not limpio:
+        return False
+    return bool(_PATRON_ACTUALIDAD.search(limpio) and _PATRON_EVENTO.search(limpio))
+
+
+def contexto_temporal_compacto(pregunta: str) -> str:
+    """Reutiliza la fecha real de Qwen sin importar el módulo al arrancar."""
+    if not requiere_datos_actuales(pregunta):
+        return ""
+    try:
+        from brain.qwen import obtener_contexto_temporal
+
+        return str(obtener_contexto_temporal() or "")
+    except Exception:
+        return ""
+
 
 def es_conversacion_segura(texto: Any) -> bool:
     """Charla o pregunta sin verbos de acción: no merece clasificación LLM."""
     limpio = str(texto or "").strip()
-    if not limpio or len(limpio) > 400 or _EXCLUIR_ACCION.search(limpio):
+    if (
+        not limpio
+        or len(limpio) > 400
+        or _EXCLUIR_ACCION.search(limpio)
+        or requiere_datos_actuales(limpio)
+    ):
         return False
     return bool(_SOCIAL.search(limpio) or _SOLICITUD_CHARLA.search(limpio))
 
@@ -150,6 +190,7 @@ def sistema_conversacion_compacta(
     contexto_proyecto: str = "",
     con_imagenes: bool = False,
     es_seguidores: bool = False,
+    pregunta_usuario: str = "",
 ) -> str:
     """System general compacto: preguntas, explicaciones e investigación.
 
@@ -196,6 +237,15 @@ def sistema_conversacion_compacta(
             "Contexto inmediato (solo para dar continuidad, no para inventar):\n"
             + str(conversacion_actual)[:500]
         )
+    temporal = contexto_temporal_compacto(pregunta_usuario or conversacion_actual)
+    if temporal:
+        partes.append(
+            "FECHA/HORA REAL (fuente del sistema, no memoria):\n" + temporal[:1000]
+        )
+        partes.append(
+            "Si la pregunta es sobre un evento de actualidad, no des fechas de recuerdo: "
+            "di que lo revisarás en fuentes actuales o usa los resultados disponibles."
+        )
     return "\n\n".join(partes)
 
 
@@ -227,6 +277,7 @@ def mensajes_conversacion_compacta(
         contexto_proyecto=contexto_proyecto,
         con_imagenes=bool(imgs),
         es_seguidores=es_seguidores,
+        pregunta_usuario=pregunta_usuario or texto,
     )
     contenido: Any = str(texto or "")[:6000]
     if imgs:

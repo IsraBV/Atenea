@@ -397,7 +397,15 @@ def interpretar_apertura_app(texto: str) -> Propuesta | None:
     if re.search(
         r"\b(?:partidos?|juegos?|encuentros?)\b.*\b(?:hoy|esta\s+tarde|esta\s+noche)\b"
         r"|\b(?:que|cuales|cuáles)\s+partidos?\b"
-        r"|\bpartidos?\s+de\s+(?:futbol|fútbol|soccer|americano|nfl|nba|beisbol|béisbol|liga\s+mx|champions)\b",
+        r"|\bpartidos?\s+de\s+(?:futbol|fútbol|soccer|americano|nfl|nba|beisbol|béisbol|liga\s+mx|champions)\b"
+        r"|\b(?:hoy|ahora|ma[nñ]ana|ayer|anoche|esta\s+(?:tarde|noche|semana)|"
+        r"pr[oó]ximo|siguiente|cu[aá]ndo)\b.*"
+        r"\b(?:partid(?:o|os)|jueg(?:o|os|an|ga|ara)|encuentros?|"
+        r"resultad(?:o|os)|marcador|calendario|horario)\b"
+        r"|\b(?:partid(?:o|os)|jueg(?:o|os|an|ga|ara)|encuentros?|"
+        r"resultad(?:o|os)|marcador|calendario|horario)\b.*"
+        r"\b(?:hoy|ahora|ma[nñ]ana|ayer|anoche|esta\s+(?:tarde|noche|semana)|"
+        r"pr[oó]ximo|siguiente|cu[aá]ndo)\b",
         t,
         re.IGNORECASE,
     ):

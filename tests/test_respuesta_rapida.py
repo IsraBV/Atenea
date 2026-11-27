@@ -103,6 +103,18 @@ def test_la_ruta_compacta_es_general_no_solo_social():
     assert not prompt_rapido.es_conversacion_segura("pausa la música")
 
 
+def test_preguntas_de_actualidad_no_son_charla_segura():
+    for frase in (
+        "¿hoy hay partido de los Steelers?",
+        "¿cuándo juegan los Steelers?",
+        "¿por qué no hay partido hoy?",
+        "¿qué hora es?",
+    ):
+        assert prompt_rapido.requiere_datos_actuales(frase), frase
+        assert not prompt_rapido.es_conversacion_segura(frase), frase
+    assert not prompt_rapido.requiere_datos_actuales("¿por qué llueve?")
+
+
 def test_sistema_general_conserva_reglas_y_es_corto():
     sistema = prompt_rapido.sistema_conversacion_compacta(
         origen_voz=False,
@@ -242,6 +254,51 @@ def test_pregunta_con_orden_si_pasa_por_clasificacion(tmp_path):
     r = cliente.post(
         "/chat",
         json={"texto": "investiga quién ganó la final"},
+        headers={"X-Atenea-Token": "t"},
+    )
+
+    assert r.status_code == 200
+    assert visto.get("clasificaciones", 0) == 1
+
+
+def test_pregunta_de_actualidad_tambien_pasa_por_clasificacion(tmp_path):
+    """Regresión del caso Steelers: 'hoy + partido' no debe tomar el atajo."""
+    from fastapi.testclient import TestClient
+
+    from api.local_server import crear_app
+    from core.audit_log import RegistroAuditoria
+    from core.orchestrator import Orquestador
+    from core.permissions import Config, Permisos
+    from core.schemas import Propuesta
+
+    visto = {}
+
+    class Cerebro:
+        def interpretar(self, texto: str) -> Propuesta:
+            visto["clasificaciones"] = visto.get("clasificaciones", 0) + 1
+            return Propuesta(accion="conversacion", parametros={"texto": texto})
+
+        def _cliente_activo(self):
+            return SimpleNamespace(config=SimpleNamespace(habilitado=False))
+
+        def conversar_detalle(self, texto: str, **_kwargs):
+            return {"texto": "Lo revisaré en fuentes actuales.", "pensamiento": "", "metricas": {}}
+
+        def _texto_respuesta_detalle(self, cliente, mensajes, temperatura, max_tokens, *, origen_voz=False):
+            return {"texto": "Lo revisaré en fuentes actuales.", "pensamiento": "", "metricas": {}}
+
+    orq = Orquestador(
+        permisos=Permisos(Config(modo_estricto=False, internet_habilitado=False)),
+        auditoria=RegistroAuditoria(tmp_path / "a.jsonl"),
+        cerebro=Cerebro(),
+        ejecutor=lambda *_args, **_kwargs: "",
+        origen="api",
+    )
+    cliente = TestClient(crear_app(orquestador=orq, token="t", dir_config=tmp_path))
+
+    r = cliente.post(
+        "/chat",
+        json={"texto": "¿hoy hay partido de los Steelers?"},
         headers={"X-Atenea-Token": "t"},
     )
 

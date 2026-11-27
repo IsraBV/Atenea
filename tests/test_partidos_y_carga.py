@@ -17,6 +17,21 @@ def test_flujo_partidos_pregunta_y_opciones():
     assert "nfl" in p2.parametros.get("query", "").lower()
 
 
+def test_hoy_o_cuando_con_equipo_cualquiera_tambien_investiga():
+    """General, sin hardcodear Steelers: cualquier equipo dispara research web."""
+    cerebro = CerebroReglas()
+    for frase in (
+        "¿hoy hay partido de los Steelers?",
+        "¿cuándo juegan los Steelers?",
+        "¿hay partido de los Broncos hoy?",
+        "¿qué resultado hubo ayer de los Ravens?",
+    ):
+        prop = cerebro.interpretar(frase)
+        assert prop.accion == "investigar_y_abrir", frase
+        assert prop.parametros.get("tipo") == "web"
+        assert prop.parametros.get("query")
+
+
 def test_schema_conversacion_respuesta_directa():
     param = ParamConversacion(texto="hola", respuesta_directa="¿Prefieres A o B?")
     assert param.respuesta_directa == "¿Prefieres A o B?"

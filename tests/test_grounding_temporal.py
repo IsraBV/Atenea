@@ -81,6 +81,15 @@ def test_fecha_inventada_se_reemplaza_por_respuesta_honesta(memoria_aislada):
     assert resultado.modificado is True
 
 
+def test_fecha_sin_anio_sin_respaldo_tambien_se_frena(memoria_aislada):
+    resultado = validar_respuesta(
+        "Su próximo partido será el 13 de octubre, hasta octubre no hay otro.",
+        memoria=memoria_aislada,
+    )
+    assert "No tengo registrada esa fecha." in resultado.texto
+    assert resultado.modificado is True
+
+
 def test_recuerdo_de_relacion_sin_confirmar_se_pregunta(memoria_aislada):
     resultado = validar_respuesta(
         "Cuando nos conocimos te portabas raro.", memoria=memoria_aislada

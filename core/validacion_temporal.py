@@ -23,9 +23,16 @@ from memory.grounding import memoria_grounding
 if TYPE_CHECKING:  # pragma: no cover - solo para tipado
     from memory.grounding import GroundingMemoria
 
+_MESES = (
+    r"enero|febrero|marzo|abril|mayo|junio|julio|agosto|"
+    r"septiembre|octubre|noviembre|diciembre"
+)
 _FECHA = re.compile(
-    r"\b(?:\d{1,2}\s+de\s+[a-záéíóúñ]+\s+de\s+\d{4}"
+    r"\b(?:\d{1,2}\s+de\s+(?:" + _MESES + r")(?:\s+de\s+\d{4})?"
+    r"|\d{1,2}\s+de\s+[a-záéíóúñ]+\s+de\s+\d{4}"
+    r"|(?:hasta|desde|en|el|para)\s+(?:" + _MESES + r")"
     r"|(?:en|el)\s+\d{4}"
+    r"|pr[oó]ximo\s+(?:partido|juego|evento)"
     r"|hace\s+(?:un|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|\d+)\s+"
     r"(?:año|años|mes|meses|semana|semanas|día|días)"
     r"|el año pasado|la semana pasada|el mes pasado|ayer|anteayer)\b",

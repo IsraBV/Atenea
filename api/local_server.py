@@ -1945,7 +1945,17 @@ def crear_app(
             try:
                 from brain.qwen import es_claramente_conversacion
                 from core import prompt_rapido
-                if es_claramente_conversacion(texto) or prompt_rapido.es_conversacion_segura(texto):
+                # Las preguntas de actualidad (hoy/cuándo/próximo + partido,
+                # resultado, clima, precios...) necesitan herramienta y fecha
+                # real: no pueden tomar el atajo conversacional, aunque sean
+                # cortas o `es_claramente_conversacion` diga lo contrario.
+                if (
+                    not prompt_rapido.requiere_datos_actuales(texto)
+                    and (
+                        es_claramente_conversacion(texto)
+                        or prompt_rapido.es_conversacion_segura(texto)
+                    )
+                ):
                     # Charla o pregunta sin verbos de acción: ni clasificación
                     # con el LLM ni riesgo de interpretarla como una orden.
                     es_orden_accion = False

@@ -1387,11 +1387,10 @@ cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
   2. Invitar con scopes `bot` y permisos **Ver canal, Conectar, Hablar**.
   3. Guardar el token en `%LOCALAPPDATA%\Atenea\discord_token.txt` (una línea)
      o enviarlo a `POST /discord/token`. Nunca se escribe en el repo.
-  4. Entrar a un canal de voz y pulsar `Discord: ON` en el dock. Si hay varios
-     canales, elige el que tenga más humanos; también se puede forzar con
-     `POST /discord/conectar {"canal_id": "..."}`. Si `/discord/estado` muestra
-     `4006`, cambia la **región del canal de voz** a Rotterdam o Japón (el
-     endpoint Dallas `dfw07` falla de forma conocida) y vuelve a conectar.
+  4. Entrar a un canal de voz y decir **«metete al voice chat»**, o escribirle
+     un mensaje privado al bot desde ese canal. El dock solo muestra el estado.
+     Si `/discord/estado` muestra `4006`, cambia la **región del canal de voz**
+     a Rotterdam o Japón (el endpoint Dallas `dfw07` falla de forma conocida).
 - Hablar: el WAV del TTS se convierte a PCM 48 kHz estéreo y se reproduce como
   audio del bot (`vc.play`), con indicador de «hablando» en Discord. El hook está
   en `_sintetizar()`, en las ramas de conversación/confirmación de `/chat`, en
@@ -1445,3 +1444,53 @@ cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
   llegaba a Discord y con `progreso_id` no aparecía el evento `audio`. Ahora esa
   rama (y la de confirmación) usan `_sintetizar()`: el audio se enruta al canal
   y también se publica en el bus de progreso para el overlay y el chat nativo.
+
+### 9.32 Entrada al voice chat solo por voz o por DM
+
+- El botón `Discord: OFF/ON` del dock **ya no conecta ni desconecta**: solo
+  consulta `/discord/estado` y refleja el estado real (`canal`, `error`,
+  `reconectar_en`). Las dos formas de entrar son:
+  1. Decir por voz **«metete al voice chat»** (también «entra/únete al chat de
+     voz»). El atajo va en `_chat_interno()` justo después de guardar el mensaje,
+     exige `origen_voz=True` y **no llama al clasificador LLM**. Devuelve
+     `accion="discord_conectar"` y habla por `_sintetizar()`.
+  2. Escribirle por **mensaje privado** mientras el autor está en un canal de
+     voz de un servidor compartido. `on_message()` deduce el canal de
+     `guild._voice_states` / `member.voice.channel`, sin leer `message.content`.
+     Por eso se activa `dm_messages=True` pero **no** `message_content`, que es
+     un intent privilegiado. El handler llama a `await _unir(...)` dentro del
+     loop del gateway: nunca a `conectar()`, que es sincrónico y causaría
+     deadlock. Respeta el cooldown del 4021 y el «ya estoy en tu canal».
+- Requisito del lado de Discord: el usuario debe permitir mensajes directos de
+  miembros del servidor. No hace falta activar MESSAGE_CONTENT en el portal.
+- El overlay apaga el listener de micro compartido en cuanto ve
+  `conectado:true` en `/discord/estado`, también cuando la entrada vino por DM;
+  así no hay doble transcripción. El indicador se sincroniza en el polling.
+
+### 9.33 Investigación de actualidad: arreglo general, no por frase
+
+- Regresión reportada: «¿hoy hay partido de los Steelers?» daba «no, hasta
+  octubre» sin buscar. La auditoría mostró `accion="conversacion"` y nivel 0:
+  la pregunta corta con `?` entraba por `prompt_rapido.es_conversacion_segura()`
+  y nunca llegaba a `investigar_y_abrir`. El dato de octubre no estaba en
+  memoria ni en config: lo inventó el modelo al no tener fecha real ni herramienta.
+- Corrección general en `api/local_server.py`: `prompt_rapido.requiere_datos_actuales()`
+  se evalúa **antes** de los dos atajos (`es_claramente_conversacion` y
+  `es_conversacion_segura`). Actualidad + tema volátil (partido, resultado,
+  marcador, calendario, horario, clima, precios, noticias, liga...) obliga a
+  clasificar y, si corresponde, a investigar. No hay nombres de equipos ni
+  frases hardcodeadas.
+- `brain/rules.py` hace simétrica la regla de partidos: tanto «hoy ... partido»
+  como «partido ... hoy», «cuándo juega ...» y «resultado de ayer ...» caen en
+  `investigar_y_abrir` con `tipo="web"` y `extraer_tema_investigacion()`.
+- Blindaje del prompt compacto: `sistema_conversacion_compacta()` recibe
+  `pregunta_usuario` y, solo para actualidad, reutiliza
+  `brain.qwen.obtener_contexto_temporal()` (sin editar `brain/qwen.py`) con la
+  fecha/hora real del sistema y la regla de no dar fechas de recuerdo.
+- `core/validacion_temporal.py` reconoce también fechas sin año («el 13 de
+  octubre», «hasta octubre») y «próximo partido/juego/evento» como afirmaciones
+  que necesitan respaldo; sin él se reescriben a «No tengo registrada esa fecha.».
+- Regresiones: DM con/sin canal de voz, DM en cooldown, mensaje de servidor
+  ignorado, intents sin MESSAGE_CONTENT, `/chat` por voz sin clasificación,
+  dock que no conecta, preguntas `hoy/cuándo + equipo` hacia research, y fecha
+  sin año sin respaldo.
