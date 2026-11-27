@@ -1180,3 +1180,54 @@ cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
   `Historial comprimido por contexto: 12 -> 4 mensajes` y el motor evalúa solo
   300 tokens por reutilización de caché (`truncated = 0`). Un solo `llama-server`
   en 1234, sin duplicados.
+
+### 9.25 Nombres de Spotify, capturas antiguas y control de «siguiente canción»
+
+- Reporte 1: al dictar «Quiuboles Que de C-Kan y Dharius», el STT guardó
+  `Pon la canción de Cubeless de CK Nidarius en Spotify.` y la búsqueda quedó
+  `cubeless+ck+nidarius+en+spotify`. El texto del chat estaba bien escrito por
+  Atenea; la deformación ocurrió **antes**, en faster-whisper, y `en Spotify` se
+  coló en el parámetro `artista`.
+- `app/voz/stt_local.py`: nuevo `aplicar_correcciones_musica()` con alias
+  fonéticos locales (solo en frases de música/Spotify): `Cubeless/CK/Nidarius` →
+  `Quiuboles Que de C-Kan y Dharius`. No reescribe conversación normal.
+- `brain/rules.py`: `limpiar_termino_spotify()` quita `en Spotify` / `en la app
+  de Spotify` antes de separar canción y artista. La regla determinista ahora
+  devuelve `cancion="quiuboles que"`, `artista="c-kan y dharius"`.
+- `skills/spotify.py`: limpia canción, artista y playlist antes de buscar y antes
+  de abrir la URI `spotify:search:`. El fallback ya no mete `en Spotify` en la
+  consulta y no genera signos `+` desde Atenea (los espacios se codifican como
+  `%20`).
+- Reporte 2: Atenea respondió «¿Qué es lo que?» repitiendo como si fuera en vivo
+  una descripción de una captura de varios minutos antes («menú de Valorant con
+  Doubles»). El turno no tenía imagen nueva (`imagenes: 0`). Además Israel
+  aclaró que nunca abrió Valorant.
+- `core/visual_grounding.py` (nuevo): detecta correcciones explícitas
+  («nunca abrí Valorant», «no estaba jugando Rocket League»), registra la
+  corrección con prioridad alta en `memory.grounding`, quita del historial que
+  ve el modelo la afirmación corregida, detecta seguimientos cortos sin captura
+  nueva y marca las descripciones visuales antiguas como
+  `[CAPTURA ANTERIOR - NO ES ESTADO ACTUAL]`. Ninguna respuesta afirma ya el
+  estado actual sin una captura de ese turno.
+- `api/local_server.py`: si hay corrección visual o un seguimiento corto sin
+  captura, responde de forma determinista y disculpándose **sin invocar al
+  modelo**, sin tocar el `llama-server` y sin duplicar procesos. Para los demás
+  turnos sin captura inyecta una instrucción estricta para no repetir apps o
+  juegos de turnos anteriores como si estuvieran visibles.
+- Reporte 3: después de «siguiente canción» respondió «No pude controlar Spotify
+  sin afectar a otros reproductores». La Web API de Spotify no respondió y el
+  `WM_APPCOMMAND` a la ventana de Spotify tampoco; el código caía al último
+  mensaje de rechazo en vez de intentar el control dirigido.
+- `skills/multimedia.py`: nuevo `_tecla_en_ventana()` último recurso: enfoca la
+  ventana de Spotify, envía la tecla multimedia y restaura el foco anterior. La
+  tecla nunca se lanza a ciegas sobre un video. El caso
+  `spotify_sin_ventana` ahora dice «no respondió el control» sin decir «no pude
+  pausarlo» para cualquier acción.
+- Regresiones: `tests/test_stt_nombres_spotify.py` (3),
+  `tests/test_visual_grounding.py` (6), `tests/test_spotify.py` (URI sin `+` ni
+  `en Spotify`) y `tests/test_multimedia.py` (siguiente canción con Spotify
+  enfocado, sin rendirse si falla la API). Suite completa `pytest -q` en verde.
+- Reinicio pendiente: estos cambios requieren salir desde la bandeja → **Salir**
+  y volver a lanzar con `scripts/iniciar_atenea.ps1` (ExecutionPolicy Bypass).
+  No se mataron procesos a mano; se comprobó primero `8765` y el único
+  `pythonw -m app.desktop_app` / `llama-server` antes de cualquier reinicio.
