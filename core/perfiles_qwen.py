@@ -46,6 +46,7 @@ _bloqueo = threading.RLock()
 _perfil = TRABAJO
 _en_juego = False
 _iniciado = False
+_servidor_listo = False
 _muestras = 0
 _ultimo_cambio = 0.0
 _parada = threading.Event()
@@ -94,6 +95,7 @@ def estado() -> dict[str, Any]:
             "perfil": _perfil,
             "en_juego": _en_juego,
             "iniciado": _iniciado,
+            "servidor_listo": _servidor_listo,
             "muestras": _muestras,
             "overrides": dict(_OVERRIDES[_perfil]),
         }
@@ -112,6 +114,7 @@ def _modelo_en_uso() -> bool:
 def _programar_reinicio_diferido(perfil: str) -> None:
     """Aplica el reinicio de llama-server en segundo plano en cuanto termine la inferencia actual."""
     def worker() -> None:
+        global _servidor_listo
         for _ in range(40):
             time.sleep(0.5)
             if not _modelo_en_uso():
@@ -119,11 +122,17 @@ def _programar_reinicio_diferido(perfil: str) -> None:
         try:
             from app.desktop_app import reiniciar_llama_server
 
-            reiniciar_llama_server(
-                overrides=dict(_OVERRIDES[perfil]), esperar_segundos=120.0
+            listo = bool(
+                reiniciar_llama_server(
+                    overrides=dict(_OVERRIDES[perfil]), esperar_segundos=120.0
+                )
             )
-            _auditar(perfil, "reinicio diferido completado", True)
+            with _bloqueo:
+                _servidor_listo = listo
+            _auditar(perfil, "reinicio diferido completado", listo)
         except Exception:
+            with _bloqueo:
+                _servidor_listo = False
             _log.warning("Fallo en reinicio diferido para perfil %s", perfil, exc_info=True)
 
     t = threading.Thread(target=worker, daemon=True, name=f"atenea-perfil-diferido-{perfil}")
@@ -132,7 +141,7 @@ def _programar_reinicio_diferido(perfil: str) -> None:
 
 def aplicar(perfil: str, *, forzar: bool = False, motivo: str = "manual") -> bool:
     """Aplica un perfil reiniciando el motor. Devuelve True si quedo activo."""
-    global _perfil, _en_juego, _iniciado, _muestras, _ultimo_cambio
+    global _perfil, _en_juego, _iniciado, _servidor_listo, _muestras, _ultimo_cambio
     if perfil not in _PERFILES_VALIDOS:
         raise ValueError(f"perfil Qwen desconocido: {perfil}")
     with _bloqueo:
@@ -153,6 +162,7 @@ def aplicar(perfil: str, *, forzar: bool = False, motivo: str = "manual") -> boo
                 _perfil = perfil
                 _en_juego = perfil == JUEGO
                 _iniciado = True
+                _servidor_listo = True  # el motor sigue sirviendo con el perfil anterior
                 _ultimo_cambio = time.monotonic()
             _auditar(perfil, f"{motivo} (activo en memoria, reinicio diferido)", True)
             _programar_reinicio_diferido(perfil)
@@ -170,20 +180,22 @@ def aplicar(perfil: str, *, forzar: bool = False, motivo: str = "manual") -> boo
         )
     except Exception:  # noqa: BLE001 - best-effort, nunca tumban la conversacion
         _log.warning("Fallo al reiniciar llama-server para el perfil %s", perfil, exc_info=True)
-        if es_orden_explicita:
-            exito = True
     with _bloqueo:
         if exito or es_orden_explicita:
             _perfil = perfil
             _en_juego = perfil == JUEGO
             _iniciado = True
+            # El overlay conserva el modo pedido, pero el audit no miente: el
+            # motor solo está listo cuando /health respondió ok.
+            _servidor_listo = exito
             _ultimo_cambio = time.monotonic()
         else:
+            _servidor_listo = False
             _muestras = 0
-    _auditar(perfil, motivo, exito or es_orden_explicita)
-    if not (exito or es_orden_explicita):
-        _log.warning("Perfil %s no aplicado; se conserva %s", perfil, anterior)
-    return True if es_orden_explicita else exito
+    _auditar(perfil, motivo, exito)
+    if not exito:
+        _log.warning("Motor no listo para el perfil %s; se conserva %s", perfil, anterior)
+    return exito
 
 
 def notar_muestra(en_juego: bool) -> None:
@@ -273,12 +285,13 @@ def detener() -> None:
 
 def _reset() -> None:
     """Reinicia el estado del modulo. Uso exclusivo de pruebas."""
-    global _perfil, _en_juego, _iniciado, _muestras, _ultimo_cambio, _hilo
+    global _perfil, _en_juego, _iniciado, _servidor_listo, _muestras, _ultimo_cambio, _hilo
     detener()
     with _bloqueo:
         _perfil = TRABAJO
         _en_juego = False
         _iniciado = False
+        _servidor_listo = False
         _muestras = 0
         _ultimo_cambio = 0.0
         _hilo = None

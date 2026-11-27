@@ -11,24 +11,31 @@ def modo_juego(parametros: Any, permisos: Any) -> str:
     accion = str(getattr(parametros, "accion", "activar") or "activar").strip().lower()
 
     if accion in {"desactivar", "salir", "apagar", "quitar"}:
-        perfiles_qwen.aplicar(perfiles_qwen.TRABAJO, forzar=True, motivo="modo_juego_desactivar")
+        listo = perfiles_qwen.aplicar(
+            perfiles_qwen.TRABAJO, forzar=True, motivo="modo_juego_desactivar"
+        )
+        cola = "" if listo else " El modelo local se está reiniciando; responderé en cuanto esté listo."
         return (
             "Modo Juego desactivado. He restaurado el perfil de trabajo con máxima velocidad "
-            "y el overlay vuelve a su modo de activación habitual."
+            "y el overlay vuelve a su modo de activación habitual." + cola
         )
 
     if accion in {"estado", "consultar"}:
         estado = perfiles_qwen.estado()
         en_juego = bool(estado.get("en_juego", False) or estado.get("perfil") == perfiles_qwen.JUEGO)
+        servidor = "" if estado.get("servidor_listo", True) else " El motor local aún no está listo."
         return (
             f"El Modo Juego está {'activado' if en_juego else 'desactivado'}. "
-            f"Perfil actual del cerebro: {estado.get('perfil', 'trabajo')}."
+            f"Perfil actual del cerebro: {estado.get('perfil', 'trabajo')}.{servidor}"
         )
 
     # Por defecto: activar / ejecutar
-    perfiles_qwen.aplicar(perfiles_qwen.JUEGO, forzar=True, motivo="modo_juego_activar")
+    listo = perfiles_qwen.aplicar(
+        perfiles_qwen.JUEGO, forzar=True, motivo="modo_juego_activar"
+    )
+    cola = "" if listo else " El modelo local se está reiniciando; responderé en cuanto esté listo."
     return (
         "Modo Juego activado. He optimizado la VRAM y CPU para tu partida, "
         "pausado las animaciones secundarias y ahora el dock solo se mostrará "
-        "en pantalla cuando presiones tu tecla asignada para hablar."
+        "en pantalla cuando presiones tu tecla asignada para hablar." + cola
     )

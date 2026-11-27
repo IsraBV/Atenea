@@ -47,6 +47,7 @@ def test_aplicar_pasa_overrides_al_reinicio(monkeypatch: pytest.MonkeyPatch) -> 
     assert vistos[0]["overrides"] == pq._OVERRIDES[pq.JUEGO]
     assert pq.nombre_activo() == pq.JUEGO
     assert pq.overrides_activos()["moe_cache_mib"] == 0
+    assert pq.estado()["servidor_listo"] is True
 
 
 def test_reinicio_fallido_conserva_el_perfil(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -54,6 +55,21 @@ def test_reinicio_fallido_conserva_el_perfil(monkeypatch: pytest.MonkeyPatch) ->
     assert pq.aplicar(pq.JUEGO) is False
     assert pq.nombre_activo() == pq.TRABAJO
     assert pq.overrides_activos() == {}
+    assert pq.estado()["servidor_listo"] is False
+
+
+def test_orden_explicita_no_miente_si_falla_el_motor(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Regresión: el modo juego se auditaba como bueno aunque 1234 quedara caído."""
+    auditados: list[tuple[str, bool]] = []
+    monkeypatch.setattr("app.desktop_app.reiniciar_llama_server", lambda **kwargs: False)
+    monkeypatch.setattr(pq, "_auditar", lambda perfil, motivo, exito: auditados.append((motivo, exito)))
+
+    assert pq.aplicar(pq.JUEGO, forzar=True, motivo="modo_juego_activar") is False
+    # El overlay sigue en juego, pero el auditor y /estado/modelo no mienten.
+    assert pq.estado()["en_juego"] is True
+    assert pq.nombre_activo() == pq.JUEGO
+    assert pq.estado()["servidor_listo"] is False
+    assert auditados == [("modo_juego_activar", False)]
 
 
 def test_perfil_desconocido_se_rechaza() -> None:

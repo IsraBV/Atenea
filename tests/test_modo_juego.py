@@ -13,6 +13,14 @@ from skills.game_mode import modo_juego
 from app.ui.views_panel import RUTINAS
 
 
+@pytest.fixture(autouse=True)
+def motor_sin_procesos_reales(monkeypatch: pytest.MonkeyPatch):
+    """Estas pruebas no deben matar ni lanzar el llama-server del usuario."""
+    monkeypatch.setattr(
+        "app.desktop_app.reiniciar_llama_server", lambda **kwargs: True
+    )
+
+
 def test_reglas_modo_juego_vs_modo_stream():
     cerebro = CerebroReglas()
     # Frases que deben activar modo_juego
@@ -74,6 +82,15 @@ def test_skill_modo_juego_cambia_perfil():
     res_des = modo_juego(ParamModoJuego(accion="desactivar"), permisos)
     assert "Modo Juego desactivado" in res_des
     assert perfiles_qwen.nombre_activo() == perfiles_qwen.TRABAJO
+
+
+def test_skill_modo_juego_avisa_si_el_motor_no_arranca(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(
+        "app.desktop_app.reiniciar_llama_server", lambda **kwargs: False
+    )
+    resultado = modo_juego(ParamModoJuego(accion="activar"), MagicMock())
+    assert "Modo Juego activado" in resultado
+    assert "reiniciando" in resultado.lower()
 
 
 def test_schemas_y_registro_modo_juego():
