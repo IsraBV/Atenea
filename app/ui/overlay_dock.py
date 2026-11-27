@@ -664,8 +664,19 @@ class DockOverlayQt(QWidget):
 
     def set_status(self, texto: str, color: str = TEXT_SECONDARY) -> None:
         self.status_label.setText(texto)
+        bg = "transparent"
+        border = "none"
+        c = color or TEXT_SECONDARY
+        if "🎙️ Tú:" in texto:
+            bg = "rgba(0, 229, 255, 0.12)"
+            border = "1px solid rgba(0, 229, 255, 0.35)"
+            c = "#38BDF8"
+        elif "✨ Atenea" in texto:
+            bg = "rgba(163, 139, 255, 0.14)"
+            border = "1px solid rgba(163, 139, 255, 0.40)"
+            c = "#C4B5FD"
         self.status_label.setStyleSheet(
-            f"color: {color}; font-size: 12px; font-weight: 500; border: none; background: transparent;"
+            f"color: {c}; font-size: 12px; font-weight: 500; border: {border}; background: {bg}; border-radius: 9px; padding: 2px 8px;"
         )
 
     def actualizar_boton_vision(self, visibles_count: int, total: int, expandido: bool) -> None:

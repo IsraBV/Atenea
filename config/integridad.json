@@ -18,8 +18,8 @@
     "app/ui/icons.py": "e5e6cb454011af8f5cc3c42abc39238078498e73888f94809e12e74551482fbb",
     "app/ui/main_window.py": "3b5376a8229015b49f1f840cffb649166109c026148454b4137ff3825ea3b212",
     "app/ui/orb_widget.py": "025ae07da6b9f9d08993af78b57c5b1185e7aca1d6f67ea7409c79291dee64c0",
-    "app/ui/overlay_dock.py": "7817d0895d78e8c21e7c39ed3f4372918728c9ca910d7b3199fd5a3b7a0a4e25",
-    "app/ui/theme.py": "8d245b849dc1e219ea66ad63f5bac5f35892ed4ed200fbadf40849177bf9ab3c",
+    "app/ui/overlay_dock.py": "8ff96d9aef26a6c62e4556d19628d9b9b7fef60acbe025d0b035b2ba252aadb2",
+    "app/ui/theme.py": "47ea72795eb3a1d7b0873d54015bb3110698c54b003c7edf3e0cd2db1214b09e",
     "app/ui/views_panel.py": "133344a05132b246f74214ef46049282a2ae471414af35963b3a1d16673c4d71",
     "app/ui/widgets.py": "023683295c703631832d7f89bbd0e4958f84e372394229141fac461ca5602bc9",
     "app/voz/__init__.py": "a1c6c000dc64afa49af88f7c71191962a1279deb105557cd392645e017a8c692",
@@ -170,6 +170,6 @@
     "tools/piloto_massive.py": "9442ccbec296740f8d689588241b61fa5bf38740829a755fa63fd502b70d8025",
     "tools/redactar_con_llm.py": "dcd40fefb0e262abd922c0ba96e88e3536e5f1b46e9fc24145d8c23924e39902"
   },
-  "generado": "2026-11-27T01:24:37.907938+00:00",
+  "generado": "2026-11-27T01:34:03.535542+00:00",
   "version": 1
 }

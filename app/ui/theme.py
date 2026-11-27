@@ -174,18 +174,21 @@ def construir_qss() -> str:
         border-radius: 10px;
     }}
     QFrame#UserBubble {{
-        background-color: #1D1838;
-        border: 1px solid #3A2E75;
+        background-color: #0E223D;
+        border: 1px solid #1E5182;
+        border-left: 5px solid #00E5FF;
         border-radius: 16px;
     }}
     QFrame#AssistantBubble {{
-        background-color: {BG_SURFACE};
-        border: 1px solid {BORDER_SUBTLE};
+        background-color: #24163E;
+        border: 1px solid #5833A2;
+        border-left: 5px solid #A38BFF;
         border-radius: 16px;
     }}
     QFrame#SystemBubble {{
         background-color: #1A1624;
         border: 1px solid #4A3920;
+        border-left: 5px solid #F5B84B;
         border-radius: 12px;
     }}
     QFrame#ComposerBox {{
