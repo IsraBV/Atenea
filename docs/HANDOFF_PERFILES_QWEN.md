@@ -1138,3 +1138,27 @@ cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
   `{"texto":"Responde exactamente: OK","origen_voz":true}` → `ok:true`,
   `mensaje:"OK"`, `23.2 tokens/s`, `perfil:"juego"`, sin fallback. El log del
   motor evalúa 5298 tokens sin errores de contexto. Suite completa en verde.
+
+### 9.24 Compresión automática del chat al acercarse al límite de contexto
+
+- Motivo: el system prompt de Atenea mide 17.743 caracteres (≈4.435 tokens con
+  la heurística del repo). Con `ctx_size = 8192` y `max_tokens = 3500` apenas
+  quedan ~250 tokens para el historial; con el antiguo `-c 4096` no cabía ni el
+  system prompt. Si el historial crecía, `llama-server` devolvía 400 y el
+  orquestador lo convertía en el falso «modelo local no activo».
+- `brain/conversacion/compresion_chat.py` (nuevo): estima tokens sin
+  dependencias (`len//4`), calcula el presupuesto restando `ctx_size`,
+  `max_tokens` y un margen, y comprime el historial con un **resumen
+  extractivo**: conserva las frases importantes (datos personales, decisiones,
+  preferencias: «me llamo», «vivo en», «prefiero», «hemos decidido»…) y los
+  últimos mensajes verbatim, metiendo el resto en un bloque
+  `[RESUMEN DE LA CONVERSACIÓN ANTERIOR]`. No hace inferencia extra, es
+  determinista y 100 % local. El chat que ve el usuario queda intacto.
+- `api/local_server.py`: comprime justo antes de
+  `orch.responder_conversacion_detalle()` usando el `ctx_size` y los
+  `max_tokens` reales de `config/settings.toml` (voz usa `max_tokens_voz`). Si
+  aun así aparece el fallback, reintenta una sola vez con el historial reducido
+  al resumen (`agresivo=True`).
+- `tests/test_compresion_chat.py`: 6 pruebas (historial corto intacto, resumen
+  con datos importantes, respeto del presupuesto, modo agresivo, configuración
+  de la API y orden de la compresión antes de inferir). Suite completa en verde.
