@@ -440,17 +440,32 @@ class ClienteLLMLocal:
         # Las pruebas inyectan el cliente: nunca deben esperar a un servidor real.
         if "PYTEST_CURRENT_TEST" in os.environ:
             return False
-        # Solo esperamos si el proceso está vivo cargando; si el puerto está
-        # cerrado, avisamos de inmediato en vez de colgar la conversación.
+        # Solo esperamos si el proceso está vivo cargando (o si es el puerto único
+        # 1234 de Atenea y podemos auto-levantarlo); si otro puerto está cerrado,
+        # avisamos de inmediato en vez de colgar la conversación.
         prueba = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         prueba.settimeout(0.3)
+        puerto_abierto = False
         try:
-            if prueba.connect_ex((self._host, self._puerto)) != 0:
-                return False
+            puerto_abierto = prueba.connect_ex((self._host, self._puerto)) == 0
         except Exception:
-            return False
+            puerto_abierto = False
         finally:
             prueba.close()
+        if not puerto_abierto:
+            if self._puerto == 1234:
+                try:
+                    from app.desktop_app import (
+                        asegurar_llama_server,
+                        hay_llama_server_en_puerto_unico,
+                    )
+
+                    if not hay_llama_server_en_puerto_unico():
+                        asegurar_llama_server()
+                except Exception:
+                    return False
+            else:
+                return False
         try:
             segundos = min(60.0, max(1.0, float(self.config.timeout)))
         except Exception:
