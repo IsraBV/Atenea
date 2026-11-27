@@ -6,18 +6,31 @@ import re
 import time
 from typing import Any, Callable
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
+from PySide6.QtCore import (
+    QEasingCurve,
+    QPoint,
+    QPointF,
+    QPropertyAnimation,
+    QRectF,
+    Qt,
+    QTimer,
+)
 from PySide6.QtGui import (
+    QAction,
     QColor,
+    QGuiApplication,
+    QIcon,
     QLinearGradient,
     QPainter,
     QPainterPath,
     QPen,
+    QPixmap,
 )
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QMenu,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -40,7 +53,7 @@ from app.ui.theme import (
     TEXT_SECONDARY,
     WARNING,
 )
-from app.ui.widgets import PillBadge, PuenteHilos
+from app.ui.widgets import PillBadge, PuenteHilos, reproducir_tono_suave
 
 _GEOM_RE = re.compile(r"^(\d+)x(\d+)\+(-?\d+)\+(-?\d+)$")
 
@@ -172,6 +185,7 @@ class DockOverlayQt(QWidget):
         al_ver_todos: Callable[[], None],
         al_ocultar_todos: Callable[[], None],
         al_toggle_monitor: Callable[[int], None],
+        al_toggle_esfera: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(None)
         self._al_abrir_app = al_abrir_app
@@ -188,11 +202,16 @@ class DockOverlayQt(QWidget):
         self._al_ver_todos = al_ver_todos
         self._al_ocultar_todos = al_ocultar_todos
         self._al_toggle_monitor = al_toggle_monitor
+        self._al_toggle_esfera = al_toggle_esfera
 
         self._volumen = max(0, min(100, int(volumen_inicial)))
+        self._color_emocion_actual = QColor(ACCENT)
+        self._grabando_actual = False
         self._acento_borde = QColor(ACCENT)
         self._topmost = True
         self._puente = PuenteHilos(self)
+        self._esfera_flotante_ref: Any | None = None
+        self._orbe_acoplado: bool = True
 
         self.setWindowTitle("Atenea Desktop Overlay")
         self.setWindowFlags(
@@ -213,10 +232,10 @@ class DockOverlayQt(QWidget):
         main_row.setContentsMargins(8, 3, 8, 3)
         main_row.setSpacing(8)
 
-        # Brand Pill interactiva
+        # Brand Pill interactiva: clic en orbe saca/oculta esfera flotante;
+        # clic en ATENEA trae al frente la ventana nativa principal o acopla el orbe.
         self.brand_btn = QFrame()
         self.brand_btn.setObjectName("DockBrandPill")
-        self.brand_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.brand_btn.setStyleSheet(
             f"QFrame#DockBrandPill {{ background-color: {BG_ELEVATED}; border: 1px solid {BORDER_HOVER}; border-radius: 13px; }}"
             f"QFrame#DockBrandPill:hover {{ border-color: {CYAN}; }}"
@@ -224,15 +243,19 @@ class DockOverlayQt(QWidget):
         bp_lay = QHBoxLayout(self.brand_btn)
         bp_lay.setContentsMargins(6, 3, 10, 3)
         bp_lay.setSpacing(6)
-        self.orbe = AteneaOrbWidget(24, mostrar_particulas=False)
+        self.orbe = AteneaOrbWidget(26, interactivo=True, mostrar_particulas=False)
         self.orbe.set_emocion("serena")
+        self.orbe.setToolTip("Click: sacar esfera flotante al escritorio")
+        self.orbe.clicked.connect(self._al_clic_orbe_dock)
         self.lbl_brand = QLabel("ATENEA")
+        self.lbl_brand.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.lbl_brand.setToolTip("Click: abrir ventana principal de Atenea")
         self.lbl_brand.setStyleSheet(
             f"color: {TEXT_PRIMARY}; font-size: 10.5px; font-weight: 800; letter-spacing: 1.6px; border: none; background: transparent;"
         )
+        self.lbl_brand.mouseReleaseEvent = self._al_clic_brand_label
         bp_lay.addWidget(self.orbe)
         bp_lay.addWidget(self.lbl_brand)
-        self.brand_btn.mouseReleaseEvent = lambda _e: self._al_abrir_app()  # type: ignore[method-assign]
         main_row.addWidget(self.brand_btn)
 
         # Pill de perfil
@@ -439,6 +462,69 @@ class DockOverlayQt(QWidget):
         p.end()
 
     # --- Actualizadores de UI -------------------------------------------------
+    def vincular_esfera_flotante(self, esfera: Any) -> None:
+        self._esfera_flotante_ref = esfera
+        try:
+            esfera.vincular_dock(self)
+        except Exception:
+            pass
+
+    def posicion_socket_global(self) -> QPoint:
+        try:
+            if self.brand_btn and self.isVisible():
+                return self.brand_btn.mapToGlobal(QPoint(16, self.brand_btn.height() // 2))
+        except Exception:
+            pass
+        return self.pos() + QPoint(24, 24)
+
+    def marcar_orbe_acoplado(self, acoplado: bool) -> None:
+        self._orbe_acoplado = bool(acoplado)
+        self.orbe.setVisible(self._orbe_acoplado)
+        if self._orbe_acoplado:
+            self.brand_btn.setStyleSheet(
+                f"QFrame#DockBrandPill {{ background-color: {BG_ELEVATED}; border: 1px solid {BORDER_HOVER}; border-radius: 13px; }}"
+                f"QFrame#DockBrandPill:hover {{ border-color: {CYAN}; }}"
+            )
+            self.lbl_brand.setToolTip("Click: abrir ventana principal de Atenea")
+        else:
+            self.brand_btn.setStyleSheet(
+                f"QFrame#DockBrandPill {{ background-color: rgba(18, 14, 32, 160); border: 1.5px dashed {CYAN}; border-radius: 13px; }}"
+                f"QFrame#DockBrandPill:hover {{ background-color: rgba(26, 20, 48, 200); border-color: {ACCENT_BRIGHT}; }}"
+            )
+            self.lbl_brand.setToolTip("Click: acoplar esfera de vuelta al dock")
+
+    def resaltar_socket_magnetico(self, resaltar: bool) -> None:
+        if self._orbe_acoplado:
+            return
+        if resaltar:
+            self.brand_btn.setStyleSheet(
+                f"QFrame#DockBrandPill {{ background-color: rgba(34, 211, 238, 0.25); border: 2px solid {CYAN}; border-radius: 13px; }}"
+            )
+        else:
+            self.marcar_orbe_acoplado(False)
+
+    def animar_desacople_esfera(self) -> None:
+        reproducir_tono_suave("orbe_desacoplar")
+        self.marcar_orbe_acoplado(False)
+        if self._esfera_flotante_ref is not None:
+            self._esfera_flotante_ref.animar_desacople_desde_dock(self.posicion_socket_global())
+
+    def _al_clic_orbe_dock(self) -> None:
+        if self._esfera_flotante_ref is not None and self._esfera_flotante_ref.isVisible():
+            self._esfera_flotante_ref.animar_acople_a_dock()
+        elif self._al_toggle_esfera is not None:
+            self._al_toggle_esfera()
+        else:
+            self.animar_desacople_esfera()
+
+    def _al_clic_brand_label(self, event: Any) -> None:
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        if not self._orbe_acoplado and self._esfera_flotante_ref is not None:
+            self._esfera_flotante_ref.animar_acople_a_dock()
+        elif self._al_abrir_app is not None:
+            self._al_abrir_app()
+
     def set_volumen(self, vol: int) -> None:
         self._volumen = max(0, min(100, int(vol)))
         ico = "volume_mute" if self._volumen == 0 else "volume"
@@ -455,20 +541,20 @@ class DockOverlayQt(QWidget):
     def set_emocion_orbe(self, emocion: str, color: str = "") -> None:
         self.orbe.set_emocion(emocion, color)
         if color and color.startswith("#"):
-            self._acento_borde = QColor(color)
+            self._color_emocion_actual = QColor(color)
+            if not self._grabando_actual:
+                self._acento_borde = QColor(self._color_emocion_actual)
             self.update()
 
     def set_voz_activa(self, activa: bool, grabando: bool = False) -> None:
         self.onda.set_estado(activa, grabando)
+        self._grabando_actual = bool(grabando)
+        self.orbe.set_escuchando(bool(grabando))
+        self.orbe.set_hablando(bool(activa) and not bool(grabando))
         if grabando:
-            self.orbe.set_emocion("escuchando")
             self._acento_borde = QColor(DANGER)
-        elif activa:
-            self.orbe.set_emocion("generando")
-            self._acento_borde = QColor(SUCCESS)
         else:
-            self.orbe.set_emocion("serena")
-            self._acento_borde = QColor(ACCENT)
+            self._acento_borde = QColor(self._color_emocion_actual)
         self.update()
 
     def set_status(self, texto: str, color: str = TEXT_SECONDARY) -> None:
@@ -581,6 +667,11 @@ class DockOverlayQt(QWidget):
     def mostrar_subpanel(self, vision: bool, obs: bool) -> None:
         self.panel_vision.setVisible(vision)
         self.panel_obs.setVisible(obs)
+        self.setMinimumHeight(0)
+        self.setMaximumHeight(16777215)
+        if self.layout() is not None:
+            self.layout().invalidate()
+            self.layout().activate()
         self.update()
 
     # --- API puente compatible con OverlayLocal -------------------------------
@@ -590,7 +681,9 @@ class DockOverlayQt(QWidget):
         m = _GEOM_RE.match(str(spec).strip())
         if m:
             w, h, x, y = int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4))
-            self.setGeometry(x, y, w, h)
+            self.setFixedSize(w, h)
+            self.move(x, y)
+            self.update()
         return None
 
     def attributes(self, nombre: str, valor: Any = None) -> Any:
@@ -648,3 +741,453 @@ class DockOverlayQt(QWidget):
     def destroy(self) -> None:
         self.close()
         self.deleteLater()
+
+
+def _color_dot_icon(hex_color: str) -> QIcon:
+    px = QPixmap(14, 14)
+    px.fill(Qt.GlobalColor.transparent)
+    p = QPainter(px)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.setPen(QPen(QColor(255, 255, 255, 110), 1.0))
+    p.setBrush(QColor(hex_color))
+    p.drawEllipse(QRectF(2.0, 2.0, 10.0, 10.0))
+    p.end()
+    return QIcon(px)
+
+
+class EsferaFlotanteQt(QWidget):
+    """Esfera flotante independiente en el escritorio, movible y redimensionable."""
+
+    _TAMANOS_PRESET: tuple[tuple[str, int], ...] = (
+        ("Pequeña (92 px)", 92),
+        ("Mediana (144 px)", 144),
+        ("Grande (210 px)", 210),
+        ("Gigante (280 px)", 280),
+    )
+
+    def __init__(
+        self,
+        *,
+        tamano_inicial: int = 144,
+        al_abrir_app: Callable[[], None] | None = None,
+        al_ocultar: Callable[[], None] | None = None,
+        al_cambiar_color: Callable[[str], None] | None = None,
+        al_cambiar_posicion: Callable[[str, float, float], None] | None = None,
+        al_cambiar_tamano: Callable[[int], None] | None = None,
+    ) -> None:
+        super().__init__(None)
+        self._al_abrir_app = al_abrir_app
+        self._al_ocultar = al_ocultar
+        self._al_cambiar_color = al_cambiar_color
+        self._al_cambiar_posicion = al_cambiar_posicion
+        self._al_cambiar_tamano = al_cambiar_tamano
+
+        self._tamano_px = max(72, min(320, int(tamano_inicial)))
+        self._modo_juego = False
+        self._emocion = "serena"
+        self._color_hex = CYAN
+        self._arrastrando = False
+        self._drag_origin = QPoint()
+        self._drag_offset = QPoint()
+        self._movio_en_drag = False
+        self._hover = False
+        self._anim_pos: QPropertyAnimation | None = None
+        self._dock_ref: Any | None = None
+        self._ultima_pos_valida: QPoint | None = None
+        self._dockeando: bool = False
+
+        self.setWindowTitle("Atenea Esfera Flotante")
+        self.setWindowFlags(
+            Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.Tool
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        self.setToolTip("Arrastra para mover · Clic derecho: tamaño y color · Doble clic: abrir Atenea")
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(10, 6, 10, 6)
+        lay.setSpacing(4)
+        lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        self.orbe = AteneaOrbWidget(self._tamano_px, interactivo=False, mostrar_particulas=True)
+        self.orbe.set_emocion("serena")
+        lay.addWidget(self.orbe, 0, Qt.AlignmentFlag.AlignCenter)
+
+        self.lbl_badge = QLabel("Serena")
+        self.lbl_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_badge.setStyleSheet(
+            f"background-color: rgba(12, 10, 22, 220); color: {TEXT_PRIMARY}; "
+            f"border: 1px solid {BORDER_HOVER}; border-radius: 9px; "
+            "padding: 2px 8px; font-size: 10.5px; font-weight: 600;"
+        )
+        self.lbl_badge.setVisible(False)
+        lay.addWidget(self.lbl_badge, 0, Qt.AlignmentFlag.AlignCenter)
+
+        self._timer_badge = QTimer(self)
+        self._timer_badge.setSingleShot(True)
+        self._timer_badge.timeout.connect(self._ocultar_badge_si_no_hover)
+
+        self._aplicar_dimensiones_ventana()
+        self.mover_a_posicion("abajo_derecha", animar=False)
+
+    def _aplicar_dimensiones_ventana(self) -> None:
+        w = self._tamano_px + 24
+        h = self._tamano_px + 38
+        self.setFixedSize(w, h)
+
+    def _pantalla_disponible(self) -> Any:
+        scr = QGuiApplication.primaryScreen()
+        if scr is not None:
+            return scr.availableGeometry()
+        from PySide6.QtCore import QRect
+
+        return QRect(0, 0, 1920, 1080)
+
+    def set_tamano_px(self, px: int) -> None:
+        nuevo = max(72, min(320, int(px)))
+        if nuevo == self._tamano_px and self.orbe.width() == nuevo:
+            return
+        centro = self.frameGeometry().center()
+        self._tamano_px = nuevo
+        self.orbe.set_tamano(nuevo)
+        self._aplicar_dimensiones_ventana()
+        avail = self._pantalla_disponible()
+        nx = max(avail.x() + 8, min(avail.right() - self.width() - 8, centro.x() - self.width() // 2))
+        ny = max(avail.y() + 8, min(avail.bottom() - self.height() - 8, centro.y() - self.height() // 2))
+        self.move(nx, ny)
+        self.update()
+
+    def mover_a_posicion(
+        self,
+        posicion: str = "",
+        x_rel: float | None = None,
+        y_rel: float | None = None,
+        *,
+        animar: bool = True,
+    ) -> None:
+        from core.estado_orbe import POSICIONES_ORBE, resolver_posicion
+
+        avail = self._pantalla_disponible()
+        margin = 24
+        w, h = self.width(), self.height()
+        rx, ry = 1.0, 1.0
+        pos_key = resolver_posicion(posicion) if posicion else ""
+        if pos_key in POSICIONES_ORBE:
+            rx = float(POSICIONES_ORBE[pos_key]["x"])
+            ry = float(POSICIONES_ORBE[pos_key]["y"])
+        elif x_rel is not None and y_rel is not None:
+            rx = max(0.0, min(1.0, float(x_rel)))
+            ry = max(0.0, min(1.0, float(y_rel)))
+
+        usable_w = max(0, avail.width() - w - margin * 2)
+        usable_h = max(0, avail.height() - h - margin * 2)
+        dest_x = int(avail.x() + margin + usable_w * rx)
+        dest_y = int(avail.y() + margin + usable_h * ry)
+        destino = QPoint(dest_x, dest_y)
+
+        if self._anim_pos is not None:
+            self._anim_pos.stop()
+            self._anim_pos = None
+
+        if animar and self.isVisible() and not self._modo_juego and self.pos() != destino:
+            anim = QPropertyAnimation(self, b"pos", self)
+            anim.setDuration(420)
+            anim.setStartValue(self.pos())
+            anim.setEndValue(destino)
+            anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+            anim.start()
+            self._anim_pos = anim
+        else:
+            self.move(destino)
+
+    def set_emocion(self, emocion: str, color: str = "", etiqueta: str = "", duracion: int = 0) -> None:
+        cambio = emocion != self._emocion or (color and color != self._color_hex)
+        self._emocion = emocion or "serena"
+        if color:
+            self._color_hex = color
+        self.orbe.set_emocion(self._emocion, color)
+        texto = etiqueta or self._emocion.title()
+        if duracion > 0:
+            texto = f"{texto} · {duracion}s"
+        self.lbl_badge.setText(texto)
+        if color and color.startswith("#"):
+            self.lbl_badge.setStyleSheet(
+                f"background-color: rgba(12, 10, 22, 225); color: {TEXT_PRIMARY}; "
+                f"border: 1px solid {color}; border-radius: 9px; "
+                "padding: 2px 8px; font-size: 10.5px; font-weight: 600;"
+            )
+        if cambio and self.isVisible():
+            self.lbl_badge.setVisible(True)
+            self._timer_badge.start(2400)
+
+    def set_hablando(self, activo: bool) -> None:
+        self.orbe.set_hablando(activo)
+
+    def set_escuchando(self, activo: bool) -> None:
+        self.orbe.set_escuchando(activo)
+
+    def set_modo_juego(self, activo: bool) -> None:
+        self._modo_juego = bool(activo)
+        self.orbe.set_modo_juego(self._modo_juego)
+
+    def vincular_dock(self, dock: Any) -> None:
+        self._dock_ref = dock
+
+    def animar_desacople_desde_dock(self, origen: QPoint) -> None:
+        self._dockeando = False
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        self.orbe._evaluar_timer()
+        if self._dock_ref is not None:
+            self._dock_ref.marcar_orbe_acoplado(False)
+
+        avail = self._pantalla_disponible()
+        target = self._ultima_pos_valida or QPoint(
+            max(avail.x() + 24, min(avail.right() - self.width() - 24, origen.x() - self.width() // 2)),
+            min(avail.bottom() - self.height() - 40, origen.y() + 85),
+        )
+        start_pos = origen - QPoint(self.width() // 2, self.height() // 2)
+        self.move(start_pos)
+
+        if self._anim_pos is not None:
+            self._anim_pos.stop()
+        anim = QPropertyAnimation(self, b"pos", self)
+        anim.setDuration(420)
+        anim.setStartValue(start_pos)
+        anim.setEndValue(target)
+        anim.setEasingCurve(QEasingCurve.Type.OutBack)
+        anim.start()
+        self._anim_pos = anim
+
+    def animar_acople_a_dock(self) -> None:
+        if self._dockeando or not self.isVisible():
+            return
+        self._dockeando = True
+        reproducir_tono_suave("orbe_acoplar")
+        if self._dock_ref is not None:
+            self._dock_ref.resaltar_socket_magnetico(False)
+            destino = self._dock_ref.posicion_socket_global() - QPoint(self.width() // 2, self.height() // 2)
+        else:
+            destino = self.pos()
+
+        if self._anim_pos is not None:
+            self._anim_pos.stop()
+
+        anim = QPropertyAnimation(self, b"pos", self)
+        anim.setDuration(320)
+        anim.setStartValue(self.pos())
+        anim.setEndValue(destino)
+        anim.setEasingCurve(QEasingCurve.Type.InCubic)
+
+        def _finalizar_acople() -> None:
+            self._dockeando = False
+            self.hide()
+            if self._dock_ref is not None:
+                self._dock_ref.marcar_orbe_acoplado(True)
+            if self._al_ocultar is not None:
+                self._al_ocultar()
+
+        anim.finished.connect(_finalizar_acople)
+        anim.start()
+        self._anim_pos = anim
+
+    def mostrar_esfera(self) -> None:
+        self._dockeando = False
+        self.show()
+        self.raise_()
+        self.orbe._evaluar_timer()
+        if self._dock_ref is not None:
+            self._dock_ref.marcar_orbe_acoplado(False)
+
+    def ocultar_esfera(self) -> None:
+        self._dockeando = False
+        self.hide()
+        if self._dock_ref is not None:
+            self._dock_ref.marcar_orbe_acoplado(True)
+
+    def _ocultar_badge_si_no_hover(self) -> None:
+        if not self._hover:
+            self.lbl_badge.setVisible(False)
+
+    def enterEvent(self, event) -> None:
+        self._hover = True
+        self.lbl_badge.setVisible(True)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hover = False
+        self._timer_badge.start(600)
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._arrastrando = True
+            self._movio_en_drag = False
+            g = event.globalPosition().toPoint()
+            self._drag_origin = g
+            self._drag_offset = g - self.frameGeometry().topLeft()
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._arrastrando and (event.buttons() & Qt.MouseButton.LeftButton):
+            g = event.globalPosition().toPoint()
+            if (g - self._drag_origin).manhattanLength() > 4:
+                self._movio_en_drag = True
+            if self._anim_pos is not None:
+                self._anim_pos.stop()
+                self._anim_pos = None
+            self.move(g - self._drag_offset)
+            if self._dock_ref is not None and self._dock_ref.isVisible():
+                centro = self.geometry().center()
+                dock_sock = self._dock_ref.posicion_socket_global()
+                dist = (centro - dock_sock).manhattanLength()
+                dock_box = self._dock_ref.frameGeometry()
+                en_zona = dist < 140 or (
+                    abs(centro.x() - dock_box.center().x()) < (dock_box.width() // 2 + 50)
+                    and self.geometry().top() <= dock_box.bottom() + 40
+                )
+                self._dock_ref.resaltar_socket_magnetico(en_zona)
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and self._arrastrando:
+            self._arrastrando = False
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+            self._ultima_pos_valida = self.pos()
+
+            if self._dock_ref is not None and self._dock_ref.isVisible():
+                self._dock_ref.resaltar_socket_magnetico(False)
+                centro = self.geometry().center()
+                dock_sock = self._dock_ref.posicion_socket_global()
+                dist = (centro - dock_sock).manhattanLength()
+                dock_box = self._dock_ref.frameGeometry()
+                cerca_dock = dist < 140 or (
+                    abs(centro.x() - dock_box.center().x()) < (dock_box.width() // 2 + 50)
+                    and self.geometry().top() <= dock_box.bottom() + 40
+                )
+                if cerca_dock:
+                    self.animar_acople_a_dock()
+                    event.accept()
+                    return
+
+            if self._movio_en_drag and self._al_cambiar_posicion is not None:
+                avail = self._pantalla_disponible()
+                margin = 24
+                usable_w = max(1, avail.width() - self.width() - margin * 2)
+                usable_h = max(1, avail.height() - self.height() - margin * 2)
+                rx = max(0.0, min(1.0, (self.x() - avail.x() - margin) / usable_w))
+                ry = max(0.0, min(1.0, (self.y() - avail.y() - margin) / usable_h))
+                self._al_cambiar_posicion("", rx, ry)
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and self._al_abrir_app is not None:
+            self._al_abrir_app()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
+    def wheelEvent(self, event) -> None:
+        delta = 16 if event.angleDelta().y() > 0 else -16
+        self.set_tamano_px(self._tamano_px + delta)
+        if self._al_cambiar_tamano is not None:
+            self._al_cambiar_tamano(self._tamano_px)
+        event.accept()
+
+    def contextMenuEvent(self, event) -> None:
+        from core.estado_orbe import PALETA_ORBE, POSICIONES_ORBE
+
+        menu = QMenu(self)
+        menu.setStyleSheet(
+            f"QMenu {{ background-color: {BG_ELEVATED}; color: {TEXT_PRIMARY}; "
+            f"border: 1px solid {BORDER_HOVER}; border-radius: 10px; padding: 6px; font-size: 12px; }}"
+            f"QMenu::item {{ padding: 6px 18px 6px 12px; border-radius: 6px; }}"
+            f"QMenu::item:selected {{ background-color: {ACCENT}; color: #FFFFFF; }}"
+            f"QMenu::separator {{ height: 1px; background: {BORDER_SUBTLE}; margin: 4px 8px; }}"
+        )
+
+        # Submenú de tamaño
+        m_tam = menu.addMenu("Tamaño")
+        cercano = min(self._TAMANOS_PRESET, key=lambda it: abs(it[1] - self._tamano_px))[1]
+        for etiqueta_t, px_val in self._TAMANOS_PRESET:
+            act = QAction(etiqueta_t, m_tam, checkable=True)
+            act.setChecked(px_val == cercano)
+            act.triggered.connect(lambda _=False, p=px_val: self._aplicar_tamano_menu(p))
+            m_tam.addAction(act)
+
+        # Submenú de movimiento rápido
+        m_pos = menu.addMenu("Mover a")
+        claves_pos = (
+            "arriba_izquierda",
+            "arriba_centro",
+            "arriba_derecha",
+            "centro",
+            "abajo_izquierda",
+            "abajo_centro",
+            "abajo_derecha",
+        )
+        for pk in claves_pos:
+            info_p = POSICIONES_ORBE[pk]
+            act = QAction(info_p["etiqueta"].capitalize(), m_pos)
+            act.triggered.connect(lambda _=False, k=pk: self._aplicar_pos_menu(k))
+            m_pos.addAction(act)
+
+        # Submenú de color
+        m_col = menu.addMenu("Color / Emoción")
+        act_auto = QAction("Automático (según emoción)", m_col)
+        act_auto.triggered.connect(lambda: self._aplicar_color_menu("automatico"))
+        m_col.addAction(act_auto)
+        m_col.addSeparator()
+        for emo_k, info_c in PALETA_ORBE.items():
+            act_c = QAction(f"{info_c['etiqueta']} ({info_c['descripcion']})", m_col)
+            act_c.setIcon(_color_dot_icon(info_c["color"]))
+            act_c.triggered.connect(lambda _=False, k=emo_k: self._aplicar_color_menu(k))
+            m_col.addAction(act_c)
+
+        menu.addSeparator()
+        if self._al_abrir_app is not None:
+            act_open = QAction("Abrir ventana de Atenea", menu)
+            act_open.setIcon(svg_icon("sparkles", CYAN, 14))
+            act_open.triggered.connect(self._al_abrir_app)
+            menu.addAction(act_open)
+
+        act_hide = QAction("Volver al dock (ocultar esfera)", menu)
+        act_hide.setIcon(svg_icon("eye_off", TEXT_SECONDARY, 14))
+        act_hide.triggered.connect(self._ocultar_desde_menu)
+        menu.addAction(act_hide)
+
+        menu.exec(event.globalPos())
+
+    def _aplicar_tamano_menu(self, px: int) -> None:
+        self.set_tamano_px(px)
+        if self._al_cambiar_tamano is not None:
+            self._al_cambiar_tamano(self._tamano_px)
+
+    def _aplicar_pos_menu(self, pos: str) -> None:
+        self.mover_a_posicion(pos, animar=True)
+        if self._al_cambiar_posicion is not None:
+            self._al_cambiar_posicion(pos, 0.0, 0.0)
+
+    def _aplicar_color_menu(self, emo: str) -> None:
+        if emo == "automatico":
+            self.set_emocion("serena", CYAN, "Serena", 0)
+        else:
+            from core.estado_orbe import PALETA_ORBE
+
+            info = PALETA_ORBE.get(emo, {})
+            self.set_emocion(emo, info.get("color", CYAN), info.get("etiqueta", emo.title()), 60)
+        if self._al_cambiar_color is not None:
+            self._al_cambiar_color(emo)
+
+    def _ocultar_desde_menu(self) -> None:
+        self.animar_acople_a_dock()

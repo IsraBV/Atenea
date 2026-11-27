@@ -355,3 +355,78 @@ def etiqueta_seccion(titulo: str, subtitulo: str = "") -> QWidget:
         s.setWordWrap(True)
         lay.addWidget(s)
     return w
+
+
+def generar_wav_suave(
+    frecuencias_tiempos: list[tuple[float, float]],
+    volumen: float = 0.20,
+    rate: int = 22050,
+) -> bytes:
+    """Genera audio WAV PCM 16-bit con envolvente Hann para tonos armónicos sin clics."""
+    import math
+    import struct
+
+    muestras: list[int] = []
+    for freq, dur in frecuencias_tiempos:
+        n = max(1, int(rate * dur))
+        for i in range(n):
+            env = 0.5 * (1.0 - math.cos(2.0 * math.pi * i / n))
+            t = float(i) / rate
+            val = math.sin(2.0 * math.pi * freq * t) * env * volumen
+            val_int = max(-32767, min(32767, int(val * 32767.0)))
+            muestras.append(val_int)
+    num = len(muestras)
+    data_size = num * 2
+    header = struct.pack(
+        "<4sI4s4sIHHIIHH4sI",
+        b"RIFF",
+        36 + data_size,
+        b"WAVE",
+        b"fmt ",
+        16,
+        1,
+        1,
+        rate,
+        rate * 2,
+        2,
+        16,
+        b"data",
+        data_size,
+    )
+    return header + struct.pack(f"<{num}h", *muestras)
+
+
+_CACHE_TONOS: dict[str, bytes] = {}
+
+
+def reproducir_tono_suave(tipo: str) -> None:
+    """Reproduce en segundo plano tonos suaves y armónicos sin armónicos estridentes."""
+    import sys
+    import threading
+
+    if sys.platform != "win32":
+        return
+
+    if tipo not in _CACHE_TONOS:
+        if tipo == "hablar_inicio":
+            _CACHE_TONOS[tipo] = generar_wav_suave([(523.25, 0.07), (783.99, 0.09)], volumen=0.18)
+        elif tipo == "hablar_fin":
+            _CACHE_TONOS[tipo] = generar_wav_suave([(659.25, 0.06), (440.00, 0.08)], volumen=0.15)
+        elif tipo == "orbe_desacoplar":
+            _CACHE_TONOS[tipo] = generar_wav_suave([(392.00, 0.04), (587.33, 0.06), (880.00, 0.08)], volumen=0.20)
+        elif tipo == "orbe_acoplar":
+            _CACHE_TONOS[tipo] = generar_wav_suave([(880.00, 0.04), (659.25, 0.05), (523.25, 0.07)], volumen=0.20)
+        else:
+            return
+
+    wav_data = _CACHE_TONOS[tipo]
+
+    def _play() -> None:
+        try:
+            import winsound
+
+            winsound.PlaySound(wav_data, winsound.SND_MEMORY)
+        except Exception:
+            pass
+
+    threading.Thread(target=_play, daemon=True, name=f"atenea-audio-{tipo}").start()

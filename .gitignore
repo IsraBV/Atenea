@@ -25,3 +25,5 @@ data/atenea.db-wal
 data/notas/*.md
 
 test_llama.log
+
+scratch/

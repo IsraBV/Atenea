@@ -23,7 +23,6 @@ import sys
 import threading
 import time
 import uuid
-import webbrowser
 from pathlib import Path
 from typing import Any
 from urllib.request import Request, urlopen
@@ -385,6 +384,9 @@ class OverlayLocal:
         self._obs_height = 168
         self._vision_height = 162
         self._qt_dock: Any = None
+        self._esfera_flotante: Any = None
+        self._version_pos_orbe: int = 0
+        self._hablando_api: bool = False
         self._habilitado_api: bool = True
         self._vision_subframe: Any = None
         self._lbl_vision_resumen: Any = None
@@ -417,6 +419,7 @@ class OverlayLocal:
         self._ultima_curiosidad: float = time.time()
         self._curiosidad_en_curso: bool = False
         self._ultima_iniciativa: str = ""
+        self._ultima_frase_cruda_iniciativa: str = ""
         self._historial_iniciativas: tuple[str, ...] = ()
         self._temas_recientes: tuple[str, ...] = ()
         self._actividad_actual: str = ""
@@ -699,7 +702,16 @@ class OverlayLocal:
             self._fin_voz_activa = 0.0
         if self._qt_dock is not None and self._root is not None:
             grab = bool(self._grabando_voz)
-            self._root.after(0, lambda a=bool(activo), g=grab: self._qt_dock.set_voz_activa(a, g))
+            habla = bool(activo) or bool(getattr(self, "_hablando_api", False))
+
+            def _sync_voz_qt() -> None:
+                if self._qt_dock is not None:
+                    self._qt_dock.set_voz_activa(habla, grab)
+                if self._esfera_flotante is not None:
+                    self._esfera_flotante.set_escuchando(grab)
+                    self._esfera_flotante.set_hablando(habla and not grab)
+
+            self._root.after(0, _sync_voz_qt)
             return
         if self._status_dot is not None:
             try:
@@ -883,9 +895,9 @@ class OverlayLocal:
 
         for idx in range(total):
             m = monitores[idx] if idx < len(monitores) else {"ancho": 1920, "alto": 1080}
-            pos = posiciones[idx] if idx < len(posiciones) else f"Monitor {idx + 1}"
-            ancho = m.get("ancho", 0)
-            alto = m.get("alto", 0)
+            _pos = posiciones[idx] if idx < len(posiciones) else f"Monitor {idx + 1}"
+            _ancho = m.get("ancho", 0)
+            _alto = m.get("alto", 0)
             esta_activo = idx in visibles
 
             bg_color = "#059669" if esta_activo else "#7F1D1D"
@@ -1281,10 +1293,7 @@ class OverlayLocal:
         self._onda_canvas = wave_canvas
 
         def abrir_dashboard(_e: Any = None) -> None:
-            try:
-                webbrowser.open(self._base)
-            except Exception:
-                pass
+            self._abrir_ventana_principal()
 
         brand_frame.bind("<Button-1>", abrir_dashboard)
         title.bind("<Button-1>", abrir_dashboard)
@@ -1866,16 +1875,38 @@ class OverlayLocal:
 
     def _abrir_ventana_principal(self) -> None:
         token = self._token or _leer_token()
+
         def _t() -> None:
             if token:
-                r = _api_post(self._base, "/app/mostrar", token, {}, timeout=2.0)
-                if isinstance(r, dict) and r.get("ok"):
-                    return
-            try:
-                webbrowser.open(self._base)
-            except Exception:
-                pass
+                _api_post(self._base, "/app/mostrar", token, {}, timeout=2.0)
+
         threading.Thread(target=_t, daemon=True, name="atenea-overlay-abrir").start()
+
+    def _publicar_estado_orbe(self, **datos: Any) -> None:
+        def _bg() -> None:
+            token = self._token or _leer_token()
+            if not token:
+                return
+            est = _api_post(self._base, "/orbe/estado", token, datos, timeout=3.0)
+            if isinstance(est, dict) and "version_pos" in est:
+                self._version_pos_orbe = int(est["version_pos"])
+
+        threading.Thread(target=_bg, daemon=True, name="atenea-ov-orbe-post").start()
+
+    def _toggle_esfera_flotante(self) -> None:
+        esf = self._esfera_flotante
+        dock = self._qt_dock
+        if esf is None:
+            return
+        if esf.isVisible():
+            esf.animar_acople_a_dock()
+            self._publicar_estado_orbe(flotante=False)
+        else:
+            if dock is not None:
+                dock.animar_desacople_esfera()
+            else:
+                esf.mostrar_esfera()
+            self._publicar_estado_orbe(flotante=True)
 
     def _cambiar_volumen_delta(self, delta: int) -> None:
         nuevo = max(0, min(100, getattr(self, "_volumen_voz", 100) + delta))
@@ -1885,7 +1916,7 @@ class OverlayLocal:
         self._guardar_volumen_async(nuevo)
 
     def _construir_dock_qt(self) -> Any:
-        from app.ui.overlay_dock import DockOverlayQt
+        from app.ui.overlay_dock import DockOverlayQt, EsferaFlotanteQt
 
         self._volumen_voz = max(0, min(100, int(self._cfg("tts_volumen", 100))))
         en_juego = self._perfil_solicitado == perfiles_qwen.JUEGO
@@ -1907,8 +1938,24 @@ class OverlayLocal:
             al_ver_todos=self._activar_todos_monitores,
             al_ocultar_todos=self._bloquear_todos_monitores,
             al_toggle_monitor=self._toggle_monitor_click,
+            al_toggle_esfera=self._toggle_esfera_flotante,
         )
         self._qt_dock = dock
+        self._esfera_flotante = EsferaFlotanteQt(
+            al_abrir_app=self._abrir_ventana_principal,
+            al_ocultar=lambda: self._publicar_estado_orbe(flotante=False),
+            al_cambiar_color=lambda emo: self._publicar_estado_orbe(
+                emocion=emo, duracion=0 if emo == "automatico" else 60
+            ),
+            al_cambiar_posicion=lambda pos, rx, ry: (
+                self._publicar_estado_orbe(posicion=pos, flotante=True)
+                if pos
+                else self._publicar_estado_orbe(x_rel=rx, y_rel=ry, flotante=True)
+            ),
+            al_cambiar_tamano=lambda px: self._publicar_estado_orbe(tamano=px, flotante=True),
+        )
+        self._esfera_flotante.set_modo_juego(en_juego)
+        dock.vincular_esfera_flotante(self._esfera_flotante)
         self._status_label = dock.status_label
         self._onda_canvas = None
         self._posicionar_dock(dock, oculto=True)
@@ -1994,22 +2041,63 @@ class OverlayLocal:
         def tick_orbe() -> None:
             if self._stop.is_set():
                 return
-            if self._qt_dock is not None and self._dock_visible:
+            if self._qt_dock is not None or self._esfera_flotante is not None:
                 token = self._token or _leer_token()
                 if token:
                     def _fetch() -> None:
                         est = _api_get(self._base, "/orbe/estado", token)
                         if isinstance(est, dict) and self._root is not None:
-                            emo = str(est.get("emocion") or "serena")
-                            col = str(est.get("color") or "")
-                            self._root.after(0, lambda e=emo, c=col: self._qt_dock.set_emocion_orbe(e, c))
+                            def _aplicar_orbe_qt(e_dict: dict[str, Any] = est) -> None:
+                                emo = str(e_dict.get("emocion") or "serena")
+                                col = str(e_dict.get("color") or "")
+                                etq = str(e_dict.get("etiqueta") or emo.title())
+                                dur = int(e_dict.get("duracion") or 0)
+                                habla_srv = bool(e_dict.get("hablando", False))
+                                self._hablando_api = habla_srv
+                                ahora_o = time.time()
+                                habla = (
+                                    habla_srv
+                                    or bool(self._voz_activa)
+                                    or (ahora_o < float(self._fin_voz_activa))
+                                )
+                                grab = bool(self._grabando_voz)
+
+                                if self._qt_dock is not None:
+                                    self._qt_dock.set_emocion_orbe(emo, col)
+                                    self._qt_dock.set_voz_activa(habla, grab)
+
+                                esf = self._esfera_flotante
+                                if esf is not None:
+                                    esf.set_emocion(emo, col, etq, dur)
+                                    esf.set_escuchando(grab)
+                                    esf.set_hablando(habla and not grab)
+
+                                    ver_pos = int(e_dict.get("version_pos") or 0)
+                                    if ver_pos != self._version_pos_orbe:
+                                        self._version_pos_orbe = ver_pos
+                                        tam_px = int(e_dict.get("tamano") or 144)
+                                        esf.set_tamano_px(tam_px)
+                                        flotante = bool(e_dict.get("flotante", False))
+                                        if flotante:
+                                            if not esf.isVisible():
+                                                esf.mostrar_esfera()
+                                            esf.mover_a_posicion(
+                                                str(e_dict.get("posicion") or ""),
+                                                e_dict.get("x_rel"),
+                                                e_dict.get("y_rel"),
+                                                animar=True,
+                                            )
+                                        else:
+                                            esf.ocultar_esfera()
+
+                            self._root.after(0, _aplicar_orbe_qt)
                     threading.Thread(target=_fetch, daemon=True, name="atenea-ov-orbe").start()
             try:
-                root.after(1500, tick_orbe)
+                root.after(450, tick_orbe)
             except Exception:
                 pass
 
-        root.after(600, tick_orbe)
+        root.after(450, tick_orbe)
 
         def tick_onda() -> None:
             if self._stop.is_set():
@@ -2068,6 +2156,8 @@ class OverlayLocal:
             if self._qt_dock is not None:
                 try:
                     self._qt_dock.set_perfil(texto, en_juego)
+                    if self._esfera_flotante is not None:
+                        self._esfera_flotante.set_modo_juego(en_juego)
                 except Exception:  # noqa: BLE001, S110  # nosec B110
                     pass
             else:
@@ -2088,6 +2178,9 @@ class OverlayLocal:
         def tick() -> None:
             if self._stop.is_set():
                 try:
+                    if self._esfera_flotante is not None:
+                        self._esfera_flotante.close()
+                        self._esfera_flotante.deleteLater()
                     if self._dock is not None:
                         self._dock.destroy()
                     root.destroy()
@@ -2398,11 +2491,16 @@ class OverlayLocal:
 
                 token = self._token or _leer_token()
                 if token:
+                    payload_ini: dict[str, Any] = {"mensaje": frase}
+                    crudo = getattr(self, "_ultima_frase_cruda_iniciativa", "")
+                    if crudo:
+                        payload_ini["texto_orbe"] = crudo
+                        self._ultima_frase_cruda_iniciativa = ""
                     _api_post(
                         self._base,
                         "/chat/mensaje_asistente",
                         token,
-                        {"mensaje": frase},
+                        payload_ini,
                         timeout=3.0,
                     )
 
@@ -2453,8 +2551,14 @@ class OverlayLocal:
             r = cerebro.conversar_detalle(prompt, origen_voz=True)
             frase = r.get("texto") if isinstance(r, dict) else r
             frase = str(frase or "").strip()
+            self._ultima_frase_cruda_iniciativa = frase
             frase = re.sub(r"\[\[\s*PERFIL[^\]]*\]\]", "", frase, flags=re.IGNORECASE)
-            frase = re.sub(r"\[emocion:[^\]]+\]", "", frase, flags=re.IGNORECASE).strip()
+            frase = re.sub(
+                r"\[(?:emocion|orbe(?:_(?:pos|mover|tamano|esfera))?):\s*[^\]]+\]",
+                "",
+                frase,
+                flags=re.IGNORECASE,
+            ).strip()
             try:
                 # La iniciativa tambien pasa por el checker antes de hablar.
                 from core.validacion_temporal import validar_respuesta
@@ -2538,6 +2642,8 @@ class OverlayLocal:
         root = self._root
         if root is not None:
             try:
+                if self._esfera_flotante is not None:
+                    root.after(0, self._esfera_flotante.close)
                 root.after(0, root.destroy)
             except Exception:
                 pass

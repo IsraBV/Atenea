@@ -165,3 +165,154 @@ def test_animacion_mostrar_overlay_qt_llega_a_visible(monkeypatch: Any) -> None:
     assert estado["visible"] is True
     assert estado["alpha"] > 0.8
     assert estado["y"] == 8
+
+
+def test_colapsar_vision_y_obs_encoge_altura_de_inmediato(monkeypatch: Any) -> None:
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+
+    from app.ui.overlay_dock import RootQtAdapter
+    from app.ui.theme import construir_qss
+    from app.voz import overlay_local
+
+    monkeypatch.setattr(
+        overlay_local, "_obtener_dimensiones_pantalla", lambda root=None: (1920, 1080)
+    )
+    app = QApplication.instance() or QApplication(["AteneaOverlayShrink"])
+    app.setStyle("Fusion")
+    app.setStyleSheet(construir_qss())
+
+    ov = overlay_local.OverlayLocal({"overlay_posicion": "top-center"})
+    ov._root = RootQtAdapter(app)
+    ov._dock = ov._construir_dock_qt()
+    ov._dock_visible = True
+    ov._dock.deiconify()
+    ov._posicionar_dock(ov._dock, oculto=False)
+    assert ov._dock.winfo_height() == 54
+
+    ov._toggle_vision()
+    app.processEvents()
+    assert ov._vision_expandido is True
+    assert ov._dock.winfo_height() == 162
+
+    ov._toggle_vision()
+    app.processEvents()
+    assert ov._vision_expandido is False
+    assert ov._dock.winfo_height() == 54
+
+    ov._toggle_obs_panel()
+    app.processEvents()
+    assert ov._obs_expandido is True
+    assert ov._dock.winfo_height() == 168
+
+    ov._toggle_obs_panel()
+    app.processEvents()
+    assert ov._obs_expandido is False
+    assert ov._dock.winfo_height() == 54
+    ov._dock.close()
+    if ov._esfera_flotante is not None:
+        ov._esfera_flotante.close()
+
+
+def test_esfera_flotante_y_efecto_habla_preservan_color(monkeypatch: Any) -> None:
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+
+    from app.ui.overlay_dock import EsferaFlotanteQt
+    from app.ui.theme import construir_qss
+    from app.voz import overlay_local
+
+    app = QApplication.instance() or QApplication(["AteneaEsferaTest"])
+    app.setStyle("Fusion")
+    app.setStyleSheet(construir_qss())
+
+    esf = EsferaFlotanteQt(tamano_inicial=120)
+    esf.set_emocion("enojada", "#ff1744", "Firme", 30)
+    esf.set_hablando(True)
+    assert esf.orbe._emocion == "enojada"
+    assert esf.orbe._hablando is True
+
+    esf.set_tamano_px(210)
+    assert esf.orbe.width() == 210
+    esf.mover_a_posicion("arriba_izquierda", animar=False)
+    pos_izq = esf.pos()
+    esf.mover_a_posicion("abajo_derecha", animar=False)
+    pos_der = esf.pos()
+    assert pos_der.x() >= pos_izq.x()
+    assert pos_der.y() >= pos_izq.y()
+    esf.close()
+
+    # _abrir_ventana_principal nunca debe abrir el navegador.
+    llamado: list[str] = []
+    monkeypatch.setattr(overlay_local, "_api_post", lambda *a, **kw: {"ok": False})
+    ov = overlay_local.OverlayLocal({})
+    ov._token = "tok"
+    ov._abrir_ventana_principal()
+    assert not hasattr(overlay_local, "webbrowser")
+    assert llamado == []
+
+
+def test_desacoplar_y_acoplar_esfera_con_dock() -> None:
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+
+    from app.ui.overlay_dock import DockOverlayQt, EsferaFlotanteQt
+    from app.ui.widgets import generar_wav_suave, reproducir_tono_suave
+
+    # 1. Probar que los tonos suaves se generan y son válidos RIFF PCM
+    wav = generar_wav_suave([(523.25, 0.05), (783.99, 0.05)])
+    assert wav.startswith(b"RIFF")
+    reproducir_tono_suave("hablar_inicio")
+    reproducir_tono_suave("hablar_fin")
+    reproducir_tono_suave("orbe_desacoplar")
+    reproducir_tono_suave("orbe_acoplar")
+
+    _app = QApplication.instance() or QApplication(["AteneaDockDockingTest"])
+    dock = DockOverlayQt(
+        volumen_inicial=80,
+        texto_perfil="Trabajo",
+        en_juego=False,
+        al_abrir_app=lambda: None,
+        al_parar=lambda: None,
+        al_toggle_obs=lambda: None,
+        al_toggle_vision=lambda: None,
+        al_cambiar_volumen=lambda _d: None,
+        al_accion_obs=lambda _t, _p: None,
+        al_actualizar_obs=lambda: None,
+        al_comentar_partida=lambda: None,
+        al_toggle_modo_stream=lambda: None,
+        al_chat_lg=lambda: None,
+        al_actualizar_monitores=lambda: None,
+        al_ver_todos=lambda: None,
+        al_ocultar_todos=lambda: None,
+        al_toggle_monitor=lambda _i: None,
+    )
+    esf = EsferaFlotanteQt(tamano_inicial=120)
+    dock.vincular_esfera_flotante(esf)
+
+    dock.show()
+    assert dock._orbe_acoplado is True
+    assert dock.orbe.isVisible() is True
+
+    # Desacoplar: el orbe desaparece del dock y aparece la esfera flotante
+    dock.animar_desacople_esfera()
+    assert dock._orbe_acoplado is False
+    assert dock.orbe.isVisible() is False
+    assert esf.isVisible() is True
+
+    # Acoplar: la esfera se oculta y el orbe reaparece en el dock
+    dock.marcar_orbe_acoplado(True)
+    esf.ocultar_esfera()
+    dock.show()
+    assert dock._orbe_acoplado is True
+    assert dock.orbe.isVisible() is True
+    assert esf.isVisible() is False
+
+    dock.close()
+    esf.close()

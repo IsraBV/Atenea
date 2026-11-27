@@ -16,7 +16,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QBuffer, QIODevice, Qt, QTimer, Signal
+from PySide6.QtCore import QBuffer, QIODevice, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QDragEnterEvent, QDropEvent, QGuiApplication, QKeyEvent
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QStyledItemDelegate,
     QVBoxLayout,
     QWidget,
 )
@@ -506,6 +507,13 @@ class NuevoProyectoModal(QDialog):
             self.accept()
 
 
+class _SilentItemDelegate(QStyledItemDelegate):
+    """Evita pintar texto duplicado detrás de los widgets de fila en la lista."""
+
+    def paint(self, _painter, _option, _index) -> None:
+        return
+
+
 class VistaChat(QWidget):
     """Vista completa de conversación + subpanel de chats y proyectos."""
 
@@ -533,6 +541,8 @@ class VistaChat(QWidget):
         self._proyectos_cache: list[dict[str, Any]] = []
         self._mensajes_cache: list[dict[str, Any]] = []
         self._adjuntos: list[dict[str, Any]] = []
+        self._seleccionados: set[str] = set()
+        self._filas_sel: dict[str, tuple[QCheckBox, QFrame]] = {}
 
         self._enviando = False
         self._pid_actual = ""
@@ -628,41 +638,55 @@ class VistaChat(QWidget):
         self.chip_proyecto.setVisible(False)
         sub_lay.addWidget(self.chip_proyecto)
 
-        # Barra de selección múltiple
+        # Barra de selección múltiple (2 filas compactas para caber sin recortes)
         self._modo_seleccion = False
         self.barra_seleccion = QFrame()
+        self.barra_seleccion.setObjectName("BarraSeleccionChats")
         self.barra_seleccion.setStyleSheet(
-            f"QFrame {{ background-color: {BG_ELEVATED}; border: 1px solid {BORDER_HOVER}; border-radius: 10px; }}"
+            f"QFrame#BarraSeleccionChats {{ background-color: {BG_ELEVATED}; border: 1px solid {BORDER_HOVER}; border-radius: 10px; }}"
         )
-        bs_lay = QHBoxLayout(self.barra_seleccion)
-        bs_lay.setContentsMargins(8, 5, 8, 5)
-        self.chk_todos = QCheckBox("Todos")
-        self.chk_todos.stateChanged.connect(self._marcar_todos)
-        self.lbl_sel_count = QLabel("0")
-        self.lbl_sel_count.setStyleSheet(f"color: {ACCENT_BRIGHT}; font-weight: 700; background: transparent;")
-        btn_del_sel = QPushButton("Eliminar")
-        btn_del_sel.setProperty("variant", "danger")
-        btn_del_sel.setStyleSheet("padding: 4px 10px; font-size: 12px;")
-        btn_del_sel.clicked.connect(self._eliminar_seleccion)
+        bs_lay = QVBoxLayout(self.barra_seleccion)
+        bs_lay.setContentsMargins(8, 7, 8, 7)
+        bs_lay.setSpacing(6)
+
+        bs_top = QHBoxLayout()
+        bs_top.setSpacing(6)
+        self.btn_sel_todos = QPushButton("Seleccionar todos")
+        self.btn_sel_todos.setIcon(svg_icon("select_multi", CYAN, 14))
+        self.btn_sel_todos.setStyleSheet("padding: 5px 10px; font-size: 12px;")
+        self.btn_sel_todos.clicked.connect(self._alternar_seleccionar_todos)
         btn_can_sel = QPushButton()
         btn_can_sel.setProperty("variant", "ghost")
         btn_can_sel.setIcon(svg_icon("close", TEXT_SECONDARY, 14))
-        btn_can_sel.setFixedSize(26, 26)
+        btn_can_sel.setToolTip("Cancelar selección")
+        btn_can_sel.setFixedSize(28, 28)
         btn_can_sel.clicked.connect(lambda: self._cambiar_modo_seleccion(False))
-        bs_lay.addWidget(self.chk_todos)
-        bs_lay.addWidget(self.lbl_sel_count)
-        bs_lay.addStretch(1)
-        bs_lay.addWidget(btn_del_sel)
-        bs_lay.addWidget(btn_can_sel)
+        bs_top.addWidget(self.btn_sel_todos, 1)
+        bs_top.addWidget(btn_can_sel)
+        bs_lay.addLayout(bs_top)
+
+        self.btn_del_sel = QPushButton("Eliminar (0)")
+        self.btn_del_sel.setProperty("variant", "danger")
+        self.btn_del_sel.setIcon(svg_icon("trash", "#FFFFFF", 14))
+        self.btn_del_sel.setStyleSheet("padding: 6px 10px; font-size: 12px;")
+        self.btn_del_sel.setEnabled(False)
+        self.btn_del_sel.clicked.connect(self._eliminar_seleccion)
+        bs_lay.addWidget(self.btn_del_sel)
+
         self.barra_seleccion.setVisible(False)
         sub_lay.addWidget(self.barra_seleccion)
 
         # Lista de chats / proyectos
         self.lista = QListWidget()
+        self.lista.setItemDelegate(_SilentItemDelegate(self.lista))
+        self.lista.setStyleSheet(
+            "QListWidget { background: transparent; border: none; outline: none; }"
+            "QListWidget::item { background: transparent; border: none; padding: 2px 0px; }"
+            "QListWidget::item:selected { background: transparent; }"
+        )
         self.lista.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.lista.setWordWrap(True)
         self.lista.itemClicked.connect(self._al_clic_item)
-        self.lista.itemSelectionChanged.connect(self._al_cambiar_seleccion)
         self.lista.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.lista.customContextMenuRequested.connect(self._menu_item_lista)
         sub_lay.addWidget(self.lista, 1)
@@ -945,10 +969,72 @@ class VistaChat(QWidget):
         if self._tab_lista == "proyectos":
             self._filtrar_lista()
 
+    def _crear_fila_lista(
+        self,
+        oid: str,
+        titulo: str,
+        subtitulo: str,
+        icono: str,
+        color_icono: str,
+    ) -> QFrame:
+        seleccionado = oid in self._seleccionados
+        card = QFrame()
+        card.setObjectName("ChatListRow")
+        borde = ACCENT if (self._modo_seleccion and seleccionado) else "transparent"
+        fondo = "rgba(124, 92, 255, 0.16)" if (self._modo_seleccion and seleccionado) else "rgba(255, 255, 255, 0.02)"
+        card.setStyleSheet(
+            f"QFrame#ChatListRow {{ background-color: {fondo}; border: 1px solid {borde}; border-radius: 9px; }}"
+            f"QFrame#ChatListRow:hover {{ background-color: rgba(124, 92, 255, 0.10); border-color: {BORDER_HOVER}; }}"
+        )
+        lay = QHBoxLayout(card)
+        lay.setContentsMargins(6, 5, 4, 5)
+        lay.setSpacing(7)
+
+        if self._modo_seleccion:
+            chk = QCheckBox()
+            chk.setChecked(seleccionado)
+            chk.setToolTip("Seleccionar para eliminar")
+            chk.clicked.connect(lambda _=False, i=oid: self._toggle_seleccion_id(i))
+            lay.addWidget(chk)
+            self._filas_sel[oid] = (chk, card)
+        else:
+            lbl_ico = QLabel()
+            lbl_ico.setPixmap(svg_pixmap(icono, color_icono, 15))
+            lbl_ico.setStyleSheet("background: transparent; border: none;")
+            lay.addWidget(lbl_ico)
+
+        col = QVBoxLayout()
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(1)
+        lbl_t = QLabel(titulo)
+        lbl_t.setStyleSheet(
+            f"color: {TEXT_PRIMARY}; font-size: 12.5px; font-weight: 600; background: transparent; border: none;"
+        )
+        col.addWidget(lbl_t)
+        if subtitulo:
+            lbl_s = QLabel(subtitulo)
+            lbl_s.setStyleSheet(
+                f"color: {TEXT_MUTED}; font-size: 10.5px; background: transparent; border: none;"
+            )
+            col.addWidget(lbl_s)
+        lay.addLayout(col, 1)
+
+        if not self._modo_seleccion and oid:
+            btn_trash = QPushButton()
+            btn_trash.setProperty("variant", "ghost")
+            btn_trash.setIcon(svg_icon("trash", TEXT_MUTED, 14))
+            btn_trash.setToolTip("Seleccionar para eliminar")
+            btn_trash.setFixedSize(26, 26)
+            btn_trash.clicked.connect(lambda _=False, i=oid: self._iniciar_seleccion_con(i))
+            lay.addWidget(btn_trash)
+
+        return card
+
     def _filtrar_lista(self) -> None:
         filtro = self.inp_buscar.text().strip().lower()
         self.lista.blockSignals(True)
         self.lista.clear()
+        self._filas_sel.clear()
         if self._tab_lista == "chats":
             for chat in self._chats_cache:
                 titulo = str(chat.get("titulo") or "Sin título")
@@ -956,9 +1042,16 @@ class VistaChat(QWidget):
                     continue
                 fecha = _hora_relativa(str(chat.get("actualizado") or chat.get("creado") or ""))
                 texto = f"{titulo[:46]}" + (f"\n{fecha}" if fecha else "")
-                item = QListWidgetItem(svg_icon("chat", ACCENT_BRIGHT, 15), texto)
-                item.setData(Qt.ItemDataRole.UserRole, str(chat.get("id") or ""))
+                oid = str(chat.get("id") or "")
+                item = QListWidgetItem(texto)
+                item.setForeground(Qt.GlobalColor.transparent)
+                item.setSizeHint(QSize(0, 48))
+                item.setData(Qt.ItemDataRole.UserRole, oid)
                 self.lista.addItem(item)
+                self.lista.setItemWidget(
+                    item,
+                    self._crear_fila_lista(oid, titulo[:28], fecha, "chat", ACCENT_BRIGHT),
+                )
         else:
             for proy in self._proyectos_cache:
                 nombre = str(proy.get("nombre") or "Proyecto")
@@ -966,11 +1059,20 @@ class VistaChat(QWidget):
                 if filtro and filtro not in nombre.lower() and filtro not in carpeta.lower():
                     continue
                 texto = f"{nombre[:42]}" + (f"\n{carpeta[:40]}" if carpeta else "")
-                item = QListWidgetItem(svg_icon("folder", CYAN, 15), texto)
-                item.setData(Qt.ItemDataRole.UserRole, str(proy.get("id") or ""))
+                oid = str(proy.get("id") or "")
+                item = QListWidgetItem(texto)
+                item.setForeground(Qt.GlobalColor.transparent)
+                item.setSizeHint(QSize(0, 48))
+                item.setData(Qt.ItemDataRole.UserRole, oid)
                 item.setData(Qt.ItemDataRole.UserRole + 1, nombre)
                 self.lista.addItem(item)
+                self.lista.setItemWidget(
+                    item,
+                    self._crear_fila_lista(oid, nombre[:26], carpeta[:28], "folder", CYAN),
+                )
         self.lista.blockSignals(False)
+        if self._modo_seleccion:
+            self._actualizar_barra_seleccion()
 
     def _seleccionar_id_en_lista(self, target_id: str) -> None:
         for i in range(self.lista.count()):
@@ -980,11 +1082,11 @@ class VistaChat(QWidget):
                 break
 
     def _al_clic_item(self, item: QListWidgetItem) -> None:
-        if self._modo_seleccion:
-            self._actualizar_contador_seleccion()
-            return
         oid = str(item.data(Qt.ItemDataRole.UserRole) or "")
         if not oid:
+            return
+        if self._modo_seleccion:
+            self._toggle_seleccion_id(oid)
             return
         if self._tab_lista == "proyectos":
             nombre = str(item.data(Qt.ItemDataRole.UserRole + 1) or "Proyecto")
@@ -997,22 +1099,60 @@ class VistaChat(QWidget):
             return
         self.abrir_chat(oid)
 
-    def _al_cambiar_seleccion(self) -> None:
-        if self._modo_seleccion:
-            self._actualizar_contador_seleccion()
+    def _ids_visibles(self) -> list[str]:
+        return [
+            oid
+            for i in range(self.lista.count())
+            if (oid := str(self.lista.item(i).data(Qt.ItemDataRole.UserRole) or ""))
+        ]
+
+    def _iniciar_seleccion_con(self, oid: str) -> None:
+        self._modo_seleccion = True
+        self._seleccionados = {oid} if oid else set()
+        self.barra_seleccion.setVisible(True)
+        self.lista.setSelectionMode(QListWidget.SelectionMode.NoSelection)
+        self._filtrar_lista()
+        self._actualizar_barra_seleccion()
+
+    def _toggle_seleccion_id(self, oid: str) -> None:
+        if not oid:
+            return
+        if oid in self._seleccionados:
+            self._seleccionados.remove(oid)
+        else:
+            self._seleccionados.add(oid)
+        self._sincronizar_estilo_fila(oid)
+        self._actualizar_barra_seleccion()
+
+    def _sincronizar_estilo_fila(self, oid: str) -> None:
+        ref = self._filas_sel.get(oid)
+        if not ref:
+            return
+        chk, card = ref
+        sel = oid in self._seleccionados
+        chk.blockSignals(True)
+        chk.setChecked(sel)
+        chk.blockSignals(False)
+        borde = ACCENT if sel else "transparent"
+        fondo = "rgba(124, 92, 255, 0.14)" if sel else "transparent"
+        card.setStyleSheet(
+            f"QFrame#ChatListRow {{ background-color: {fondo}; border: 1px solid {borde}; border-radius: 9px; }}"
+        )
 
     def _cambiar_modo_seleccion(self, activo: bool, recargar: bool = True) -> None:
         self._modo_seleccion = activo
         self.barra_seleccion.setVisible(activo)
         self.lista.setSelectionMode(
-            QListWidget.SelectionMode.MultiSelection if activo else QListWidget.SelectionMode.SingleSelection
+            QListWidget.SelectionMode.NoSelection if activo else QListWidget.SelectionMode.SingleSelection
         )
         if not activo:
-            self.chk_todos.setChecked(False)
+            self._seleccionados.clear()
             self.lista.clearSelection()
-            self.lbl_sel_count.setText("0")
-            if recargar:
-                self.cargar_chats(seleccionar_actual=True) if self._tab_lista == "chats" else self.cargar_proyectos()
+        self._filtrar_lista()
+        if activo:
+            self._actualizar_barra_seleccion()
+        elif recargar:
+            self.cargar_chats(seleccionar_actual=True) if self._tab_lista == "chats" else self.cargar_proyectos()
 
     def salir_modo_seleccion(self) -> bool:
         if self._modo_seleccion:
@@ -1020,15 +1160,25 @@ class VistaChat(QWidget):
             return True
         return False
 
-    def _marcar_todos(self) -> None:
-        if self.chk_todos.isChecked():
-            self.lista.selectAll()
+    def _alternar_seleccionar_todos(self) -> None:
+        visibles = self._ids_visibles()
+        if not visibles:
+            return
+        if all(oid in self._seleccionados for oid in visibles):
+            self._seleccionados.difference_update(visibles)
         else:
-            self.lista.clearSelection()
-        self._actualizar_contador_seleccion()
+            self._seleccionados.update(visibles)
+        for oid in visibles:
+            self._sincronizar_estilo_fila(oid)
+        self._actualizar_barra_seleccion()
 
-    def _actualizar_contador_seleccion(self) -> None:
-        self.lbl_sel_count.setText(str(len(self.lista.selectedItems())))
+    def _actualizar_barra_seleccion(self) -> None:
+        visibles = self._ids_visibles()
+        n = len(self._seleccionados)
+        self.btn_del_sel.setText(f"Eliminar ({n})")
+        self.btn_del_sel.setEnabled(n > 0)
+        todos_marcados = bool(visibles) and all(oid in self._seleccionados for oid in visibles)
+        self.btn_sel_todos.setText("Deseleccionar todos" if todos_marcados else "Seleccionar todos")
 
     def _menu_item_lista(self, punto) -> None:
         item = self.lista.itemAt(punto)
@@ -1036,13 +1186,16 @@ class VistaChat(QWidget):
             return
         oid = str(item.data(Qt.ItemDataRole.UserRole) or "")
         menu = QMenu(self)
+        act_sel = menu.addAction(svg_icon("select_multi", CYAN, 14), "Seleccionar para eliminar")
         act_del = menu.addAction(svg_icon("trash", DANGER, 14), "Eliminar")
-        if menu.exec(self.lista.mapToGlobal(punto)) is act_del and oid:
+        elegida = menu.exec(self.lista.mapToGlobal(punto))
+        if elegida is act_sel and oid:
+            self._iniciar_seleccion_con(oid)
+        elif elegida is act_del and oid:
             self._borrar_items([oid])
 
     def _eliminar_seleccion(self) -> None:
-        ids = [str(it.data(Qt.ItemDataRole.UserRole) or "") for it in self.lista.selectedItems()]
-        ids = [i for i in ids if i]
+        ids = [i for i in self._seleccionados if i]
         if ids:
             self._borrar_items(ids)
 
@@ -1676,13 +1829,10 @@ class VistaChat(QWidget):
         self.enviar(origen_voz=True)
 
     def _beep(self, desde: int, hasta: int) -> None:
-        def tarea() -> None:
-            try:
-                import winsound
+        try:
+            from app.ui.widgets import reproducir_tono_suave
 
-                winsound.Beep(desde, 60)
-                winsound.Beep(hasta, 60)
-            except Exception:
-                pass
-
-        self._en_hilo(tarea, "atenea-ptt-beep")
+            tipo = "hablar_inicio" if hasta > desde else "hablar_fin"
+            reproducir_tono_suave(tipo)
+        except Exception:
+            pass
