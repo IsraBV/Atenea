@@ -82,6 +82,11 @@ def acuse_para(accion: str, parametros: dict[str, Any] | None) -> str:
         if acc in {"programar", "configurar"}:
             return "Vale, vamos a configurar el modo stream."
         return "Vale, iniciando el modo stream y preparando tus aplicaciones."
+    if accion == "modo_juego":
+        acc = str(p.get("accion", "activar")).strip().lower()
+        if acc in {"desactivar", "salir", "quitar", "apagar"}:
+            return "Vale, desactivando modo juego y volviendo a perfil de trabajo."
+        return "Vale, activando modo juego y optimizando recursos."
     if accion == "leer_chat_stream":
         return "Va, déjame revisar qué dice el chat del stream."
     if accion in {"investigar_y_abrir", "research_and_open"}:

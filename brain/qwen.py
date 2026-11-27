@@ -43,6 +43,7 @@ _CATALOGO = (
     "editar_archivo(ruta,cambios); esp32_comando(dispositivo,comando); wol(); "
     "buscar_internet(consulta); grabar_pantalla(accion='iniciar'|'detener',motor='ffmpeg'|'obs'); "
     "spotify_reproducir(playlist?, cancion?, artista?, cola?); "
+    "modo_juego(accion='activar'|'desactivar'|'estado'); "
     "modo_stream(accion='ejecutar'|'programar'|'consultar',apps?=[...],escena?); "
     "eliminar_archivo(ruta); sobrescribir_archivo(ruta,cambios); "
     "mcp_listar_herramientas(servidor?); mcp_ejecutar_herramienta(herramienta,servidor?,argumentos?={...}); "
@@ -71,6 +72,7 @@ _SISTEMA = (
     "- grabar_pantalla(accion='iniciar'|'detener', motor='obs'|'ffmpeg'): ÚNICAMENTE cuando pida explícitamente grabar video de la pantalla ('graba la pantalla', 'inicia grabación'). NUNCA lo uses para ver, mirar, revisar o comentar la pantalla o monitor.\n"
     "- captura_pantalla(guardar_en?): tomar captura de pantalla y guardarla.\n"
     "- obs_cambiar_escena(escena): cambiar de escena en OBS Studio ('cambiar escena juego', 'pon la escena charla', etc.). PROHIBIDO usar obs_cambiar_escena si dice 'modo stream'.\n"
+    "- modo_juego(accion='activar'|'desactivar'|'estado'): activar ('modo juego', 'game mode', 'activa modo juego', 'pon modo gamer') o desactivar ('desactiva modo juego', 'salir de modo juego'). Optimiza VRAM y CPU y activa overlay exclusivo por tecla. NUNCA lo confundas con modo_stream.\n"
     "- modo_stream(accion='ejecutar'|'programar', apps?): activar ('activa modo stream', 'inicia modo stream') o configurar/programar ('configura el modo stream', 'programa el modo stream') el modo stream para abrir OBS, Spotify, NohBoard. SIEMPRE que se mencione 'modo stream' usa esta acción.\n"
     "- leer_chat_stream(canal?): leer y saludar o responder al chat en directo de Twitch/stream.\n"
     "- consultar_recursos(recurso='ram'|'cpu'|'gpu'|'vram'|'disco'): estado del sistema.\n"
@@ -633,14 +635,31 @@ class CerebroQwen(Brain):
             params = nuevos
         if accion == "proponer_app" and "app" in params:
             params["app"] = str(params["app"]).strip().lower().replace(" ", "_")
+        if accion == "modo_juego":
+            acc_j = str(params.get("accion", "activar")).strip().lower()
+            if acc_j in {"desactivar", "salir", "apagar", "quitar"}:
+                params = {"accion": "desactivar"}
+            elif acc_j in {"estado", "consultar"}:
+                params = {"accion": "estado"}
+            else:
+                params = {"accion": "activar"}
         if accion == "obs_cambiar_escena":
             esc = str(params.get("escena", "")).strip().lower()
-            if "modo stream" in esc or esc in ("stream", "el stream", "directo", "modo directo"):
+            t_low = (texto or "").lower()
+            if "game mode" in esc or (esc in ("juego", "modo juego") and any(w in t_low for w in ("modo", "mode", "perfil"))):
+                accion = "modo_juego"
+                params = {"accion": "activar"}
+            elif "modo stream" in esc or esc in ("stream", "el stream", "directo", "modo directo"):
                 accion = "modo_stream"
-                es_prog = any(w in (texto or "").lower() for w in ("programa", "configura"))
+                es_prog = any(w in t_low for w in ("programa", "configura"))
                 params = {"accion": "programar" if es_prog else "ejecutar"}
-        if accion == "modo_stream" and "accion" in params:
-            params["accion"] = str(params["accion"]).strip().lower()
+        if accion == "modo_stream":
+            t_low = (texto or "").lower()
+            if any(w in t_low for w in ("game mode", "modo juego", "modo gamer", "perfil juego")):
+                accion = "modo_juego"
+                params = {"accion": "activar"}
+            elif "accion" in params:
+                params["accion"] = str(params["accion"]).strip().lower()
         if accion == "conversacion":
             resp_dir = str(params.get("respuesta_directa", "") or "").strip()
             params = {"texto": texto or "", "respuesta_directa": resp_dir}

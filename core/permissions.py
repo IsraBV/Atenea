@@ -680,7 +680,7 @@ class Permisos:
             and self.config.multimedia_sin_confirmacion
         ):
             return False
-        if nivel == Nivel.N1 and accion in {"abrir_aplicacion", "obs_cambiar_escena", "obs_control", "modo_stream"} and self.config.voz_n1_sin_confirmacion:
+        if nivel == Nivel.N1 and accion in {"abrir_aplicacion", "obs_cambiar_escena", "obs_control", "modo_stream", "modo_juego"} and self.config.voz_n1_sin_confirmacion:
             return False
         return self.config.modo_estricto and nivel > Nivel.N0
 

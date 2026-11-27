@@ -19,14 +19,15 @@ from skills.files import (
     listar_archivos,
     sobrescribir_archivo,
 )
+from skills.game_mode import modo_juego
 from skills.hardware import apagar, control_luz, esp32_comando, suspender, wol
 from skills.mcp_bridge import mcp_ejecutar_herramienta, mcp_listar_herramientas
 from skills.memory import consultar_memoria_usuario, olvidar, recordar
 from skills.multimedia import control_multimedia
 from skills.notes import guardar_nota
-from skills.orbe import control_orbe
 from skills.obs import cambiar_escena as obs_cambiar_escena
 from skills.obs import control_obs as obs_control
+from skills.orbe import control_orbe
 from skills.research_and_open import investigar_y_abrir
 from skills.screen_capture import (
     captura_pantalla,
@@ -66,6 +67,7 @@ REGISTRO: dict[str, Skill] = {
     "obs_cambiar_escena": obs_cambiar_escena,
     "obs_control": obs_control,
     "modo_stream": modo_stream,
+    "modo_juego": modo_juego,
     "investigar_y_abrir": investigar_y_abrir,
     "research_and_open": investigar_y_abrir,
     "guardar_nota": guardar_nota,

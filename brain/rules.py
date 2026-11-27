@@ -6,10 +6,9 @@ funcionando de punta a punta antes de entrenar el clasificador.
 """
 from __future__ import annotations
 
-from typing import Any
-
 import re
 import unicodedata
+from typing import Any
 
 from brain.base import Brain
 from core import estado_orbe
@@ -969,19 +968,41 @@ class CerebroReglas(Brain):
                 confianza=0.98,
             )
 
+        # --- modo juego / game mode (N1) ---
+        if re.search(
+            r"\b(?:desactiva(?:r)?|quita(?:r)?|sal(?:ir)?\s+(?:del?|de)|termina(?:r)?|apaga(?:r)?)\s+(?:el\s+)?(?:modo\s+(?:de\s+)?juego|game\s*mode|modo\s+gamer|perfil\s+(?:de\s+)?juego)\b",
+            t,
+        ):
+            return Propuesta(
+                accion="modo_juego",
+                parametros={"accion": "desactivar"},
+                confianza=0.99,
+            )
+        if re.search(
+            r"\b(?:activa(?:r)?|inicia(?:r)?|pon(?:er)?|ejecuta(?:r)?|arranca(?:r)?|cambia(?:r)?\s+(?:al?|en))\s+(?:el\s+)?(?:modo\s+(?:de\s+)?juego|game\s*mode|modo\s+gamer|perfil\s+(?:de\s+)?juego)\b|"
+            r"^(?:modo\s+(?:de\s+)?juego|game\s*mode|modo\s+gamer|perfil\s+juego)$",
+            t,
+        ):
+            return Propuesta(
+                accion="modo_juego",
+                parametros={"accion": "activar"},
+                confianza=0.99,
+            )
+
         # --- modo stream (N1) ---
-        if re.search(r"\b(?:programa(?:r)?|configura(?:r)?)\s+(?:el\s+)?modo\s+stream\b", t):
-            return Propuesta(
-                accion="modo_stream",
-                parametros={"accion": "programar"},
-                confianza=0.98,
-            )
-        if re.search(r"\b(?:activa(?:r)?|inicia(?:r)?|pon(?:er)?|ejecuta(?:r)?|arranca(?:r)?)\s+(?:el\s+)?modo\s+stream\b|^(?:modo\s+stream)$", t):
-            return Propuesta(
-                accion="modo_stream",
-                parametros={"accion": "ejecutar"},
-                confianza=0.98,
-            )
+        if not re.search(r"\b(?:juego|game)\b", t):
+            if re.search(r"\b(?:programa(?:r)?|configura(?:r)?)\s+(?:el\s+)?modo\s+stream\b", t):
+                return Propuesta(
+                    accion="modo_stream",
+                    parametros={"accion": "programar"},
+                    confianza=0.98,
+                )
+            if re.search(r"\b(?:activa(?:r)?|inicia(?:r)?|pon(?:er)?|ejecuta(?:r)?|arranca(?:r)?)\s+(?:el\s+)?modo\s+stream\b|^(?:modo\s+stream)$", t):
+                return Propuesta(
+                    accion="modo_stream",
+                    parametros={"accion": "ejecutar"},
+                    confianza=0.98,
+                )
 
         # --- investigar repositorios / web y abrir pestañas (N1) ---
         patron_repo = (

@@ -51,6 +51,7 @@ ACCIONES: dict[str, Nivel] = {
     "obs_cambiar_escena": Nivel.N1,
     "obs_control": Nivel.N1,
     "modo_stream": Nivel.N1,
+    "modo_juego": Nivel.N1,
     "leer_chat_stream": Nivel.N0,
     "investigar_y_abrir": Nivel.N1,
     "research_and_open": Nivel.N1,
@@ -348,6 +349,10 @@ class ParamModoStream(_Parametros):
     detalles: str = Field(default="", max_length=300)
 
 
+class ParamModoJuego(_Parametros):
+    accion: Literal["activar", "desactivar", "ejecutar", "salir", "estado", "consultar"] = "activar"
+
+
 class ParamInvestigarYAbrir(_Parametros):
     query: str = Field(min_length=1, max_length=300)
     open_results: bool = Field(default=True)
@@ -407,6 +412,7 @@ MODELOS: dict[str, type[_Parametros]] = {
     "obs_cambiar_escena": ParamObsCambiarEscena,
     "obs_control": ParamObsControl,
     "modo_stream": ParamModoStream,
+    "modo_juego": ParamModoJuego,
     "leer_chat_stream": ParamChatStream,
     "investigar_y_abrir": ParamInvestigarYAbrir,
     "research_and_open": ParamInvestigarYAbrir,
