@@ -220,7 +220,7 @@ class _CapturadorErrorVoz(logging.Handler):
         if "4006" in mensaje:
             self._gestor._ultimo_error = (
                 "Discord rechazó la voz (4006) en esta región. "
-                "Cambia la región del canal de voz a Rotterdam o Japón y vuelve a conectar."
+                "Cambia la región del canal de voz a Rotterdam o Japón y vuelve a intentarlo."
             )
         elif "4021" in mensaje or "ratelimited" in mensaje.lower():
             # La doc oficial de Discord dice expresamente: "Should not reconnect".
@@ -228,7 +228,7 @@ class _CapturadorErrorVoz(logging.Handler):
             self._gestor._cooldown_hasta = time.time() + 300.0
             self._gestor._ultimo_error = (
                 "Discord limitó las conexiones de voz (4021). "
-                "No vuelvas a pulsar Discord: ON hasta que pasen 5-10 minutos."
+                "No intentes entrar de nuevo hasta que pasen 5-10 minutos."
             )
             self._gestor._al_desconectado()
 

@@ -166,6 +166,8 @@ def test_api_guarda_token_y_conecta_el_bot(cliente_discord):
     r = client.post("/discord/token", json={"token": token}, headers=cab)
     assert r.status_code == 200
     assert guardados == [token]
+    assert "Discord: ON" not in r.json()["mensaje"]
+    assert "voice chat" in r.json()["mensaje"]
 
     r = client.get("/discord/estado", headers=cab)
     assert r.status_code == 200
@@ -438,6 +440,7 @@ def test_rate_limit_4021_se_hace_visible_y_limpia_el_voice_client():
     discord_voz._CapturadorErrorVoz(gestor).emit(registro)
     assert "4021" in gestor._ultimo_error
     assert "5-10" in gestor._ultimo_error
+    assert "Discord: ON" not in gestor._ultimo_error
     assert gestor._vc is None
     assert gestor.estado()["reconectar_en"] > 0
 

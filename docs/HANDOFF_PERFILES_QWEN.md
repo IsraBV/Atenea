@@ -1438,7 +1438,8 @@ cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
   `/discord/estado` con la instrucción de esperar 5-10 minutos y un
   `reconectar_en` en segundos; mientras dure ese cooldown, `conectar()` no
   vuelve a intentarlo para no extender el castigo de Discord (el código 4021
-  indica expresamente «should not reconnect»).
+  indica expresamente «should not reconnect»). El texto visible ya no sugiere
+  pulsar el dock: invita a esperar y a volver a usar voz o DM.
 - Quinta corrección en vivo: la rama de conversación de `/chat` sintetizaba con
   `tts_local.hablar()` directo, sin pasar por `_sintetizar()`, así que el WAV no
   llegaba a Discord y con `progreso_id` no aparecía el evento `audio`. Ahora esa

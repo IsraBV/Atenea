@@ -2879,7 +2879,10 @@ def crear_app(
         discord_voz.guardar_token(token)
         return {
             "ok": True,
-            "mensaje": "Token guardado fuera del repo. Ahora pulsa Discord: ON en el dock.",
+            "mensaje": (
+                "Token guardado fuera del repo. Dime por voz «metete al voice chat» "
+                "o mándame un DM mientras estés en el canal."
+            ),
         }
 
     @app.get("/discord/canales", dependencies=dependencia)
