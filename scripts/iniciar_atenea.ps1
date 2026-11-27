@@ -1,4 +1,4 @@
-﻿# Lanzador del icono de escritorio.
+# Lanzador del icono de escritorio.
 # Levanta la API en segundo plano solo si no está corriendo y abre el panel.
 $ErrorActionPreference = "Stop"
 
@@ -78,8 +78,21 @@ function Test-AteneaYaArrancada {
 }
 
 if (Test-AteneaYaArrancada) {
-    # Ya hay una instancia: no se inicia ni la API ni otra ventana. Solo se
-    # trae al frente la ventana existente y se termina.
+    # Ya hay una instancia: no se inicia ni la API ni otra ventana. Primero se
+    # despierta la ventana existente vía HTTP local (incluso si estaba en bandeja)
+    # y luego se trae al frente en Windows.
+    $archivoToken = Join-Path $directorioDatos "token.txt"
+    if (Test-Path $archivoToken) {
+        $tokLocal = (Get-Content $archivoToken -Raw -ErrorAction SilentlyContinue)
+        if ($tokLocal) {
+            $tokLocal = $tokLocal.Trim()
+            try {
+                Invoke-RestMethod -Uri "http://127.0.0.1:$puerto/app/mostrar" -Method Post `
+                    -Headers @{ "X-Atenea-Token" = $tokLocal } -TimeoutSec 2 -ErrorAction SilentlyContinue | Out-Null
+                Start-Sleep -Milliseconds 140
+            } catch { }
+        }
+    }
     $ventana = Get-Process | Where-Object {
         $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -eq "Atenea"
     } | Select-Object -First 1

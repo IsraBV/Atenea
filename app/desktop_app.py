@@ -755,6 +755,7 @@ class ServidorLocal:
             return _esperar_api(HOST, PUERTO, timeout=3.0)
 
         app = crear_app(token=token)
+        self.app = app
         config = uvicorn.Config(app, host=HOST, port=PUERTO, log_level="info", access_log=True)
         self.servidor = uvicorn.Server(config)
         self.servidor.install_signal_handlers = lambda: None  # type: ignore[method-assign]
