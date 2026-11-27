@@ -23,6 +23,7 @@ import sys
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from urllib.request import Request, urlopen
@@ -356,11 +357,128 @@ class GrabadorVozOverlay:
                 return None
 
 
+class CanalDiscordListener:
+    """Escucha el canal de micrófono en modo WASAPI compartido para Discord/stream."""
+
+    def __init__(
+        self,
+        al_detectar_audio: Callable[[float], None] | None = None,
+        al_transcribir: Callable[[bytes], None] | None = None,
+        sr: int = 16000,
+    ) -> None:
+        self.sr = sr
+        self.activo = False
+        self.stream: Any = None
+        self._al_detectar_audio = al_detectar_audio
+        self._al_transcribir = al_transcribir
+        self._lock = threading.Lock()
+        self._stop_event = threading.Event()
+        self._buffer: list[Any] = []
+        self._hilo_proceso: threading.Thread | None = None
+
+    def iniciar(self, dispositivo: str | int | None = None) -> bool:
+        with self._lock:
+            if self.activo:
+                return True
+            try:
+                import sounddevice as sd
+
+                self._buffer = []
+                self.activo = True
+                self._stop_event.clear()
+
+                dev_idx = None
+                if dispositivo is not None and str(dispositivo).strip():
+                    try:
+                        from app.desktop_app import resolver_dispositivo_audio
+
+                        dev_idx = resolver_dispositivo_audio(str(dispositivo), es_entrada=True)
+                    except Exception:
+                        pass
+
+                def _callback(indata: Any, _frames: int, _time_info: Any, _status: Any) -> None:
+                    if not self.activo:
+                        return
+                    import numpy as np
+
+                    rms = float(np.sqrt(np.mean(indata**2)))
+                    if self._al_detectar_audio is not None:
+                        self._al_detectar_audio(rms)
+                    if rms > 0.012:
+                        self._buffer.append(indata.copy())
+
+                kwargs: dict[str, Any] = {
+                    "samplerate": self.sr,
+                    "channels": 1,
+                    "dtype": "float32",
+                    "callback": _callback,
+                }
+                if dev_idx is not None:
+                    kwargs["device"] = dev_idx
+
+                self.stream = sd.InputStream(**kwargs)
+                self.stream.start()
+
+                self._hilo_proceso = threading.Thread(
+                    target=self._bucle_transcripcion,
+                    daemon=True,
+                    name="atenea-canal-discord-listener",
+                )
+                self._hilo_proceso.start()
+                return True
+            except Exception:
+                self.activo = False
+                return False
+
+    def detener(self) -> None:
+        with self._lock:
+            self.activo = False
+            self._stop_event.set()
+            try:
+                if self.stream is not None:
+                    self.stream.stop()
+                    self.stream.close()
+                    self.stream = None
+            except Exception:
+                pass
+            self._buffer.clear()
+
+    def _bucle_transcripcion(self) -> None:
+        while not self._stop_event.is_set():
+            time.sleep(2.4)
+            if not self.activo or self._stop_event.is_set():
+                break
+            with self._lock:
+                if len(self._buffer) < 8:
+                    continue
+                bloques = list(self._buffer)
+                self._buffer.clear()
+            try:
+                import io
+
+                import numpy as np
+                import soundfile as sf
+
+                audio_np = np.concatenate(bloques, axis=0)
+                if len(audio_np) < int(0.6 * self.sr):
+                    continue
+                buf = io.BytesIO()
+                sf.write(buf, audio_np, self.sr, format="WAV")
+                wav_bytes = buf.getvalue()
+                if self._al_transcribir is not None:
+                    self._al_transcribir(wav_bytes)
+            except Exception:
+                pass
+
+
 class OverlayLocal:
     """Overlay de escritorio flotante externo para Atenea."""
 
     def __init__(self, config: dict[str, Any] | None = None) -> None:
         self.config = config or {}
+        self._mic_liberado: bool = False
+        self._canal_discord_activo: bool = False
+        self._canal_discord_listener: CanalDiscordListener | None = None
         self._thread: threading.Thread | None = None
         self._root: Any = None
         self._dock: Any = None
@@ -1846,6 +1964,9 @@ class OverlayLocal:
         presionado_prev = False
         while not self._stop.is_set():
             time.sleep(0.025)
+            if self._mic_liberado:
+                time.sleep(0.08)
+                continue
             ptt_habilitado = bool(self._cfg("push_to_talk", True))
             if not ptt_habilitado:
                 continue
@@ -1939,6 +2060,8 @@ class OverlayLocal:
             al_ocultar_todos=self._bloquear_todos_monitores,
             al_toggle_monitor=self._toggle_monitor_click,
             al_toggle_esfera=self._toggle_esfera_flotante,
+            al_toggle_mic_usuario=self._toggle_mic_usuario,
+            al_toggle_canal_discord=self._toggle_canal_discord,
         )
         self._qt_dock = dock
         self._esfera_flotante = EsferaFlotanteQt(
@@ -1966,6 +2089,71 @@ class OverlayLocal:
         except Exception:
             pass
         return dock
+
+    def _toggle_mic_usuario(self, liberado: bool) -> None:
+        self._mic_liberado = bool(liberado)
+        if self._mic_liberado:
+            if self._grabando_voz:
+                self._detener_grabacion_voz()
+            self.mostrar("🎙️ Micrófono liberado (Atenea no escucha)", color="#FF8AA0")
+        else:
+            self.mostrar("🎙️ Micrófono Atenea activo (PTT)", color="#35D07F")
+
+    def _toggle_canal_discord(self, activo: bool) -> None:
+        self._canal_discord_activo = bool(activo)
+        if self._canal_discord_activo:
+            disp_in = str(self._cfg("dispositivo_entrada", "") or "").strip()
+            if self._canal_discord_listener is None:
+                self._canal_discord_listener = CanalDiscordListener(
+                    al_detectar_audio=self._al_audio_discord_rms,
+                    al_transcribir=self._al_transcribir_discord,
+                )
+            ok = self._canal_discord_listener.iniciar(dispositivo=disp_in)
+            if ok:
+                self.mostrar("🎧 Canal Discord activo (escucha compartida)", color="#A78BFA")
+            else:
+                self.mostrar("No se pudo abrir el canal de Discord", color="#EF4444")
+                if self._qt_dock is not None:
+                    self._qt_dock.set_canal_discord_activo(False)
+        else:
+            if self._canal_discord_listener is not None:
+                self._canal_discord_listener.detener()
+            self.mostrar("Atenea lista", color=TEXT_MUTED)
+
+    def _al_audio_discord_rms(self, rms: float) -> None:
+        if self._qt_dock is not None and rms > 0.015 and not self._grabando_voz:
+            try:
+                self._qt_dock.onda.set_estado(activa=True, grabando=True)
+            except Exception:
+                pass
+
+    def _al_transcribir_discord(self, wav_bytes: bytes) -> None:
+        token = self._token or _leer_token()
+        try:
+            import base64
+            b64 = base64.b64encode(wav_bytes).decode("ascii")
+            res = _api_post(
+                self._base,
+                "/voz/transcribir",
+                token,
+                {"audio_b64": b64, "formato": "wav", "idioma": self._cfg("stt_idioma", "auto")},
+                timeout=8.0,
+            )
+            if res and res.get("texto"):
+                txt = str(res["texto"]).strip()
+                if txt:
+                    self.mostrar(f"🎧 Discord: {txt[:55]}...", color="#A78BFA")
+                    txt_lower = txt.lower()
+                    if any(k in txt_lower for k in ("atenea", "oye atenea", "ayuda atenea")):
+                        pid = f"dc{uuid.uuid4().hex[:8]}"
+                        payload = {
+                            "texto": txt,
+                            "origen_voz": True,
+                            "progreso_id": pid,
+                        }
+                        _api_post(self._base, "/chat", token, payload, timeout=30.0)
+        except Exception:
+            pass
 
     def ejecutar_en_hilo_principal(self) -> None:
         """Ejecuta el bucle gráfico (Qt en el hilo principal, o Tkinter si Qt falta)."""
@@ -2639,6 +2827,11 @@ class OverlayLocal:
 
     def detener(self) -> None:
         self._stop.set()
+        if self._canal_discord_listener is not None:
+            try:
+                self._canal_discord_listener.detener()
+            except Exception:
+                pass
         root = self._root
         if root is not None:
             try:

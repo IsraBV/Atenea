@@ -300,6 +300,24 @@ def test_desacoplar_y_acoplar_esfera_con_dock() -> None:
     assert dock._orbe_acoplado is True
     assert dock.orbe.isVisible() is True
 
+    # Comprobar los 2 micrófonos del overlay (Mic Atenea / Libre y Canal Discord)
+    assert dock.btn_mic_usuario.text() == "Mic: PTT"
+    assert dock.btn_mic_canal.text() == "Discord: OFF"
+
+    dock.set_mic_usuario_liberado(True)
+    assert dock.btn_mic_usuario.text() == "Mic: Libre"
+    assert dock._mic_liberado is True
+
+    dock.set_canal_discord_activo(True)
+    assert dock.btn_mic_canal.text() == "Discord: ON"
+    assert dock._canal_discord_activo is True
+
+    dock.set_mic_usuario_liberado(False)
+    assert dock.btn_mic_usuario.text() == "Mic: PTT"
+
+    dock.set_canal_discord_activo(False)
+    assert dock.btn_mic_canal.text() == "Discord: OFF"
+
     # Desacoplar: el orbe desaparece del dock y aparece la esfera flotante
     dock.animar_desacople_esfera()
     assert dock._orbe_acoplado is False

@@ -186,6 +186,8 @@ class DockOverlayQt(QWidget):
         al_ocultar_todos: Callable[[], None],
         al_toggle_monitor: Callable[[int], None],
         al_toggle_esfera: Callable[[], None] | None = None,
+        al_toggle_mic_usuario: Callable[[bool], None] | None = None,
+        al_toggle_canal_discord: Callable[[bool], None] | None = None,
     ) -> None:
         super().__init__(None)
         self._al_abrir_app = al_abrir_app
@@ -203,6 +205,10 @@ class DockOverlayQt(QWidget):
         self._al_ocultar_todos = al_ocultar_todos
         self._al_toggle_monitor = al_toggle_monitor
         self._al_toggle_esfera = al_toggle_esfera
+        self._al_toggle_mic_usuario = al_toggle_mic_usuario
+        self._al_toggle_canal_discord = al_toggle_canal_discord
+        self._mic_liberado: bool = False
+        self._canal_discord_activo: bool = False
 
         self._volumen = max(0, min(100, int(volumen_inicial)))
         self._color_emocion_actual = QColor(ACCENT)
@@ -308,6 +314,30 @@ class DockOverlayQt(QWidget):
         vb_lay.addWidget(btn_vu)
         self.set_volumen(self._volumen)
         main_row.addWidget(vol_box)
+
+        # Micrófono 1: Mic Usuario (Libre / PTT Atenea)
+        self.btn_mic_usuario = QPushButton("Mic: PTT")
+        self.btn_mic_usuario.setObjectName("BtnMicUsuario")
+        self.btn_mic_usuario.setIcon(svg_icon("mic", CYAN, 13))
+        self.btn_mic_usuario.setStyleSheet(
+            f"QPushButton#BtnMicUsuario {{ background-color: {BG_ELEVATED}; color: {CYAN}; border: 1px solid {BORDER_SUBTLE}; padding: 5px 9px; font-size: 11px; font-weight: 600; border-radius: 11px; }}"
+            f"QPushButton#BtnMicUsuario:hover {{ border-color: {CYAN}; background-color: rgba(34, 211, 238, 0.15); }}"
+        )
+        self.btn_mic_usuario.setToolTip("Micrófono Atenea activo (PTT). Clic para LIBERAR tu micrófono.")
+        self.btn_mic_usuario.clicked.connect(self._al_toggle_mic_usuario_click)
+        main_row.addWidget(self.btn_mic_usuario)
+
+        # Micrófono 2: Canal Discord (Escucha compartida mientras hablas en Discord)
+        self.btn_mic_canal = QPushButton("Discord: OFF")
+        self.btn_mic_canal.setObjectName("BtnMicDiscord")
+        self.btn_mic_canal.setIcon(svg_icon("discord", TEXT_MUTED, 13))
+        self.btn_mic_canal.setStyleSheet(
+            f"QPushButton#BtnMicDiscord {{ background-color: {BG_ELEVATED}; color: {TEXT_MUTED}; border: 1px solid {BORDER_SUBTLE}; padding: 5px 9px; font-size: 11px; font-weight: 600; border-radius: 11px; }}"
+            f"QPushButton#BtnMicDiscord:hover {{ border-color: #5865F2; color: #FFFFFF; }}"
+        )
+        self.btn_mic_canal.setToolTip("Canal Discord inactivo. Clic para que Atenea escuche tu canal de voz mientras hablas en Discord.")
+        self.btn_mic_canal.clicked.connect(self._al_toggle_canal_discord_click)
+        main_row.addWidget(self.btn_mic_canal)
 
         # Botones Visión, OBS, Parar
         self.btn_vision = QPushButton("Visión: OFF")
@@ -524,6 +554,58 @@ class DockOverlayQt(QWidget):
             self._esfera_flotante_ref.animar_acople_a_dock()
         elif self._al_abrir_app is not None:
             self._al_abrir_app()
+
+    def set_mic_usuario_liberado(self, liberado: bool) -> None:
+        self._mic_liberado = bool(liberado)
+        if self._mic_liberado:
+            self.btn_mic_usuario.setText("Mic: Libre")
+            self.btn_mic_usuario.setIcon(svg_icon("mic_off", "#FF8AA0", 13))
+            self.btn_mic_usuario.setStyleSheet(
+                "QPushButton#BtnMicUsuario { background-color: rgba(239, 68, 68, 0.18); color: #FF8AA0; border: 1px solid #EF4444; padding: 5px 9px; font-size: 11px; font-weight: 600; border-radius: 11px; }"
+                "QPushButton#BtnMicUsuario:hover { background-color: rgba(239, 68, 68, 0.28); }"
+            )
+            self.btn_mic_usuario.setToolTip("Micrófono LIBERADO: Atenea no interviene ni captura tu micrófono. Clic para reactivar.")
+            reproducir_tono_suave("hablar_fin")
+        else:
+            self.btn_mic_usuario.setText("Mic: PTT")
+            self.btn_mic_usuario.setIcon(svg_icon("mic", CYAN, 13))
+            self.btn_mic_usuario.setStyleSheet(
+                f"QPushButton#BtnMicUsuario {{ background-color: {BG_ELEVATED}; color: {CYAN}; border: 1px solid {BORDER_SUBTLE}; padding: 5px 9px; font-size: 11px; font-weight: 600; border-radius: 11px; }}"
+                f"QPushButton#BtnMicUsuario:hover {{ border-color: {CYAN}; background-color: rgba(34, 211, 238, 0.15); }}"
+            )
+            self.btn_mic_usuario.setToolTip("Micrófono Atenea activo (PTT). Clic para LIBERAR tu micrófono.")
+            reproducir_tono_suave("hablar_inicio")
+
+    def set_canal_discord_activo(self, activo: bool) -> None:
+        self._canal_discord_activo = bool(activo)
+        if self._canal_discord_activo:
+            self.btn_mic_canal.setText("Discord: ON")
+            self.btn_mic_canal.setIcon(svg_icon("discord", "#A78BFA", 13))
+            self.btn_mic_canal.setStyleSheet(
+                "QPushButton#BtnMicDiscord { background-color: rgba(88, 101, 242, 0.25); color: #FFFFFF; border: 1.5px solid #5865F2; padding: 5px 9px; font-size: 11px; font-weight: 700; border-radius: 11px; }"
+                "QPushButton#BtnMicDiscord:hover { background-color: rgba(88, 101, 242, 0.40); }"
+            )
+            self.btn_mic_canal.setToolTip("Canal Discord ACTIVO: Atenea escucha tu canal de micrófono mientras hablas en Discord.")
+            reproducir_tono_suave("hablar_inicio")
+        else:
+            self.btn_mic_canal.setText("Discord: OFF")
+            self.btn_mic_canal.setIcon(svg_icon("discord", TEXT_MUTED, 13))
+            self.btn_mic_canal.setStyleSheet(
+                f"QPushButton#BtnMicDiscord {{ background-color: {BG_ELEVATED}; color: {TEXT_MUTED}; border: 1px solid {BORDER_SUBTLE}; padding: 5px 9px; font-size: 11px; font-weight: 600; border-radius: 11px; }}"
+                f"QPushButton#BtnMicDiscord:hover {{ border-color: #5865F2; color: #FFFFFF; }}"
+            )
+            self.btn_mic_canal.setToolTip("Canal Discord inactivo. Clic para que Atenea escuche tu canal de voz mientras hablas en Discord.")
+            reproducir_tono_suave("hablar_fin")
+
+    def _al_toggle_mic_usuario_click(self) -> None:
+        self.set_mic_usuario_liberado(not self._mic_liberado)
+        if self._al_toggle_mic_usuario is not None:
+            self._al_toggle_mic_usuario(self._mic_liberado)
+
+    def _al_toggle_canal_discord_click(self) -> None:
+        self.set_canal_discord_activo(not self._canal_discord_activo)
+        if self._al_toggle_canal_discord is not None:
+            self._al_toggle_canal_discord(self._canal_discord_activo)
 
     def set_volumen(self, vol: int) -> None:
         self._volumen = max(0, min(100, int(vol)))
