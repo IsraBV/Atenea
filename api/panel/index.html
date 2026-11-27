@@ -600,7 +600,7 @@
   .status-pill.online { color: var(--success); border-color: rgba(53, 208, 127, 0.35); }
 
   /* Vistas */
-  .vista-pane, #vista-config, #vista-stream, #vista-analiticas, #vista-overlays, #vista-rutinas, #vista-notas, #vista-recordatorios, #vista-integraciones {
+  .vista-pane, #vista-config, #vista-overlays, #vista-rutinas, #vista-notas, #vista-recordatorios, #vista-integraciones {
     flex: 1 1 auto;
     min-height: 0;
     height: 100%;
@@ -2342,9 +2342,9 @@
       </button>
     </div>
 
-    <!-- Footer Sidebar con perfil y modelo -->
+    <!-- Footer Sidebar con perfil -->
     <div class="sidebar-footer">
-      <div class="widget-model">
+      <div class="widget-model" style="display:none;">
         <span id="label-modelo-sidebar">⚡ Qwen 35B Local</span>
         <span class="pill" id="badge-modelo-status">Listo</span>
       </div>
@@ -2438,7 +2438,7 @@
           <div class="stage-subtitle" id="contexto-chat">Conversar</div>
         </div>
       </div>
-      <div class="stage-pills">
+      <div class="stage-pills" style="display:none;">
         <span class="status-pill online" id="topbar-status-modelo">Qwen 35B Local</span>
         <span class="status-pill" id="topbar-status-voz">Voz: faster-whisper-large-v3-turbo</span>
       </div>
@@ -3273,9 +3273,6 @@
         </div>
       </div>
     </div>
-    <div id="vista-stream" class="oculto"></div>
-    <div id="vista-analiticas" class="oculto"></div>
-
     <!-- VISTA 6: RUTINAS -->
     <div id="vista-rutinas" class="vista-pane oculto">
       <div class="view-content-wrapper">
@@ -3285,29 +3282,71 @@
           <div class="config-bloque">
             <div class="atenea-item-card">
               <div class="atenea-item-info">
-                <span class="atenea-item-name">🚀 Iniciar Directo</span>
-                <span class="atenea-item-desc">Frase: «Atenea, empezamos directo» → Abre OBS, escena de bienvenida, silencio en apps secundarias.</span>
+                <span class="atenea-item-name">🎮 Modo Juego / Game Mode</span>
+                <span class="atenea-item-desc">Frase: «Activa el modo juego» → Optimiza VRAM y CPU para tu partida, pausa animaciones secundarias y activa overlay exclusivo por tecla.</span>
               </div>
               <span class="badge" style="background:rgba(124, 92, 255, 0.15);color:var(--accent-hover);">Por voz</span>
             </div>
             <div class="atenea-item-card">
               <div class="atenea-item-info">
                 <span class="atenea-item-name">🔴 Modo Stream</span>
-                <span class="atenea-item-desc">Frase: «Modo stream» → Abre OBS Studio, Spotify y NohBoard para iniciar tu directo.</span>
+                <span class="atenea-item-desc">Frase: «Modo stream» → Abre OBS Studio, Spotify y NohBoard desde tu carpeta configurada para preparar el directo.</span>
+              </div>
+              <span class="badge" style="background:rgba(124, 92, 255, 0.15);color:var(--accent-hover);">Por voz</span>
+            </div>
+            <div class="atenea-item-card">
+              <div class="atenea-item-info">
+                <span class="atenea-item-name">🚀 Iniciar Directo</span>
+                <span class="atenea-item-desc">Frase: «Atenea, empezamos directo» → Abre OBS, cambia a escena de bienvenida y silencia aplicaciones secundarias.</span>
               </div>
               <span class="badge" style="background:rgba(124, 92, 255, 0.15);color:var(--accent-hover);">Por voz</span>
             </div>
             <div class="atenea-item-card">
               <div class="atenea-item-info">
                 <span class="atenea-item-name">☕ Pausa / Volvemos enseguida</span>
-                <span class="atenea-item-desc">Frase: «Pausa de 5 minutos» → Cambia a escena BRB, música lofi en Spotify.</span>
+                <span class="atenea-item-desc">Frase: «Pausa de 5 minutos» → Cambia a escena BRB en OBS y pone música lofi relajante en Spotify.</span>
               </div>
               <span class="badge" style="background:rgba(124, 92, 255, 0.15);color:var(--accent-hover);">Por voz</span>
             </div>
             <div class="atenea-item-card">
               <div class="atenea-item-info">
                 <span class="atenea-item-name">🏁 Cierre de Directo</span>
-                <span class="atenea-item-desc">Frase: «Terminamos directo» → Guarda repetición, apaga stream y despide por voz.</span>
+                <span class="atenea-item-desc">Frase: «Terminamos directo» → Guarda repetición, apaga la transmisión en OBS y se despide de la audiencia por voz.</span>
+              </div>
+              <span class="badge" style="background:rgba(124, 92, 255, 0.15);color:var(--accent-hover);">Por voz</span>
+            </div>
+            <div class="atenea-item-card">
+              <div class="atenea-item-info">
+                <span class="atenea-item-name">🧠 Modo Trabajo / Enfoque</span>
+                <span class="atenea-item-desc">Frase: «Activa el modo trabajo» → Restaura la máxima velocidad del cerebro local MoE y enfoca recursos para desarrollo y tareas.</span>
+              </div>
+              <span class="badge" style="background:rgba(124, 92, 255, 0.15);color:var(--accent-hover);">Por voz</span>
+            </div>
+            <div class="atenea-item-card">
+              <div class="atenea-item-info">
+                <span class="atenea-item-name">✨ Descanso / Noche</span>
+                <span class="atenea-item-desc">Frase: «Buenas noches Atenea» → Atenúa la esfera, suspende la escucha activa y reduce el volumen general del sistema.</span>
+              </div>
+              <span class="badge" style="background:rgba(124, 92, 255, 0.15);color:var(--accent-hover);">Por voz</span>
+            </div>
+            <div class="atenea-item-card">
+              <div class="atenea-item-info">
+                <span class="atenea-item-name">👁️ Lectura de Pantalla</span>
+                <span class="atenea-item-desc">Frase: «Mira mi pantalla y dime qué ves» → Captura los monitores autorizados y describe lo que ocurre con visión por computadora.</span>
+              </div>
+              <span class="badge" style="background:rgba(124, 92, 255, 0.15);color:var(--accent-hover);">Por voz</span>
+            </div>
+            <div class="atenea-item-card">
+              <div class="atenea-item-info">
+                <span class="atenea-item-name">🔄 Optimizar Recursos</span>
+                <span class="atenea-item-desc">Frase: «Limpia memoria y caché» → Libera memoria RAM y VRAM residual no utilizada por procesos en segundo plano.</span>
+              </div>
+              <span class="badge" style="background:rgba(124, 92, 255, 0.15);color:var(--accent-hover);">Por voz</span>
+            </div>
+            <div class="atenea-item-card">
+              <div class="atenea-item-info">
+                <span class="atenea-item-name">💬 Chat con Seguidores</span>
+                <span class="atenea-item-desc">Frase: «Lee el chat de seguidores» → Sintoniza el chat en vivo en la pantalla LG y lee comentarios destacados de la transmisión.</span>
               </div>
               <span class="badge" style="background:rgba(124, 92, 255, 0.15);color:var(--accent-hover);">Por voz</span>
             </div>
@@ -3571,7 +3610,6 @@
     $("vista-config").classList.toggle("oculto", esChat);
     var colSub = $("columna-subpanel");
     if (colSub) colSub.classList.toggle("oculto", !esChat);
-    var vs = $("vista-stream"); if (vs) vs.classList.add("oculto");
     var vn = $("vista-notas"); if (vn) vn.classList.add("oculto");
 
     var tc = $("tab-chat"); if (tc) tc.classList.toggle("activo", esChat);
@@ -3623,7 +3661,7 @@
     var smt = $("stage-main-title");
 
     // Ocultar todas las vistas principales
-    var todasVistas = ["vista-chat", "vista-config", "vista-stream", "vista-analiticas", "vista-overlays", "vista-rutinas", "vista-notas", "vista-recordatorios", "vista-integraciones"];
+    var todasVistas = ["vista-chat", "vista-config", "vista-overlays", "vista-rutinas", "vista-notas", "vista-recordatorios", "vista-integraciones"];
     todasVistas.forEach(function(vId){
       var el = $(vId);
       if (el) el.classList.add("oculto");

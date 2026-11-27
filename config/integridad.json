@@ -12,7 +12,7 @@
     "app/native_ui.py": "7cc165d234dd9b55ab6938b53c19df01a8ba6dd5a9798fc4c2fe68fcdceb0344",
     "app/native_views.py": "73d0ac07356e10afb19314c5889553ece2b328e77caf0c69dfa4b63d56c3ebd3",
     "app/ui/__init__.py": "02595339f50caa64665f7ed128e3d62ea5eb7741a7a3664e183bac4246a2dea3",
-    "app/ui/api_client.py": "5fc1fca91007e1b0fa22120f0ad0a7fbe878f0aad2962f12ee3170d75a7c92ab",
+    "app/ui/api_client.py": "d0098923a520e942c122cd835c00c0597e87f66e7edc509c9775d1bccac8ee86",
     "app/ui/chat_view.py": "4221f255b88f356b5a5db1d057578e842df2ceb76ab0b4801cc6c130ca150ffe",
     "app/ui/config_panel.py": "d0ba546818555f4aed1cb8078bd590077187d94823fa74f8418b5f520c0c8904",
     "app/ui/icons.py": "e5e6cb454011af8f5cc3c42abc39238078498e73888f94809e12e74551482fbb",
@@ -49,7 +49,7 @@
     "core/app_resolver.py": "251bb618891cd2758c45a38a06723384ff8afd5dea280544613b5f90270bbe3b",
     "core/audit_log.py": "1aa67c56ffa731b7494c505e71f3a2d2a453d3da4d8942860571cd459958f3d6",
     "core/browser_automation.py": "2588ce38fec3a35ffa61358c697a2388daae674132ef8f383a9da6e31d1d1127",
-    "core/config_panel.py": "0b5227ea60037f0fff6b13a336d88bf72660c8f67bd2d45515c3c380580a6c32",
+    "core/config_panel.py": "72329b9f85cfda4fdd6ad2707b875b7d023d3a97986f8d088e2219d32fbbdf93",
     "core/env_local.py": "96765bc85a33c1d2cd05722343b162f67fef8eaa45942a30d007dc38abe6ac29",
     "core/estado_orbe.py": "39fa3eef92294054edc78bc5772372d8335bd81d5d80192bcaf926beadc1d445",
     "core/iniciativa.py": "ec783ea747b7a1e74753a07592c87c662283d1775a80c0e7e817fa9f22ff9a61",
@@ -170,6 +170,6 @@
     "tools/piloto_massive.py": "9442ccbec296740f8d689588241b61fa5bf38740829a755fa63fd502b70d8025",
     "tools/redactar_con_llm.py": "dcd40fefb0e262abd922c0ba96e88e3536e5f1b46e9fc24145d8c23924e39902"
   },
-  "generado": "2026-11-27T01:34:03.535542+00:00",
+  "generado": "2026-11-27T02:21:00.007455+00:00",
   "version": 1
 }

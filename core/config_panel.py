@@ -11,6 +11,7 @@ import os
 import re
 import secrets
 import sys
+import time
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -111,10 +112,22 @@ def leer_apps(dir_config: Path | None = None) -> dict[str, str]:
 
 
 def _escribir_atomico(ruta: Path, contenido: str) -> None:
-    """Escribe el TOML validado con un reemplazo atomico."""
+    """Escribe el TOML validado con un reemplazo atomico y tolerancia a bloqueos en Windows."""
     temporal = ruta.with_name(ruta.name + ".tmp")
     temporal.write_text(contenido, encoding="utf-8", newline="\n")
-    os.replace(temporal, ruta)
+    for intento in range(5):
+        try:
+            os.replace(temporal, ruta)
+            return
+        except OSError:
+            if intento == 4:
+                ruta.write_text(contenido, encoding="utf-8", newline="\n")
+                try:
+                    temporal.unlink(missing_ok=True)
+                except Exception:
+                    pass
+                return
+            time.sleep(0.05 * (intento + 1))
 
 
 def guardar_apps(apps: dict[str, str], dir_config: Path | None = None) -> dict[str, str]:
@@ -391,9 +404,14 @@ def guardar_voz(valores: dict[str, Any], dir_config: Path | None = None) -> dict
             continue
         v = valores[clave]
         if isinstance(defecto, bool):
-            if type(v) is not bool:
+            if isinstance(v, str):
+                actual[clave] = v.strip().lower() in ("true", "1", "yes", "si", "on")
+            elif isinstance(v, (int, float)) and not isinstance(v, bool):
+                actual[clave] = bool(v)
+            elif isinstance(v, bool):
+                actual[clave] = v
+            else:
                 raise ConfigInvalida(f"{clave} debe ser booleano")
-            actual[clave] = v
         elif isinstance(defecto, int) and not isinstance(defecto, bool):
             if isinstance(v, bool):
                 raise ConfigInvalida(f"{clave} debe ser entero")
@@ -409,21 +427,51 @@ def guardar_voz(valores: dict[str, Any], dir_config: Path | None = None) -> dict
             except (ValueError, TypeError):
                 raise ConfigInvalida(f"{clave} debe ser numero")
         elif isinstance(defecto, str):
-            if not isinstance(v, str):
-                raise ConfigInvalida(f"{clave} debe ser texto")
-            actual[clave] = v[:200]
-    # Rangos seguros
-    actual["tts_velocidad"] = max(-10, min(10, int(actual["tts_velocidad"])))
-    actual["ocr_intervalo_ms"] = max(200, min(10000, int(actual["ocr_intervalo_ms"])))
-    actual["overlay_opacidad"] = max(0.2, min(1.0, float(actual["overlay_opacidad"])))
-    actual["overlay_dock_opacidad"] = max(0.2, min(1.0, float(actual["overlay_dock_opacidad"])))
-    actual["overlay_ancho"] = max(200, min(1200, int(actual["overlay_ancho"])))
-    actual["overlay_alto"] = max(80, min(800, int(actual["overlay_alto"])))
-    actual["overlay_dock_alto"] = max(40, min(160, int(actual["overlay_dock_alto"])))
-    for k in ("overlay_x","overlay_y","vision_region_x","vision_region_y"):
-        actual[k] = max(0, min(10000, int(actual[k])))
-    for k in ("vision_region_ancho","vision_region_alto"):
-        actual[k] = max(64, min(7680, int(actual[k])))
+            if v is None:
+                actual[clave] = ""
+            elif not isinstance(v, str):
+                actual[clave] = str(v)[:200]
+            else:
+                actual[clave] = v[:200]
+    # Rangos seguros con proteccion de tipo
+    try:
+        actual["tts_velocidad"] = max(-10, min(10, int(actual.get("tts_velocidad", 0))))
+    except Exception:
+        actual["tts_velocidad"] = 0
+    try:
+        actual["ocr_intervalo_ms"] = max(200, min(10000, int(actual.get("ocr_intervalo_ms", 1000))))
+    except Exception:
+        actual["ocr_intervalo_ms"] = 1000
+    try:
+        actual["overlay_opacidad"] = max(0.2, min(1.0, float(actual.get("overlay_opacidad", 0.92))))
+    except Exception:
+        actual["overlay_opacidad"] = 0.92
+    try:
+        actual["overlay_dock_opacidad"] = max(0.2, min(1.0, float(actual.get("overlay_dock_opacidad", 0.96))))
+    except Exception:
+        actual["overlay_dock_opacidad"] = 0.96
+    try:
+        actual["overlay_ancho"] = max(200, min(1200, int(actual.get("overlay_ancho", 420))))
+    except Exception:
+        actual["overlay_ancho"] = 420
+    try:
+        actual["overlay_alto"] = max(80, min(800, int(actual.get("overlay_alto", 180))))
+    except Exception:
+        actual["overlay_alto"] = 180
+    try:
+        actual["overlay_dock_alto"] = max(40, min(160, int(actual.get("overlay_dock_alto", 72))))
+    except Exception:
+        actual["overlay_dock_alto"] = 72
+    for k in ("overlay_x", "overlay_y", "vision_region_x", "vision_region_y"):
+        try:
+            actual[k] = max(0, min(10000, int(actual.get(k, 0))))
+        except Exception:
+            actual[k] = 0
+    for k in ("vision_region_ancho", "vision_region_alto"):
+        try:
+            actual[k] = max(64, min(7680, int(actual.get(k, 1280))))
+        except Exception:
+            actual[k] = 1280
 
     ruta = base / "settings.toml"
     contenido = ruta.read_text(encoding="utf-8") if ruta.exists() else ""

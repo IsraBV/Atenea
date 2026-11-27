@@ -11,6 +11,7 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.error import HTTPError
 from urllib.request import Request
 from urllib.request import urlopen as _urllib_urlopen
 
@@ -50,8 +51,22 @@ class ApiLocal:
             method=metodo,
         )
         fn_urlopen = _resolver_urlopen()
-        with fn_urlopen(peticion, timeout=timeout) as respuesta:  # nosec B310 - loopback
-            return json.loads(respuesta.read().decode("utf-8", errors="replace"))
+        try:
+            with fn_urlopen(peticion, timeout=timeout) as respuesta:  # nosec B310 - loopback
+                return json.loads(respuesta.read().decode("utf-8", errors="replace"))
+        except HTTPError as exc:
+            try:
+                cuerpo_err = exc.read().decode("utf-8", errors="replace")
+                info = json.loads(cuerpo_err)
+                detalle = info.get("detail")
+                if isinstance(detalle, list):
+                    msgs = [d.get("msg", str(d)) for d in detalle if isinstance(d, dict)]
+                    detalle = "; ".join(msgs) if msgs else str(detalle)
+                elif not isinstance(detalle, str):
+                    detalle = str(detalle) if detalle is not None else cuerpo_err
+            except Exception:
+                detalle = str(exc)
+            raise RuntimeError(detalle or str(exc)) from exc
 
     def listar_chats(self, proyecto_id: str | None = None) -> list[dict[str, Any]]:
         ruta = f"/chats?proyecto_id={proyecto_id}" if proyecto_id else "/chats"
