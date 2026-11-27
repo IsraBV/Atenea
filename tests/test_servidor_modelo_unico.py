@@ -247,3 +247,32 @@ def test_el_chat_recupera_el_modelo_antes_de_inferir() -> None:
     indice_asegura = codigo.index("asegurar_modelo_para_uso")
     indice_llamada = codigo.index("orch.responder_conversacion_detalle(")
     assert indice_asegura < indice_llamada
+
+
+def test_perfil_juego_no_recorta_el_contexto(monkeypatch) -> None:
+    """Regresión: -c 4096 hacía que el prompt de Atenea devolviera 400."""
+    cfg = {
+        "moe_cache_mib": 0,
+        "batch_size": 512,
+        "ubatch_size": 128,
+        "ctx_size": 8192,
+        "temperatura": 0.7,
+        "top_p": 0.8,
+        "top_k": 20,
+        "min_p": 0.0,
+        "presence_penalty": 1.5,
+        "repeat_penalty": 1.0,
+        "fit_habilitado": False,
+        "cache_type_k": "q8_0",
+        "cache_type_v": "q8_0",
+        "threads": 8,
+        "threads_batch": 16,
+        "parallel": 1,
+    }
+    args = desktop_app.construir_args_llama_server(
+        Path("llama-server.exe"), Path("modelo.gguf"), None, cfg
+    )
+    assert args[args.index("-c") + 1] == "8192"
+    assert args[args.index("-b") + 1] == "512"
+    assert args[args.index("-ub") + 1] == "128"
+    assert args[args.index("--moe-cache-mib") + 1] == "0"
