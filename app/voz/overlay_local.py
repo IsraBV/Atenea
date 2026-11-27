@@ -2110,7 +2110,7 @@ class OverlayLocal:
             al_toggle_monitor=self._toggle_monitor_click,
             al_toggle_esfera=self._toggle_esfera_flotante,
             al_toggle_mic_usuario=self._toggle_mic_usuario,
-            al_toggle_canal_discord=self._toggle_canal_discord,
+            al_toggle_canal_discord=self._consultar_canal_discord,
             al_cambiar_color=lambda emo: self._publicar_estado_orbe(
                 emocion=emo, duracion=0 if emo == "automatico" else 60
             ),
@@ -2152,48 +2152,50 @@ class OverlayLocal:
                 self._detener_grabacion_voz()
             self.mostrar("🔒 Micrófono bloqueado a tecla (PTT)", color="#00E5FF")
 
-    def _toggle_canal_discord(self, activo: bool) -> None:
-        """Entra/sale del canal de voz de Discord con el bot de la API."""
-        self._canal_discord_activo = bool(activo)
+    def _consultar_canal_discord(self, _activo: bool = False) -> None:
+        """Solo consulta el estado; el botón del dock NUNCA conecta al bot."""
 
         def _t() -> None:
             token = self._token or _leer_token()
-            try:
-                if self._canal_discord_activo:
-                    # El bot escucha el canal; el micro compartido viejo se
-                    # apaga para no transcribir dos veces la misma voz.
-                    if self._canal_discord_listener is not None:
-                        self._canal_discord_listener.detener()
-                    res = _api_post(
-                        self._base, "/discord/conectar", token, {}, timeout=25.0
-                    )
-                    if res and res.get("ok"):
-                        canal = str(res.get("canal") or "voz")
-                        self.mostrar(
-                            f"🔊 Atenea en Discord: {canal} (habla y escucha)",
-                            color="#A78BFA",
-                        )
-                    else:
-                        error = str((res or {}).get("error") or "No se pudo conectar")
-                        self.mostrar(f"Discord: {error}", color="#EF4444")
-                        self._canal_discord_activo = False
-                        if self._qt_dock is not None:
-                            self._qt_dock.set_canal_discord_activo(False)
-                else:
-                    _api_post(
-                        self._base, "/discord/desconectar", token, {}, timeout=15.0
-                    )
-                    self.mostrar("Atenea lista", color=TEXT_MUTED)
-            except Exception:
-                self._canal_discord_activo = False
-                if self._qt_dock is not None:
-                    self._qt_dock.set_canal_discord_activo(False)
+            estado = _api_get(self._base, "/discord/estado", token) if token else None
+            if not isinstance(estado, dict):
                 self.mostrar(
-                    "No se pudo conectar a Discord. Revisa el token del bot.",
+                    "No pude consultar Discord. Dime «metete al voice chat» por voz "
+                    "o mándame un DM desde el canal.",
                     color="#EF4444",
                 )
+                return
+            conectado = bool(estado.get("conectado"))
+            canal = str(estado.get("canal") or "")
+            error = str(estado.get("error") or "")
+            reconectar_en = int(estado.get("reconectar_en") or 0)
+            self._canal_discord_activo = conectado
+            if conectado:
+                if self._canal_discord_listener is not None:
+                    self._canal_discord_listener.detener()
+                self.mostrar(
+                    f"🔊 Atenea en Discord: {canal or 'voz'} (habla y escucha)",
+                    color="#A78BFA",
+                )
+            elif error:
+                self.mostrar(
+                    f"Discord: {error}"
+                    + (f" (reintento en {reconectar_en} s)" if reconectar_en else ""),
+                    color="#EF4444",
+                )
+            else:
+                self.mostrar(
+                    "Atenea no está en Discord. Dime «metete al voice chat» por voz "
+                    "o mándame un DM desde el canal.",
+                    color=TEXT_MUTED,
+                )
+            if self._qt_dock is not None:
+                try:
+                    self._qt_dock.set_canal_discord_activo(conectado, canal)
+                except TypeError:
+                    self._qt_dock.set_canal_discord_activo(conectado)
 
-        threading.Thread(target=_t, daemon=True, name="atenea-overlay-discord").start()
+        threading.Thread(target=_t, daemon=True, name="atenea-overlay-discord-estado").start()
 
     def _al_audio_discord_rms(self, rms: float) -> None:
         if self._qt_dock is not None and rms > 0.015 and not self._grabando_voz:
@@ -3042,6 +3044,28 @@ def main() -> int:
 
             if not token:
                 token = _leer_token()
+            # El bot puede entrar por comando de voz o por DM, no desde el dock.
+            # Sincronizamos el indicador y apagamos el mic compartido viejo para
+            # no transcribir dos veces la misma voz en el canal.
+            if token:
+                est_discord = _api_get(base, "/discord/estado", token)
+                if isinstance(est_discord, dict):
+                    en_discord = bool(est_discord.get("conectado"))
+                    if en_discord and overlay._canal_discord_listener is not None:
+                        try:
+                            overlay._canal_discord_listener.detener()
+                        except Exception:
+                            pass
+                        overlay._canal_discord_listener = None
+                    if en_discord != overlay._canal_discord_activo:
+                        overlay._canal_discord_activo = en_discord
+                        if overlay._qt_dock is not None:
+                            try:
+                                overlay._qt_dock.set_canal_discord_activo(
+                                    en_discord, str(est_discord.get("canal") or "")
+                                )
+                            except TypeError:
+                                overlay._qt_dock.set_canal_discord_activo(en_discord)
             estado = _api_get(base, "/voz/overlay", token) if token else None
 
             if estado is None:

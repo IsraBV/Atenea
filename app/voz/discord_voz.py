@@ -1,9 +1,10 @@
 """Voz de Discord: Atenea entra al canal como participante real.
 
-El botón viejo del dock solo abría el micrófono local. Aquí hay un bot de
-Discord que se une al canal de voz, **envía el TTS como audio del bot** (para
-que se vea como participante y lo escuchen los demás) y **recibe la voz de los
-demás**, que se manda al STT local para responder.
+El dock solo muestra el estado: Atenea entra al canal **únicamente** si Israel
+dice por voz «metete al voice chat» o si le escribe por DM mientras está en un
+canal de voz. Aquí hay un bot de Discord que se une al canal, **envía el TTS
+como audio del bot** (para que se vea como participante y lo escuchen los demás)
+y **recibe la voz de los demás**, que se manda al STT local para responder.
 
 El token nunca se guarda en el repo: vive en ``%LOCALAPPDATA%\\Atenea``.
 Los modelos (STT/TTS/LLM) siguen siendo 100 % locales; Discord solo es el
@@ -315,6 +316,52 @@ class GestorVozDiscord:
                     async def on_ready(self) -> None:
                         gestor._al_listo()
 
+                    async def on_message(self, message: Any) -> None:
+                        """Un DM mientras el usuario está en voz es una invitación.
+
+                        No leemos `message.content`: así no hace falta el intent
+                        privilegiado MESSAGE_CONTENT. Tampoco llamamos a
+                        `conectar()` (sincrónico): eso bloquearía el loop del
+                        gateway. Usamos `_unir()` directamente dentro del loop.
+                        """
+                        autor = getattr(message, "author", None)
+                        if autor is None or bool(getattr(autor, "bot", False)):
+                            return
+                        if getattr(message, "guild", None) is not None:
+                            return
+                        yo = getattr(self.user, "id", None)
+                        if yo is not None and int(getattr(autor, "id", -1)) == int(yo):
+                            return
+                        if time.time() < gestor._cooldown_hasta:
+                            await gestor._responder_dm(
+                                message,
+                                "Ahora no puedo entrar: " + (gestor._ultimo_error or "Discord me limitó."),
+                            )
+                            return
+                        canal = gestor._canal_voz_de_usuario(getattr(autor, "id", 0))
+                        if canal is None:
+                            await gestor._responder_dm(
+                                message,
+                                "Métete primero a un canal de voz y mándame otro mensaje privado; ahí me uno.",
+                            )
+                            return
+                        canal_id = str(getattr(canal, "id", "") or "")
+                        if gestor._ya_en_canal(canal_id):
+                            await gestor._responder_dm(message, "Ya estoy en tu canal de voz.")
+                            return
+                        try:
+                            res = await gestor._unir(canal_id)
+                        except Exception as exc:
+                            gestor._ultimo_error = str(exc)[:300]
+                            await gestor._responder_dm(
+                                message, "No pude entrar: " + gestor._ultimo_error
+                            )
+                            return
+                        nombre = str(
+                            res.get("canal") if isinstance(res, dict) else ""
+                        ) or str(getattr(canal, "name", "el canal"))
+                        await gestor._responder_dm(message, f"Listo, ya estoy en {nombre}.")
+
                     async def on_voice_state_update(
                         self, member: Any, before: Any, after: Any
                     ) -> None:
@@ -330,7 +377,12 @@ class GestorVozDiscord:
                 # Sin `guilds`, discord.py no cachea los servidores y `on_ready`
                 # ve `client.guilds == []` aunque el bot ya esté invitado.
                 # `voice_states` además permite contar quién hay en cada canal.
-                intents = discord.Intents(guilds=True, voice_states=True)
+                # `dm_messages` basta para leer quién escribió; NO activamos
+                # `message_content` porque la invitación se deduce del canal de
+                # voz del autor, no del texto (evita un intent privilegiado).
+                intents = discord.Intents(
+                    guilds=True, voice_states=True, dm_messages=True
+                )
                 self._client = _Bot(intents=intents)
                 self._activo = True
                 self._ultimo_error = ""
@@ -403,6 +455,44 @@ class GestorVozDiscord:
 
     # ---------- canal ----------
 
+    def _ya_en_canal(self, canal_id: str = "") -> bool:
+        """Evita repetir handshake: cada `change_voice_state` cuenta para el 4021."""
+        if not self.estado().get("conectado"):
+            return False
+        actual = str(getattr(getattr(self._vc, "channel", None), "id", "") or "")
+        return not str(canal_id or "").strip() or actual == str(canal_id).strip()
+
+    def _canal_voz_de_usuario(self, usuario_id: Any) -> Any | None:
+        """Canal de voz del autor de un DM, sin intents de miembros privilegiados."""
+        cliente = self._client
+        if cliente is None:
+            return None
+        try:
+            uid = int(usuario_id)
+        except (TypeError, ValueError):
+            return None
+        for g in getattr(cliente, "guilds", []):
+            estados = getattr(g, "_voice_states", {}) or {}
+            estado = estados.get(uid) or estados.get(str(uid))
+            canal = getattr(estado, "channel", None)
+            if canal is not None:
+                return canal
+            miembro = None
+            try:
+                miembro = g.get_member(uid)
+            except Exception:
+                pass
+            canal = getattr(getattr(miembro, "voice", None), "channel", None)
+            if canal is not None:
+                return canal
+        return None
+
+    async def _responder_dm(self, mensaje: Any, texto: str) -> None:
+        try:
+            await mensaje.channel.send(texto)
+        except Exception:
+            pass
+
     def canales(self) -> list[dict[str, Any]]:
         """Canales de voz visibles, con cuántos humanos hay en cada uno."""
         if self._client is None:
@@ -437,19 +527,18 @@ class GestorVozDiscord:
             return {"ok": False, "error": self._ultimo_error}
         # Si ya estamos en el canal pedido, no repetir el handshake: cada
         # `change_voice_state` cuenta para el límite de voz de Discord.
-        if self.estado().get("conectado"):
+        if self._ya_en_canal(str(canal_id or "").strip()):
             actual = str(getattr(getattr(self._vc, "channel", None), "id", "") or "")
-            if not str(canal_id or "").strip() or str(canal_id).strip() == actual:
-                servidor = str(
-                    getattr(getattr(getattr(self._vc, "channel", None), "guild", None), "name", "")
-                    or ""
-                )
-                return {
-                    "ok": True,
-                    "canal": self._canal_actual,
-                    "id": actual,
-                    "servidor": servidor,
-                }
+            servidor = str(
+                getattr(getattr(getattr(self._vc, "channel", None), "guild", None), "name", "")
+                or ""
+            )
+            return {
+                "ok": True,
+                "canal": self._canal_actual,
+                "id": actual,
+                "servidor": servidor,
+            }
         if time.time() < self._cooldown_hasta:
             return {"ok": False, "error": self._ultimo_error}
         # Espera corta a que el gateway entregue los GUILD_CREATE; sin esto,

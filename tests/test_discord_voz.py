@@ -8,6 +8,7 @@ import logging
 import struct
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -75,6 +76,30 @@ def cliente_discord(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     app = crear_app(token="discord-test", dir_config=tmp_path)
     return TestClient(app), {"X-Atenea-Token": "discord-test"}, gestor, guardados
+
+
+def _bot_dm_falso(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Any]:
+    """Captura el `_Bot` local para probar `on_message` sin gateway real."""
+    import discord
+
+    vistos: dict[str, Any] = {}
+
+    class ClienteFalso:
+        def __init__(self, *, intents: Any) -> None:
+            vistos["intents"] = intents
+            vistos["cliente"] = self
+            self.guilds: list[Any] = []
+            self.user = SimpleNamespace(id=999)
+
+        def run(self, *_: Any, **__: Any) -> None:
+            return None
+
+    monkeypatch.setattr(discord, "Client", ClienteFalso)
+    monkeypatch.setattr(discord.opus, "is_loaded", lambda: True)
+    monkeypatch.setattr(discord_voz, "leer_token", lambda: "token-falso-largo")
+    gestor = discord_voz.GestorVozDiscord()
+    assert gestor.iniciar() is True
+    return gestor, vistos["cliente"]
 
 
 def test_wav_a_pcm48_genera_bloques_estereo():
@@ -194,6 +219,9 @@ def test_intents_incluyen_guilds_y_voice_states(monkeypatch: pytest.MonkeyPatch)
     class ClienteFalso:
         def __init__(self, *, intents: Any) -> None:
             vistos["intents"] = intents
+            vistos["cliente"] = self
+            self.guilds: list[Any] = []
+            self.user = None
 
         def run(self, *_: Any, **__: Any) -> None:
             return None
@@ -206,6 +234,135 @@ def test_intents_incluyen_guilds_y_voice_states(monkeypatch: pytest.MonkeyPatch)
     assert gestor.iniciar() is True
     assert vistos["intents"].guilds is True
     assert vistos["intents"].voice_states is True
+    assert vistos["intents"].dm_messages is True
+    # La invitación se deduce del canal de voz, no del contenido del DM.
+    assert vistos["intents"].message_content is False
+
+
+def test_dm_desde_canal_de_voz_invita_al_bot(monkeypatch: pytest.MonkeyPatch):
+    gestor, cliente = _bot_dm_falso(monkeypatch)
+    canal = SimpleNamespace(id=77, name="Juegos")
+    guild = SimpleNamespace(
+        _voice_states={42: SimpleNamespace(channel=canal)},
+        voice_channels=[canal],
+        get_member=lambda _uid: None,
+    )
+    cliente.guilds = [guild]
+
+    unidos: list[str] = []
+
+    async def unir(self: Any, canal_id: str) -> dict[str, Any]:
+        unidos.append(canal_id)
+        return {"ok": True, "canal": "Juegos"}
+
+    monkeypatch.setattr(discord_voz.GestorVozDiscord, "_unir", unir)
+
+    enviados: list[str] = []
+
+    class CanalDM:
+        async def send(self, texto: str) -> None:
+            enviados.append(texto)
+
+    mensaje = SimpleNamespace(
+        author=SimpleNamespace(id=42, bot=False), guild=None, channel=CanalDM()
+    )
+    asyncio.run(cliente.on_message(mensaje))
+
+    assert unidos == ["77"]
+    assert enviados and "Juegos" in enviados[0]
+
+
+def test_dm_sin_canal_de_voz_no_intenta_unir(monkeypatch: pytest.MonkeyPatch):
+    gestor, cliente = _bot_dm_falso(monkeypatch)
+    cliente.guilds = [
+        SimpleNamespace(_voice_states={}, voice_channels=[], get_member=lambda _uid: None)
+    ]
+
+    async def fallo(self: Any, canal_id: str) -> dict[str, Any]:
+        raise AssertionError("no debe intentar entrar sin canal de voz")
+
+    monkeypatch.setattr(discord_voz.GestorVozDiscord, "_unir", fallo)
+
+    enviados: list[str] = []
+
+    class CanalDM:
+        async def send(self, texto: str) -> None:
+            enviados.append(texto)
+
+    asyncio.run(
+        cliente.on_message(
+            SimpleNamespace(
+                author=SimpleNamespace(id=42, bot=False),
+                guild=None,
+                channel=CanalDM(),
+            )
+        )
+    )
+
+    assert enviados and "canal de voz" in enviados[0]
+
+
+def test_mensaje_de_servidor_no_cuenta_como_invitacion(monkeypatch: pytest.MonkeyPatch):
+    _gestor, cliente = _bot_dm_falso(monkeypatch)
+    canal = SimpleNamespace(id=77, name="Juegos")
+    cliente.guilds = [
+        SimpleNamespace(
+            _voice_states={42: SimpleNamespace(channel=canal)},
+            voice_channels=[canal],
+            get_member=lambda _uid: None,
+        )
+    ]
+
+    async def fallo(self: Any, canal_id: str) -> dict[str, Any]:
+        raise AssertionError("un mensaje de servidor no es invitación")
+
+    monkeypatch.setattr(discord_voz.GestorVozDiscord, "_unir", fallo)
+    asyncio.run(
+        cliente.on_message(
+            SimpleNamespace(
+                author=SimpleNamespace(id=42, bot=False),
+                guild=SimpleNamespace(id=1),
+                channel=SimpleNamespace(),
+            )
+        )
+    )
+
+
+def test_dm_durante_cooldown_4021_no_reintenta(monkeypatch: pytest.MonkeyPatch):
+    gestor, cliente = _bot_dm_falso(monkeypatch)
+    gestor._cooldown_hasta = time.time() + 60.0
+    gestor._ultimo_error = "rate limit activo"
+    canal = SimpleNamespace(id=77, name="Juegos")
+    cliente.guilds = [
+        SimpleNamespace(
+            _voice_states={42: SimpleNamespace(channel=canal)},
+            voice_channels=[canal],
+            get_member=lambda _uid: None,
+        )
+    ]
+
+    async def fallo(self: Any, canal_id: str) -> dict[str, Any]:
+        raise AssertionError("el cooldown 4021 debe bloquear el DM")
+
+    monkeypatch.setattr(discord_voz.GestorVozDiscord, "_unir", fallo)
+
+    enviados: list[str] = []
+
+    class CanalDM:
+        async def send(self, texto: str) -> None:
+            enviados.append(texto)
+
+    asyncio.run(
+        cliente.on_message(
+            SimpleNamespace(
+                author=SimpleNamespace(id=42, bot=False),
+                guild=None,
+                channel=CanalDM(),
+            )
+        )
+    )
+
+    assert enviados and "rate limit activo" in enviados[0]
 
 
 def test_fuente_cola_es_audio_source_de_discord():
@@ -343,3 +500,91 @@ def test_chat_conversacion_envia_el_tts_al_canal(cliente_discord, tmp_path: Path
     assert gestor.enviados == [b"WAV-DE-PRUEBA"]
     eventos = client.get(f"/chat/progreso/{pid}?desde=0", headers=cab).json()["eventos"]
     assert any(e.get("tipo") == "audio" for e in eventos)
+
+
+def _orquestador_sin_llm(tmp_path: Path, *, falla_clasificacion: bool = False) -> Any:
+    from core.audit_log import RegistroAuditoria
+    from core.orchestrator import Orquestador
+    from core.permissions import Config, Permisos
+    from core.schemas import Propuesta
+
+    class Cerebro:
+        def interpretar(self, texto: str) -> Propuesta:
+            if falla_clasificacion:
+                raise AssertionError("el comando de voz no debe clasificarse con el LLM")
+            return Propuesta(accion="conversacion", parametros={"texto": texto})
+
+        def conversar_detalle(self, texto: str, **_kwargs: Any):
+            return {"texto": "hola", "pensamiento": "", "metricas": {}}
+
+    return Orquestador(
+        permisos=Permisos(Config(modo_estricto=False, internet_habilitado=False)),
+        auditoria=RegistroAuditoria(tmp_path / "auditoria-dc.jsonl"),
+        cerebro=Cerebro(),
+        ejecutor=lambda *_args, **_kwargs: "",
+        origen="api",
+    )
+
+
+def test_chat_con_comando_de_voz_entra_al_voice_sin_clasificar(
+    cliente_discord, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """«metete al voice chat» por voz entra al VC sin pasar por el LLM."""
+    _cliente, _cab, gestor, _ = cliente_discord
+    conexiones: list[str] = []
+    original = gestor.conectar
+
+    def contar(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        conexiones.append("llamada")
+        return original(*args, **kwargs)
+
+    gestor.conectar = contar
+
+    (tmp_path / "settings.toml").write_text(
+        "[voz]\ntts_habilitado = true\ntts_voz = 'VoiceLab-Atenea'\n",
+        encoding="utf-8",
+    )
+    client = TestClient(
+        crear_app(orquestador=_orquestador_sin_llm(tmp_path, falla_clasificacion=True),
+                  token="discord-test", dir_config=tmp_path)
+    )
+    cab = {"X-Atenea-Token": "discord-test"}
+    pid = "p-voice-join"
+    r = client.post(
+        "/chat",
+        json={"texto": "metete a el voice chat", "origen_voz": True, "progreso_id": pid},
+        headers=cab,
+    )
+
+    assert r.status_code == 200
+    datos = r.json()
+    assert datos["accion"] == "discord_conectar"
+    assert datos["decision"] == "aceptada"
+    assert datos["datos"]["canal"] == "General"
+    assert conexiones == ["llamada"]
+    eventos = client.get(f"/chat/progreso/{pid}?desde=0", headers=cab).json()["eventos"]
+    assert any(e.get("tipo") == "audio" for e in eventos)
+
+
+def test_chat_escrito_no_entra_al_voice(cliente_discord, tmp_path: Path):
+    """La misma frase escrita en el chat no cuenta como comando de voz."""
+    _cliente, _cab, gestor, _ = cliente_discord
+    conexiones: list[str] = []
+
+    def prohibido(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        conexiones.append("llamada")
+        return {"ok": False, "error": "no debió llamarse"}
+
+    gestor.conectar = prohibido
+    client = TestClient(
+        crear_app(orquestador=_orquestador_sin_llm(tmp_path),
+                  token="discord-test", dir_config=tmp_path)
+    )
+    r = client.post(
+        "/chat",
+        json={"texto": "metete al voice chat", "origen_voz": False},
+        headers={"X-Atenea-Token": "discord-test"},
+    )
+
+    assert r.status_code == 200
+    assert conexiones == []

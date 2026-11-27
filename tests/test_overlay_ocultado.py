@@ -303,6 +303,14 @@ def test_desacoplar_y_acoplar_esfera_con_dock() -> None:
     assert dock.btn_mic_usuario.text() == "Mic: PTT"
     assert dock.btn_mic_canal.text() == "Discord: OFF"
 
+    # El botón de Discord solo consulta estado: NUNCA conecta al bot.
+    consultas: list[bool] = []
+    dock._al_toggle_canal_discord = lambda activo: consultas.append(activo)
+    dock._al_toggle_canal_discord_click()
+    assert consultas == [False]
+    assert dock._canal_discord_activo is False
+    assert dock.btn_mic_canal.text() == "Discord: OFF"
+
     dock.set_mic_usuario_liberado(True)
     assert dock.btn_mic_usuario.text() == "Mic: Libre"
     assert dock._mic_liberado is True

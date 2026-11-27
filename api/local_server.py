@@ -1461,6 +1461,21 @@ def crear_app(
         ).start()
         return limpia, perfil
 
+    _RE_ENTRAR_VOICE = re.compile(
+        r"\b(?:metete|métete|entra|unete|únete|unirte|enchufate|enchúfate|ve)\s+"
+        r"(?:al|a\s+el|en\s+el|para\s+el)\s+"
+        r"(?:voice\s*chat|chat\s+de\s+voz|canal\s+de\s+voz|canal\s+de\s+audio|voz)\b",
+        re.IGNORECASE,
+    )
+
+    def _es_comando_entrar_voice(texto: Any) -> bool:
+        """Solo comando hablado explícito; nunca texto escrito en el chat."""
+        limpio = str(texto or "").strip()
+        if not limpio:
+            return False
+        normalizado = unicodedata.normalize("NFD", limpio).encode("ascii", "ignore").decode("ascii")
+        return bool(_RE_ENTRAR_VOICE.search(normalizado))
+
     def _texto_para_hablar(msg: str, origen_voz: bool) -> str:
         # Limpieza fonética para TTS: quita emojis de la voz y normaliza siglas/risas sin alterar el texto del chat
         try:
@@ -1848,6 +1863,75 @@ def crear_app(
         snapshots.fijar_mensaje_activo(msg_u_id)
         if chat_obj.get("titulo") in {"Nuevo chat", "", None} and texto:
             chats.tocar_chat(chat_id, titulo=texto[:60])
+
+        # Entrada al VC de Discord SOLO por comando hablado. El dock es solo
+        # indicador y la invitación por DM se atiende dentro del bot de voz.
+        # Se corta aquí, antes de cualquier clasificación con el LLM.
+        if (
+            peticion.origen_voz
+            and not peticion.es_chat_seguidores
+            and not imagenes
+            and _es_comando_entrar_voice(texto)
+        ):
+            resultado_dc = _gestor_discord().conectar()
+            ok_dc = bool(resultado_dc.get("ok"))
+            if ok_dc:
+                msg_dc = (
+                    f"Listo, ya estoy en {resultado_dc.get('canal') or 'el canal de voz'}."
+                )
+            else:
+                msg_dc = "No pude entrar al voice chat. " + str(
+                    resultado_dc.get("error") or "Revisa el bot de Discord."
+                )
+            chats.agregar_mensaje(
+                chat_id,
+                "assistant",
+                msg_dc,
+                meta={"accion": "discord_conectar", "decision": "aceptada" if ok_dc else "error"},
+            )
+            try:
+                orch.auditar(
+                    accion="discord_conectar",
+                    parametros=resultado_dc or None,
+                    nivel=0,
+                    decision="aceptada" if ok_dc else "error",
+                    resultado=msg_dc,
+                )
+                orch.registrar_texto(
+                    peticion.texto,
+                    "discord_conectar",
+                    "aceptada" if ok_dc else "error",
+                    0,
+                )
+            except Exception:
+                pass
+            d_dc: dict[str, Any] = {
+                "ok": ok_dc,
+                "decision": "aceptada" if ok_dc else "error",
+                "accion": "discord_conectar",
+                "nivel": 0,
+                "mensaje": msg_dc,
+                "datos": resultado_dc,
+                "chat_id": chat_id,
+                "proyecto": proyecto,
+                "user_mensaje_id": msg_u_id,
+            }
+            if pid:
+                try:
+                    b64_dc, fmt_dc = _sintetizar(
+                        _texto_para_hablar(msg_dc, True), reproducir_local=True
+                    )
+                    if b64_dc:
+                        audio_ui = _audio_para_ui(b64_dc)
+                        d_dc["audio_b64"] = audio_ui
+                        d_dc["formato"] = fmt_dc
+                        progreso.emitir(
+                            "audio", "", pid=pid, audio_b64=audio_ui,
+                            formato=fmt_dc, ack=False,
+                        )
+                except Exception:
+                    pass
+            return d_dc
 
         # Comprobar si el mensaje contiene una orden de acción ejecutable (abrir app/juego, multimedia, etc.)
         es_orden_accion = False
