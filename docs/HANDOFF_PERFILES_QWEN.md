@@ -1239,3 +1239,33 @@ cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
   y volver a lanzar con `scripts/iniciar_atenea.ps1` (ExecutionPolicy Bypass).
   No se mataron procesos a mano; se comprobó primero `8765` y el único
   `pythonw -m app.desktop_app` / `llama-server` antes de cualquier reinicio.
+
+### 9.26 Volumen de voz global (overlay, chat nativo y panel)
+
+- Reporte: el `-`/`+` del dock «como que no baja» la voz. El POST `/voz/volumen`
+  persistía correctamente (30 → API, `/voz/overlay` y `settings.toml`, estable
+  tras 8 s), así que el fallo estaba en el **consumo**, no en el guardado.
+- Causa: `tts_volumen` solo lo aplicaba el overlay sobre su propia copia. El
+  chat nativo (`app/ui/chat_view.py`) y el panel (`api/panel/index.html`)
+  reproducen su copia con `Audio.play()` / `pygame` sin factor, a volumen 100 %.
+  Además, el polling del overlay (`_aplicar_config`, cada ~0.8 s) podía
+  rebobinar el valor recién bajado con un snapshot tomado antes del POST.
+- `app/voz/tts_local.py`: nuevos `factor_volumen_voz()`, `atenuar_wav()` y
+  `aplicar_volumen_wav()`. La API atenúa **una sola vez** el WAV que entrega a
+  las UIs, de modo que overlay, chat nativo y panel suenan igual sin que cada
+  uno lea la configuración por su cuenta. `factor_vol` ahora se define antes
+  del `try` (el respaldo pygame antes referenciaba una variable no definida),
+  `winsound` atenúa el WAV y el fallback SAPI fija `$s.Volume`.
+- `api/local_server.py`: `_audio_para_ui()` atenúa la copia emitida a progreso
+  y la de `/chat`/`/voz/hablar`; la copia que reproduce la API sigue atenuándola
+  `tts_local`, sin doble atenuación. Al 0 % el WAV entregado tiene muestras en
+  cero (silencio real para los tres reproductores).
+- `app/voz/overlay_local.py`: elimina su factor local (evita 50 % → 25 %) y
+  `_aplicar_config()` conserva el volumen local durante 3 s tras un guardado
+  para que el snapshot del polling no lo rebote.
+- Regresiones: `tests/test_volumen_voz_global.py` (6) y ajuste de
+  `tests/test_h15_fixes_interrupcion_volumen_progreso.py` al nuevo contrato.
+  Suite completa `pytest -q` en verde.
+- Sin tocar (decisión del usuario, quedan fuera de los commits):
+  `app/ui/chat_view.py`, `app/ui/main_window.py`,
+  `brain/conversacion/llm_local.py` y `brain/qwen.py`.

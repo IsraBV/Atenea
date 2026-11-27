@@ -258,22 +258,43 @@ def test_retroceder_no_borra_archivos_de_usuario_por_defecto(cliente_app):
 
 
 def test_overlay_aplica_volumen_al_audio_de_chat(monkeypatch):
-    """El -/+ del dock debe escalar el audio que /chat entrega al overlay.
+    """El -/+ del dock baja la voz en overlay, chat nativo y panel.
 
-    Regresión: las respuestas conversacionales se sintetizan con
-    ``reproducir_local=False``; el overlay las tocaba con ``sd.play`` sin
-    aplicar ``tts_volumen``, así que el control de volumen no hacía nada.
+    Regresión: antes el overlay escalaba su copia y el chat/panel reproducían
+    la suya a volumen completo. Ahora la API atenúa el único WAV que distribuye
+    y el overlay lo toca sin doble atenuación.
     """
+    import base64
+    import io
     import sys
 
     import numpy as np
+    import soundfile as sf
 
-    from app.voz import overlay_local
+    from app.voz import overlay_local, tts_local
 
     assert overlay_local._factor_volumen_voz({"tts_volumen": 30}) == pytest.approx(0.3)
     assert overlay_local._factor_volumen_voz({"tts_volumen": 0}) == 0.0
     assert overlay_local._factor_volumen_voz({"tts_volumen": 150}) == 1.0
     assert overlay_local._factor_volumen_voz({"tts_volumen": "raro"}) == 1.0
+
+    buf = io.BytesIO()
+    sf.write(
+        buf,
+        np.array([[0.5, -0.5], [0.5, -0.5]], dtype=np.float32),
+        24000,
+        format="WAV",
+    )
+    original = base64.b64encode(buf.getvalue()).decode("ascii")
+    atenuado = tts_local.aplicar_volumen_wav(original, {"tts_volumen": 30})
+    muestra, sr = sf.read(io.BytesIO(base64.b64decode(atenuado)))
+    assert np.max(np.abs(muestra)) == pytest.approx(0.15, abs=0.01)
+    assert sr == 24000
+
+    # Al 0 % la API entrega muestras en cero: silencio real para los tres reproductores.
+    silencio = tts_local.aplicar_volumen_wav(original, {"tts_volumen": 0})
+    mudo, _sr = sf.read(io.BytesIO(base64.b64decode(silencio)))
+    assert float(np.max(np.abs(mudo))) == 0.0
 
     reproducido: list[tuple[np.ndarray, int]] = []
 
@@ -285,24 +306,15 @@ def test_overlay_aplica_volumen_al_audio_de_chat(monkeypatch):
     class _Sf:
         @staticmethod
         def read(_buf):
-            return np.array([[0.5, -0.5], [0.5, -0.5]], dtype=np.float32), 24000
+            return muestra, sr
 
     monkeypatch.setitem(sys.modules, "sounddevice", _Sd)
     monkeypatch.setitem(sys.modules, "soundfile", _Sf)
 
     ov = overlay_local.OverlayLocal({"tts_volumen": 30})
     ov.activar_voz = lambda *a, **k: None  # type: ignore[method-assign]
-    dur = ov._reproducir_audio_respuesta("AAAA", "hola")
+    dur = ov._reproducir_audio_respuesta(atenuado, "hola")
 
     assert dur == pytest.approx(2 / 24000)
     assert len(reproducido) == 1
-    np.testing.assert_allclose(
-        reproducido[0][0],
-        np.array([[0.15, -0.15], [0.15, -0.15]], dtype=np.float32),
-    )
-
-    # Al 0% no se envía nada a la tarjeta de sonido (silencio real).
-    reproducido.clear()
-    ov.config["tts_volumen"] = 0
-    ov._reproducir_audio_respuesta("AAAA", "hola")
-    assert reproducido == []
+    np.testing.assert_allclose(reproducido[0][0], muestra)

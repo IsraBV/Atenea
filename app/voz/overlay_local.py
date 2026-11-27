@@ -596,7 +596,14 @@ class OverlayLocal:
 
     def _aplicar_config(self, cfg: dict[str, Any] | None = None) -> None:
         if cfg is not None:
-            self.config = cfg
+            self.config = dict(cfg)
+            # El polling toma snapshots cada ~0.8 s. Si el usuario acaba de
+            # mover el control, un snapshot viejo no debe rebobinar el valor:
+            # se conserva el local durante unos segundos tras el guardado.
+            if time.time() - getattr(self, "_volumen_guardado_en", 0.0) < 3.0:
+                local = getattr(self, "_volumen_voz", None)
+                if local is not None:
+                    self.config["tts_volumen"] = local
         if (
             self._root is not None
             and self._ui_thread is not None
@@ -626,32 +633,28 @@ class OverlayLocal:
 
     def _guardar_volumen_async(self, nuevo: int) -> None:
         self._volumen_voz = nuevo
+        self._volumen_guardado_en = time.time()
         if hasattr(self, "config") and isinstance(self.config, dict):
             self.config["tts_volumen"] = nuevo
+
         def _bg() -> None:
             token = self._token or self._cfg("auth_token", "") or _leer_token()
-            _api_post(self._base, "/voz/volumen", token, {"volumen": nuevo}, timeout=5.0)
+            guardado = _api_post(
+                self._base, "/voz/volumen", token, {"volumen": nuevo}, timeout=5.0
+            )
+            if guardado is not None:
+                self._volumen_guardado_en = time.time()
+
         threading.Thread(target=_bg, daemon=True, name="atenea-guardar-volumen").start()
 
     def _reproducir_audio_respuesta(self, audio_b64: str, msg: str) -> float:
-        """Reproduce el WAV que devuelve /chat aplicando el volumen del dock.
+        """Reproduce el WAV que devuelve /chat.
 
-        La API sintetiza las respuestas conversacionales con
-        ``reproducir_local=False`` y entrega el audio en la respuesta; este
-        proceso es el que realmente lo escucha. Sin escalar las muestras aquí,
-        el control -/+ del overlay no tendría efecto sobre la voz.
-        Devuelve la duración estimada en segundos.
+        La API ya entrega el audio atenuado con ``[voz].tts_volumen``, igual que
+        el chat nativo y el panel. No se aplica aquí un segundo factor: eso
+        doblaría la atenuación (50 % sonarían como 25 %). Devuelve la duración.
         """
         dur = max(3.0, min(90.0, len(msg) * 0.075))
-        cfg = dict(self.config or {})
-        if "tts_volumen" not in cfg:
-            try:
-                from core import config_panel
-
-                cfg.update(config_panel.leer_voz())
-            except Exception:
-                pass
-        factor = _factor_volumen_voz(cfg)
         try:
             import io
 
@@ -669,11 +672,8 @@ class OverlayLocal:
                     dev_idx = resolver_dispositivo_audio(dev_out, es_entrada=False)
                 except Exception:
                     pass
-            if factor < 0.999:
-                data = (data * factor).astype(data.dtype)
             self.activar_voz(True, duracion=dur)
-            if factor > 0.0:
-                sd.play(data, sr, device=dev_idx)
+            sd.play(data, sr, device=dev_idx)
             return dur
         except Exception:
             try:
@@ -683,7 +683,7 @@ class OverlayLocal:
 
                 if not pygame.mixer.get_init():
                     pygame.mixer.init()
-                pygame.mixer.music.set_volume(factor)
+                pygame.mixer.music.set_volume(1.0)
                 pygame.mixer.music.load(io.BytesIO(base64.b64decode(audio_b64)))
                 pygame.mixer.music.play()
                 dur = max(2.5, min(15.0, len(msg) * 0.08))

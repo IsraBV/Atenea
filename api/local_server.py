@@ -1512,7 +1512,20 @@ def crear_app(
                 reproducir_local=reproducir_local,
                 emocion=emocion,
             )
+        # La copia que reproduce la API ya se atenúa en tts_local; la copia que
+        # se entrega a las UIs se atenúa en _audio_para_ui. No se escala aquí
+        # para no atenuar dos veces la misma muestra.
         return str(res.get("audio_b64") or ""), str(res.get("formato", "wav"))
+
+    def _audio_para_ui(audio_b64: str) -> str:
+        """Atenúa el WAV que reproducen el overlay, el chat nativo y el panel."""
+        if not audio_b64:
+            return audio_b64
+        from app.voz import tts_local
+
+        return tts_local.aplicar_volumen_wav(
+            audio_b64, config_panel.leer_voz(base_config)
+        )
 
     def _acuse_en_segundo_plano(pid: str, texto: str, reproducir_local: bool = False) -> None:
         def _t() -> None:
@@ -1529,7 +1542,10 @@ def crear_app(
                             reproducir_audio_local(base64.b64decode(b64_c))
                 b64, fmt = _cache_ack_audio[clave]
                 if b64 and not progreso.respondida(pid):
-                    progreso.emitir("audio", "", pid=pid, audio_b64=b64, formato=fmt, ack=True)
+                    progreso.emitir(
+                        "audio", "", pid=pid, audio_b64=_audio_para_ui(b64),
+                        formato=fmt, ack=True,
+                    )
             except Exception:
                 pass
 
@@ -1554,7 +1570,10 @@ def crear_app(
                         break
                     b64, fmt = _sintetizar(oracion, reproducir_local=reproducir_local, emocion=emocion)
                     if b64 and not progreso.cancelado(pid):
-                        progreso.emitir("audio", "", pid=pid, audio_b64=b64, formato=fmt, ack=False)
+                        progreso.emitir(
+                            "audio", "", pid=pid, audio_b64=_audio_para_ui(b64),
+                            formato=fmt, ack=False,
+                        )
             except Exception:
                 pass
             finally:
@@ -1998,7 +2017,9 @@ def crear_app(
                         emocion=emo_resp,
                     )
                     if tts_res.get("audio_b64"):
-                        r["audio_b64"] = tts_res["audio_b64"]
+                        r["audio_b64"] = tts_local.aplicar_volumen_wav(
+                            tts_res["audio_b64"], voz
+                        )
                         r["formato"] = tts_res.get("formato", "wav")
                 except Exception:
                     pass
@@ -2597,6 +2618,8 @@ def crear_app(
                 reproducir_local=reproducir,
                 emocion=p.get("emocion"),
             )
+            if r.get("audio_b64"):
+                r["audio_b64"] = tts_local.aplicar_volumen_wav(r["audio_b64"], voz)
             return {"ok": True, **r}
         except Exception as exc:
             return {"ok": False, "mensaje": str(exc)}

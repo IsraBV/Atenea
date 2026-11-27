@@ -965,6 +965,7 @@ def _ps_command(texto: str, voz_nombre: str, velocidad: int) -> str:
         return "'" + valor.replace("'", "''") + "'"
 
     vel = max(-10, min(10, int(velocidad)))
+    vol = int(round(factor_volumen_voz() * 100))
     elegir = ""
     if voz_nombre.strip():
         elegir = f"$s.SelectVoice({lit(voz_nombre.strip())}); "
@@ -972,6 +973,7 @@ def _ps_command(texto: str, voz_nombre: str, velocidad: int) -> str:
         "Add-Type -AssemblyName System.Speech; "
         "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
         f"$s.Rate = {vel}; "
+        f"$s.Volume = {vol}; "
         f"{elegir}"
         f"$s.Speak({lit(texto)});"
     )
@@ -1113,9 +1115,61 @@ def esta_reproduciendo() -> bool:
     return _reproduciendo_ahora.is_set() or not _cola_audio_local.empty()
 
 
+def factor_volumen_voz(voz: dict[str, Any] | None = None) -> float:
+    """Factor 0.0-1.0 de ``[voz].tts_volumen`` (única fuente de verdad)."""
+    try:
+        cfg = dict(voz) if voz is not None else {}
+        if "tts_volumen" not in cfg:
+            from core import config_panel
+
+            cfg.update(config_panel.leer_voz())
+        pct = int(cfg.get("tts_volumen", 100))
+    except Exception:
+        return 1.0
+    return max(0.0, min(1.0, pct / 100.0))
+
+
+def atenuar_wav(datos: bytes, factor: float) -> bytes:
+    """Devuelve el WAV atenuado; si no se puede leer, devuelve el original."""
+    if not datos or factor >= 0.999:
+        return datos
+    try:
+        import soundfile as sf
+
+        muestra, sr = sf.read(io.BytesIO(datos))
+        muestra = (muestra * factor).astype(muestra.dtype)
+        buf = io.BytesIO()
+        sf.write(buf, muestra, sr, format="WAV")
+        return buf.getvalue()
+    except Exception:
+        return datos
+
+
+def aplicar_volumen_wav(audio_b64: str, voz: dict[str, Any] | None = None) -> str:
+    """Atenúa la copia que la API entrega al overlay, al chat y al panel.
+
+    Escalar aquí, en el único punto de síntesis, evita que cada reproductor
+    tenga que leer la configuración por su cuenta (y que unos bajen y otros no).
+    """
+    if not audio_b64:
+        return audio_b64
+    factor = factor_volumen_voz(voz)
+    if factor >= 0.999:
+        return audio_b64
+    try:
+        wav = atenuar_wav(base64.b64decode(audio_b64), factor)
+        return base64.b64encode(wav).decode("ascii")
+    except Exception:
+        return audio_b64
+
+
 def _reproducir_un_buffer(datos: bytes) -> bool:
     if not datos or _evento_detener_audio.is_set():
         return False
+
+    # Definido fuera del try: los respaldos pygame/winsound también lo necesitan
+    # aunque falle sounddevice o la lectura de la configuración.
+    factor_vol = factor_volumen_voz()
 
     # 1. Prioridad: sounddevice con el dispositivo de salida configurado en settings
     try:
@@ -1128,8 +1182,6 @@ def _reproducir_un_buffer(datos: bytes) -> bool:
         voz = config_panel.leer_voz()
         dev_out = str(voz.get("dispositivo_salida", "") or "").strip()
         dev_idx = resolver_dispositivo_audio(dev_out, es_entrada=False) if dev_out else None
-        vol_pct = max(0, min(100, int(voz.get("tts_volumen", 100))))
-        factor_vol = float(vol_pct / 100.0)
 
         data, sr = sf.read(io.BytesIO(datos))
         if factor_vol < 0.999:
@@ -1155,7 +1207,10 @@ def _reproducir_un_buffer(datos: bytes) -> bool:
 
             if _evento_detener_audio.is_set():
                 return False
-            winsound.PlaySound(datos, winsound.SND_MEMORY | winsound.SND_NODEFAULT)
+            winsound.PlaySound(
+                atenuar_wav(datos, factor_vol),
+                winsound.SND_MEMORY | winsound.SND_NODEFAULT,
+            )
             return True
         except Exception:
             pass
