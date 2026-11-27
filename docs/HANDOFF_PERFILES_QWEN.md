@@ -1157,8 +1157,18 @@ cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
 - `api/local_server.py`: comprime justo antes de
   `orch.responder_conversacion_detalle()` usando el `ctx_size` y los
   `max_tokens` reales de `config/settings.toml` (voz usa `max_tokens_voz`). Si
-  aun así aparece el fallback, reintenta una sola vez con el historial reducido
-  al resumen (`agresivo=True`).
+  comprime, lo deja registrado en `servidor.log`. Si aun así aparece el
+  fallback, reintenta una sola vez con el historial reducido al resumen
+  (`agresivo=True`).
+- Ajuste posterior: el rechazo 400 de `llama-server` lo provoca solo el prompt
+  de entrada; la salida se trunca sola al agotar el contexto. Reservar los
+  `max_tokens = 3500` completos hacía comprimir casi siempre, sin haber llegado
+  al límite. Ahora se reserva como máximo 1024 tokens para la salida (512 en
+  voz), de modo que el historial se conserva verbatim hasta que el prompt se
+  acerca de verdad al `ctx_size`.
 - `tests/test_compresion_chat.py`: 6 pruebas (historial corto intacto, resumen
   con datos importantes, respeto del presupuesto, modo agresivo, configuración
   de la API y orden de la compresión antes de inferir). Suite completa en verde.
+- Verificación en vivo del primer chat largo tras el reinicio: 6470 tokens de
+  prompt procesados, `truncated = 0`, sin error 400 y sin fallback; un solo
+  `llama-server` en 1234 con `-c 8192`.
