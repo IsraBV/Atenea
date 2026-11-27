@@ -267,7 +267,10 @@ class GestorVozDiscord:
                     async def on_ready(self) -> None:
                         gestor._al_listo()
 
-                intents = discord.Intents.none()
+                # Sin `guilds`, discord.py no cachea los servidores y `on_ready`
+                # ve `client.guilds == []` aunque el bot ya esté invitado.
+                # `voice_states` además permite contar quién hay en cada canal.
+                intents = discord.Intents(guilds=True, voice_states=True)
                 self._client = _Bot(intents=intents)
                 self._activo = True
                 self._ultimo_error = ""
@@ -328,9 +331,20 @@ class GestorVozDiscord:
         if self._client is None:
             return []
         resultado = []
+        yo = getattr(getattr(self._client, "user", None), "id", -1)
         for g in getattr(self._client, "guilds", []):
+            estados = getattr(g, "_voice_states", {}) or {}
             for c in getattr(g, "voice_channels", []):
-                humanos = sum(1 for m in getattr(c, "members", []) if not getattr(m, "bot", False))
+                if estados:
+                    humanos = sum(
+                        1
+                        for uid, st in estados.items()
+                        if int(uid) != int(yo) and getattr(st, "channel", None) == c
+                    )
+                else:
+                    humanos = sum(
+                        1 for m in getattr(c, "members", []) if not getattr(m, "bot", False)
+                    )
                 resultado.append(
                     {
                         "id": str(c.id),
@@ -344,9 +358,14 @@ class GestorVozDiscord:
     def conectar(self, canal_id: str = "") -> dict[str, Any]:
         if not self._activo and not self.iniciar():
             return {"ok": False, "error": self._ultimo_error}
-        # Espera corta a que el gateway termine de darse de alta.
+        # Espera corta a que el gateway entregue los GUILD_CREATE; sin esto,
+        # `on_ready` puede dispararse antes de que `client.guilds` esté lleno.
         for _ in range(40):
-            if self._loop is not None and self._loop.is_running():
+            if (
+                self._loop is not None
+                and self._loop.is_running()
+                and getattr(self._client, "guilds", None)
+            ):
                 break
             time.sleep(0.25)
         try:

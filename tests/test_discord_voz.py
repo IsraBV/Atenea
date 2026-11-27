@@ -180,3 +180,26 @@ def test_decir_sin_canal_no_intenta_enviar(cliente_discord):
     assert r.status_code == 200
     assert r.json()["ok"] is False
     assert gestor.enviados == []
+
+
+def test_intents_incluyen_guilds_y_voice_states(monkeypatch: pytest.MonkeyPatch):
+    """Sin estos intents el bot ve 0 servidores aunque esté invitado."""
+    import discord
+
+    vistos: dict[str, Any] = {}
+
+    class ClienteFalso:
+        def __init__(self, *, intents: Any) -> None:
+            vistos["intents"] = intents
+
+        def run(self, *_: Any, **__: Any) -> None:
+            return None
+
+    monkeypatch.setattr(discord, "Client", ClienteFalso)
+    monkeypatch.setattr(discord.opus, "is_loaded", lambda: True)
+    monkeypatch.setattr(discord_voz, "leer_token", lambda: "token-falso-largo")
+
+    gestor = discord_voz.GestorVozDiscord()
+    assert gestor.iniciar() is True
+    assert vistos["intents"].guilds is True
+    assert vistos["intents"].voice_states is True

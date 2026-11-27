@@ -1408,3 +1408,9 @@ cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
 - Regresiones en `tests/test_discord_voz.py`: conversión WAV↔PCM, descifrado de
   RTP y passthrough DAVE, endpoints con bot simulado, y comprobación de que el
   TTS se envía al canal y no solo al parlante local. Sin tocar `brain/qwen.py`.
+- Corrección tras probar en vivo: `discord.Intents.none()` hacía que
+  `client.guilds` saliera vacío aunque el bot estuviera invitado, así que
+  `_unir()` decía «no ve ningún canal de voz». Ahora se usa
+  `Intents(guilds=True, voice_states=True)` y `conectar()` espera a los
+  `GUILD_CREATE` antes de elegir canal. El conteo de humanos usa los voice
+  states del gremio, no hace falta el intent privilegiado `members`.
