@@ -93,3 +93,157 @@ def test_orquestador_cede_a_la_ruta_completa_si_no_hay_cliente(tmp_path):
     )
 
     assert orq.responder_charla_rapida("hola") is None
+
+
+def test_la_ruta_compacta_es_general_no_solo_social():
+    assert prompt_rapido.es_conversacion_segura("¿qué opinas de la inteligencia artificial?")
+    assert prompt_rapido.es_conversacion_segura("explícame por qué llueve")
+    assert prompt_rapido.es_conversacion_segura("dime tres ideas para ordenar mi escritorio")
+    assert not prompt_rapido.es_conversacion_segura("abre spotify y pon mi playlist")
+    assert not prompt_rapido.es_conversacion_segura("pausa la música")
+
+
+def test_sistema_general_conserva_reglas_y_es_corto():
+    sistema = prompt_rapido.sistema_conversacion_compacta(
+        origen_voz=False,
+        conversacion_actual="Israel: dime tres ideas",
+        contexto_proyecto="Proyecto Atenea",
+        con_imagenes=True,
+        es_seguidores=True,
+    )
+
+    assert len(sistema) < 3000
+    assert "GROUNDING" in sistema
+    assert "[[PERFIL:juego]]" in sistema
+    assert "[orbe:" in sistema
+    assert "Visión:" in sistema
+    assert "Chat de seguidores" in sistema
+    assert "VISIÓN DE PANTALLA EN TIEMPO REAL" not in sistema
+
+
+def test_orquestador_compacta_preguntas_y_explicaciones(tmp_path):
+    visto = {}
+
+    class Cerebro:
+        def _cliente_activo(self):
+            return SimpleNamespace(
+                config=SimpleNamespace(habilitado=True, max_tokens=3500, temperatura=0.7)
+            )
+
+        def _texto_respuesta_detalle(self, cliente, mensajes, temperatura, max_tokens, *, origen_voz=False):
+            visto["mensajes"] = mensajes
+            visto["max_tokens"] = max_tokens
+            return {
+                "texto": "La lluvia pasa porque el vapor se enfría y forma gotas.",
+                "pensamiento": "",
+                "metricas": {"tokens_por_segundo": 38.0},
+            }
+
+    orq = Orquestador(
+        permisos=Permisos(Config(modo_estricto=False, internet_habilitado=False)),
+        auditoria=RegistroAuditoria(tmp_path / "a.jsonl"),
+        cerebro=Cerebro(),
+        ejecutor=lambda *_args, **_kwargs: "",
+        origen="api",
+    )
+
+    texto, _ = orq.responder_conversacion_compacta(
+        "explícame por qué llueve como si tuviera ocho años",
+        historial=[{"role": "user", "content": "hola"}],
+    )
+
+    assert "lluvia" in texto
+    sistema = visto["mensajes"][0]["content"]
+    assert len(sistema) < 3000
+    assert visto["max_tokens"] == 3500
+    assert orq.metricas_llm_actuales()["tokens_por_segundo"] == 38.0
+
+
+def test_chat_de_pregunta_general_tambien_usa_prompt_compacto(tmp_path):
+    from fastapi.testclient import TestClient
+    from api.local_server import crear_app
+    from core.audit_log import RegistroAuditoria
+    from core.orchestrator import Orquestador
+    from core.permissions import Config, Permisos
+    from core.schemas import Propuesta
+
+    visto = {}
+
+    class Cerebro:
+        def interpretar(self, texto: str) -> Propuesta:
+            visto["clasificaciones"] = visto.get("clasificaciones", 0) + 1
+            return Propuesta(accion="conversacion", parametros={"texto": texto})
+
+        def _cliente_activo(self):
+            return SimpleNamespace(
+                config=SimpleNamespace(habilitado=True, max_tokens=3500, max_tokens_voz=512, temperatura=0.7)
+            )
+
+        def _texto_respuesta_detalle(self, cliente, mensajes, temperatura, max_tokens, *, origen_voz=False):
+            visto["mensajes"] = mensajes
+            return {"texto": "Tres ideas: agrupa por uso, usa cajas y deja un espacio libre.", "pensamiento": "", "metricas": {}}
+
+    orq = Orquestador(
+        permisos=Permisos(Config(modo_estricto=False, internet_habilitado=False)),
+        auditoria=RegistroAuditoria(tmp_path / "a.jsonl"),
+        cerebro=Cerebro(),
+        ejecutor=lambda *_args, **_kwargs: "",
+        origen="api",
+    )
+    cliente = TestClient(crear_app(orquestador=orq, token="t", dir_config=tmp_path))
+
+    r = cliente.post(
+        "/chat",
+        json={"texto": "dime tres ideas para ordenar mi escritorio"},
+        headers={"X-Atenea-Token": "t"},
+    )
+
+    assert r.status_code == 200
+    assert "Tres ideas" in r.json()["mensaje"]
+    sistema = visto["mensajes"][0]["content"]
+    assert len(sistema) < 3000
+    assert "VISIÓN DE PANTALLA EN TIEMPO REAL" not in sistema
+    # Una pregunta sin verbos de acción no paga la inferencia de clasificación.
+    assert visto.get("clasificaciones", 0) == 0
+
+
+def test_pregunta_con_orden_si_pasa_por_clasificacion(tmp_path):
+    """La ruta compacta no debe ocultar órdenes reales al clasificador."""
+    from fastapi.testclient import TestClient
+
+    from api.local_server import crear_app
+    from core.audit_log import RegistroAuditoria
+    from core.orchestrator import Orquestador
+    from core.permissions import Config, Permisos
+    from core.schemas import Propuesta
+
+    visto = {}
+
+    class Cerebro:
+        def interpretar(self, texto: str) -> Propuesta:
+            visto["clasificaciones"] = visto.get("clasificaciones", 0) + 1
+            return Propuesta(accion="conversacion", parametros={"texto": texto})
+
+        def _cliente_activo(self):
+            return SimpleNamespace(config=SimpleNamespace(habilitado=False))
+
+        def _texto_respuesta_detalle(self, cliente, mensajes, temperatura, max_tokens, *, origen_voz=False):
+            return {"texto": "Voy a investigarlo.", "pensamiento": "", "metricas": {}}
+
+    orq = Orquestador(
+        permisos=Permisos(Config(modo_estricto=False, internet_habilitado=False)),
+        auditoria=RegistroAuditoria(tmp_path / "a.jsonl"),
+        cerebro=Cerebro(),
+        ejecutor=lambda *_args, **_kwargs: "",
+        origen="api",
+    )
+    cliente = TestClient(crear_app(orquestador=orq, token="t", dir_config=tmp_path))
+
+    r = cliente.post(
+        "/chat",
+        json={"texto": "investiga quién ganó la final"},
+        headers={"X-Atenea-Token": "t"},
+    )
+
+    assert r.status_code == 200
+    assert visto.get("clasificaciones", 0) == 1

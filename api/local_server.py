@@ -1779,9 +1779,9 @@ def crear_app(
             try:
                 from brain.qwen import es_claramente_conversacion
                 from core import prompt_rapido
-                if es_claramente_conversacion(texto) or prompt_rapido.es_charla_rapida(texto):
-                    # Charla social inequívoca: ni clasificación con el LLM ni
-                    # riesgo de interpretar "felicita a X" como una orden.
+                if es_claramente_conversacion(texto) or prompt_rapido.es_conversacion_segura(texto):
+                    # Charla o pregunta sin verbos de acción: ni clasificación
+                    # con el LLM ni riesgo de interpretarla como una orden.
                     es_orden_accion = False
                 else:
                     # Intento ultrarrápido con reglas deterministas antes de llamar al LLM
@@ -1912,26 +1912,39 @@ def crear_app(
                         logger.warning("No se pudo comprobar el modelo local antes de responder", exc_info=True)
                 respuesta, pensamiento = "", ""
                 from core import prompt_rapido
-                usar_rapida = bool(
+                es_charla = bool(
                     prompt_rapido.es_charla_rapida(texto)
                     and not imagenes
                     and not contexto_pantallas
                     and not contexto_proyecto
-                    and not correccion_visual
-                    and not seguimiento_visual
                     and not peticion.es_chat_seguidores
                 )
-                if usar_rapida:
+                # Válido para toda la conversación (preguntas, explicaciones,
+                # investigación, stream), no solo para frases sociales.
+                usar_compacta = not correccion_visual and not seguimiento_visual
+                if usar_compacta:
                     if pid:
-                        progreso.registrar_paso(pid, "Fast conversational reply", "think")
-                    rapido = orch.responder_charla_rapida(
-                        prompt_img,
-                        historial=hist_para_modelo,
-                        origen_voz=peticion.origen_voz,
-                        conversacion_actual=conversacion_actual,
-                    )
-                    if rapido is not None:
-                        respuesta, pensamiento = rapido
+                        progreso.registrar_paso(pid, "Compact conversational reply", "think")
+                    if es_charla:
+                        compacta = orch.responder_charla_rapida(
+                            prompt_img,
+                            historial=hist_para_modelo,
+                            origen_voz=peticion.origen_voz,
+                            conversacion_actual=conversacion_actual,
+                        )
+                    else:
+                        compacta = orch.responder_conversacion_compacta(
+                            prompt_img,
+                            imagenes=imagenes,
+                            contexto_proyecto=contexto_proyecto,
+                            historial=hist_para_modelo,
+                            origen_voz=peticion.origen_voz,
+                            conversacion_actual=conversacion_actual,
+                            pregunta_usuario=texto,
+                            es_seguidores=bool(peticion.es_chat_seguidores),
+                        )
+                    if compacta is not None:
+                        respuesta, pensamiento = compacta
                 if not respuesta:
                     respuesta, pensamiento = orch.responder_conversacion_detalle(
                         prompt_img,

@@ -2,7 +2,7 @@
   "algoritmo": "sha256",
   "archivos": {
     "api/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "api/local_server.py": "59ead0dc09aad5283fca51b6dffc3f6e132280969cb0b18c2a8bf4b7d3d8ea79",
+    "api/local_server.py": "aa111dd0c44029d137ecd8d1799f617b2cd2b3d635721dad5caf43e5ac51eca9",
     "app/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "app/desktop_app.py": "4a94286869916a0d5c27678d23b24812d4b6e85f559ec15e45d2291a26c05c81",
     "app/interfaz/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -58,11 +58,11 @@
     "core/intencion_perfil.py": "f3fa00378673a0601072b8e7ca9459e48af773ea7a5be83c53f10095575989aa",
     "core/mcp_client.py": "8e98f1cdeedc3371c891ec0414cbceb7bc31b9c9a73033f8dbb5c6e0921b4e2a",
     "core/modo_confirmacion.py": "677f2049c3d16769354000e5502a0507ddad016a6dfd1d79b8749fa0d8be1059",
-    "core/orchestrator.py": "7a1979487558ad98cd2a14b077fd2cf8ea23a9f0f73887881e5483cc08fba787",
+    "core/orchestrator.py": "67ab1e5f2d645a4ffe06782c72542874b63cb9de8aae2fb5886f4c9ff1fdbda5",
     "core/perfiles_qwen.py": "0ad734d0cbfed8b7852d2e5b30e384260f9b360441d2ddff6850b09329b9ada8",
     "core/permissions.py": "44aa87d772fd13ea2bf68b56abf681b2f0bdc93c5a04b77dbcb4568bf0bc1b05",
     "core/progreso.py": "5df2ce4067a6f6d5d74fb4f88e9b93f62dbfda2c94a153d3bf8d59ba415d553d",
-    "core/prompt_rapido.py": "bb6279ede9c3b4f01ef3a6c097c085035b883da9c0b7cb2f3d57c3ffacf31b91",
+    "core/prompt_rapido.py": "4f8ed3f3d50b1da34a9606fb19ce8bc1020a0d6500fb8a0ad45baeab419e137b",
     "core/schemas.py": "868ae5a7b9fdee6cfb23272d29ac388c37c598d3f43eed3069418f97d0924aea",
     "core/snapshots.py": "78c46d0bae734e490122f628793d69c85aec73779305a8e39e70e2e44d8f4ca3",
     "core/validacion_temporal.py": "1794b9e2e5f18a123c2dfccc0c84b1d78c6558dd5523f24866ad5fb8ae59ba37",
@@ -146,7 +146,7 @@
     "tests/test_perfiles_qwen.py": "cbf298f23e8423bb0849d45a687e0cc2627c4a9198e1db22c97d31fc677a9151",
     "tests/test_progreso_chat.py": "442a678caacd3ad001a53d7c130272a48566b52b09da8369905937a940eb021f",
     "tests/test_propuesta_app.py": "d44ee9e2878d82d103eaa8f36b6f7e253141eb5bdb18c983e3fb55ef1e68b492",
-    "tests/test_respuesta_rapida.py": "6d1c82f4159c4e098b7357ce216582d48581cf61d82127898707f492ab8e33c0",
+    "tests/test_respuesta_rapida.py": "85cec9b72866557029262ff1adf85a3ee2432b578e6e7c40ad58c3c08680c4bf",
     "tests/test_schemas.py": "770cc7eec49583289f5197bd9ced1ebc368bd80b8b1f614a73cbf06c45b457a3",
     "tests/test_seguridad_n3_y_frecuencia.py": "ad4a1658cc67f424d5f973f2406c683f3c840ad1fb2e7bd8f121780f6e2afeb3",
     "tests/test_servidor_modelo_unico.py": "2e114655f2e9c4e8e7f15da88fbe220d773e02619925add43eebde6c037e0fdf",
@@ -178,6 +178,6 @@
     "tools/piloto_massive.py": "9442ccbec296740f8d689588241b61fa5bf38740829a755fa63fd502b70d8025",
     "tools/redactar_con_llm.py": "dcd40fefb0e262abd922c0ba96e88e3536e5f1b46e9fc24145d8c23924e39902"
   },
-  "generado": "2026-11-27T17:30:59.271017+00:00",
+  "generado": "2026-11-27T17:55:38.585078+00:00",
   "version": 1
 }

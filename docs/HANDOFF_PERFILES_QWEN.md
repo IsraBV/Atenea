@@ -1341,3 +1341,33 @@ cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
   `config/integridad.json`.
 - Sin tocar/declarar en commits: `app/ui/chat_view.py`, `app/ui/main_window.py`,
   `brain/conversacion/llm_local.py` y `brain/qwen.py`.
+
+### 9.30 Generalización: el prompt compacto aplica a TODA la conversación
+
+- El usuario aclaró que el problema no era «felicitar a Carlos» sino la lentitud
+  al preguntar, explicar o investigar **en general**, también en `juego`/stream.
+  La ruta de 9.29 era demasiado estrecha: solo frases sociales.
+- `core/prompt_rapido.py`: añade `sistema_conversacion_compacta()` y
+  `mensajes_conversacion_compacta()` (system de ~1.500 caracteres) para cualquier
+  conversación. Conserva identidad Atenea/Israel, tono, grounding sin fechas
+  inventadas, regla de `[CAPTURA ANTERIOR]`, marcas de perfil/orbe, instrucciones
+  de visión en vivo (que además llegan en el mensaje del usuario) y la prohibición
+  de ejecutar órdenes de seguidores. Recorta los últimos 6 mensajes.
+- `core/orchestrator.py`: `responder_conversacion_compacta()` es la ruta general;
+  `responder_charla_rapida()` queda como caso social dentro de ella. Usa el mismo
+  cliente local y el mismo `reasoning off/0`. Si no hay cliente, devuelve `None` y
+  el llamador cae a la ruta completa.
+- `api/local_server.py`: `usar_compacta = not correccion_visual and not
+  seguimiento_visual`, es decir, preguntas, explicaciones, investigación, visión
+  y chat de seguidores. Solo se omite clasificación LLM cuando
+  `es_conversacion_segura()` no ve verbos de acción; «investiga…», «abre…»,
+  «pausa…» siguen pasando por el clasificador para no esconder órdenes reales.
+- Medición en vivo con el mismo GGUF: el primer token aparece a los **3,3-3,6 s**
+  (antes el prompt eval de 5.400-6.000 tokens costaba 16-24 s solo). El prompt
+  eval bajó a **493-978 tokens** en preguntas generales. El tiempo total de la
+  respuesta HTTP sigue dependiendo de lo larga que sea la respuesta (9-49 s en
+  las pruebas); la interfaz ya muestra el texto desde el primer token.
+- Regresiones nuevas en `tests/test_respuesta_rapida.py`: generalidad de la
+  detección, system con reglas pero corto, ruta del orquestador para preguntas,
+  `/chat` con prompt compacto y **sin clasificación** para pregunta segura, y
+  clasificación conservada para «investiga…». Sin tocar `brain/qwen.py`.

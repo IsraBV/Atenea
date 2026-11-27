@@ -209,10 +209,34 @@ class Orquestador:
         origen_voz: bool = False,
         conversacion_actual: str = "",
     ) -> tuple[str, str] | None:
-        """Charla social breve: mismo modelo, prompt corto, menos prefill.
+        """Charla social breve: mismo modelo, prompt corto, menos prefill."""
+        return self.responder_conversacion_compacta(
+            texto,
+            historial=historial,
+            origen_voz=origen_voz,
+            conversacion_actual=conversacion_actual,
+            solo_charla=True,
+        )
 
-        Devuelve ``None`` cuando el cerebro local no puede atenderla, para que
-        el llamador use la ruta conversacional completa como respaldo.
+    def responder_conversacion_compacta(
+        self,
+        texto: str,
+        *,
+        imagenes: list[str] | None = None,
+        contexto_proyecto: str = "",
+        historial: list[dict[str, str]] | None = None,
+        origen_voz: bool = False,
+        conversacion_actual: str = "",
+        pregunta_usuario: str = "",
+        es_seguidores: bool = False,
+        solo_charla: bool = False,
+        max_tokens_texto: int | None = None,
+    ) -> tuple[str, str] | None:
+        """Conversación general con system compacto y el mismo cliente local.
+
+        Aplica a preguntas, explicaciones e investigación por igual: no es un
+        atajo para una frase concreta. Devuelve ``None`` si el cerebro local no
+        puede atenderla, para que el llamador use la ruta completa como respaldo.
         """
         from core import prompt_rapido
 
@@ -230,20 +254,39 @@ class Orquestador:
         detalle = getattr(cerebro, "_texto_respuesta_detalle", None)
         if not callable(detalle):
             return None
-        mensajes = prompt_rapido.mensajes_charla_rapida(
-            texto,
-            historial,
-            origen_voz=origen_voz,
-            conversacion_actual=conversacion_actual,
-        )
+
+        if solo_charla:
+            mensajes = prompt_rapido.mensajes_charla_rapida(
+                texto,
+                historial,
+                origen_voz=origen_voz,
+                conversacion_actual=conversacion_actual,
+            )
+        else:
+            mensajes = prompt_rapido.mensajes_conversacion_compacta(
+                texto,
+                historial,
+                imagenes=imagenes,
+                contexto_proyecto=contexto_proyecto,
+                origen_voz=origen_voz,
+                conversacion_actual=conversacion_actual,
+                pregunta_usuario=pregunta_usuario,
+                es_seguidores=es_seguidores,
+            )
+
         if origen_voz:
             try:
                 tope = int(getattr(cfg, "max_tokens_voz", 512) or 512)
             except (TypeError, ValueError):
                 tope = 512
             max_tokens = max(32, min(512, tope))
+        elif max_tokens_texto is not None:
+            max_tokens = max(128, int(max_tokens_texto))
         else:
-            max_tokens = 450
+            try:
+                max_tokens = max(128, int(getattr(cfg, "max_tokens", 3500) or 3500))
+            except (TypeError, ValueError):
+                max_tokens = 3500
         try:
             temp = float(getattr(cfg, "temperatura", 0.70) or 0.70)
         except (TypeError, ValueError):
