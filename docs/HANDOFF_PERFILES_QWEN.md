@@ -1175,3 +1175,8 @@ cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
   chat, `historial_dentro_del_contexto()` devuelve 2 (resumen + último verbatim)
   y `comprimido: True`; el segundo chat largo respondió sin fallback con 6486
   tokens de prompt y `truncated = 0`.
+- Confirmación final ya con el log visible: `/chat` con `chat_id` del historial
+  largo → `ok:true`, `mensaje:"OK"`, sin fallback; `servidor.err.log` registra
+  `Historial comprimido por contexto: 12 -> 4 mensajes` y el motor evalúa solo
+  300 tokens por reutilización de caché (`truncated = 0`). Un solo `llama-server`
+  en 1234, sin duplicados.
