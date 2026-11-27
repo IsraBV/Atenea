@@ -1516,11 +1516,13 @@ def crear_app(
         # se entrega a las UIs se atenúa en _audio_para_ui. No se escala aquí
         # para no atenuar dos veces la misma muestra.
         b64 = str(res.get("audio_b64") or "")
+        _log_audio(f"_sintetizar: b64={len(b64)} reproducir_local={reproducir_local}")
         if b64:
             try:
-                _discord_enviar(b64)
-            except Exception:
-                pass
+                enviado = _discord_enviar(b64)
+                _log_audio(f"_sintetizar: discord_enviar={enviado}")
+            except Exception as exc:
+                _log_audio(f"_sintetizar: error={type(exc).__name__}:{str(exc)[:120]}")
         return b64, str(res.get("formato", "wav"))
 
     def _audio_para_ui(audio_b64: str) -> str:
@@ -1532,6 +1534,21 @@ def crear_app(
         return tts_local.aplicar_volumen_wav(
             audio_b64, config_panel.leer_voz(base_config)
         )
+
+    _ruta_log_audio = (
+        Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local")))
+        / "Atenea"
+        / "discord_audio.log"
+    )
+
+    def _log_audio(mensaje: str) -> None:
+        """Traza local del audio hacia Discord; nunca guarda token ni texto."""
+        try:
+            _ruta_log_audio.parent.mkdir(parents=True, exist_ok=True)
+            with _ruta_log_audio.open("a", encoding="utf-8") as archivo:
+                archivo.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {mensaje}\n")
+        except Exception:
+            pass
 
     _ultimo_audio_discord: list[float] = [0.0]
 
@@ -1570,17 +1587,21 @@ def crear_app(
     def _discord_enviar(audio_b64: str) -> bool:
         """Enruta el TTS al canal de voz de Discord cuando Atenea está dentro."""
         if not audio_b64:
+            _log_audio("_discord_enviar: sin audio")
             return False
         gestor = _gestor_discord()
         if not gestor.estado().get("conectado"):
+            _log_audio("_discord_enviar: bot desconectado")
             return False
         try:
             wav = base64.b64decode(_audio_para_ui(audio_b64))
             ok = bool(gestor.hablar(wav))
+            _log_audio(f"_discord_enviar: hablar={ok} wav={len(wav)}")
             if ok:
                 _ultimo_audio_discord[0] = time.time()
             return ok
-        except Exception:
+        except Exception as exc:
+            _log_audio(f"_discord_enviar: error={type(exc).__name__}:{str(exc)[:120]}")
             return False
 
     def _acuse_en_segundo_plano(pid: str, texto: str, reproducir_local: bool = False) -> None:
@@ -1616,22 +1637,27 @@ def crear_app(
             try:
                 from app.voz import tts_local
 
+                _log_audio(f"resp2: inicio pid={pid} chars={len(texto)}")
                 if progreso.cancelado(pid):
+                    _log_audio("resp2: cancelado al inicio")
                     return
                 oraciones = tts_local.dividir_en_oraciones(texto)
                 if not oraciones:
                     oraciones = [texto]
+                _log_audio(f"resp2: oraciones={len(oraciones)}")
                 for oracion in oraciones:
                     if progreso.cancelado(pid):
+                        _log_audio("resp2: cancelado en oracion")
                         break
                     b64, fmt = _sintetizar(oracion, reproducir_local=reproducir_local, emocion=emocion)
+                    _log_audio(f"resp2: sintetizado b64={len(b64)}")
                     if b64 and not progreso.cancelado(pid):
                         progreso.emitir(
                             "audio", "", pid=pid, audio_b64=_audio_para_ui(b64),
                             formato=fmt, ack=False,
                         )
-            except Exception:
-                pass
+            except Exception as exc:
+                _log_audio(f"resp2: error={type(exc).__name__}:{str(exc)[:120]}")
             finally:
                 progreso.finalizar(pid)
                 _audio_diferido.discard(pid)
@@ -2102,22 +2128,23 @@ def crear_app(
             voz = config_panel.leer_voz(base_config)
             if bool(voz.get("tts_habilitado")) and respuesta:
                 try:
-                    from app.voz import tts_local
                     texto_hablar = _texto_para_hablar(respuesta, peticion.origen_voz)
-                    tts_res = tts_local.hablar(
-                        texto_hablar,
-                        voz_nombre=str(voz.get("tts_voz") or ""),
-                        velocidad=int(voz.get("tts_velocidad") or 0),
-                        reproducir_local=False,
-                        emocion=emo_resp,
+                    b64, fmt = _sintetizar(
+                        texto_hablar, reproducir_local=False, emocion=emo_resp
                     )
-                    if tts_res.get("audio_b64"):
-                        r["audio_b64"] = tts_local.aplicar_volumen_wav(
-                            tts_res["audio_b64"], voz
-                        )
-                        r["formato"] = tts_res.get("formato", "wav")
-                except Exception:
-                    pass
+                    if b64:
+                        audio_ui = _audio_para_ui(b64)
+                        r["audio_b64"] = audio_ui
+                        r["formato"] = fmt
+                        if pid:
+                            progreso.emitir(
+                                "audio", "", pid=pid, audio_b64=audio_ui,
+                                formato=fmt, ack=False,
+                            )
+                except Exception as exc:
+                    _log_audio(
+                        f"chat_conversacion: error={type(exc).__name__}:{str(exc)[:120]}"
+                    )
             return r
 
         afirmaciones = {
@@ -2167,21 +2194,18 @@ def crear_app(
                 voz = config_panel.leer_voz(base_config)
                 if bool(voz.get("tts_habilitado")) and msg_ej:
                     try:
-                        from app.voz import tts_local
-                        tts_res = tts_local.hablar(
-                            msg_ej,
-                            voz_nombre=str(voz.get("tts_voz") or ""),
-                            velocidad=int(voz.get("tts_velocidad") or 0),
+                        b64, fmt = _sintetizar(
+                            _texto_para_hablar(msg_ej, peticion.origen_voz),
                             reproducir_local=False,
                             emocion=d.get("emocion"),
                         )
-                        if tts_res.get("audio_b64"):
-                            d["audio_b64"] = tts_local.aplicar_volumen_wav(
-                                tts_res["audio_b64"], voz
-                            )
-                            d["formato"] = tts_res.get("formato", "wav")
-                    except Exception:
-                        pass
+                        if b64:
+                            d["audio_b64"] = _audio_para_ui(b64)
+                            d["formato"] = fmt
+                    except Exception as exc:
+                        _log_audio(
+                            f"chat_confirmacion: error={type(exc).__name__}:{str(exc)[:120]}"
+                        )
                 return d
             except Exception:
                 pass

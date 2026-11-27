@@ -216,12 +216,17 @@ class _CapturadorErrorVoz(logging.Handler):
 
     def emit(self, record: logging.LogRecord) -> None:
         mensaje = record.getMessage()
-        if "4006" not in mensaje:
-            return
-        self._gestor._ultimo_error = (
-            "Discord rechazó la voz (4006) en esta región. "
-            "Cambia la región del canal de voz a Rotterdam o Japón y vuelve a conectar."
-        )
+        if "4006" in mensaje:
+            self._gestor._ultimo_error = (
+                "Discord rechazó la voz (4006) en esta región. "
+                "Cambia la región del canal de voz a Rotterdam o Japón y vuelve a conectar."
+            )
+        elif "4021" in mensaje or "ratelimited" in mensaje.lower():
+            self._gestor._ultimo_error = (
+                "Discord limitó las conexiones de voz (4021). "
+                "Espera 1-2 minutos y vuelve a pulsar Discord: ON."
+            )
+            self._gestor._al_desconectado()
 
 
 class GestorVozDiscord:
@@ -273,6 +278,14 @@ class GestorVozDiscord:
             "error": self._ultimo_error,
         }
 
+    def _al_desconectado(self) -> None:
+        """Descarta el VoiceClient muerto cuando Discord cierra la sesión."""
+        with self._lock:
+            self._vc = None
+            self._oyente = None
+            self._buffers.clear()
+            self._silencio.clear()
+
     # ---------- ciclo de vida ----------
 
     def iniciar(self) -> bool:
@@ -296,6 +309,18 @@ class GestorVozDiscord:
                 class _Bot(discord.Client):
                     async def on_ready(self) -> None:
                         gestor._al_listo()
+
+                    async def on_voice_state_update(
+                        self, member: Any, before: Any, after: Any
+                    ) -> None:
+                        yo = getattr(self.user, "id", None)
+                        if yo is None or int(getattr(member, "id", -1)) != int(yo):
+                            return
+                        if (
+                            getattr(before, "channel", None) is not None
+                            and getattr(after, "channel", None) is None
+                        ):
+                            gestor._al_desconectado()
 
                 # Sin `guilds`, discord.py no cachea los servidores y `on_ready`
                 # ve `client.guilds == []` aunque el bot ya esté invitado.
@@ -330,13 +355,10 @@ class GestorVozDiscord:
                 return False
 
     def _al_listo(self) -> None:
+        # Solo guardamos el loop. La conexión la pide explícitamente el dock o
+        # un endpoint: auto-conectar aquí duplicaba handshakes y disparaba el
+        # rate limit 4021 de Discord al arrancar.
         self._loop = asyncio.get_running_loop()
-        canal = str(leer_config().get("canal_id") or "").strip()
-        if canal:
-            try:
-                asyncio.create_task(self._unir(canal))
-            except Exception:
-                pass
 
     def detener(self) -> None:
         cliente, loop = self._client, self._loop
@@ -408,6 +430,21 @@ class GestorVozDiscord:
     def conectar(self, canal_id: str = "") -> dict[str, Any]:
         if not self._activo and not self.iniciar():
             return {"ok": False, "error": self._ultimo_error}
+        # Si ya estamos en el canal pedido, no repetir el handshake: cada
+        # `change_voice_state` cuenta para el límite de voz de Discord.
+        if self.estado().get("conectado"):
+            actual = str(getattr(getattr(self._vc, "channel", None), "id", "") or "")
+            if not str(canal_id or "").strip() or str(canal_id).strip() == actual:
+                servidor = str(
+                    getattr(getattr(getattr(self._vc, "channel", None), "guild", None), "name", "")
+                    or ""
+                )
+                return {
+                    "ok": True,
+                    "canal": self._canal_actual,
+                    "id": actual,
+                    "servidor": servidor,
+                }
         # Espera corta a que el gateway entregue los GUILD_CREATE; sin esto,
         # `on_ready` puede dispararse antes de que `client.guilds` esté lleno.
         for _ in range(40):
@@ -430,8 +467,9 @@ class GestorVozDiscord:
 
         cliente = self._client
         canal = None
-        if canal_id.strip().isdigit():
-            canal = cliente.get_channel(int(canal_id.strip()))
+        objetivo = canal_id.strip() or str(leer_config().get("canal_id") or "").strip()
+        if objetivo.isdigit():
+            canal = cliente.get_channel(int(objetivo))
         if canal is None:
             candidatos = [
                 c

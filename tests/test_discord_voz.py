@@ -244,3 +244,91 @@ def test_esperar_vc_no_finge_conexion_cuando_falla_el_handshake():
 
     gestor = discord_voz.GestorVozDiscord()
     assert asyncio.run(gestor._esperar_vc(VCFalsa(), segundos=0.05)) is False
+
+
+def test_arranque_no_auto_conecta_al_canal_guardado(monkeypatch: pytest.MonkeyPatch):
+    gestor = discord_voz.GestorVozDiscord()
+    monkeypatch.setattr(discord_voz, "leer_config", lambda: {"canal_id": "123"})
+
+    vistos: list[str] = []
+
+    async def no_unir(self: Any, canal_id: str) -> dict[str, Any]:
+        vistos.append(canal_id)
+        return {"ok": True}
+
+    monkeypatch.setattr(discord_voz.GestorVozDiscord, "_unir", no_unir)
+
+    async def escena() -> None:
+        gestor._al_listo()
+
+    asyncio.run(escena())
+    assert vistos == []
+
+
+def test_rate_limit_4021_se_hace_visible_y_limpia_el_voice_client():
+    gestor = discord_voz.GestorVozDiscord()
+    gestor._vc = object()
+    registro = logging.LogRecord(
+        "discord.voice_state",
+        logging.WARNING,
+        "",
+        0,
+        "We are being ratelimited while trying to connect to voice. Disconnecting...",
+        (),
+        None,
+    )
+    discord_voz._CapturadorErrorVoz(gestor).emit(registro)
+    assert "4021" in gestor._ultimo_error
+    assert "Espera" in gestor._ultimo_error
+    assert gestor._vc is None
+
+
+def test_chat_conversacion_envia_el_tts_al_canal(cliente_discord, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """La rama de charla de /chat también debe hablar por Discord, no solo /voz/hablar."""
+    from core.audit_log import RegistroAuditoria
+    from core.orchestrator import Orquestador
+    from core.permissions import Config, Permisos
+    from core.schemas import Propuesta
+    from app.voz import tts_local
+
+    _, _, gestor, _ = cliente_discord
+    gestor.conectar()
+
+    class Cerebro:
+        def interpretar(self, texto: str) -> Propuesta:
+            return Propuesta(accion="conversacion", parametros={"texto": texto})
+
+        def conversar_detalle(self, texto: str, **_kwargs: Any):
+            return {"texto": "hola", "pensamiento": "", "metricas": {}}
+
+    orq = Orquestador(
+        permisos=Permisos(Config(modo_estricto=False, internet_habilitado=False)),
+        auditoria=RegistroAuditoria(tmp_path / "auditoria.jsonl"),
+        cerebro=Cerebro(),
+        ejecutor=lambda *_args, **_kwargs: "",
+        origen="api",
+    )
+    wav = base64.b64encode(b"WAV-DE-PRUEBA").decode("ascii")
+    monkeypatch.setattr(
+        tts_local,
+        "hablar",
+        lambda *_args, **_kwargs: {"audio_b64": wav, "formato": "wav"},
+    )
+    (tmp_path / "settings.toml").write_text(
+        "[voz]\ntts_habilitado = true\ntts_voz = 'VoiceLab-Atenea'\n",
+        encoding="utf-8",
+    )
+
+    client = TestClient(crear_app(orquestador=orq, token="discord-test", dir_config=tmp_path))
+    cab = {"X-Atenea-Token": "discord-test"}
+    pid = "p-discord-chat"
+    r = client.post(
+        "/chat",
+        json={"texto": "hola", "progreso_id": pid, "origen_voz": True},
+        headers=cab,
+    )
+    assert r.status_code == 200
+    assert r.json()["mensaje"] == "hola"
+    assert gestor.enviados == [b"WAV-DE-PRUEBA"]
+    eventos = client.get(f"/chat/progreso/{pid}?desde=0", headers=cab).json()["eventos"]
+    assert any(e.get("tipo") == "audio" for e in eventos)

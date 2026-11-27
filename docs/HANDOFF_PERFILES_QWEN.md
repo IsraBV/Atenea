@@ -1394,9 +1394,9 @@ cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
      endpoint Dallas `dfw07` falla de forma conocida) y vuelve a conectar.
 - Hablar: el WAV del TTS se convierte a PCM 48 kHz estéreo y se reproduce como
   audio del bot (`vc.play`), con indicador de «hablando» en Discord. El hook está
-  en `_sintetizar()` y en `/voz/hablar`, así que llega tanto a `/chat` como a las
-  respuestas por voz y a `/discord/decir`. Se aplica una sola vez
-  `tts_volumen` antes de enviar.
+  en `_sintetizar()`, en las ramas de conversación/confirmación de `/chat`, en
+  `/voz/hablar` y en `/discord/decir`. Se aplica una sola vez `tts_volumen`
+  antes de enviar.
 - Escuchar: se registra `add_socket_listener` en la conexión de voz, se quita
   RTP/transporte (xsalsa/AEAD), se descifra DAVE (E2EE de Discord) probando los
   usuarios del grupo y se decodifica Opus a 16 kHz mono para faster-whisper.
@@ -1429,3 +1429,16 @@ cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
   `discord.voice_state` / `discord.voice_client` traduce el 4006 al mismo
   mensaje en `/discord/estado`. El timeout de conexión subió a 60 s para los 5
   reintentos internos de discord.py.
+- Cuarta corrección en vivo: con la región **US Central** (`c-ord15`) el
+  handshake termina (`Voice connection complete`) y desaparece el 4006, pero
+  Discord cerró la sesión con `4021` (rate limit de voz) porque `_al_listo()`
+  auto-conectaba usando el `canal_id` guardado y además se conectaba desde el
+  dock/endpoint. Ahora el arranque **no auto-conecta**: la conexión es siempre
+  explícita, `conectar()` no repite handshake si ya está en el canal pedido y
+  `on_voice_state_update` limpia el VoiceClient muerto. El 4021 se muestra en
+  `/discord/estado` con la instrucción de esperar 1-2 minutos.
+- Quinta corrección en vivo: la rama de conversación de `/chat` sintetizaba con
+  `tts_local.hablar()` directo, sin pasar por `_sintetizar()`, así que el WAV no
+  llegaba a Discord y con `progreso_id` no aparecía el evento `audio`. Ahora esa
+  rama (y la de confirmación) usan `_sintetizar()`: el audio se enruta al canal
+  y también se publica en el bus de progreso para el overlay y el chat nativo.
