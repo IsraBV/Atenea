@@ -1269,3 +1269,17 @@ cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
 - Sin tocar (decisión del usuario, quedan fuera de los commits):
   `app/ui/chat_view.py`, `app/ui/main_window.py`,
   `brain/conversacion/llm_local.py` y `brain/qwen.py`.
+
+### 9.27 Fallback de «siguiente canción» en vivo
+
+- Al verificar en vivo tras el reinicio, `siguiente canción` devolvía
+  `Error al ejecutar control_multimedia: function 'GetCurrentThreadId' not found`.
+  La regresión de `d069965` pasaba porque sustituía `_tecla_en_ventana`, así que
+  nunca ejercitaba la función real.
+- Causa: `GetCurrentThreadId` pertenece a `kernel32`, no a `user32`. El error
+  ocurría antes del `try`, por lo que `_tecla_en_ventana` nunca podía devolver
+  `False` para seguir con el fallback global/APPCOMMAND.
+- `skills/multimedia.py`: se obtiene el hilo de `ctypes.windll.kernel32`.
+  `tests/test_multimedia.py` añade una regresión que sustituye `windll` por un
+  doble y comprueba el `AttachThreadInput` de ida y vuelta y la tecla enviada.
+  Suite completa `pytest -q` en verde.

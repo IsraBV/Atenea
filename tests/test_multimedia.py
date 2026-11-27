@@ -329,6 +329,57 @@ def test_con_video_abierto_no_lanza_tecla_global_y_lo_dice(monkeypatch):
     assert "afectar" not in mensaje.lower()
 
 
+def test_tecla_en_ventana_usa_kernel32_para_el_hilo(monkeypatch):
+    """GetCurrentThreadId no está en user32; sin esto el fallback nunca corre."""
+    import ctypes
+    import sys
+    from types import SimpleNamespace
+
+    if sys.platform != "win32":
+        pytest.skip("la ruta real solo existe en Windows")
+
+    adjuntado: list[tuple[int, int, bool]] = []
+    teclas: list[int] = []
+
+    class _Kernel32:
+        @staticmethod
+        def GetCurrentThreadId():
+            return 1234
+
+    class _User32:
+        @staticmethod
+        def GetWindowThreadProcessId(hwnd, pid):
+            return 5678
+
+        @staticmethod
+        def ShowWindow(hwnd, cmd):
+            return 1
+
+        @staticmethod
+        def AttachThreadInput(origen, destino, adjuntar):
+            adjuntado.append((origen, destino, bool(adjuntar)))
+            return 1
+
+        @staticmethod
+        def SetForegroundWindow(hwnd):
+            return 1
+
+        @staticmethod
+        def BringWindowToTop(hwnd):
+            return 1
+
+    monkeypatch.setattr(
+        ctypes, "windll", SimpleNamespace(user32=_User32, kernel32=_Kernel32), raising=False
+    )
+    monkeypatch.setattr(multimedia, "_foreground_hwnd", lambda: 0)
+    monkeypatch.setattr(multimedia, "_enviar_tecla", teclas.append)
+    monkeypatch.setattr(multimedia.time, "sleep", lambda *_args: None)
+
+    assert multimedia._tecla_en_ventana(42, 0xB0) is True
+    assert teclas == [0xB0]
+    assert adjuntado == [(1234, 5678, True), (1234, 5678, False)]
+
+
 def test_schema_normaliza_objetivo_multimedia():
     assert ParamControlMultimedia(accion="pausar", app="música").app == "spotify"
     assert ParamControlMultimedia(accion="pausar", app="YouTube").app == "video"

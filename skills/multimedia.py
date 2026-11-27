@@ -80,7 +80,9 @@ def _tecla_en_ventana(hwnd: int, codigo: int) -> bool:
 
     user32 = ctypes.windll.user32  # type: ignore[attr-defined]
     anterior = _foreground_hwnd()
-    hilo_actual = int(user32.GetCurrentThreadId())
+    # GetCurrentThreadId vive en kernel32, no en user32: pedírselo a user32
+    # lanza AttributeError y el fallback determinista nunca llega a ejecutarse.
+    hilo_actual = int(ctypes.windll.kernel32.GetCurrentThreadId())  # type: ignore[attr-defined]
     pid = wintypes.DWORD()
     hilo_destino = int(user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid)))
     adjunto = False
