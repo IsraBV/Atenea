@@ -107,6 +107,6 @@ def test_las_vistas_se_construyen_y_guardan_notas_en_local(tmp_path, monkeypatch
     assert "conectado" in estado["obs"] and "Juego / Pantalla" in estado["obs"]
     assert estado["escenas"] == 3
     assert estado["chat"] == "Luis: hola Atenea"
-    assert estado["rutinas"] == 4
+    assert estado["rutinas"] == len(views_panel.RUTINAS)
     assert estado["notas"] == 1 and "Nota de prueba local" in estado["archivo"]
     assert estado["notas_tras_borrar"] == 0

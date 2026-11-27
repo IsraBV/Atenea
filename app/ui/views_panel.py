@@ -45,10 +45,66 @@ from app.ui.theme import (
 from app.ui.widgets import PillBadge, PuenteHilos, etiqueta_seccion
 
 RUTINAS: tuple[tuple[str, str, str, str], ...] = (
-    ("Iniciar Directo", "Atenea, empezamos directo", "Abre OBS, escena de bienvenida y silencia apps secundarias.", "rocket"),
-    ("Modo Stream", "Modo stream", "Abre OBS Studio, Spotify y NohBoard para iniciar el directo.", "broadcast"),
-    ("Pausa / Volvemos", "Pausa de 5 minutos", "Cambia a escena BRB y pone música lofi en Spotify.", "coffee"),
-    ("Cierre de Directo", "Terminamos directo", "Guarda repetición, apaga el stream y despide por voz.", "flag"),
+    (
+        "Modo Juego / Game Mode",
+        "Activa el modo juego",
+        "Optimiza VRAM y CPU para tu partida, pausa animaciones secundarias y activa overlay exclusivo por tecla.",
+        "gamepad",
+    ),
+    (
+        "Modo Stream",
+        "Modo stream",
+        "Abre OBS Studio, Spotify y NohBoard desde tu carpeta configurada para preparar el directo.",
+        "broadcast",
+    ),
+    (
+        "Iniciar Directo",
+        "Atenea, empezamos directo",
+        "Abre OBS, cambia a escena de bienvenida y silencia aplicaciones secundarias.",
+        "rocket",
+    ),
+    (
+        "Pausa / Volvemos",
+        "Pausa de 5 minutos",
+        "Cambia a escena BRB en OBS y pone música lofi relajante en Spotify.",
+        "coffee",
+    ),
+    (
+        "Cierre de Directo",
+        "Terminamos directo",
+        "Guarda repetición, apaga la transmisión en OBS y se despide de la audiencia por voz.",
+        "flag",
+    ),
+    (
+        "Modo Trabajo / Enfoque",
+        "Activa el modo trabajo",
+        "Restaura la máxima velocidad del cerebro local MoE y enfoca recursos para desarrollo y tareas.",
+        "brain",
+    ),
+    (
+        "Descanso / Noche",
+        "Buenas noches Atenea",
+        "Atenúa la esfera, suspende la escucha activa y reduce el volumen general del sistema.",
+        "sparkles",
+    ),
+    (
+        "Lectura de Pantalla",
+        "Mira mi pantalla y dime qué ves",
+        "Captura los monitores autorizados y describe lo que ocurre con visión por computadora.",
+        "eye",
+    ),
+    (
+        "Optimizar Recursos",
+        "Limpia memoria y caché",
+        "Libera memoria RAM y VRAM residual no utilizada por procesos en segundo plano.",
+        "refresh",
+    ),
+    (
+        "Chat con Seguidores",
+        "Lee el chat de seguidores",
+        "Sintoniza el chat en vivo en la pantalla LG y lee comentarios destacados de la transmisión.",
+        "discord",
+    ),
 )
 
 RECORDATORIOS: tuple[tuple[str, str, str], ...] = (

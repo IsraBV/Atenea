@@ -2339,7 +2339,11 @@ class OverlayLocal:
         def tick_perfil() -> None:
             if self._stop.is_set():
                 return
-            en_juego = self._perfil_solicitado == perfiles_qwen.JUEGO
+            try:
+                self._perfil_solicitado = perfiles_qwen.nombre_activo()
+            except Exception:
+                pass
+            en_juego = (self._perfil_solicitado == perfiles_qwen.JUEGO) or bool(perfiles_qwen.estado().get("en_juego", False))
             texto = self._texto_perfil()
             if self._qt_dock is not None:
                 try:
@@ -2384,10 +2388,31 @@ class OverlayLocal:
                     return
                 modo_lectura = bool(getattr(self, "_vision_lectura_oculta", False))
                 bloquear_juegos = bool(self._cfg("overlay_bloquear_juegos", True))
-                if bloquear_juegos and self._es_juego_o_cursor_capturado():
-                    if self._target_visible:
-                        self._ocultar_dock()
-                    root.after(200, tick)
+                modo_juego = (
+                    self._perfil_solicitado == perfiles_qwen.JUEGO
+                    or bool(perfiles_qwen.estado().get("en_juego", False))
+                    or (bloquear_juegos and self._es_juego_o_cursor_capturado())
+                )
+
+                ahora = time.time()
+                hablando_o_respondiendo = (
+                    self._grabando_voz
+                    or self._voz_activa
+                    or (ahora < getattr(self, "_fin_voz_activa", 0.0))
+                    or getattr(self, "_procesando_voz", False)
+                ) and not modo_lectura
+
+                # En modo juego, el dock ÚNICAMENTE se muestra si se presiona la tecla programada
+                # para desbloquear el micrófono (mientras graba, procesa o responde por voz).
+                # No se muestra jamás por proximidad o hover del cursor para no interrumpir la partida.
+                if modo_juego:
+                    if hablando_o_respondiendo:
+                        self._ultimo_tiempo_dentro = ahora
+                        self._mostrar_dock()
+                    else:
+                        if self._target_visible:
+                            self._ocultar_dock()
+                    root.after(60, tick)
                     return
 
                 sw, sh = _obtener_dimensiones_pantalla(root)
