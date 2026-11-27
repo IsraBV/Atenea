@@ -38,7 +38,7 @@ except Exception:
     pass
 
 from brain.documentos import EXTENSIONES, LIMITE_ARCHIVO_BYTES, extraer_texto
-from core import config_panel, progreso
+from core import config_panel, progreso, visual_grounding
 from core.ack import acuse_para
 from core.orchestrator import AccionInexistente, Orquestador, ParametrosInvalidos
 from core.permissions import DIR_CONFIG, cargar_config
@@ -1584,6 +1584,21 @@ def crear_app(
         imagenes = [img for img in (peticion.imagenes or []) if isinstance(img, str) and img.startswith("data:image/")]
         texto = str(peticion.texto or "").strip()
 
+        # Corrección explícita del usuario sobre una afirmación visual anterior
+        # (ej. "nunca abrí Valorant"). Se guarda como prioridad alta y se saca
+        # del historial que se manda al modelo para que no la repita.
+        correccion_visual = visual_grounding.detectar_correccion_visual(texto)
+        if correccion_visual:
+            try:
+                from memory.grounding import corregir
+
+                corregir(
+                    f"Tenía abierto o jugando {correccion_visual}.",
+                    f"Israel corrigió: nunca abrió {correccion_visual}.",
+                )
+            except Exception:  # nosec B110 - el grounding nunca tumba el chat
+                pass
+
         chat_obj = _resolver_chat(peticion)
         chat_id = chat_obj["id"]
         proyecto = chats.obtener_proyecto(chat_obj["proyecto_id"]) if chat_obj.get("proyecto_id") else None
@@ -1706,6 +1721,11 @@ def crear_app(
             except Exception:
                 pass
 
+        sin_captura_nueva = not imagenes and not contexto_pantallas and not es_captura_overlay
+        seguimiento_visual = sin_captura_nueva and visual_grounding.es_seguimiento_sin_captura(
+            texto, ultimo_asistente
+        )
+
         # guarda mensaje usuario
         meta_u: dict[str, Any] = {}
         if imagenes:
@@ -1733,6 +1753,8 @@ def crear_app(
         p_cand = None
         nivel_cand = None
         if peticion.es_chat_seguidores:
+            es_orden_accion = False
+        elif correccion_visual or seguimiento_visual:
             es_orden_accion = False
         elif texto:
             try:
@@ -1786,6 +1808,17 @@ def crear_app(
                     )
             if contexto_proyecto:
                 prompt_img = f"Contexto del proyecto:\n{contexto_proyecto}\n\n{prompt_img}"
+            if (
+                sin_captura_nueva
+                and not correccion_visual
+                and ultimo_asistente
+                and re.search(
+                    r"\b(?:veo|vi|pantalla|monitor|juego|jugando|abierto|men[uú]|partida)\b",
+                    ultimo_asistente,
+                    re.IGNORECASE,
+                )
+            ):
+                prompt_img += "\n\n" + visual_grounding.instruccion_sin_captura()
             if pid:
                 progreso.registrar_paso(pid, f"Analyzed user prompt ({len(texto)} chars)", "search")
                 if imagenes or contexto_pantallas:
@@ -1807,80 +1840,100 @@ def crear_app(
                     h for h in historial
                     if not any(k in h.get("content", "").lower() for k in ("enverdeado", "tienes spotify abierto", "discord corriendo", "playlist \"banda\""))
                 ]
+            if correccion_visual:
+                hist_filtrado = visual_grounding.historial_sin_reclamo(
+                    hist_filtrado, correccion_visual
+                )
+            elif sin_captura_nueva and historial:
+                hist_filtrado = visual_grounding.marcar_historial_visual_antiguo(hist_filtrado)
             if pid and progreso.cancelado(pid):
                 return {"ok": False, "cancelado": True, "mensaje": "Generación cancelada."}
-            # Si el prompt se acerca al contexto del modelo, se comprime antes
-            # de inferir: resumen de lo importante + últimos mensajes. Nunca se
-            # espera al 400 que antes se disfrazaba de "modelo no activo".
-            texto_para_contexto = "\n".join(
-                str(parte)
-                for parte in (prompt_img or texto, conversacion_actual, contexto_proyecto)
-                if parte
-            )
-            hist_para_modelo, _hubo_compresion = historial_dentro_del_contexto(
-                hist_filtrado,
-                texto=texto_para_contexto,
-                dir_config=base_config,
-                origen_voz=bool(peticion.origen_voz),
-            )
-            # Un cambio de perfil (por ejemplo, Modo Juego) puede dejar el motor
-            # caído. Se reutiliza el único llama-server; nunca se levanta uno
-            # nuevo si ya hay otro cargando el mismo GGUF.
-            if not os.environ.get("PYTEST_CURRENT_TEST"):
-                try:
-                    from app.desktop_app import asegurar_modelo_para_uso
+            respuesta = ""
+            pensamiento = ""
+            tokens_por_segundo = None
+            if correccion_visual:
+                # El usuario acaba de negar una afirmación visual anterior: no
+                # se le pide al modelo que la vuelva a evaluar ni a repetir.
+                respuesta = visual_grounding.respuesta_correccion_visual(correccion_visual)
+                if pid:
+                    progreso.registrar_paso(pid, "Discarding outdated visual claim", "think")
+            elif seguimiento_visual:
+                respuesta = visual_grounding.respuesta_seguimiento_sin_captura()
+                if pid:
+                    progreso.registrar_paso(pid, "No fresh capture; refusing live screen claim", "think")
+            else:
+                # Si el prompt se acerca al contexto del modelo, se comprime antes
+                # de inferir: resumen de lo importante + últimos mensajes. Nunca se
+                # espera al 400 que antes se disfrazaba de "modelo no activo".
+                texto_para_contexto = "\n".join(
+                    str(parte)
+                    for parte in (prompt_img or texto, conversacion_actual, contexto_proyecto)
+                    if parte
+                )
+                hist_para_modelo, _hubo_compresion = historial_dentro_del_contexto(
+                    hist_filtrado,
+                    texto=texto_para_contexto,
+                    dir_config=base_config,
+                    origen_voz=bool(peticion.origen_voz),
+                )
+                # Un cambio de perfil (por ejemplo, Modo Juego) puede dejar el motor
+                # caído. Se reutiliza el único llama-server; nunca se levanta uno
+                # nuevo si ya hay otro cargando el mismo GGUF.
+                if not os.environ.get("PYTEST_CURRENT_TEST"):
+                    try:
+                        from app.desktop_app import asegurar_modelo_para_uso
 
-                    if not asegurar_modelo_para_uso(esperar_segundos=60.0):
-                        if pid:
-                            progreso.registrar_paso(pid, "Reiniciando el modelo local...", "think")
-                except Exception:
-                    logger.warning("No se pudo comprobar el modelo local antes de responder", exc_info=True)
-            respuesta, pensamiento = orch.responder_conversacion_detalle(
-                prompt_img,
-                imagenes=imagenes,
-                contexto_proyecto=contexto_proyecto,
-                historial=hist_para_modelo,
-                origen_voz=peticion.origen_voz,
-                conversacion_actual=conversacion_actual,
-                pregunta_usuario=texto,
-            )
-            # Red de seguridad: si aun así el motor rechazó el contexto, se
-            # reintenta una sola vez con el historial reducido al resumen.
-            if (
-                str(respuesta or "").startswith("No pude responder con el modelo local.")
-                and not os.environ.get("PYTEST_CURRENT_TEST")
-            ):
-                try:
-                    hist_reducido, _ = historial_dentro_del_contexto(
-                        hist_filtrado,
-                        texto=texto_para_contexto,
-                        dir_config=base_config,
-                        origen_voz=bool(peticion.origen_voz),
-                        agresivo=True,
-                    )
-                    if hist_reducido != hist_para_modelo:
-                        logger.warning(
-                            "Contexto rechazado; se reintenta con el historial resumido"
+                        if not asegurar_modelo_para_uso(esperar_segundos=60.0):
+                            if pid:
+                                progreso.registrar_paso(pid, "Reiniciando el modelo local...", "think")
+                    except Exception:
+                        logger.warning("No se pudo comprobar el modelo local antes de responder", exc_info=True)
+                respuesta, pensamiento = orch.responder_conversacion_detalle(
+                    prompt_img,
+                    imagenes=imagenes,
+                    contexto_proyecto=contexto_proyecto,
+                    historial=hist_para_modelo,
+                    origen_voz=peticion.origen_voz,
+                    conversacion_actual=conversacion_actual,
+                    pregunta_usuario=texto,
+                )
+                # Red de seguridad: si aun así el motor rechazó el contexto, se
+                # reintenta una sola vez con el historial reducido al resumen.
+                if (
+                    str(respuesta or "").startswith("No pude responder con el modelo local.")
+                    and not os.environ.get("PYTEST_CURRENT_TEST")
+                ):
+                    try:
+                        hist_reducido, _ = historial_dentro_del_contexto(
+                            hist_filtrado,
+                            texto=texto_para_contexto,
+                            dir_config=base_config,
+                            origen_voz=bool(peticion.origen_voz),
+                            agresivo=True,
                         )
-                        respuesta, pensamiento = orch.responder_conversacion_detalle(
-                            prompt_img,
-                            imagenes=imagenes,
-                            contexto_proyecto=contexto_proyecto,
-                            historial=hist_reducido,
-                            origen_voz=peticion.origen_voz,
-                            conversacion_actual=conversacion_actual,
-                            pregunta_usuario=texto,
-                        )
-                except Exception:
-                    logger.warning("No se pudo reintentar con resumen", exc_info=True)
-            # Métricas del propio llamado (ContextVar): tok/s reales del modelo.
-            _met_llm = orch.metricas_llm_actuales()
-            _tps = _met_llm.get("tokens_por_segundo")
-            tokens_por_segundo = (
-                round(float(_tps), 1)
-                if isinstance(_tps, (int, float)) and not isinstance(_tps, bool) and float(_tps) > 0
-                else None
-            )
+                        if hist_reducido != hist_para_modelo:
+                            logger.warning(
+                                "Contexto rechazado; se reintenta con el historial resumido"
+                            )
+                            respuesta, pensamiento = orch.responder_conversacion_detalle(
+                                prompt_img,
+                                imagenes=imagenes,
+                                contexto_proyecto=contexto_proyecto,
+                                historial=hist_reducido,
+                                origen_voz=peticion.origen_voz,
+                                conversacion_actual=conversacion_actual,
+                                pregunta_usuario=texto,
+                            )
+                    except Exception:
+                        logger.warning("No se pudo reintentar con resumen", exc_info=True)
+                # Métricas del propio llamado (ContextVar): tok/s reales del modelo.
+                _met_llm = orch.metricas_llm_actuales()
+                _tps = _met_llm.get("tokens_por_segundo")
+                tokens_por_segundo = (
+                    round(float(_tps), 1)
+                    if isinstance(_tps, (int, float)) and not isinstance(_tps, bool) and float(_tps) > 0
+                    else None
+                )
             # Capturar [emocion: ...] y [orbe: ...] ANTES de sanitizar: si se
             # limpia primero, el detector solo ve serena y ella no puede
             # decidir su propio color.
