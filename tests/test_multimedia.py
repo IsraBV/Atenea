@@ -289,6 +289,46 @@ def test_siguiente_cancion_spotify_no_se_rinde_si_falla_api(monkeypatch):
     assert "no pude" not in mensaje.lower()
 
 
+def test_siguiente_cancion_sin_video_usa_tecla_global_si_falla_todo(monkeypatch):
+    """El escenario real: Spotify con ventana, sin video, API y foco fallidos."""
+    monkeypatch.setattr(multimedia, "_ventanas_media", lambda: [(11, "spotify.exe")])
+    monkeypatch.setattr(multimedia, "_foreground_hwnd", lambda: 999)
+    monkeypatch.setattr(multimedia, "_enviar_appcommand", lambda hwnd, cmd: False)
+    monkeypatch.setattr(multimedia, "_controlar_spotify_api", lambda accion: False)
+    monkeypatch.setattr(multimedia, "_tecla_en_ventana", lambda hwnd, codigo: False)
+    globales: list[int] = []
+    monkeypatch.setattr(multimedia, "_enviar_tecla", globales.append)
+
+    mensaje = multimedia.control_multimedia(
+        ParamControlMultimedia(accion="siguiente", app="spotify"), Permisos(Config())
+    )
+
+    assert globales == [0xB0]
+    assert "siguiente" in mensaje.lower()
+    assert "no pude" not in mensaje.lower()
+    assert "afectar" not in mensaje.lower()
+
+
+def test_con_video_abierto_no_lanza_tecla_global_y_lo_dice(monkeypatch):
+    monkeypatch.setattr(
+        multimedia, "_ventanas_media", lambda: [(11, "spotify.exe"), (22, "msedge.exe")]
+    )
+    monkeypatch.setattr(multimedia, "_foreground_hwnd", lambda: 999)
+    monkeypatch.setattr(multimedia, "_enviar_appcommand", lambda hwnd, cmd: False)
+    monkeypatch.setattr(multimedia, "_controlar_spotify_api", lambda accion: False)
+    monkeypatch.setattr(multimedia, "_tecla_en_ventana", lambda hwnd, codigo: False)
+    globales: list[int] = []
+    monkeypatch.setattr(multimedia, "_enviar_tecla", globales.append)
+
+    mensaje = multimedia.control_multimedia(
+        ParamControlMultimedia(accion="siguiente", app="spotify"), Permisos(Config())
+    )
+
+    assert globales == []
+    assert "no toqué el video" in mensaje
+    assert "afectar" not in mensaje.lower()
+
+
 def test_schema_normaliza_objetivo_multimedia():
     assert ParamControlMultimedia(accion="pausar", app="música").app == "spotify"
     assert ParamControlMultimedia(accion="pausar", app="YouTube").app == "video"

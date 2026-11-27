@@ -76,19 +76,35 @@ def _tecla_en_ventana(hwnd: int, codigo: int) -> bool:
     if sys.platform != "win32" or not hwnd:
         return False
     import ctypes  # nosec B404 - solo focus y teclas multimedia fijas
+    from ctypes import wintypes
 
     user32 = ctypes.windll.user32  # type: ignore[attr-defined]
     anterior = _foreground_hwnd()
+    hilo_actual = int(user32.GetCurrentThreadId())
+    pid = wintypes.DWORD()
+    hilo_destino = int(user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid)))
+    adjunto = False
     try:
         user32.ShowWindow(hwnd, 5)  # SW_SHOW: no maximiza ni cambia el tamaño
+        # Windows bloquea SetForegroundWindow desde un proceso en segundo plano.
+        # Adjuntar al hilo de la ventana objetivo lo permite sin shell ni PIDs nuevos.
+        if hilo_destino and hilo_destino != hilo_actual:
+            adjunto = bool(user32.AttachThreadInput(hilo_actual, hilo_destino, True))
         if not user32.SetForegroundWindow(hwnd):
-            return False
+            user32.BringWindowToTop(hwnd)
+            if not user32.SetForegroundWindow(hwnd):
+                return False
         time.sleep(0.05)
         _enviar_tecla(codigo)
         return True
     except Exception:
         return False
     finally:
+        if adjunto:
+            try:
+                user32.AttachThreadInput(hilo_actual, hilo_destino, False)
+            except Exception:
+                pass
         if anterior and anterior != hwnd:
             try:
                 user32.SetForegroundWindow(anterior)
@@ -282,6 +298,11 @@ def _spotify_reproduciendo() -> bool:
         return False
 
 
+def _hay_video_abierto() -> bool:
+    """¿Hay alguna ventana de video que pueda capturar una tecla global?"""
+    return any(_familia(exe) == "video" for _hwnd, exe in _ventanas_media())
+
+
 def _mensaje_dirigido(accion: str, etiqueta: str) -> str:
     objeto = "Spotify" if etiqueta == "spotify" else "el video"
     if accion == "pausar":
@@ -336,8 +357,15 @@ def control_multimedia(parametros: Any, _permisos: Any) -> str:
         return _mensaje_dirigido(accion, "spotify")
     if etiqueta == "spotify" and _tecla_en_ventana(hwnd, codigo):
         return _mensaje_dirigido(accion, "spotify")
-    # La tecla global solo es segura si el objetivo ya tiene el foco.
-    if hwnd == _foreground_hwnd():
+    # La tecla global solo es segura si el objetivo ya tiene el foco o si no
+    # hay ningún video abierto que pueda capturarla. Spotify sin video es el
+    # único reproductor con ventana: rendirse aquí era el falso "no pude".
+    if hwnd == _foreground_hwnd() or (etiqueta == "spotify" and not _hay_video_abierto()):
         _enviar_tecla(codigo)
         return _mensaje_dirigido(accion, etiqueta)
-    return f"No pude controlar {etiqueta} sin afectar a otros reproductores."
+    if etiqueta == "spotify":
+        return (
+            "Spotify no respondió al control y hay un video abierto, así que no toqué el video. "
+            "Enfoca Spotify y vuelve a pedirlo."
+        )
+    return f"No pude controlar {etiqueta}; no toqué otros reproductores."

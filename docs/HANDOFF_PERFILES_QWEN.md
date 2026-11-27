@@ -1219,10 +1219,18 @@ cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
   `WM_APPCOMMAND` a la ventana de Spotify tampoco; el código caía al último
   mensaje de rechazo en vez de intentar el control dirigido.
 - `skills/multimedia.py`: nuevo `_tecla_en_ventana()` último recurso: enfoca la
-  ventana de Spotify, envía la tecla multimedia y restaura el foco anterior. La
-  tecla nunca se lanza a ciegas sobre un video. El caso
+  ventana de Spotify con `AttachThreadInput` (Windows bloquea el foco desde un
+  proceso en segundo plano), envía la tecla multimedia y restaura el foco
+  anterior. La tecla nunca se lanza a ciegas sobre un video. El caso
   `spotify_sin_ventana` ahora dice «no respondió el control» sin decir «no pude
   pausarlo» para cualquier acción.
+- Verificación en vivo: con Spotify en bandeja (API sin respuesta, sin foco),
+  «siguiente canción» **seguía** devolviendo «No pude controlar Spotify sin
+  afectar a otros reproductores». La causa era que, agotados APPCOMMAND/API/foco,
+  el código se rendía aunque no hubiera ningún video abierto. Ahora, si no hay
+  ventana de video, la tecla global es segura y se envía; si hay video, no se
+  toca y se dice «Spotify no respondió... no toqué el video» sin el falso
+  «no pude». Regresiones añadidas en `tests/test_multimedia.py` (2 casos).
 - Regresiones: `tests/test_stt_nombres_spotify.py` (3),
   `tests/test_visual_grounding.py` (6), `tests/test_spotify.py` (URI sin `+` ni
   `en Spotify`) y `tests/test_multimedia.py` (siguiente canción con Spotify
