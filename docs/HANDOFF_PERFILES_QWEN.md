@@ -1075,3 +1075,41 @@ cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
   `tokens_por_segundo:25.3`, `audio_b64` local. Un solo modelo residente.
 - Consumo en reposo tras el arranque: `llama-server` ~20,0 GB WS, API ~6,0 GB
   WS (STT/TTS en el único proceso que los usa), GUI ~96 MB, overlay ~95 MB.
+
+### 9.23 Fallo «No pude responder con el modelo local» con stream + juego (2026-11-26)
+
+- Síntoma: al hablar después de encadenar «Modo stream» y «Atenea, Game Mode»,
+  Atenea devolvió el texto genérico de `/chat` aunque la API seguía viva en 8765.
+- Causa real: no era el modo stream ni el modo juego en sí. `modo_juego` mató el
+  único `llama-server` para aplicar el perfil `juego` y el relanzamiento falló.
+  `perfiles_qwen.aplicar()` marcaba el cambio como bueno aunque
+  `reiniciar_llama_server()` devolviera `False`, porque la orden era explícita.
+  Evidencia: `auditoria.jsonl` 04:08:55Z «juego aplicado» seguido de
+  `/estado/modelo` con `servidor_ok:false`, `cargados:[]`, `perfil:"juego"` y
+  `/configuracion` rechazando el perfil con `servidor_listo:false` a las 04:23Z.
+  El puerto 1234 no escuchaba; 8765 sí. El error de arranque se perdía porque
+  stdout/stderr del motor iban a `DEVNULL`.
+- Corrección:
+  - ✅ `core/perfiles_qwen.py`: el perfil pedido sigue quedando en el overlay
+    (`en_juego=true`), pero `estado()` añade `servidor_listo` y la auditoría ya
+    no miente: solo es aceptada si `/health` respondió `ok`. El reinicio
+    diferido también registra su resultado real.
+  - ✅ `skills/game_mode.py`: si el motor no arranca, el acuse avisa de que se
+    está reiniciando en vez de prometer velocidad ya conseguida.
+  - ✅ `api/local_server.py`: justo antes de la inferencia se llama a
+    `asegurar_modelo_para_uso()`. Si el modelo está caído se reutiliza/lanza un
+    **solo** `llama-server` con los overrides del perfil deseado y se espera a
+    `/health`; si ya está cargando, solo se espera. Nunca se abre un segundo GGUF.
+  - ✅ `app/desktop_app.py`: nueva función `asegurar_modelo_para_uso()` y log
+    persistente en `%LOCALAPPDATA%\Atenea\llama_server.err.log` para que el
+    próximo fallo de CUDA/argumentos no desaparezca.
+- Regresiones: `tests/test_perfiles_qwen.py` (orden explícita fallida ya no se
+  audita como éxito), `tests/test_modo_juego.py` (acuse honesto y sin lanzar el
+  motor real durante pruebas) y `tests/test_servidor_modelo_unico.py`
+  (recuperación sin duplicados). Suite completa en verde y manifiesto
+  regenerado con `python -m core.integrity generar` / `verificar`.
+- Nota operativa: el motor que reapareció en vivo durante la prueba lo levantó
+  el camino de visión con perfil `trabajo` (batch 1024/512); el proceso API en
+  memoria sigue creyendo que está en `juego`. Para que el nuevo código y el
+  perfil queden alineados hay que salir desde la bandeja y usar el lanzador
+  oficial; no se mató ningún proceso a mano.
