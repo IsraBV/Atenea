@@ -34,8 +34,6 @@ from app.ui.theme import (
     ACCENT_BRIGHT,
     BG_BASE,
     CYAN,
-    DANGER,
-    SUCCESS,
     TEXT_MUTED,
     TEXT_PRIMARY,
     TEXT_SECONDARY,
@@ -214,25 +212,6 @@ class VentanaAtenea:
 
         sb_lay.addStretch(1)
 
-        # Tarjeta Modelo
-        self.card_modelo = QFrame()
-        self.card_modelo.setObjectName("CardElevated")
-        cm_lay = QVBoxLayout(self.card_modelo)
-        cm_lay.setContentsMargins(12, 10, 12, 10)
-        cm_lay.setSpacing(4)
-        cm_top = QHBoxLayout()
-        self._dot_modelo = QLabel("●")
-        self._dot_modelo.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 9px; background: transparent;")
-        self._lbl_modelo_card = QLabel("Modelo: …")
-        self._lbl_modelo_card.setStyleSheet(f"color: {TEXT_PRIMARY}; font-size: 12px; font-weight: 600; background: transparent;")
-        cm_top.addWidget(self._dot_modelo)
-        cm_top.addWidget(self._lbl_modelo_card, 1)
-        self._lbl_perfil_card = QLabel("Perfil: trabajo")
-        self._lbl_perfil_card.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11px; background: transparent;")
-        cm_lay.addLayout(cm_top)
-        cm_lay.addWidget(self._lbl_perfil_card)
-        sb_lay.addWidget(self.card_modelo)
-
         # Tarjeta Usuario
         self.card_usuario = QFrame()
         self.card_usuario.setObjectName("Card")
@@ -275,21 +254,8 @@ class VentanaAtenea:
         tb_lay.addWidget(self.orbe_top)
 
         self.pill_emocion = PillBadge("Serena", CYAN)
-        self.pill_modelo = PillBadge("Modelo: …", TEXT_MUTED)
-        self.pill_voz = PillBadge("Voz: STT+TTS+Dock", ACCENT_BRIGHT)
         tb_lay.addWidget(self.pill_emocion)
-        tb_lay.addWidget(self.pill_modelo)
-        tb_lay.addWidget(self.pill_voz)
         tb_lay.addStretch(1)
-
-        btn_esfera = QPushButton("Esfera")
-        btn_esfera.setIcon(svg_icon("sphere", CYAN, 15))
-        btn_esfera.setToolTip("Modo Esfera a pantalla completa (Escape para salir)")
-        btn_esfera.clicked.connect(self._alternar_esfera)
-
-        btn_cfg = QPushButton("Config")
-        btn_cfg.setIcon(svg_icon("configuracion", TEXT_PRIMARY, 15))
-        btn_cfg.clicked.connect(lambda: self.seleccionar_seccion("Configuración"))
 
         btn_salir = QPushButton("Salir")
         btn_salir.setProperty("variant", "danger")
@@ -297,8 +263,6 @@ class VentanaAtenea:
         btn_salir.setToolTip("Cerrar Atenea definitivamente")
         btn_salir.clicked.connect(self._salir)
 
-        tb_lay.addWidget(btn_esfera)
-        tb_lay.addWidget(btn_cfg)
         tb_lay.addWidget(btn_salir)
         der_lay.addWidget(topbar)
 
@@ -321,7 +285,6 @@ class VentanaAtenea:
         self._sidebar_colapsado = not self._sidebar_colapsado
         ancho_destino = 68 if self._sidebar_colapsado else 226
         self._lbl_brand.setVisible(not self._sidebar_colapsado)
-        self.card_modelo.setVisible(not self._sidebar_colapsado)
         self.card_usuario.setVisible(not self._sidebar_colapsado)
         for nombre, btn in self._nav_btns.items():
             btn.setText("" if self._sidebar_colapsado else nombre)
@@ -462,10 +425,10 @@ class VentanaAtenea:
 
     def _al_estado_microfono(self, grabando: bool, rms: float) -> None:
         self.orbe_top.set_audio_level(rms if grabando else 0.0)
-        if grabando:
-            self.orbe_top.set_emocion("escuchando")
+        self.orbe_top.set_escuchando(grabando)
         if self._esfera is not None and self._esfera.isVisible():
             self._esfera.orbe.set_audio_level(rms if grabando else 0.0)
+            self._esfera.orbe.set_escuchando(grabando)
             self._esfera.marcar_grabando(grabando)
 
     def _al_estado_generando(self, generando: bool) -> None:
@@ -529,21 +492,17 @@ class VentanaAtenea:
                 self._restante_orbe = max(0, self._restante_orbe - 1)
             suf = f" · ⏱ {self._restante_orbe}s" if self._restante_orbe > 0 else ""
             self.pill_emocion.set_estado(f"{etiqueta}{suf}", color)
-            if not self.vista_chat._enviando and not self.vista_chat._grabando:
+            hablando = bool(orbe.get("hablando", False))
+            self.orbe_top.set_hablando(hablando)
+            if not self.vista_chat._enviando:
                 self.orbe_top.set_emocion(clave, color)
             if self._esfera is not None and self._esfera.isVisible():
+                self._esfera.orbe.set_hablando(hablando)
                 self._esfera.actualizar_orbe(clave, color, etiqueta, self._restante_orbe)
 
         if modelo:
-            listo = bool(modelo.get("servidor_ok"))
             perfil = str(modelo.get("perfil") or "trabajo")
             en_juego = bool(modelo.get("modo_juego", False)) or perfil == "juego"
-            color_mod = SUCCESS if listo else DANGER
-            txt_mod = f"{'Listo' if listo else 'Offline'} · {perfil}"
-            self.pill_modelo.set_estado(f"Modelo: {txt_mod}", color_mod)
-            self._dot_modelo.setStyleSheet(f"color: {color_mod}; font-size: 9px; background: transparent;")
-            self._lbl_modelo_card.setText(f"Modelo: {'Listo' if listo else 'Offline'}")
-            self._lbl_perfil_card.setText(f"Perfil: {perfil}" + (" (Modo Juego)" if en_juego else ""))
             if en_juego != self._modo_juego_activo:
                 self._modo_juego_activo = en_juego
                 self.orbe_top.set_modo_juego(en_juego)
@@ -552,13 +511,7 @@ class VentanaAtenea:
                     self._esfera.orbe.set_modo_juego(en_juego)
 
         if isinstance(voz, dict) and voz:
-            stt = bool(voz.get("stt_habilitado", True))
-            tts = bool(voz.get("tts_habilitado", True))
             tecla = str(voz.get("push_to_talk_tecla") or "ctrl+space")
-            self.pill_voz.set_estado(
-                f"Voz: {'STT' if stt else '—'}+{'TTS' if tts else '—'}+Dock",
-                ACCENT_BRIGHT if (stt or tts) else TEXT_MUTED,
-            )
             if tecla != self._atajo_mic_actual:
                 self._atajo_mic_actual = tecla
                 self._enlazar_atajo_mic(tecla)
@@ -592,9 +545,26 @@ class VentanaAtenea:
         self._puente.publicar(self._mostrar_sync)
 
     def _mostrar_sync(self) -> None:
+        estado = self.root.windowState()
+        if estado & Qt.WindowState.WindowMinimized:
+            self.root.setWindowState(
+                (estado & ~Qt.WindowState.WindowMinimized) | Qt.WindowState.WindowActive
+            )
+        self.root.show()
         self.root.showNormal()
         self.root.raise_()
         self.root.activateWindow()
+        if sys.platform == "win32":
+            try:
+                import ctypes
+
+                hwnd = int(self.root.winId())
+                user32 = ctypes.windll.user32
+                user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+                user32.BringWindowToTop(hwnd)
+                user32.SetForegroundWindow(hwnd)
+            except Exception:
+                pass
 
     def ocultar(self) -> None:
         self._puente.publicar(self.root.hide)

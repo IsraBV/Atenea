@@ -203,3 +203,108 @@ def test_splash_esfera_buscador_modo_juego_y_markdown_funcionan(monkeypatch) -> 
     assert "Beta Codigo" in str(estado["busqueda_item"])
     assert estado["texto_original"] == contenido
     assert estado["esfera"] is True
+
+
+def test_servidor_local_registra_app_para_single_instance(monkeypatch):
+    from fastapi import FastAPI
+
+    from app import desktop_app
+
+    app_falsa = FastAPI()
+    srv = desktop_app.ServidorLocal()
+    monkeypatch.setattr(desktop_app, "_puerto_libre", lambda *_a: True)
+    monkeypatch.setattr(desktop_app, "_esperar_api", lambda *_a, **_kw: True)
+    monkeypatch.setattr(desktop_app, "crear_app", lambda token=None: app_falsa)
+
+    class _DummyUvicornServer:
+        def __init__(self, _cfg):
+            self.should_exit = False
+
+        def run(self):
+            return None
+
+    monkeypatch.setattr(desktop_app.uvicorn, "Server", _DummyUvicornServer)
+    assert srv.iniciar("tok") is True
+    assert srv.app is app_falsa
+
+
+def test_topbar_sin_esfera_ni_config_y_seleccion_multiple_chats(monkeypatch) -> None:
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QPushButton
+
+    from app.ui.widgets import ConfirmModal
+
+    borrados: list[str] = []
+    monkeypatch.setattr(native_ui.ApiLocal, "estado_carga", lambda self: {"ok": True, "listo": True, "porcentaje": 100})
+    monkeypatch.setattr(
+        native_ui.ApiLocal,
+        "listar_chats",
+        lambda self, proyecto_id=None: [
+            {"id": "c1", "titulo": "Uno", "creado": ""},
+            {"id": "c2", "titulo": "Dos", "creado": ""},
+        ],
+    )
+    monkeypatch.setattr(
+        native_ui.ApiLocal,
+        "obtener_chat",
+        lambda self, cid: {"chat": {"id": cid, "titulo": "Uno"}, "mensajes": []},
+    )
+    monkeypatch.setattr(native_ui.ApiLocal, "marcar_chat_activo", lambda self, cid: {"ok": True})
+    monkeypatch.setattr(native_ui.ApiLocal, "borrar_chat", lambda self, cid: borrados.append(cid) or {"ok": True})
+    monkeypatch.setattr(ConfirmModal, "preguntar", staticmethod(lambda *a, **kw: True))
+
+    ventana = native_ui.VentanaAtenea("token-local", mostrar_splash=False)
+    estado: dict[str, object] = {}
+
+    def comprobar() -> None:
+        try:
+            from PySide6.QtWidgets import QWidget
+
+            tb = ventana.root.findChild(QWidget, "TopbarRoot")
+            textos_tb = [b.text() for b in tb.findChildren(QPushButton)] if tb else []
+            estado["textos_tb"] = textos_tb
+            from PySide6.QtWidgets import QLabel
+            labels_tb = [lbl.text() for lbl in tb.findChildren(QLabel)] if tb else []
+            estado["labels_tb"] = labels_tb
+            estado["tiene_card_modelo"] = hasattr(ventana, "card_modelo")
+            estado["tiene_pill_modelo"] = hasattr(ventana, "pill_modelo")
+            estado["tiene_pill_voz"] = hasattr(ventana, "pill_voz")
+
+            vc = ventana.vista_chat
+            vc._iniciar_seleccion_con("c1")
+            estado["del_1"] = vc.btn_del_sel.text()
+            vc._toggle_seleccion_id("c2")
+            estado["del_2"] = vc.btn_del_sel.text()
+            estado["btn_todos_all"] = vc.btn_sel_todos.text()
+
+            vc._alternar_seleccionar_todos()
+            estado["del_0"] = vc.btn_del_sel.text()
+            estado["btn_todos_none"] = vc.btn_sel_todos.text()
+
+            vc._alternar_seleccionar_todos()
+            estado["del_reall"] = vc.btn_del_sel.text()
+            vc._eliminar_seleccion()
+        except BaseException as exc:
+            estado["error"] = repr(exc)
+        finally:
+            QTimer.singleShot(80, lambda: (setattr(ventana, "_cerrando_forzado", True), ventana.root.close(), ventana.app.quit()))
+
+    QTimer.singleShot(180, comprobar)
+    ventana.mainloop()
+
+    assert "error" not in estado, estado.get("error")
+    assert "Esfera" not in estado["textos_tb"]
+    assert "Config" not in estado["textos_tb"]
+    assert "Salir" in estado["textos_tb"]
+    assert estado["tiene_card_modelo"] is False
+    assert estado["tiene_pill_modelo"] is False
+    assert estado["tiene_pill_voz"] is False
+    assert not any("Modelo" in str(txt) for txt in estado.get("labels_tb", []))
+    assert not any("STT" in str(txt) for txt in estado.get("labels_tb", []))
+    assert estado["del_1"] == "Eliminar (1)"
+    assert estado["del_2"] == "Eliminar (2)"
+    assert estado["btn_todos_all"] == "Deseleccionar todos"
+    assert estado["del_0"] == "Eliminar (0)"
+    assert estado["btn_todos_none"] == "Seleccionar todos"
+    assert estado["del_reall"] == "Eliminar (2)"
+    assert set(borrados) == {"c1", "c2"}

@@ -99,6 +99,9 @@ class ApiLocal:
     def orbe_estado(self) -> dict[str, Any]:
         return self.peticion("GET", "/orbe/estado", timeout=3.0)
 
+    def actualizar_orbe(self, **datos: Any) -> dict[str, Any]:
+        return self.peticion("POST", "/orbe/estado", datos, timeout=3.0)
+
     def perfil_estado(self) -> dict[str, Any]:
         return self.peticion("GET", "/perfil-qwen/estado", timeout=3.0)
 
