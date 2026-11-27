@@ -11,6 +11,7 @@ este vigente. Al vencer el tiempo, el orbe vuelve a reaccionar solo.
 from __future__ import annotations
 
 import math
+import random
 import re
 import time
 import unicodedata
@@ -69,6 +70,49 @@ _estado: dict[str, Any] = {"emocion": "", "inicio": 0.0, "segundos": 0}
 # llegado por el overlay en vez de por el chat del panel.
 _reaccion: dict[str, Any] = {"emocion": "serena", "inicio": 0.0}
 _version = 0
+
+POSICIONES_ORBE: dict[str, dict[str, Any]] = {
+    "arriba_izquierda": {"x": 0.0, "y": 0.0, "etiqueta": "arriba a la izquierda"},
+    "arriba_centro": {"x": 0.5, "y": 0.0, "etiqueta": "arriba al centro"},
+    "arriba_derecha": {"x": 1.0, "y": 0.0, "etiqueta": "arriba a la derecha"},
+    "centro_izquierda": {"x": 0.0, "y": 0.5, "etiqueta": "a la izquierda"},
+    "centro": {"x": 0.5, "y": 0.5, "etiqueta": "al centro"},
+    "centro_derecha": {"x": 1.0, "y": 0.5, "etiqueta": "a la derecha"},
+    "abajo_izquierda": {"x": 0.0, "y": 1.0, "etiqueta": "abajo a la izquierda"},
+    "abajo_centro": {"x": 0.5, "y": 1.0, "etiqueta": "abajo al centro"},
+    "abajo_derecha": {"x": 1.0, "y": 1.0, "etiqueta": "abajo a la derecha"},
+}
+TAMANOS_ORBE: dict[str, int] = {
+    "pequena": 92,
+    "mediana": 144,
+    "grande": 210,
+    "gigante": 280,
+}
+_esfera: dict[str, Any] = {
+    "flotante": False,
+    "posicion": "abajo_derecha",
+    "tamano": 144,
+    "x_rel": None,
+    "y_rel": None,
+    "version_pos": 0,
+}
+
+_MARCA_ORBE_POS = re.compile(r"\[orbe_(?:pos|mover):\s*([^\]]+)\]", re.IGNORECASE)
+_MARCA_ORBE_COORDS = re.compile(
+    r"^\s*(-?\d+(?:\.\d+)?)\s*(%?)\s*[,;/]\s*(-?\d+(?:\.\d+)?)\s*(%?)\s*$"
+)
+_MARCA_ORBE_TAM = re.compile(r"\[orbe_tamano:\s*([^\]]+)\]", re.IGNORECASE)
+_MARCA_ORBE_ESFERA = re.compile(r"\[orbe_esfera:\s*([^\]]+)\]", re.IGNORECASE)
+_DECLARACION_ESFERA = re.compile(
+    r"\b(?:"
+    r"(?:me\s+(?:muevo|movi|paso|pase|voy|fui|acomodo|acomode|coloco|coloque|pongo|puse|quedo|quede))"
+    r"|(?:(?:la|el)\s+(?:saque|saco|puse|pongo|movi|muevo|deje|dejo|pase|paso|lleve|llevo|mande|mando|coloque|coloco|guarde|guardo|oculte|oculto|escondi|escondo))"
+    r"|(?:(?:muevo|movi|pongo|puse|llevo|lleve|paso|pase|saco|saque|guardo|guarde|oculto|oculte|escondo|escondi|dejo|deje|coloco|coloque)\s+mi\s+(?:orbe|esfera))"
+    r")\b"
+)
+_VERBO_ESFERA_AMBIGUO = re.compile(
+    r"^(?:me\s+(?:pongo|puse|quedo|quede)|(?:la|el)\s+(?:pongo|puse|dejo|deje)|(?:pongo|puse|dejo|deje)\s+mi\s+(?:orbe|esfera))$"
+)
 
 
 def _sin_acentos(texto: str) -> str:
@@ -229,6 +273,14 @@ def estado_para_panel() -> dict[str, Any]:
     """
     global _reaccion, _version
     vigente = estado_vigente()
+    datos_esfera = {
+        "flotante": bool(_esfera["flotante"]),
+        "posicion": str(_esfera["posicion"]),
+        "tamano": int(_esfera["tamano"]),
+        "x_rel": _esfera["x_rel"],
+        "y_rel": _esfera["y_rel"],
+        "version_pos": int(_esfera["version_pos"]),
+    }
     if vigente is not None:
         return {
             "emocion": vigente["emocion"],
@@ -237,6 +289,7 @@ def estado_para_panel() -> dict[str, Any]:
             "duracion": vigente["segundos"],
             "fijado": True,
             "version": _version,
+            **datos_esfera,
         }
     ahora = time.time()
     if ahora - _reaccion["inicio"] > _DURACION_REACCION:
@@ -254,6 +307,7 @@ def estado_para_panel() -> dict[str, Any]:
         "duracion": 0,
         "fijado": False,
         "version": _version,
+        **datos_esfera,
     }
 
 
@@ -292,3 +346,254 @@ def resolver_respuesta(texto: str) -> tuple[str, int]:
     # y sigue pudiendo mostrar "Escuchando". Solo un color FIJADO por orden
     # explicita bloquea los estados transitorios y lleva duracion.
     return emocion, 0
+
+
+_ALIAS_POS_ALEATORIA = {
+    "aleatoria",
+    "aleatorio",
+    "random",
+    "azar",
+    "al_azar",
+    "donde_quieras",
+    "donde_tu_quieras",
+    "cualquiera",
+    "otro_lado",
+    "otro_lugar",
+    "por_ahi",
+}
+
+
+def _elegir_posicion_distinta() -> str:
+    actual = str(_esfera.get("posicion") or "")
+    candidatas = [k for k in POSICIONES_ORBE if k != actual]
+    if not candidatas:
+        candidatas = list(POSICIONES_ORBE)
+    return random.choice(candidatas)
+
+
+def resolver_posicion(valor: str) -> str:
+    """Normaliza una posición de pantalla para la esfera flotante."""
+    t = _sin_acentos(valor).replace("-", "_").replace(" ", "_")
+    if not t:
+        return ""
+    if t in _ALIAS_POS_ALEATORIA:
+        return "aleatoria"
+    if t in POSICIONES_ORBE:
+        return t
+    return posicion_en_texto(t)
+
+
+def posicion_en_texto(texto: str) -> str:
+    """Extrae una posición en pantalla desde lenguaje natural."""
+    t = _sin_acentos(texto).replace("_", " ")
+    if not t:
+        return ""
+    if re.search(r"\b(arriba|superior|tope)\b", t):
+        vert = "arriba"
+    elif re.search(r"\b(abajo|inferior|fondo)\b", t):
+        vert = "abajo"
+    else:
+        vert = ""
+
+    if re.search(r"\b(izquierda|izq)\b", t):
+        horiz = "izquierda"
+    elif re.search(r"\b(derecha|der)\b", t):
+        horiz = "derecha"
+    elif re.search(r"\b(centro|centrada|centrado|medio)\b", t):
+        horiz = "centro"
+    else:
+        horiz = ""
+
+    if vert and horiz:
+        return f"{vert}_{horiz}"
+    if vert:
+        return f"{vert}_centro"
+    if horiz == "centro":
+        return "centro"
+    if horiz in ("izquierda", "derecha"):
+        if "esquina" in t:
+            return f"abajo_{horiz}"
+        return f"centro_{horiz}"
+    return ""
+
+
+def resolver_tamano(valor: Any) -> int:
+    """Convierte nombre ('pequeña', 'grande') o píxeles a 72..320 px."""
+    if isinstance(valor, (int, float)) and not isinstance(valor, bool):
+        n = int(valor)
+        return max(72, min(320, n)) if n > 0 else 0
+    t = _sin_acentos(str(valor or ""))
+    if not t:
+        return 0
+    if t.isdigit():
+        n = int(t)
+        return max(72, min(320, n)) if n > 0 else 0
+    return tamano_en_texto(t)
+
+
+def tamano_en_texto(texto: str) -> int:
+    """Extrae tamaño de esfera desde una frase en español."""
+    t = _sin_acentos(texto)
+    if not t:
+        return 0
+    if re.search(r"\b(gigante|enorme|maxima|maximo)\b", t):
+        return TAMANOS_ORBE["gigante"]
+    if re.search(r"\b(grande|agrandar|agranda)\b", t):
+        return TAMANOS_ORBE["grande"]
+    if re.search(r"\b(mediana|mediano|normal|medio)\b", t):
+        return TAMANOS_ORBE["mediana"]
+    if re.search(r"\b(pequena|pequeno|chica|chico|chiquita|mini|achica)\b", t):
+        return TAMANOS_ORBE["pequena"]
+    m = re.search(r"\b(\d{2,3})\s*(?:px|pixeles|puntos)\b", t)
+    if m:
+        return max(72, min(320, int(m.group(1))))
+    return 0
+
+
+def mover_esfera(
+    posicion: str = "",
+    *,
+    x_rel: float | None = None,
+    y_rel: float | None = None,
+    flotante: bool | None = None,
+    tamano: Any = None,
+) -> dict[str, Any]:
+    """Actualiza posición, tamaño o visibilidad de la esfera flotante."""
+    global _version
+    cambio = False
+    pos_res = resolver_posicion(posicion) if posicion else ""
+    if pos_res == "aleatoria":
+        pos_res = _elegir_posicion_distinta()
+    if pos_res in POSICIONES_ORBE:
+        _esfera["posicion"] = pos_res
+        _esfera["x_rel"] = None
+        _esfera["y_rel"] = None
+        if flotante is None:
+            _esfera["flotante"] = True
+        cambio = True
+    elif x_rel is not None and y_rel is not None:
+        _esfera["x_rel"] = max(0.0, min(1.0, float(x_rel)))
+        _esfera["y_rel"] = max(0.0, min(1.0, float(y_rel)))
+        _esfera["posicion"] = "libre"
+        if flotante is None:
+            _esfera["flotante"] = True
+        cambio = True
+
+    tam_px = resolver_tamano(tamano) if tamano not in (None, "", 0) else 0
+    if tam_px > 0:
+        _esfera["tamano"] = tam_px
+        if flotante is None:
+            _esfera["flotante"] = True
+        cambio = True
+
+    if flotante is not None:
+        _esfera["flotante"] = bool(flotante)
+        cambio = True
+
+    if cambio:
+        _esfera["version_pos"] = int(_esfera["version_pos"]) + 1
+        _version += 1
+
+    return {
+        "flotante": bool(_esfera["flotante"]),
+        "posicion": str(_esfera["posicion"]),
+        "tamano": int(_esfera["tamano"]),
+        "x_rel": _esfera["x_rel"],
+        "y_rel": _esfera["y_rel"],
+        "version_pos": int(_esfera["version_pos"]),
+    }
+
+
+def reiniciar_esfera() -> None:
+    """Restaura la esfera flotante a su estado inicial (útil en pruebas)."""
+    global _version
+    _esfera.update(
+        {
+            "flotante": False,
+            "posicion": "abajo_derecha",
+            "tamano": 144,
+            "x_rel": None,
+            "y_rel": None,
+            "version_pos": 0,
+        }
+    )
+    _version += 1
+
+
+def aplicar_marcas_esfera(texto: str) -> dict[str, Any] | None:
+    """Ejecuta marcas [orbe_pos:], [orbe_tamano:], [orbe_esfera:] o frase autónoma."""
+    raw = str(texto or "")
+    if not raw.strip():
+        return None
+    pos = ""
+    x_rel: float | None = None
+    y_rel: float | None = None
+    tam = 0
+    flotante: bool | None = None
+
+    m_pos = _MARCA_ORBE_POS.search(raw)
+    if m_pos:
+        val_pos = m_pos.group(1).strip()
+        m_coords = _MARCA_ORBE_COORDS.match(val_pos)
+        if m_coords:
+            vx = float(m_coords.group(1))
+            vy = float(m_coords.group(3))
+            if m_coords.group(2) == "%" or vx > 1.0:
+                vx = vx / 100.0
+            if m_coords.group(4) == "%" or vy > 1.0:
+                vy = vy / 100.0
+            x_rel = max(0.0, min(1.0, vx))
+            y_rel = max(0.0, min(1.0, vy))
+        else:
+            pos = resolver_posicion(val_pos)
+    m_tam = _MARCA_ORBE_TAM.search(raw)
+    if m_tam:
+        tam = resolver_tamano(m_tam.group(1))
+    m_esf = _MARCA_ORBE_ESFERA.search(raw)
+    if m_esf:
+        val = _sin_acentos(m_esf.group(1))
+        if val in ("mostrar", "sacar", "visible", "flotante", "si", "on"):
+            flotante = True
+        elif val in ("ocultar", "guardar", "esconder", "dock", "no", "off"):
+            flotante = False
+
+    if pos or (x_rel is not None and y_rel is not None) or tam or flotante is not None:
+        return mover_esfera(
+            pos,
+            x_rel=x_rel,
+            y_rel=y_rel,
+            flotante=flotante,
+            tamano=tam or None,
+        )
+
+    # Frase natural en primera persona ("me muevo arriba a la derecha", "la puse arriba a la derecha").
+    t = _sin_acentos(raw)
+    pos_final = ""
+    tam_final = 0
+    flot_final: bool | None = None
+    for m_nat in _DECLARACION_ESFERA.finditer(t):
+        if t[max(0, m_nat.start() - 4):m_nat.start()].strip().endswith("no"):
+            continue
+        verbo = m_nat.group(0).strip()
+        frase = re.split(r"[.!?\n]", t[m_nat.start(): m_nat.end() + 55], maxsplit=1)[0]
+        pos_nat = posicion_en_texto(frase)
+        tam_nat = tamano_en_texto(frase)
+        es_guardar = bool(re.search(r"\b(guardo|guarde|oculto|oculte|escondo|escondi)\b", verbo))
+        es_sacar = bool(re.search(r"\b(saco|saque|muestro|mostre|desacoplo|desacople)\b", verbo))
+
+        # Verbos ambiguos ("me puse...", "la puse...") requieren posición o tamaño explícito.
+        if _VERBO_ESFERA_AMBIGUO.match(verbo) and not pos_nat and not tam_nat:
+            continue
+
+        if pos_nat:
+            pos_final = pos_nat
+        if tam_nat:
+            tam_final = tam_nat
+        if es_guardar:
+            flot_final = False
+        elif es_sacar or pos_nat:
+            flot_final = True
+
+    if not pos_final and not tam_final and flot_final is None:
+        return None
+    return mover_esfera(pos_final, flotante=flot_final, tamano=tam_final or None)

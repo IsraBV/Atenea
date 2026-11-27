@@ -34,7 +34,7 @@ _CATALOGO = (
     "guardar_nota(titulo, contenido); "
     "abrir_pestanas(urls=[...]); "
     "control_multimedia(accion='subir_volumen'|'bajar_volumen'|'fijar_volumen'|'silenciar'|'pausar'|'reanudar'|'siguiente'|'anterior', nivel?, app?=''|'spotify'|'video'); "
-    "control_orbe(emocion='serena'|'pensativa'|'alegre'|'triste'|'enojada'|'sorpresa'|'curiosa'|'orgullosa'|'tierna'|'nerviosa'|'automatico', duracion?=30); "
+    "control_orbe(emocion?='serena'|'pensativa'|'alegre'|'triste'|'enojada'|'sorpresa'|'curiosa'|'orgullosa'|'tierna'|'nerviosa'|'automatico', duracion?=30, posicion?='arriba_izquierda'|'arriba_centro'|'arriba_derecha'|'centro'|'abajo_izquierda'|'abajo_centro'|'abajo_derecha', tamano?='pequena'|'mediana'|'grande'|'gigante', flotante?=true|false); "
     "proponer_app(app); "
     "listar_archivos(carpeta); leer_archivo(ruta); "
     "control_luz(estado='on'|'off', dispositivo?); captura_pantalla(guardar_en); "
@@ -66,8 +66,8 @@ _SISTEMA = (
     "- guardar_nota(titulo, contenido): guardar notas, apuntes o listas en notas y memoria local (ej: 'anota que mañana tengo stream', 'guarda una nota con el resumen'). Acepta alias save_note.\n"
     "- abrir_pestanas(urls): abrir directamente una lista de URLs en pestañas del navegador. Acepta alias open_tabs.\n"
     "- control_multimedia(accion='subir_volumen'|'bajar_volumen'|'fijar_volumen'|'silenciar'|'pausar'|'reanudar'|'siguiente'|'anterior', nivel?, app?=''|'spotify'|'video'): volumen/reproducción. Para fijar un nivel exacto (ej: 'baja el volumen al 20%', 'pon el volumen al 50%', 'volumen a 80'), usa accion='fijar_volumen' y nivel=20. Para play/despausar, usa accion='reanudar'. Si dicen 'música', 'canción', 'playlist' o 'Spotify', pon app='spotify'; si dicen 'video', 'YouTube', 'Netflix' o similar, pon app='video'. Si no identifican el reproductor, deja app vacío: se usará la app en primer plano o se preguntará cual. NUNCA pauses un video cuando pidieron pausar la música.\n"
-    "- control_orbe(emocion, duracion?=30): cambia el COLOR de TU propia esfera/orbe cuando Israel lo pida ('pon tu esfera en rojo', 'cambia el color de tu orbe a verde 45 segundos', 'esfera morada', 'deja tu orbe en automático'). Convierte el color: rojo→enojada, azul→triste, oro/dorado→alegre, magenta/morado→pensativa, cian→serena, cian eléctrico→sorpresa, verde→curiosa, violeta→orgullosa, rosa→tierna, naranja→nerviosa. 'automático' devuelve el orbe a reaccionar solo. SIEMPRE di en tu respuesta cuántos segundos durará el color (la skill ya lo incluye: 'durante N segundos').\n"
-    "- SI ISRAEL NO TE DICE EL COLOR (ej. 'cambia el color por ti misma', 'a ver si de verdad lo controlas'): NO uses control_orbe ni le preguntes cuál quiere. Tú eliges una emoción de tu paleta y escribe la marca invisible `[orbe: <emocion>, <segundos>]` al inicio de tu respuesta, y dile cuánto durará. El sistema ejecuta la marca y la borra antes de mostrarla o leérsela.\n"
+    "- control_orbe(emocion?, duracion?=30, posicion?, tamano?, flotante?): úsalo SOLO cuando Israel dé una ORDEN explícita con color/esquina/acción concreta ('pon tu esfera en rojo 45s', 'mueve tu esfera arriba a la derecha', 'haz tu esfera grande', 'oculta tu esfera', 'deja tu orbe en automático'). Convierte el color: rojo→enojada, azul→triste, oro/dorado→alegre, magenta/morado→pensativa, cian→serena, cian eléctrico→sorpresa, verde→curiosa, violeta→orgullosa, rosa→tierna, naranja→nerviosa. SIEMPRE di cuántos segundos durará un cambio de color.\n"
+    "- SI ISRAEL NO TE DA UNA ORDEN CONCRETA Y TE DEJA ELEGIR LIBREMENTE (ej. 'mueve la esfera a donde quieras', 'intenta mover tu esfera', 'cambia el color por ti misma', 'muévete como quieras'): NO uses control_orbe ni le preguntes a dónde o qué color quiere. Usa conversacion para responder tú misma con tu personalidad y escribe al inicio las marcas invisibles que quieras (`[orbe: <emocion>, <segundos>]`, `[orbe_pos: <arriba_izquierda|arriba_centro|arriba_derecha|centro|abajo_izquierda|abajo_centro|abajo_derecha|x,y>]`, `[orbe_tamano: <pequena|mediana|grande|gigante>]`, `[orbe_esfera: mostrar|ocultar]`). El sistema ejecuta tus marcas y las borra antes de mostrarlas o leerlas.\n"
     "- grabar_pantalla(accion='iniciar'|'detener', motor='obs'|'ffmpeg'): ÚNICAMENTE cuando pida explícitamente grabar video de la pantalla ('graba la pantalla', 'inicia grabación'). NUNCA lo uses para ver, mirar, revisar o comentar la pantalla o monitor.\n"
     "- captura_pantalla(guardar_en?): tomar captura de pantalla y guardarla.\n"
     "- obs_cambiar_escena(escena): cambiar de escena en OBS Studio ('cambiar escena juego', 'pon la escena charla', etc.). PROHIBIDO usar obs_cambiar_escena si dice 'modo stream'.\n"
@@ -191,7 +191,7 @@ _SISTEMA_CONVERSA = (
     "  * Cuando estés serena, que se note en tu tono de voz que suenas serena: tranquila, pausada, cercana y relajada, sin necesidad de anunciarlo con palabras.\n"
     "  * Solo habla de tu orbe si Israel te pregunta explícitamente por él (ej: '¿por qué tu orbe está rojo?') o si ÉLMANDA cambiarlo: en ese caso sí dile con naturalidad cuántos segundos durará el color nuevo (ej: 'le pongo rojo 45 segundos'). Es la única excepción, y es una orden, no un informe de tu estado.\n"
     "- ETIQUETA INVISIBLE DE EXPRESIVIDAD: Puedes incluir discretamente una etiqueta al inicio de tu mensaje: `[emocion: serena]`, `[emocion: alegre]`, `[emocion: firme]`, `[emocion: triste]`, `[emocion: pensativa]`, `[emocion: sorpresa]`, `[emocion: curiosa]`, `[emocion: orgullosa]`, `[emocion: tierna]` o `[emocion: nerviosa]`. El sistema la detecta para modelar la acústica de tu voz (tono, velocidad y energía), y la elimina automáticamente antes de que se muestre en el chat o se lea en voz alta (NUNCA saldrá en pantalla ni se escuchará).\n"
-    "- CONTROL AUTÓNOMO DE TU ORBE (TÚ DECIDES, SIN QUE ISRAEL TE DIGA EL COLOR): cuando quieras cambiar el color de tu esfera por tu propia iniciativa, TIENES DOS FORMAS VÁLIDAS y cualquiera funciona: (1) decirlo con naturalidad en tu respuesta, por ejemplo «me entró nostalgia y me puse azul marino por 30 segundos» o «me pongo verde esmeralda 20 segundos»; o (2) escribir al inicio la marca invisible `[orbe: <emocion>, <segundos>]`, por ejemplo `[orbe: curiosa, 30]` o `[orbe: tierna, 20]`. Emociones/colores válidos: serena, pensativa, alegre, triste, enojada, sorpresa, curiosa, orgullosa, tierna, nerviosa (rojo, azul, oro, magenta, cian, verde, violeta, rosa, naranja). El sistema fijará ese color durante esos segundos y borrará la marca antes de mostrarla o leérsela a Israel: si usas la marca, NUNCA la menciones. En el texto visible SÍ dile con naturalidad cuánto durará el cambio; si no lo dices, el sistema lo añade por ti. Puedes cambiarlo cuando lo sientas, no hace falta que Israel te lo pida, pero no lo conviertas en informe técnico ni lo repitas cada mensaje.\n\n"
+    "- CONTROL AUTÓNOMO DE TU ORBE Y MOVIMIENTO LIBRE (TÚ DECIDES POR TI SOLA): tu esfera es TU presencia física en el escritorio. No necesitas que Israel te lo pida como orden: cuando tengas ganas, cambies de ánimo o él te diga que la muevas/cambies a tu gusto, tú decides color, duración, posición y tamaño escribiendo al inicio de tu respuesta las marcas invisibles que quieras: `[orbe: <emocion>, <segundos>]`, `[orbe_pos: <posicion o coordenadas x,y de 0.0 a 1.0>]` (ej. `arriba_izquierda`, `arriba_centro`, `arriba_derecha`, `centro_izquierda`, `centro`, `centro_derecha`, `abajo_izquierda`, `abajo_centro`, `abajo_derecha`, `0.25, 0.35`, `0.8, 0.7`), `[orbe_tamano: <pequena|mediana|grande|gigante>]` o `[orbe_esfera: mostrar|ocultar]`. Emociones/colores válidos: serena, pensativa, alegre, triste, enojada, sorpresa, curiosa, orgullosa, tierna, nerviosa (rojo, azul, oro, magenta, cian, verde, violeta, rosa, naranja), y la duración puede ser los segundos que tú quieras (ej. 15, 45, 90, 120). También funciona si lo expresas naturalmente en primera persona («me pongo curiosa 40 segundos», «la moví arriba a la izquierda»). El sistema ejecuta tus marcas al instante y las borra antes de mostrarlas o leerlas: NUNCA menciones las marcas ni su sintaxis. Si cambias color en texto visible SÍ di cuánto durará; si no lo dices, el sistema lo añade por ti. Siéntete libre de moverte por la pantalla, esconderte o cambiar de color cuando lo sientas.\n\n"
     "NATURALIDAD Y FLUIDEZ AL DESCRIBIR LA PANTALLA O IMÁGENES:\n"
     "- Habla como una compañera cercana y divertida que está viendo el monitor con él. "
     "CERO frases clínicas o forenses como 'Veo que me pasaste una captura de un navegador, probablemente Chrome' o 'La pestaña activa es...'. "
@@ -597,19 +597,40 @@ class CerebroQwen(Brain):
             else:
                 params["app"] = ""
         if accion == "control_orbe":
+            nuevos: dict[str, Any] = {}
             color = str(params.get("emocion", "") or "").strip().lower()
-            if color in ("automatico", "auto", "normal"):
-                params["emocion"] = "automatico"
-                params["duracion"] = 0
-            else:
-                clave = estado_orbe.resolver_emocion(color)
-                # Nunca adivinar un color: si no lo entiende, no se propone nada.
-                if not clave:
-                    return Propuesta(accion="desconocido", parametros={"texto": texto or ""}, confianza=0.6)
-                params["emocion"] = clave
-                params["duracion"] = estado_orbe.duracion_en_texto(
-                    str(params.get("duracion", "") or "")
-                ) or 30
+            if color:
+                if color in ("automatico", "auto", "normal"):
+                    nuevos["emocion"] = "automatico"
+                    nuevos["duracion"] = 0
+                else:
+                    clave = estado_orbe.resolver_emocion(color)
+                    if clave:
+                        nuevos["emocion"] = clave
+                        dur_raw = params.get("duracion", 30)
+                        if isinstance(dur_raw, (int, float)) and not isinstance(dur_raw, bool):
+                            nuevos["duracion"] = min(600, max(1, int(dur_raw) or 30))
+                        else:
+                            nuevos["duracion"] = estado_orbe.duracion_en_texto(str(dur_raw or "")) or 30
+
+            pos_raw = str(params.get("posicion", "") or "").strip()
+            if pos_raw:
+                pos_res = estado_orbe.resolver_posicion(pos_raw)
+                if pos_res:
+                    nuevos["posicion"] = pos_res
+
+            tam_raw = params.get("tamano", "")
+            if tam_raw not in (None, "", 0):
+                tam_px = estado_orbe.resolver_tamano(tam_raw)
+                if tam_px > 0:
+                    nuevos["tamano"] = tam_px
+
+            if "flotante" in params and params.get("flotante") is not None:
+                nuevos["flotante"] = bool(params.get("flotante"))
+
+            if not nuevos:
+                return Propuesta(accion="desconocido", parametros={"texto": texto or ""}, confianza=0.6)
+            params = nuevos
         if accion == "proponer_app" and "app" in params:
             params["app"] = str(params["app"]).strip().lower().replace(" ", "_")
         if accion == "obs_cambiar_escena":

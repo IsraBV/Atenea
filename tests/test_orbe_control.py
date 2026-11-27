@@ -363,3 +363,140 @@ def test_panel_y_prompt_autorizan_el_control_autonomo():
 
     assert "[orbe: <emocion>, <segundos>]" in _SISTEMA_CONVERSA
     assert "[orbe: <emocion>, <segundos>]" in _SISTEMA
+
+
+def test_control_esfera_mover_tamano_y_marcas():
+    estado_orbe.reiniciar_esfera()
+    cerebro = CerebroReglas()
+
+    p1 = cerebro.interpretar("mueve tu esfera arriba a la derecha")
+    assert p1 is not None
+    assert p1.accion == "control_orbe"
+    assert p1.parametros["posicion"] == "arriba_derecha"
+    assert p1.parametros["flotante"] is True
+
+    p2 = cerebro.interpretar("pon tu esfera verde y muévela al centro en tamaño grande")
+    assert p2 is not None
+    assert p2.parametros["emocion"] == "curiosa"
+    assert p2.parametros["posicion"] == "centro"
+    assert p2.parametros["tamano"] == 210
+
+    p3 = cerebro.interpretar("oculta tu esfera flotante")
+    assert p3 is not None
+    assert p3.parametros["flotante"] is False
+
+    # Validación y ejecución vía skill
+    permisos = Permisos(Config())
+    params = validar("control_orbe", p2.parametros)
+    msg = control_orbe(params, permisos)
+    assert "verde" in msg.lower()
+    assert "centro" in msg.lower()
+    st = estado_orbe.estado_para_panel()
+    assert st["flotante"] is True
+    assert st["posicion"] == "centro"
+    assert st["tamano"] == 210
+
+    # Marca invisible autónoma de Atenea
+    estado_orbe.reiniciar_esfera()
+    from app.voz.tts_local import limpiar_texto_para_tts
+    from skills.apps import sanitizar_texto_salida
+
+    txt = "[orbe_pos: arriba_izquierda][orbe_tamano: gigante] Aquí me ves mejor."
+    esf = estado_orbe.aplicar_marcas_esfera(txt)
+    assert esf is not None
+    assert esf["posicion"] == "arriba_izquierda"
+    assert esf["tamano"] == 280
+    assert esf["flotante"] is True
+    assert "[orbe_" not in sanitizar_texto_salida(txt)
+    assert "[orbe_" not in limpiar_texto_para_tts(txt)
+
+    # Endpoint POST /orbe/estado
+    from fastapi.testclient import TestClient
+
+    from api.local_server import crear_app
+
+    cliente = TestClient(crear_app(token="prueba-orbe"))
+    headers = {"X-Atenea-Token": "prueba-orbe"}
+    r = cliente.post(
+        "/orbe/estado",
+        headers=headers,
+        json={"emocion": "tierna", "duracion": 25, "posicion": "abajo_izquierda", "tamano": "grande", "flotante": True},
+    )
+    assert r.status_code == 200
+    datos = r.json()
+    assert datos["emocion"] == "tierna"
+    assert datos["posicion"] == "abajo_izquierda"
+    assert datos["tamano"] == 210
+    assert datos["flotante"] is True
+    estado_orbe.reiniciar_esfera()
+
+
+def test_mover_esfera_libremente_y_sin_emocion(monkeypatch):
+    estado_orbe.reiniciar_esfera()
+
+    # 1. Respuesta conversacional real de Atenea en pasado ("¡Ya la saqué! La puse flotando arriba a la derecha...")
+    esf = estado_orbe.aplicar_marcas_esfera(
+        "¡Ya la saqué! La puse flotando arriba a la derecha para no estorbarte."
+    )
+    assert esf is not None
+    assert esf["posicion"] == "arriba_derecha"
+    assert esf["flotante"] is True
+
+    # 2. Falsos positivos: frases cotidianas o solo de color NO deben mover la esfera
+    estado_orbe.reiniciar_esfera()
+    assert estado_orbe.aplicar_marcas_esfera("Me puse a revisar el archivo.") is None
+    assert estado_orbe.aplicar_marcas_esfera("Me puse azul marino por 30 segundos.") is None
+    assert estado_orbe.aplicar_marcas_esfera("No la puse arriba a la izquierda.") is None
+
+    # 3. Invitaciones abiertas ("a donde quieras" / "como quieras") NO son capturadas como comando rígido
+    cerebro = CerebroReglas()
+    for frase in (
+        "mueve la esfera a donde quieras",
+        "Bien, puedes intentar mover tu esfera que está en el escritorio.",
+        "cambia el color como quieras",
+    ):
+        prop = cerebro.interpretar(frase)
+        assert prop is None or prop.accion != "control_orbe"
+
+    # 4. Coordenadas libres autónomas [orbe_pos: x, y] y marcas combinadas
+    from api.local_server import aplicar_marca_orbe_respuesta
+    from app.voz.tts_local import limpiar_texto_para_tts
+    from skills.apps import sanitizar_texto_salida
+
+    estado_orbe.reiniciar_esfera()
+    raw_coords = "[orbe: curiosa, 45][orbe_pos: 0.25, 0.72] Me acomodé por acá."
+    aplicar_marca_orbe_respuesta(raw_coords)
+    st = estado_orbe.estado_para_panel()
+    assert st["emocion"] == "curiosa"
+    assert st["posicion"] == "libre"
+    assert abs(float(st["x_rel"]) - 0.25) < 1e-6
+    assert abs(float(st["y_rel"]) - 0.72) < 1e-6
+    assert st["flotante"] is True
+    assert "[orbe" not in sanitizar_texto_salida(raw_coords)
+    assert "[orbe" not in limpiar_texto_para_tts(raw_coords)
+
+    # 5. CerebroQwen._pedir acepta control_orbe explícito con posicion/flotante SIN emocion
+    from brain.conversacion.llm_local import ConfigLLM
+    from brain.qwen import CerebroQwen
+
+    class _ClienteFalso:
+        def __init__(self):
+            self.config = ConfigLLM(habilitado=True, modelo="fake")
+
+        def _peticion(self, _ruta, _cuerpo):
+            return {
+                "choices": [
+                    {
+                        "message": {
+                            "content": '{"accion":"control_orbe","parametros":{"posicion":"arriba_izquierda","flotante":true}}'
+                        }
+                    }
+                ]
+            }
+
+    qwen = CerebroQwen(cliente=_ClienteFalso())
+    prop_q = qwen._pedir("pon tu esfera arriba a la izquierda")
+    assert prop_q is not None
+    assert prop_q.accion == "control_orbe"
+    assert prop_q.parametros == {"posicion": "arriba_izquierda", "flotante": True}
+    estado_orbe.reiniciar_esfera()

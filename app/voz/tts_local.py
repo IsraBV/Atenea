@@ -350,8 +350,13 @@ def limpiar_texto_para_tts(texto: str) -> str:
         return ""
     t = texto.strip()
 
-    # 0. Limpiar etiquetas internas: [emocion: alegre] y [orbe: curiosa, 30]
-    t = re.sub(r"\[(?:emocion|orbe):\s*[^\]]+\]", "", t, flags=re.IGNORECASE).strip()
+    # 0. Limpiar etiquetas internas: [emocion: alegre], [orbe: ...], [orbe_pos: ...]
+    t = re.sub(
+        r"\[(?:emocion|orbe(?:_(?:pos|mover|tamano|esfera))?):\s*[^\]]+\]",
+        "",
+        t,
+        flags=re.IGNORECASE,
+    ).strip()
 
     # 0.1 Normalizar fonemas alargados ANTES de dividir en oraciones: así una risa
     # o una palabra exagerada nunca se parte por la mitad entre fragmentos.

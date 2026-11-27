@@ -99,6 +99,10 @@ class AteneaOrbWidget(QWidget):
         self._fase = 0.0
         self._audio_level = 0.0
         self._audio_suave = 0.0
+        self._hablando = False
+        self._escuchando = False
+        self._nivel_habla = 0.0
+        self._nivel_escucha = 0.0
         self._animaciones_activas = True
         self._modo_juego = False
 
@@ -133,6 +137,32 @@ class AteneaOrbWidget(QWidget):
 
     def set_audio_level(self, level: float) -> None:
         self._audio_level = max(0.0, min(1.0, float(level)))
+
+    def set_hablando(self, activo: bool) -> None:
+        """Activa el efecto sónico de habla preservando el color/emoción elegido."""
+        nuevo = bool(activo)
+        if nuevo != self._hablando:
+            self._hablando = nuevo
+            self._evaluar_timer()
+            self.update()
+
+    def set_escuchando(self, activo: bool) -> None:
+        """Activa el pulso de escucha sin borrar el color emocional vigente."""
+        nuevo = bool(activo)
+        if nuevo != self._escuchando:
+            self._escuchando = nuevo
+            self._evaluar_timer()
+            self.update()
+
+    def set_tamano(self, size: int) -> None:
+        """Redimensiona el orbe en vivo adaptando partículas y cadencia de FPS."""
+        size = max(24, min(320, int(size)))
+        self._base_size = size
+        self._mostrar_particulas = size >= 72
+        self.setMinimumSize(size, size)
+        self.setFixedSize(size, size)
+        self._timer.setInterval(16 if size >= 72 else 33)
+        self.update()
 
     def set_modo_juego(self, activo: bool) -> None:
         self._modo_juego = bool(activo)
@@ -176,8 +206,16 @@ class AteneaOrbWidget(QWidget):
             "generando": 1.5,
             "triste": 0.55,
         }.get(self._emocion, 1.0)
+        if self._hablando:
+            vel_mul *= 1.4
+        elif self._escuchando:
+            vel_mul *= 1.3
         self._fase += dt * 1.45 * vel_mul
         self._audio_suave += (self._audio_level - self._audio_suave) * 0.28
+        target_habla = 1.0 if self._hablando else 0.0
+        self._nivel_habla += (target_habla - self._nivel_habla) * (0.22 if self._hablando else 0.15)
+        target_escucha = 1.0 if self._escuchando else 0.0
+        self._nivel_escucha += (target_escucha - self._nivel_escucha) * (0.24 if self._escuchando else 0.16)
         self._c_prim = _lerp_color(self._c_prim, self._target_prim, 0.14)
         self._c_sec = _lerp_color(self._c_sec, self._target_sec, 0.14)
         self._c_glow = _lerp_color(self._c_glow, self._target_glow, 0.14)
@@ -188,16 +226,25 @@ class AteneaOrbWidget(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         w, h = float(self.width()), float(self.height())
         cx, cy = w / 2.0, h / 2.0
-        radio = min(w, h) * 0.34
-        respiracion = 1.0 + 0.045 * math.sin(self._fase * 1.8) + 0.16 * self._audio_suave
+        radio = min(w, h) * 0.305
+        energia_habla = self._nivel_habla * (
+            0.55 + 0.45 * abs(math.sin(self._fase * 6.4) * 0.6 + math.cos(self._fase * 10.3) * 0.4)
+        )
+        respiracion = (
+            1.0
+            + 0.042 * math.sin(self._fase * 1.8)
+            + 0.14 * self._audio_suave
+            + 0.11 * energia_habla
+        )
         r_core = radio * respiracion
 
         # Halo ambiental externo
-        halo = QRadialGradient(QPointF(cx, cy), radio * 1.45)
+        r_halo = min(min(w, h) * 0.49, radio * (1.42 + 0.14 * energia_habla))
+        halo = QRadialGradient(QPointF(cx, cy), r_halo)
         g1 = QColor(self._c_glow)
-        g1.setAlpha(int(95 + 75 * self._audio_suave))
+        g1.setAlpha(int(min(245, 95 + 75 * self._audio_suave + 85 * energia_habla)))
         g2 = QColor(self._c_sec)
-        g2.setAlpha(35)
+        g2.setAlpha(int(35 + 45 * energia_habla))
         g3 = QColor(self._c_prim)
         g3.setAlpha(0)
         halo.setColorAt(0.0, g1)
@@ -205,7 +252,54 @@ class AteneaOrbWidget(QWidget):
         halo.setColorAt(1.0, g3)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(halo)
-        p.drawEllipse(QPointF(cx, cy), radio * 1.45, radio * 1.45)
+        p.drawEllipse(QPointF(cx, cy), r_halo, r_halo)
+
+        # Efecto sónico mientras Atenea habla (mantiene el color emocional elegido)
+        if self._nivel_habla > 0.02:
+            for k in range(3):
+                prog = (self._fase * 0.95 + k * 0.333) % 1.0
+                r_rip = min(min(w, h) * 0.48, r_core * (1.02 + prog * 0.42))
+                c_rip = QColor(self._c_prim if k % 2 == 0 else self._c_glow)
+                c_rip.setAlpha(int(max(0, min(230, 210 * (1.0 - prog) * self._nivel_habla))))
+                p.setPen(QPen(c_rip, max(1.3, radio * (0.045 - 0.02 * prog))))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawEllipse(QPointF(cx, cy), r_rip, r_rip)
+
+            # Corona armónica modulada alrededor del núcleo (84 puntos para curva fluida)
+            puntos = 84
+            corona = QPainterPath()
+            for i in range(puntos):
+                ang = (i / puntos) * math.tau
+                onda = (
+                    math.sin(ang * 6.0 + self._fase * 8.0)
+                    * math.cos(ang * 3.0 - self._fase * 5.0)
+                )
+                r_c = r_core * (1.08 + 0.12 * energia_habla * onda + 0.03 * energia_habla)
+                px = cx + math.cos(ang) * r_c
+                py = cy + math.sin(ang) * r_c
+                if i == 0:
+                    corona.moveTo(px, py)
+                else:
+                    corona.lineTo(px, py)
+            corona.closeSubpath()
+            c_cor = QColor(self._c_prim)
+            c_cor.setAlpha(int(215 * self._nivel_habla))
+            p.setPen(QPen(c_cor, max(1.4, radio * 0.045)))
+            p.drawPath(corona)
+            c_luz = QColor("#FFFFFF")
+            c_luz.setAlpha(int(115 * self._nivel_habla))
+            p.setPen(QPen(c_luz, max(0.8, radio * 0.018)))
+            p.drawPath(corona)
+        elif self._nivel_escucha > 0.02:
+            # Pulso concéntrico de escucha sin alterar la paleta activa
+            for k in range(2):
+                prog = (self._fase * 0.8 + k * 0.5) % 1.0
+                r_in = radio * (1.42 - prog * 0.36)
+                c_in = QColor(self._c_prim)
+                c_in.setAlpha(int(175 * math.sin(prog * math.pi) * self._nivel_escucha))
+                p.setPen(QPen(c_in, max(1.2, radio * 0.036)))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawEllipse(QPointF(cx, cy), r_in, r_in)
 
         # Anillos orbitales o giroscópicos según patrón emocional
         deg = math.degrees(self._fase)

@@ -11,7 +11,7 @@ import unicodedata
 from enum import IntEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from core import estado_orbe
 
@@ -140,15 +140,20 @@ class ParamControlMultimedia(_Parametros):
 
 
 class ParamControlOrbe(_Parametros):
-    """Color de la esfera de Atenea y cuantos segundos se mantiene."""
+    """Color, posición, tamaño y visibilidad de la esfera de Atenea."""
 
-    emocion: str = Field(min_length=1, max_length=40)
-    duracion: int = Field(default=30, ge=1, le=600)
+    emocion: str = Field(default="", max_length=40)
+    duracion: int = Field(default=30, ge=0, le=600)
+    posicion: str = Field(default="", max_length=40)
+    tamano: int | str = Field(default="")
+    flotante: bool | None = Field(default=None)
 
     @field_validator("emocion", mode="before")
     @classmethod
     def _limpiar_emocion_orbe(cls, v: Any) -> str:
         valor = str(v or "").strip().lower()
+        if not valor:
+            return ""
         if estado_orbe._sin_acentos(valor) in ("automatico", "auto", "normal"):
             return "automatico"
         clave = estado_orbe.resolver_emocion(valor)
@@ -164,9 +169,41 @@ class ParamControlOrbe(_Parametros):
         if isinstance(v, str):
             return estado_orbe.duracion_en_texto(v) or 30
         try:
-            return min(600, max(1, int(v)))
+            return min(600, max(0, int(v)))
         except Exception:
             return 30
+
+    @field_validator("posicion", mode="before")
+    @classmethod
+    def _limpiar_posicion_orbe(cls, v: Any) -> str:
+        valor = str(v or "").strip()
+        if not valor:
+            return ""
+        pos = estado_orbe.resolver_posicion(valor)
+        if not pos:
+            raise ValueError("posición de orbe no reconocida")
+        return pos
+
+    @field_validator("tamano", mode="before")
+    @classmethod
+    def _limpiar_tamano_orbe(cls, v: Any) -> int | str:
+        if v is None or v == "" or v == 0:
+            return ""
+        px = estado_orbe.resolver_tamano(v)
+        if px <= 0:
+            raise ValueError("tamaño de orbe no reconocido")
+        return px
+
+    @model_validator(mode="after")
+    def _al_menos_un_cambio(self) -> ParamControlOrbe:
+        if (
+            not self.emocion
+            and not self.posicion
+            and not self.tamano
+            and self.flotante is None
+        ):
+            raise ValueError("indica color, posición, tamaño o visibilidad del orbe")
+        return self
 
 
 class ParamSpotifyReproducir(_Parametros):

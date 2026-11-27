@@ -613,40 +613,70 @@ def interpretar_apertura_app(texto: str) -> Propuesta | None:
 
 
 def interpretar_orbe(texto: str) -> Propuesta | None:
-    """Color/duracion de la esfera: solo si se nombra el orbe y hay una orden."""
+    """Color, posición, tamaño o visibilidad de la esfera: requiere orden explícita."""
     t = normalizar(texto).rstrip("_")
     if not t or "?" in str(texto):
         return None
-    # "¿por qué tu orbe está rojo?" es conversacion, no un cambio de color.
+    # "¿por qué tu orbe está rojo?" es conversacion, no un cambio.
     if re.match(r"^(?:por\s+que|que|como|cuando|donde|cual|quien)\b", t):
         return None
     if not re.search(r"\b(orbe|esfera|orb)\b", t):
         return None
-    if re.search(r"\b(?:no|nunca|sin)\s+(?:pon|cambia|cambiar|deja|fija|muestra)\b", t):
+    if re.search(
+        r"\b(?:no|nunca|sin)\s+(?:pon|cambia|cambiar|deja|fija|muestra|"
+        r"saca|sacar|mueve|mover|oculta|ocultar|guarda|guardar|esconde|esconder)\b",
+        t,
+    ):
         return None
 
     automatico = bool(
         re.search(r"\b(automatico|auto|normal|como antes|por defecto|original)\b", t)
     )
+    posicion = estado_orbe.posicion_en_texto(t)
+    tamano = estado_orbe.tamano_en_texto(t)
+    flotante: bool | None = None
+    if re.search(r"\b(oculta|ocultar|guarda|guardar|esconde|esconder|devuelve|devolver)\b", t):
+        flotante = False
+    elif re.search(r"\b(saca|sacar|desacopla|desacoplar|flota|flotante)\b", t):
+        flotante = True
+    elif re.search(r"\b(muestra|mostrar)\b", t) and not estado_orbe.emocion_en_texto(t):
+        flotante = True
+
     if automatico:
         emocion = "automatico"
         duracion = 0
     else:
         mando = re.search(
             r"\b(pon|pone|ponme|ponerme|cambia|cambiar|cambiale|deja|dejar|fija|fijar|"
-            r"muestra|configura|configurar|establece|establecer|viste|vestir|quiero|deseo|me gustaria)\b",
+            r"muestra|mostrar|configura|configurar|establece|establecer|viste|vestir|"
+            r"quiero|deseo|me gustaria|saca|sacar|desacopla|desacoplar|oculta|ocultar|"
+            r"guarda|guardar|esconde|esconder|mueve|mover|muevela|lleva|llevar|pasa|"
+            r"pasar|haz|hazla|agranda|agrandar|achica|achicar|ajusta|ajustar)\b",
             t,
         )
         if not (mando or re.match(r"^(?:orbe|esfera|orb)\b", t)):
             return None
         emocion = estado_orbe.emocion_en_texto(t)
-        if not emocion:
+        duracion = estado_orbe.duracion_en_texto(t) or 30 if emocion else 0
+        if not emocion and not posicion and not tamano and flotante is None:
             return None
-        duracion = estado_orbe.duracion_en_texto(t) or 30
+
+    parametros: dict[str, Any] = {}
+    if emocion:
+        parametros["emocion"] = emocion
+        parametros["duracion"] = duracion
+    if posicion:
+        parametros["posicion"] = posicion
+        if flotante is None:
+            flotante = True
+    if tamano:
+        parametros["tamano"] = tamano
+    if flotante is not None:
+        parametros["flotante"] = flotante
 
     return Propuesta(
         accion="control_orbe",
-        parametros={"emocion": emocion, "duracion": duracion},
+        parametros=parametros,
         confianza=0.96,
     )
 

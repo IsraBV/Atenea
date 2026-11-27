@@ -250,14 +250,16 @@ def emocion_y_duracion_respuesta(
 
 
 def aplicar_marca_orbe_respuesta(texto: str) -> dict[str, Any] | None:
-    """Atenea puede decidir su color con marca invisible o en texto natural."""
+    """Atenea puede decidir su color, posición o tamaño con marca invisible o frase."""
     try:
         from core import estado_orbe
 
-        return (
+        color_res = (
             estado_orbe.aplicar_marca_orbe(texto)
             or estado_orbe.aplicar_declaracion_orbe(texto)
         )
+        esfera_res = estado_orbe.aplicar_marcas_esfera(texto)
+        return color_res or esfera_res
     except Exception:
         return None
 
@@ -436,13 +438,42 @@ def crear_app(
 
     @app.get("/orbe/estado", dependencies=dependencia)
     def estado_orbe_panel() -> dict[str, Any]:
-        """Color vigente del orbe, para que el panel lo vea también por voz.
-
-        El overlay habla directamente con /chat, sin pasar por el panel: publicar
-        el estado en el servidor evita que la esfera del panel se quede quieta.
-        """
+        """Estado vigente del orbe (color, habla, posición y tamaño flotante)."""
         from core import estado_orbe
 
+        est = estado_orbe.estado_para_panel()
+        hablando = False
+        try:
+            from app.voz import tts_local
+
+            hablando = bool(tts_local.esta_reproduciendo())
+        except Exception:  # noqa: BLE001, S110  # nosec B110 - TTS opcional
+            hablando = False
+        est["hablando"] = hablando
+        return est
+
+    @app.post("/orbe/estado", dependencies=dependencia)
+    def actualizar_orbe_estado(p: dict[str, Any]) -> dict[str, Any]:
+        """Actualiza manualmente color, posición, tamaño o visibilidad flotante."""
+        from core import estado_orbe
+
+        emo = str(p.get("emocion") or "").strip().lower()
+        if emo:
+            if emo in ("automatico", "auto", "normal"):
+                estado_orbe.limpiar()
+            else:
+                try:
+                    estado_orbe.fijar(emo, int(p.get("duracion") or 0))
+                except ValueError:
+                    pass
+        if any(k in p for k in ("posicion", "x_rel", "y_rel", "flotante", "tamano")):
+            estado_orbe.mover_esfera(
+                posicion=str(p.get("posicion") or ""),
+                x_rel=p.get("x_rel"),
+                y_rel=p.get("y_rel"),
+                flotante=p.get("flotante"),
+                tamano=p.get("tamano"),
+            )
         return estado_orbe.estado_para_panel()
 
     @app.get("/estado/modelo", dependencies=dependencia)
@@ -868,7 +899,12 @@ def crear_app(
 
     @app.post("/chat/mensaje_asistente", dependencies=dependencia)
     def chat_mensaje_asistente(p: dict[str, Any]) -> dict[str, Any]:
-        msg = str(p.get("mensaje", "")).strip()
+        crudo = str(p.get("texto_orbe") or p.get("mensaje") or "").strip()
+        if crudo:
+            aplicar_marca_orbe_respuesta(crudo)
+        from skills.apps import sanitizar_texto_salida
+
+        msg = sanitizar_texto_salida(str(p.get("mensaje", "")).strip())
         cid = str(p.get("chat_id", "")).strip()
         if not cid and ultimo_chat_activo[0]:
             cid = str(ultimo_chat_activo[0]).strip()
@@ -1371,8 +1407,8 @@ def crear_app(
             emo_resp, dur_resp = emocion_y_duracion_respuesta(respuesta, aplicar_marca=False)
             from skills.apps import sanitizar_texto_salida
             respuesta = sanitizar_texto_salida(respuesta)
-            if _marca_orbe:
-                respuesta = asegurar_duracion_dicha(respuesta, _marca_orbe["segundos"])
+            if _marca_orbe and _marca_orbe.get("segundos"):
+                respuesta = asegurar_duracion_dicha(respuesta, int(_marca_orbe["segundos"]))
             respuesta, cambios_temporales = _validar_temporal(
                 respuesta, conversacion_actual, texto
             )
@@ -1451,8 +1487,8 @@ def crear_app(
                 emo_ej, dur_ej = emocion_y_duracion_respuesta(msg_ej, aplicar_marca=False)
                 from skills.apps import sanitizar_texto_salida
                 msg_ej = sanitizar_texto_salida(msg_ej)
-                if _marca_ej:
-                    msg_ej = asegurar_duracion_dicha(msg_ej, _marca_ej["segundos"])
+                if _marca_ej and _marca_ej.get("segundos"):
+                    msg_ej = asegurar_duracion_dicha(msg_ej, int(_marca_ej["segundos"]))
                 msg_ej, cambios_ej = _validar_temporal(msg_ej, conversacion_actual, texto)
                 pasos_hist = progreso.obtener_pasos(pid)
                 m_a = chats.agregar_mensaje(chat_id, "assistant", msg_ej, pensamiento=pen_ej, meta={"accion": res_ej.accion, "decision": "aceptada", "pasos": pasos_hist})
@@ -1679,8 +1715,8 @@ def crear_app(
         msg = sanitizar_texto_salida(str(d.get("mensaje") or ""))
         if not msg:
             msg = "Operación completada exitosamente."
-        if _marca_msg:
-            msg = asegurar_duracion_dicha(msg, _marca_msg["segundos"])
+        if _marca_msg and _marca_msg.get("segundos"):
+            msg = asegurar_duracion_dicha(msg, int(_marca_msg["segundos"]))
         msg, cambios_msg = _validar_temporal(msg, conversacion_actual, texto)
         d["mensaje"] = msg
         if cambios_msg:
@@ -2072,6 +2108,7 @@ def crear_app(
             # hablando con Atenea o hay trabajo en curso.
             "ultima_interaccion": ultima_interaccion_usuario[0],
             "ocupado": bool(progreso.hay_activos() or hablando),
+            "hablando": hablando,
         }
 
     @app.on_event("startup")
