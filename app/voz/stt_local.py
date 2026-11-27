@@ -159,6 +159,38 @@ def _colapsar_repeticiones_stt(texto: str) -> str:
     return t
 
 
+# Correcciones fonéticas de nombres propios que Whisper deforma al transcribir
+# español mexicano con artistas/ canciones en inglés. Se aplican SOLO cuando la
+# frase es una orden de música: nunca se reescribe una conversación normal.
+_CORRECCIONES_MUSICA: tuple[tuple[re.Pattern[str], str], ...] = (
+    (
+        re.compile(
+            r"\b(?:cubeless|kubeless|quiuboles)\s+(?:que\s+)?de\s+"
+            r"(?:ck|c[\s.-]?k|c\.k\.?)\s+nidarius\b",
+            re.IGNORECASE,
+        ),
+        "Quiuboles Que de C-Kan y Dharius",
+    ),
+    (re.compile(r"\b(?:cubeless|kubeless)\b", re.IGNORECASE), "Quiuboles"),
+    (re.compile(r"\b(?:ck|c[\s.-]?k)\b|\bc\.k\.", re.IGNORECASE), "C-Kan"),
+    (re.compile(r"\bnidarius\b", re.IGNORECASE), "Dharius"),
+)
+
+
+def aplicar_correcciones_musica(texto: str) -> str:
+    """Deja intactos los nombres de artistas/canciones en órdenes de Spotify."""
+    t = str(texto or "")
+    if not re.search(
+        r"\b(?:spotify|spotifai|spoty|cancion|canción|musica|música|playlist|track|pon|reproduce|reproducir)\b",
+        t,
+        re.IGNORECASE,
+    ):
+        return t
+    for patron, reemplazo in _CORRECCIONES_MUSICA:
+        t = patron.sub(reemplazo, t)
+    return t
+
+
 def transcribir_audio(datos: bytes, formato: str = "wav", idioma: str = "auto") -> dict[str, Any]:
     """Transcribe audio a texto en memoria sin dependencias de nube.
 
@@ -291,6 +323,7 @@ def transcribir_audio(datos: bytes, formato: str = "wav", idioma: str = "auto") 
             texto_completo = re.sub(r"\bavrir\b", "abrir", texto_completo, flags=re.IGNORECASE)
             texto_completo = re.sub(r"\bdesabrir?\b", "abrir", texto_completo, flags=re.IGNORECASE)
             texto_completo = re.sub(r"\bdesabres?\b", "abre", texto_completo, flags=re.IGNORECASE)
+            texto_completo = aplicar_correcciones_musica(texto_completo)
             return {
                 "ok": True,
                 "backend": "faster_whisper",

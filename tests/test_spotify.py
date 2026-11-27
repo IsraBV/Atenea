@@ -262,6 +262,35 @@ def test_reproducir_cancion_y_agregar_a_cola(monkeypatch):
     assert "cola" in msg_gen
 
 
+def test_busqueda_spotify_no_incluye_en_spotify_ni_signos_mas(monkeypatch):
+    uris: list[str] = []
+    monkeypatch.setattr(spotify, "_abrir_uri_local", uris.append)
+
+    def _falla(*_args, **_kwargs):
+        raise spotify.ErrorSpotify("sin API")
+
+    monkeypatch.setattr(spotify, "reproducir_cancion", _falla)
+    parametros = type(
+        "P",
+        (),
+        {
+            "cola": False,
+            "solo_abrir": False,
+            "cancion": "Quiuboles Que",
+            "artista": "C-Kan y Dharius en Spotify",
+            "playlist": "",
+        },
+    )()
+    permisos = type("Perm", (), {"config": type("C", (), {"spotify_client_id": ""})()})()
+
+    mensaje = spotify.reproducir(parametros, permisos)
+
+    assert uris == ["spotify:search:Quiuboles%20Que%20C-Kan%20y%20Dharius"]
+    assert "+" not in uris[0]
+    assert "en spotify" not in mensaje.lower()
+    assert "C-Kan y Dharius" in mensaje
+
+
 def test_reproducir_playlist_con_solo_abrir(monkeypatch):
     uris_abiertos = []
     monkeypatch.setattr(

@@ -131,6 +131,15 @@ def _params_medios(accion: str, texto: str) -> dict[str, str]:
     return {"accion": accion, **({"app": objetivo} if objetivo else {})}
 
 
+def limpiar_termino_spotify(raw: str) -> str:
+    """Quita sufijos de canal ('en Spotify') sin tocar el nombre de la canción."""
+    t = normalizar(str(raw or "")).strip()
+    t = re.sub(r"\s+(?:en|de)\s+la\s+app\s+de\s+spotify\s*$", "", t, flags=re.IGNORECASE)
+    t = re.sub(r"\s+en\s+spotify\s*$", "", t, flags=re.IGNORECASE)
+    t = re.sub(r"\s+spotify\s*$", "", t, flags=re.IGNORECASE)
+    return t.strip(" .!?¿¡")
+
+
 def limpiar_nombre_playlist(raw: str) -> str:
     """Limpia frases coloquiales, menciones de biblioteca o prefijos de playlist."""
     t = normalizar(str(raw or "")).strip(" .!?")
@@ -813,12 +822,12 @@ def interpretar_medios(texto: str) -> Propuesta | None:
     # 3. Canción específica Spotify (ej: "reproduce la canción de rompe de daddy yankee")
     m_cancion = _CANCION_SPOTIFY.search(t)
     if m_cancion:
-        raw = m_cancion.group(1).strip(" .!?")
+        raw = limpiar_termino_spotify(m_cancion.group(1))
         cancion, artista = "", ""
         if " de " in raw:
             partes = raw.split(" de ", 1)
             cancion = partes[0].strip()
-            artista = partes[1].strip()
+            artista = limpiar_termino_spotify(partes[1])
         else:
             cancion = raw
         if cancion:
@@ -831,8 +840,8 @@ def interpretar_medios(texto: str) -> Propuesta | None:
     # 4. Canción con artista (ej: "pon rompe de daddy yankee en spotify")
     m_art = _CANCION_CON_ARTISTA.search(t)
     if m_art and ("spotify" in t or "cancion" in t or "musica" in t):
-        cancion = m_art.group(1).strip(" .!?")
-        artista = m_art.group(2).strip(" .!?")
+        cancion = limpiar_termino_spotify(m_art.group(1))
+        artista = limpiar_termino_spotify(m_art.group(2))
         if cancion and artista:
             return Propuesta(
                 accion="spotify_reproducir",

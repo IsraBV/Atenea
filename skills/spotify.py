@@ -37,6 +37,15 @@ class ErrorSpotify(RuntimeError):
     """Fallo de red, de autorizacion o de playlist."""
 
 
+def _limpiar_termino(termino: str) -> str:
+    """Evita que 'en Spotify' se cuele dentro del artista o de la canción."""
+    t = str(termino or "").strip()
+    t = re.sub(r"\s+(?:en|de)\s+la\s+app\s+de\s+spotify\s*$", "", t, flags=re.IGNORECASE)
+    t = re.sub(r"\s+en\s+spotify\s*$", "", t, flags=re.IGNORECASE)
+    t = re.sub(r"\s+spotify\s*$", "", t, flags=re.IGNORECASE)
+    return t.strip(" .!?¿¡")
+
+
 def _directorio() -> Path:
     explicit = os.environ.get("ATENEA_SPOTIFY_TOKEN_PATH", "").strip()
     if explicit:
@@ -698,6 +707,8 @@ def buscar_cancion(consulta: str, client_id: str) -> dict[str, str]:
 
 def reproducir_cancion(cancion: str, artista: str, client_id: str) -> str:
     """Busca una canción (opcionalmente con artista) y la reproduce de inmediato."""
+    cancion = _limpiar_termino(cancion)
+    artista = _limpiar_termino(artista)
     consulta = f"{cancion} {artista}".strip()
     track = buscar_cancion(consulta, client_id)
     try:
@@ -719,6 +730,8 @@ def reproducir_cancion(cancion: str, artista: str, client_id: str) -> str:
 
 def agregar_cola(cancion: str, artista: str, client_id: str) -> str:
     """Busca una canción y la añade al final de la cola de reproducción actual."""
+    cancion = _limpiar_termino(cancion)
+    artista = _limpiar_termino(artista)
     consulta = f"{cancion} {artista}".strip()
     track = buscar_cancion(consulta, client_id)
     uri_param = quote(track["uri"])
@@ -735,9 +748,9 @@ def reproducir(parametros: Any, permisos: Any) -> str:
     client_id = str(getattr(permisos.config, "spotify_client_id", ""))
     cola = bool(getattr(parametros, "cola", False))
     solo_abrir = bool(getattr(parametros, "solo_abrir", False))
-    cancion = str(getattr(parametros, "cancion", "") or "").strip()
-    artista = str(getattr(parametros, "artista", "") or "").strip()
-    playlist = str(getattr(parametros, "playlist", "") or "").strip()
+    cancion = _limpiar_termino(getattr(parametros, "cancion", "") or "")
+    artista = _limpiar_termino(getattr(parametros, "artista", "") or "")
+    playlist = _limpiar_termino(getattr(parametros, "playlist", "") or "")
     if playlist:
         from brain.rules import limpiar_nombre_playlist
         playlist = limpiar_nombre_playlist(playlist)
