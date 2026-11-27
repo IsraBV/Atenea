@@ -308,7 +308,9 @@ def historial_dentro_del_contexto(
             agresivo=agresivo,
         )
         if comprimido:
-            logger.info(
+            # WARNING para que quede constancia: el logger de uvicorn descarta
+            # INFO de loggers ajenos y esta línea es la prueba de la compresión.
+            logger.warning(
                 "Historial comprimido por contexto: %s -> %s mensajes",
                 len(historial),
                 len(resultado),
