@@ -1436,7 +1436,10 @@ cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
   dock/endpoint. Ahora el arranque **no auto-conecta**: la conexión es siempre
   explícita, `conectar()` no repite handshake si ya está en el canal pedido y
   `on_voice_state_update` limpia el VoiceClient muerto. El 4021 se muestra en
-  `/discord/estado` con la instrucción de esperar 1-2 minutos.
+  `/discord/estado` con la instrucción de esperar 5-10 minutos y un
+  `reconectar_en` en segundos; mientras dure ese cooldown, `conectar()` no
+  vuelve a intentarlo para no extender el castigo de Discord (el código 4021
+  indica expresamente «should not reconnect»).
 - Quinta corrección en vivo: la rama de conversación de `/chat` sintetizaba con
   `tts_local.hablar()` directo, sin pasar por `_sintetizar()`, así que el WAV no
   llegaba a Discord y con `progreso_id` no aparecía el evento `audio`. Ahora esa

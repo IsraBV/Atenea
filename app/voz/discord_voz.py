@@ -222,9 +222,12 @@ class _CapturadorErrorVoz(logging.Handler):
                 "Cambia la región del canal de voz a Rotterdam o Japón y vuelve a conectar."
             )
         elif "4021" in mensaje or "ratelimited" in mensaje.lower():
+            # La doc oficial de Discord dice expresamente: "Should not reconnect".
+            # Bloquear nuevos intentos evita extender la ventana de castigo.
+            self._gestor._cooldown_hasta = time.time() + 300.0
             self._gestor._ultimo_error = (
                 "Discord limitó las conexiones de voz (4021). "
-                "Espera 1-2 minutos y vuelve a pulsar Discord: ON."
+                "No vuelvas a pulsar Discord: ON hasta que pasen 5-10 minutos."
             )
             self._gestor._al_desconectado()
 
@@ -248,6 +251,7 @@ class GestorVozDiscord:
         self._activo = False
         self._ultimo_error = ""
         self._canal_actual = ""
+        self._cooldown_hasta = 0.0
         self._capturador: _CapturadorErrorVoz | None = None
         self._hilo_stt = threading.Thread(
             target=self._bucle_stt, daemon=True, name="atenea-discord-stt"
@@ -276,6 +280,7 @@ class GestorVozDiscord:
             "canal": self._canal_actual if conectado else "",
             "canal_guardado": str(cfg.get("canal_id") or ""),
             "error": self._ultimo_error,
+            "reconectar_en": max(0, int(self._cooldown_hasta - time.time())),
         }
 
     def _al_desconectado(self) -> None:
@@ -445,6 +450,8 @@ class GestorVozDiscord:
                     "id": actual,
                     "servidor": servidor,
                 }
+        if time.time() < self._cooldown_hasta:
+            return {"ok": False, "error": self._ultimo_error}
         # Espera corta a que el gateway entregue los GUILD_CREATE; sin esto,
         # `on_ready` puede dispararse antes de que `client.guilds` esté lleno.
         for _ in range(40):
@@ -521,6 +528,7 @@ class GestorVozDiscord:
                 pass
         guardar_config({"canal_id": str(canal.id)})
         self._canal_actual = str(canal.name)
+        self._cooldown_hasta = 0.0
         self._ultimo_error = ""
         return {
             "ok": True,

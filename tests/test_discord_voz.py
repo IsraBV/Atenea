@@ -6,6 +6,7 @@ import base64
 import io
 import logging
 import struct
+import time
 from pathlib import Path
 from typing import Any
 
@@ -279,8 +280,18 @@ def test_rate_limit_4021_se_hace_visible_y_limpia_el_voice_client():
     )
     discord_voz._CapturadorErrorVoz(gestor).emit(registro)
     assert "4021" in gestor._ultimo_error
-    assert "Espera" in gestor._ultimo_error
+    assert "5-10" in gestor._ultimo_error
     assert gestor._vc is None
+    assert gestor.estado()["reconectar_en"] > 0
+
+
+def test_cooldown_4021_bloquea_nuevos_intentos():
+    gestor = discord_voz.GestorVozDiscord()
+    gestor._activo = True
+    gestor._cooldown_hasta = time.time() + 60.0
+    gestor._ultimo_error = "rate limit activo"
+
+    assert gestor.conectar("1") == {"ok": False, "error": "rate limit activo"}
 
 
 def test_chat_conversacion_envia_el_tts_al_canal(cliente_discord, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
