@@ -562,6 +562,12 @@ class VentanaAtenea:
                 self._atajo_mic_actual = tecla
                 self._enlazar_atajo_mic(tecla)
 
+        if self._ciclo_estado % 2 == 0 and not self.vista_chat._enviando:
+            try:
+                self.vista_chat.sincronizar_chat_activo()
+            except Exception:
+                pass
+
     def _enlazar_atajo_mic(self, tecla: str) -> None:
         if self._shortcut_mic is not None:
             try:

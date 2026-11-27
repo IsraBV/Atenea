@@ -358,8 +358,6 @@ def construir_args_llama_server(
     fit_habilitado = bool(llm_cfg.get("fit_habilitado", False))
     fit_target = max(512, int(llm_cfg.get("fit_target", 4096) or 4096))
     ctx_size = max(2048, int(llm_cfg.get("ctx_size", 8192) or 8192))
-    if moe_cache_mib == 0:
-        ctx_size = min(ctx_size, 4096)
     batch_size = max(128, int(llm_cfg.get("batch_size", 512) or 512))
     ubatch_size = max(64, int(llm_cfg.get("ubatch_size", 128) or 128))
     flash_attn = "on" if bool(llm_cfg.get("flash_attn", True)) else "off"

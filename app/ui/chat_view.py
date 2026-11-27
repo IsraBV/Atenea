@@ -877,7 +877,7 @@ class VistaChat(QWidget):
         )
 
     def aplicar_mensajes(self, mensajes: list[dict[str, Any]]) -> None:
-        self._mensajes_cache = mensajes
+        self._mensajes_cache = list(mensajes)
         self._limpiar_burbujas()
         if not mensajes:
             self._mostrar_estado_vacio("Chat vacío. Escribe el primer mensaje para iniciar.")
@@ -894,6 +894,73 @@ class VistaChat(QWidget):
             )
             self._lay_msgs.insertWidget(max(0, self._lay_msgs.count() - 1), burbuja)
         self._bajar_scroll()
+
+    def sincronizar_chat_activo(self) -> None:
+        """Sincroniza automáticamente los mensajes nuevos (p. ej. enviados por voz desde el overlay)."""
+        if self._enviando or getattr(self, "_sincronizando_chat", False):
+            return
+        cid = self._chat_actual
+        if not cid:
+            if not self._chats_cache:
+                self.cargar_chats(seleccionar_actual=True)
+            return
+        self._sincronizando_chat = True
+
+        def tarea() -> None:
+            try:
+                datos = self.api.obtener_chat(cid)
+                mensajes = datos.get("mensajes")
+                nuevos = [m for m in mensajes if isinstance(m, dict)] if isinstance(mensajes, list) else []
+                chat_obj = datos.get("chat") or {}
+                proyecto = datos.get("proyecto") or {}
+                self._puente.publicar(self._aplicar_sincronizacion_chat, cid, nuevos, chat_obj, proyecto)
+            except Exception:
+                self._puente.publicar(setattr, self, "_sincronizando_chat", False)
+
+        self._en_hilo(tarea, "atenea-sync-chat")
+
+    def _aplicar_sincronizacion_chat(
+        self,
+        cid: str,
+        nuevos: list[dict[str, Any]],
+        chat_obj: dict[str, Any],
+        proyecto: dict[str, Any],
+    ) -> None:
+        self._sincronizando_chat = False
+        if self._enviando or cid != self._chat_actual:
+            return
+        sig_nueva = [(m.get("id"), m.get("rol"), m.get("texto")) for m in nuevos if str(m.get("texto") or "")]
+        actuales = [m for m in self._mensajes_cache if str(m.get("texto") or "")]
+        sig_actual = [(m.get("id"), m.get("rol"), m.get("texto")) for m in actuales]
+        if sig_nueva == sig_actual:
+            return
+
+        if isinstance(chat_obj, dict) and chat_obj.get("titulo"):
+            contexto = str(chat_obj.get("titulo") or "Chat")
+            if isinstance(proyecto, dict) and proyecto.get("nombre"):
+                contexto = f"{proyecto['nombre']} · {contexto}"
+            self.lbl_titulo_chat.setText(contexto)
+
+        # Si sólo se agregaron mensajes nuevos al final y ya había burbujas, insertarlos sin parpadeo
+        if sig_actual and len(sig_nueva) > len(sig_actual) and sig_nueva[: len(sig_actual)] == sig_actual:
+            self._mensajes_cache = list(nuevos)
+            for mensaje in nuevos[len(sig_actual) :]:
+                contenido = str(mensaje.get("texto") or "")
+                if not contenido:
+                    continue
+                burbuja = MessageBubbleWidget(
+                    mensaje,
+                    al_copiar=self._copiar_texto,
+                    al_editar=self._editar_mensaje,
+                    al_borrar=self._borrar_mensaje,
+                )
+                self._lay_msgs.insertWidget(max(0, self._lay_msgs.count() - 1), burbuja)
+            self._bajar_scroll()
+        else:
+            self.aplicar_mensajes(nuevos)
+
+        if not self._modo_seleccion:
+            self.cargar_chats(seleccionar_actual=True)
 
     def _copiar_texto(self, texto: str) -> None:
         cb = QGuiApplication.clipboard()

@@ -808,7 +808,16 @@ class CerebroQwen(Brain):
             if pid_actual and progreso.cancelado(pid_actual):
                 return None
 
-            datos = cliente._peticion("/chat/completions", cuerpo)
+            try:
+                datos = cliente._peticion("/chat/completions", cuerpo)
+            except ErrorLLM as exc_400:
+                if "400" in str(exc_400) and len(mensajes) > 2:
+                    cuerpo_reducido = dict(cuerpo)
+                    cuerpo_reducido["messages"] = [mensajes[0], *mensajes[-2:]]
+                    cuerpo_reducido["max_tokens"] = min(int(cuerpo.get("max_tokens", 512)), 512)
+                    datos = cliente._peticion("/chat/completions", cuerpo_reducido)
+                else:
+                    raise
             metricas = _metricas_llm(datos)
             opciones = datos.get("choices") or []
             if not opciones or not isinstance(opciones[0], dict):

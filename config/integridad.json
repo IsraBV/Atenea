@@ -4,7 +4,7 @@
     "api/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "api/local_server.py": "b9308d4c56801984c69e695e8f595adfc7fcf94b3cdfa615197f4f38f3fed3aa",
     "app/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "app/desktop_app.py": "7367ccd8f24eab44be9eb8503a8b54db235c544378195e1a43615e475385fa55",
+    "app/desktop_app.py": "ff6695f9e51bee3b21a3945b294a4e5b78c94608a6700666c54c3cdeb044647b",
     "app/interfaz/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "app/interfaz/laguna_chat.py": "53ca32cc8955b5cc82a174632cf11b008d8e21bdf0ff0a3108f03fb3e4de8190",
     "app/interfaz/terminal.py": "bcce686ec9377bb82e1c848437f068988d953a37e5f08fc2658d51172b0a3a84",
@@ -13,10 +13,10 @@
     "app/native_views.py": "73d0ac07356e10afb19314c5889553ece2b328e77caf0c69dfa4b63d56c3ebd3",
     "app/ui/__init__.py": "02595339f50caa64665f7ed128e3d62ea5eb7741a7a3664e183bac4246a2dea3",
     "app/ui/api_client.py": "d0098923a520e942c122cd835c00c0597e87f66e7edc509c9775d1bccac8ee86",
-    "app/ui/chat_view.py": "4221f255b88f356b5a5db1d057578e842df2ceb76ab0b4801cc6c130ca150ffe",
+    "app/ui/chat_view.py": "9825f4396462ded5255715fc294693c5c47860dcd7ec6daab1454962db100274",
     "app/ui/config_panel.py": "d0ba546818555f4aed1cb8078bd590077187d94823fa74f8418b5f520c0c8904",
     "app/ui/icons.py": "e5e6cb454011af8f5cc3c42abc39238078498e73888f94809e12e74551482fbb",
-    "app/ui/main_window.py": "b138d6b775788e41908186707a8f0723b7bb0c0092b7ec36d7516110a4186f3b",
+    "app/ui/main_window.py": "b3ea6e3430ba3626a7fe822d40cf4fc073656b7c06bca281b1439f5bc43ff317",
     "app/ui/orb_widget.py": "d532a936d42465a6b87f99709c9a6aa6daca302856f4e1872557c8275a89764c",
     "app/ui/overlay_dock.py": "7e9595289dfc187254db1cadfdf019c4b5d94f59143d6ea6b867ef2e760c6ab1",
     "app/ui/theme.py": "47ea72795eb3a1d7b0873d54015bb3110698c54b003c7edf3e0cd2db1214b09e",
@@ -42,7 +42,7 @@
     "brain/programacion/gamedev_skills.py": "cff4c81b9ca7803ed5ce3b388ff0a18d227d62e0e603b3e8f6f95159dd32a702",
     "brain/programacion/gsap_skills.py": "881da8db8e15407b4d834ac33aaef475312a3dd0b4b1cd6bb52a5a7f0e3d824d",
     "brain/programacion/reality_checker.py": "4ff38c33877471fdfebe0432a8137f6b94ca3ea3d30c294f2d15c3262e4be2fb",
-    "brain/qwen.py": "8b2381eb962d057cad3e45f0a8026b7e76331c1accc2dc8f3eda78a705682363",
+    "brain/qwen.py": "ec6e7af8f83fbc24fd01cafed4dfc26f88b262157de1bdfa13bce4385066bd56",
     "brain/rules.py": "bd6b28e4d977eecf5093465aa49c86b34095d5575c2bccaaef7a51a12fee5ad7",
     "core/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "core/ack.py": "0895c6245e3268d8cb6255ee293d7ef58fa6600a82d3b7c823b5ae1492cc55b5",
@@ -170,6 +170,6 @@
     "tools/piloto_massive.py": "9442ccbec296740f8d689588241b61fa5bf38740829a755fa63fd502b70d8025",
     "tools/redactar_con_llm.py": "dcd40fefb0e262abd922c0ba96e88e3536e5f1b46e9fc24145d8c23924e39902"
   },
-  "generado": "2026-11-27T04:06:58.369298+00:00",
+  "generado": "2026-11-27T04:21:24.033901+00:00",
   "version": 1
 }
