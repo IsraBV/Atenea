@@ -1523,3 +1523,7 @@ cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
   traceback y no en `getMessage()`, `/discord/estado` mostraba `error=""`; el
   capturador ahora también lee `record.exc_info` y lo deja visible con la pista
   de cambiar la región del canal.
+- Como cada reintento siguiente volvía a caer en 4021 aunque se esperaran
+  5-10 min, el cooldown ahora crece de forma exponencial: **5 → 10 → 20 → 40 →
+  60 min** (tope) y se reinicia solo tras una conexión exitosa. Es para no
+  extender indefinidamente el castigo de la cuenta de Discord.

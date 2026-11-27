@@ -230,13 +230,17 @@ class _CapturadorErrorVoz(logging.Handler):
             )
         elif "4021" in mensaje or "ratelimited" in mensaje.lower():
             # La doc oficial de Discord dice expresamente: "Should not reconnect".
-            # Bloquear nuevos intentos evita extender la ventana de castigo.
-            self._gestor._cooldown_hasta = time.time() + 300.0
-            self._gestor._ultimo_error = (
+            # Cada reintento extendía el castigo, así que la espera crece:
+            # 5 -> 10 -> 20 -> 40 -> 60 min (tope).
+            gestor = self._gestor
+            gestor._reintentos_4021 += 1
+            espera = min(300 * (2 ** (gestor._reintentos_4021 - 1)), 3600)
+            gestor._cooldown_hasta = time.time() + espera
+            gestor._ultimo_error = (
                 "Discord limitó las conexiones de voz (4021). "
-                "No intentes entrar de nuevo hasta que pasen 5-10 minutos."
+                f"No intentes entrar de nuevo hasta que pasen {espera // 60} minutos."
             )
-            self._gestor._al_desconectado()
+            gestor._al_desconectado()
 
 
 class GestorVozDiscord:
@@ -259,6 +263,7 @@ class GestorVozDiscord:
         self._ultimo_error = ""
         self._canal_actual = ""
         self._cooldown_hasta = 0.0
+        self._reintentos_4021 = 0
         self._capturador: _CapturadorErrorVoz | None = None
         self._hilo_stt = threading.Thread(
             target=self._bucle_stt, daemon=True, name="atenea-discord-stt"
@@ -624,6 +629,7 @@ class GestorVozDiscord:
         guardar_config({"canal_id": str(canal.id)})
         self._canal_actual = str(canal.name)
         self._cooldown_hasta = 0.0
+        self._reintentos_4021 = 0
         self._ultimo_error = ""
         return {
             "ok": True,

@@ -468,10 +468,32 @@ def test_rate_limit_4021_se_hace_visible_y_limpia_el_voice_client():
     )
     discord_voz._CapturadorErrorVoz(gestor).emit(registro)
     assert "4021" in gestor._ultimo_error
-    assert "5-10" in gestor._ultimo_error
+    assert "5 minutos" in gestor._ultimo_error
     assert "Discord: ON" not in gestor._ultimo_error
     assert gestor._vc is None
     assert gestor.estado()["reconectar_en"] > 0
+
+
+def test_cooldown_4021_crece_con_cada_reintento_y_tiene_tope():
+    gestor = discord_voz.GestorVozDiscord()
+    registro = logging.LogRecord(
+        "discord.voice_state",
+        logging.WARNING,
+        "",
+        0,
+        "We are being ratelimited while trying to connect to voice. Disconnecting...",
+        (),
+        None,
+    )
+    capturador = discord_voz._CapturadorErrorVoz(gestor)
+    esperas = []
+    for _ in range(6):
+        capturador.emit(registro)
+        esperas.append(gestor.estado()["reconectar_en"])
+    assert 295 <= esperas[0] <= 300
+    assert 595 <= esperas[1] <= 600
+    assert 1195 <= esperas[2] <= 1200
+    assert esperas[-1] <= 3600
 
 
 def test_cooldown_4021_bloquea_nuevos_intentos():
