@@ -18,13 +18,13 @@
     "app/ui/icons.py": "e5e6cb454011af8f5cc3c42abc39238078498e73888f94809e12e74551482fbb",
     "app/ui/main_window.py": "3b5376a8229015b49f1f840cffb649166109c026148454b4137ff3825ea3b212",
     "app/ui/orb_widget.py": "025ae07da6b9f9d08993af78b57c5b1185e7aca1d6f67ea7409c79291dee64c0",
-    "app/ui/overlay_dock.py": "8ff96d9aef26a6c62e4556d19628d9b9b7fef60acbe025d0b035b2ba252aadb2",
+    "app/ui/overlay_dock.py": "c65e3bfe3fb9b30890ef4a4929746a41803214045ec23c401a4df961a95a9351",
     "app/ui/theme.py": "47ea72795eb3a1d7b0873d54015bb3110698c54b003c7edf3e0cd2db1214b09e",
     "app/ui/views_panel.py": "133344a05132b246f74214ef46049282a2ae471414af35963b3a1d16673c4d71",
     "app/ui/widgets.py": "023683295c703631832d7f89bbd0e4958f84e372394229141fac461ca5602bc9",
     "app/voz/__init__.py": "a1c6c000dc64afa49af88f7c71191962a1279deb105557cd392645e017a8c692",
     "app/voz/ocr_local.py": "88d960dc9371bf2313caa1df4ebd2db0aa50dce7bbdcdd2b803c626a9fa571ad",
-    "app/voz/overlay_local.py": "5e37c83c8b7759a607eeebe651c00f73441dc34232d6910f34ba1eba73d8bda3",
+    "app/voz/overlay_local.py": "55c937866ba5a8fe102b0c6d7c885a0c6dcadb078e2ccb5dc579d4787cdf3e24",
     "app/voz/stt_local.py": "85fd5ce6a5141c52308ffa669c5eabe156b694287f31ee200178d4552dc92c72",
     "app/voz/tts_local.py": "73811b4aef71f063a14fd13a60d37bc4aeff695a581838eb25bf296985ba281e",
     "app/voz/vision_local.py": "71e3287e15660e2eff7c57bd3f93797e4884529844ac612adbfb490c25770c90",
@@ -170,6 +170,6 @@
     "tools/piloto_massive.py": "9442ccbec296740f8d689588241b61fa5bf38740829a755fa63fd502b70d8025",
     "tools/redactar_con_llm.py": "dcd40fefb0e262abd922c0ba96e88e3536e5f1b46e9fc24145d8c23924e39902"
   },
-  "generado": "2026-11-27T02:21:00.007455+00:00",
+  "generado": "2026-11-27T02:34:11.979917+00:00",
   "version": 1
 }

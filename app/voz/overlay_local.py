@@ -1883,6 +1883,8 @@ class OverlayLocal:
                     self._procesando_voz = False
                     time.sleep(2.0)
                     self.mostrar("Atenea lista", color=TEXT_MUTED)
+                    if self._mic_liberado and self._root is not None:
+                        self._root.after(350, self._iniciar_grabacion_voz)
                     return
 
                 # 1. Animar lo que habló el usuario (letras apareciendo para el usuario)
@@ -1966,6 +1968,8 @@ class OverlayLocal:
                     self._procesando_voz = False
                     if not self._grabando_voz and not self._voz_activa:
                         self.mostrar("Atenea lista", color=TEXT_MUTED)
+                        if self._mic_liberado and self._root is not None:
+                            self._root.after(350, self._iniciar_grabacion_voz)
 
                 threading.Thread(target=_restaurar, daemon=True).start()
 
@@ -2119,11 +2123,12 @@ class OverlayLocal:
     def _toggle_mic_usuario(self, liberado: bool) -> None:
         self._mic_liberado = bool(liberado)
         if self._mic_liberado:
+            self._iniciar_grabacion_voz()
+            self.mostrar("🎙️ Micrófono desbloqueado: habla a Atenea sin pulsar la tecla", color="#35D07F")
+        else:
             if self._grabando_voz:
                 self._detener_grabacion_voz()
-            self.mostrar("🎙️ Micrófono liberado (Atenea no escucha)", color="#FF8AA0")
-        else:
-            self.mostrar("🎙️ Micrófono Atenea activo (PTT)", color="#35D07F")
+            self.mostrar("🔒 Micrófono bloqueado a tecla (PTT)", color="#00E5FF")
 
     def _toggle_canal_discord(self, activo: bool) -> None:
         self._canal_discord_activo = bool(activo)

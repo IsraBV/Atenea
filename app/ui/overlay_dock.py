@@ -315,7 +315,7 @@ class DockOverlayQt(QWidget):
         self.set_volumen(self._volumen)
         main_row.addWidget(vol_box)
 
-        # Micrófono 1: Mic Usuario (Libre / PTT Atenea)
+        # Micrófono 1: Mic Usuario (Desbloquear micro para hablar sin tecla / Modo Tecla PTT)
         self.btn_mic_usuario = QPushButton("Mic: PTT")
         self.btn_mic_usuario.setObjectName("BtnMicUsuario")
         self.btn_mic_usuario.setIcon(svg_icon("mic", CYAN, 13))
@@ -323,7 +323,7 @@ class DockOverlayQt(QWidget):
             f"QPushButton#BtnMicUsuario {{ background-color: {BG_ELEVATED}; color: {CYAN}; border: 1px solid {BORDER_SUBTLE}; padding: 5px 9px; font-size: 11px; font-weight: 600; border-radius: 11px; }}"
             f"QPushButton#BtnMicUsuario:hover {{ border-color: {CYAN}; background-color: rgba(34, 211, 238, 0.15); }}"
         )
-        self.btn_mic_usuario.setToolTip("Micrófono Atenea activo (PTT). Clic para LIBERAR tu micrófono.")
+        self.btn_mic_usuario.setToolTip("Modo Tecla: Mantén presionada tu tecla para hablar a Atenea. Clic para DESBLOQUEAR el micrófono y hablar sin tecla.")
         self.btn_mic_usuario.clicked.connect(self._al_toggle_mic_usuario_click)
         main_row.addWidget(self.btn_mic_usuario)
 
@@ -559,13 +559,13 @@ class DockOverlayQt(QWidget):
         self._mic_liberado = bool(liberado)
         if self._mic_liberado:
             self.btn_mic_usuario.setText("Mic: Libre")
-            self.btn_mic_usuario.setIcon(svg_icon("mic_off", "#FF8AA0", 13))
+            self.btn_mic_usuario.setIcon(svg_icon("mic", SUCCESS, 13))
             self.btn_mic_usuario.setStyleSheet(
-                "QPushButton#BtnMicUsuario { background-color: rgba(239, 68, 68, 0.18); color: #FF8AA0; border: 1px solid #EF4444; padding: 5px 9px; font-size: 11px; font-weight: 600; border-radius: 11px; }"
-                "QPushButton#BtnMicUsuario:hover { background-color: rgba(239, 68, 68, 0.28); }"
+                "QPushButton#BtnMicUsuario { background-color: rgba(53, 208, 127, 0.20); color: #35D07F; border: 1.5px solid #35D07F; padding: 5px 9px; font-size: 11px; font-weight: 700; border-radius: 11px; }"
+                "QPushButton#BtnMicUsuario:hover { background-color: rgba(53, 208, 127, 0.32); }"
             )
-            self.btn_mic_usuario.setToolTip("Micrófono LIBERADO: Atenea no interviene ni captura tu micrófono. Clic para reactivar.")
-            reproducir_tono_suave("hablar_fin")
+            self.btn_mic_usuario.setToolTip("Micrófono DESBLOQUEADO: Puedes hablarle a Atenea sin pulsar la tecla. Clic para volver a modo tecla (PTT).")
+            reproducir_tono_suave("hablar_inicio")
         else:
             self.btn_mic_usuario.setText("Mic: PTT")
             self.btn_mic_usuario.setIcon(svg_icon("mic", CYAN, 13))
@@ -573,8 +573,8 @@ class DockOverlayQt(QWidget):
                 f"QPushButton#BtnMicUsuario {{ background-color: {BG_ELEVATED}; color: {CYAN}; border: 1px solid {BORDER_SUBTLE}; padding: 5px 9px; font-size: 11px; font-weight: 600; border-radius: 11px; }}"
                 f"QPushButton#BtnMicUsuario:hover {{ border-color: {CYAN}; background-color: rgba(34, 211, 238, 0.15); }}"
             )
-            self.btn_mic_usuario.setToolTip("Micrófono Atenea activo (PTT). Clic para LIBERAR tu micrófono.")
-            reproducir_tono_suave("hablar_inicio")
+            self.btn_mic_usuario.setToolTip("Modo Tecla: Mantén presionada tu tecla para hablar a Atenea. Clic para DESBLOQUEAR el micrófono y hablar sin tecla.")
+            reproducir_tono_suave("hablar_fin")
 
     def set_canal_discord_activo(self, activo: bool) -> None:
         self._canal_discord_activo = bool(activo)
