@@ -1283,3 +1283,61 @@ cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
   `tests/test_multimedia.py` añade una regresión que sustituye `windll` por un
   doble y comprueba el `AttachThreadInput` de ida y vuelta y la tecla enviada.
   Suite completa `pytest -q` en verde.
+
+### 9.28 Volumen del dock: ramas que aún entregaban el WAV sin atenuar
+
+- El usuario confirmó que bajaba con el `+`/`-` del dock y que seguía sonando
+  igual en **todas** las respuestas. `/voz/volumen` y `/voz/hablar` ya escalaban
+  bien (100 % → 0.4341, 50 % → 0.1979, 25 % → 0.1181 en vivo), pero dos rutas
+  de `/chat` devolvían `audio_b64` crudo:
+  - `api/local_server.py:2321` (chat nativo/panel, sin `progreso_id`: era la
+    ruta que usaba el usuario).
+  - `api/local_server.py:2084` (respuesta después de ejecutar una acción).
+- Ambas pasan ahora por `tts_local.aplicar_volumen_wav(...)` / `_audio_para_ui()`,
+  la misma copia escalada que ya usaban el overlay y el canal de progreso. No
+  hay doble atenuación: `tts_local.hablar()` sigue atenuando solo la copia que
+  reproduce la API.
+- Regresión nueva en `tests/test_volumen_voz_global.py`: `/chat` sin
+  `progreso_id`, con `tts_volumen = 25`, entrega amplitud `0.2` desde un WAV de
+  `0.8`. Suite completa `pytest -q` en verde.
+- Verificación en vivo: con `tts_volumen = 25`, `/chat` devolvió un WAV con
+  amplitud `0.1552` (antes el mismo valor sonaba al 100 %). Se restauró 50 al
+  terminar. Sin matar procesos a mano: se cerró con `/servidor/salir` (la misma
+  acción que el «Salir» de la bandeja) y se levantó el único backend con el
+  intérprete del lanzador oficial.
+
+### 9.29 Latencia de «pensar»: prompt conversacional compacto
+
+- Medición antes del cambio, en vivo y con el mismo GGUF/`mmproj`:
+  `felicita a carlos porque es su cumpleaños` tardaba **76.62 s** por voz y
+  **57.95 s** por texto; un `hola`, 21.40 s. Los logs de `llama-server`
+  mostraban prompts de **5.400-6.000 tokens** (prompt eval de 16-24 s) para una
+  frase de 41 caracteres.
+- Causa: `brain/qwen.py` `_SISTEMA_CONVERSA` mide 17.743 caracteres (~4.436
+  tokens) y se envía completo incluso para saludos y felicitaciones. Además,
+  `es_claramente_conversacion()` no reconocía «felicita a…», así que se pagaba
+  otra inferencia de clasificación antes de responder.
+- `core/prompt_rapido.py` (nuevo): detecta charla social inequívoca y corta
+  (saludos, felicitaciones, cumpleaños, gracias, cumplidos), excluyendo visión,
+  código, tareas, multimedia y proyectos. Construye un system de ~1.300
+  caracteres con identidad Atenea/Israel, tono femenino, brevedad por voz,
+  grounding sin fechas inventadas, sin URLs y marcas invisibles de orbe/emoción.
+  Conserva los últimos 3 mensajes del historial.
+- `core/orchestrator.py`: `responder_charla_rapida()` usa el **mismo cliente
+  local**, el mismo `reasoning off/0` y el mismo tokenizer/chat template; solo
+  sustituye el system largo. Devuelve `None` si no hay cliente y el llamador
+  cae a la ruta completa, así que no cambia el comportamiento de tareas,
+  visión ni stream de seguidores.
+- `api/local_server.py`: la charla rápida se usa solo cuando no hay imágenes,
+  captura de pantalla, contexto de proyecto, corrección visual ni chat de
+  seguidores. «Felicita a Carlos» ya no pasa por la clasificación con el LLM.
+- Medición después del cambio (mismo equipo, `perfil: trabajo`): **10.15 s** por
+  voz, **9.52 s** por texto y **4.18 s** para `hola`. `llama-server` ahora hace
+  prompt eval de **304-374 tokens** en lugar de 5.400-6.000. El texto sigue
+  yendo íntegro al chat; la voz recibe la copia normalizada y atenuada.
+- Regresiones: `tests/test_respuesta_rapida.py` (5 casos: detección, prompt
+  compacto, historial recortado, ruta del orquestador y cesión a la ruta
+  completa). Suite completa `pytest -q` en verde e integridad OK tras regenerar
+  `config/integridad.json`.
+- Sin tocar/declarar en commits: `app/ui/chat_view.py`, `app/ui/main_window.py`,
+  `brain/conversacion/llm_local.py` y `brain/qwen.py`.

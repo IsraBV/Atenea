@@ -201,6 +201,71 @@ class Orquestador:
             pass
         return t, pns
 
+    def responder_charla_rapida(
+        self,
+        texto: str,
+        *,
+        historial: list[dict[str, str]] | None = None,
+        origen_voz: bool = False,
+        conversacion_actual: str = "",
+    ) -> tuple[str, str] | None:
+        """Charla social breve: mismo modelo, prompt corto, menos prefill.
+
+        Devuelve ``None`` cuando el cerebro local no puede atenderla, para que
+        el llamador use la ruta conversacional completa como respaldo.
+        """
+        from core import prompt_rapido
+
+        cerebro = self._obtener_cerebro()
+        cliente = None
+        obtener = getattr(cerebro, "_cliente_activo", None)
+        if callable(obtener):
+            try:
+                cliente = obtener()
+            except Exception:
+                cliente = None
+        cfg = getattr(cliente, "config", None)
+        if cliente is None or not bool(getattr(cfg, "habilitado", False)):
+            return None
+        detalle = getattr(cerebro, "_texto_respuesta_detalle", None)
+        if not callable(detalle):
+            return None
+        mensajes = prompt_rapido.mensajes_charla_rapida(
+            texto,
+            historial,
+            origen_voz=origen_voz,
+            conversacion_actual=conversacion_actual,
+        )
+        if origen_voz:
+            try:
+                tope = int(getattr(cfg, "max_tokens_voz", 512) or 512)
+            except (TypeError, ValueError):
+                tope = 512
+            max_tokens = max(32, min(512, tope))
+        else:
+            max_tokens = 450
+        try:
+            temp = float(getattr(cfg, "temperatura", 0.70) or 0.70)
+        except (TypeError, ValueError):
+            temp = 0.70
+        try:
+            r = detalle(cliente, mensajes, temp, max_tokens, origen_voz=origen_voz)
+        except Exception:
+            _METRICAS_LLM.set({})
+            return None
+        if not isinstance(r, dict):
+            _METRICAS_LLM.set({})
+            return None
+        texto_resp = str(r.get("texto") or "").strip()
+        if not texto_resp:
+            _METRICAS_LLM.set({})
+            return None
+        if isinstance(r.get("metricas"), dict):
+            _METRICAS_LLM.set(dict(r["metricas"]))
+        else:
+            _METRICAS_LLM.set({})
+        return texto_resp, str(r.get("pensamiento") or "").strip()
+
     def _responder_conversacion_detalle(
         self,
         texto: str,

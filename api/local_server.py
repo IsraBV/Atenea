@@ -1778,7 +1778,10 @@ def crear_app(
         elif texto:
             try:
                 from brain.qwen import es_claramente_conversacion
-                if es_claramente_conversacion(texto):
+                from core import prompt_rapido
+                if es_claramente_conversacion(texto) or prompt_rapido.es_charla_rapida(texto):
+                    # Charla social inequívoca: ni clasificación con el LLM ni
+                    # riesgo de interpretar "felicita a X" como una orden.
                     es_orden_accion = False
                 else:
                     # Intento ultrarrápido con reglas deterministas antes de llamar al LLM
@@ -1907,15 +1910,38 @@ def crear_app(
                                 progreso.registrar_paso(pid, "Reiniciando el modelo local...", "think")
                     except Exception:
                         logger.warning("No se pudo comprobar el modelo local antes de responder", exc_info=True)
-                respuesta, pensamiento = orch.responder_conversacion_detalle(
-                    prompt_img,
-                    imagenes=imagenes,
-                    contexto_proyecto=contexto_proyecto,
-                    historial=hist_para_modelo,
-                    origen_voz=peticion.origen_voz,
-                    conversacion_actual=conversacion_actual,
-                    pregunta_usuario=texto,
+                respuesta, pensamiento = "", ""
+                from core import prompt_rapido
+                usar_rapida = bool(
+                    prompt_rapido.es_charla_rapida(texto)
+                    and not imagenes
+                    and not contexto_pantallas
+                    and not contexto_proyecto
+                    and not correccion_visual
+                    and not seguimiento_visual
+                    and not peticion.es_chat_seguidores
                 )
+                if usar_rapida:
+                    if pid:
+                        progreso.registrar_paso(pid, "Fast conversational reply", "think")
+                    rapido = orch.responder_charla_rapida(
+                        prompt_img,
+                        historial=hist_para_modelo,
+                        origen_voz=peticion.origen_voz,
+                        conversacion_actual=conversacion_actual,
+                    )
+                    if rapido is not None:
+                        respuesta, pensamiento = rapido
+                if not respuesta:
+                    respuesta, pensamiento = orch.responder_conversacion_detalle(
+                        prompt_img,
+                        imagenes=imagenes,
+                        contexto_proyecto=contexto_proyecto,
+                        historial=hist_para_modelo,
+                        origen_voz=peticion.origen_voz,
+                        conversacion_actual=conversacion_actual,
+                        pregunta_usuario=texto,
+                    )
                 # Red de seguridad: si aun así el motor rechazó el contexto, se
                 # reintenta una sola vez con el historial reducido al resumen.
                 if (
