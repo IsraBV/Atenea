@@ -23,9 +23,13 @@ def _historial(cantidad: int = 16) -> list[dict[str, str]]:
 def test_estimacion_y_presupuesto_son_conservadores() -> None:
     assert cc.estimar_tokens("") == 1
     assert cc.estimar_tokens("a" * 400) == 100
-    # Con 8192 de contexto y 3500 de salida no puede gastarse todo en el prompt.
-    presupuesto = 8192 - 3500 - cc.MARGEN_TOKENS - cc.estimar_tokens("sistema")
-    assert presupuesto < 8192 - 3500
+    # No se comprime antes de tiempo: se reserva como maximo 1024 para la salida,
+    # no los 3500 completos de max_tokens.
+    historial = [{"role": "user", "content": "Hola " * 120}]
+    _, comprimido = cc.comprimir_historial(
+        historial, system_text="s", texto="hola", ctx_size=8192, max_tokens=3500
+    )
+    assert comprimido is False
 
 
 def test_historial_corto_no_se_comprime() -> None:

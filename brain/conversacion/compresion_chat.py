@@ -88,9 +88,14 @@ def comprimir_historial(
         return [], False
 
     fijos = estimar_tokens(system_text) + estimar_tokens(texto) + 8
+    # El 400 de llama-server lo provoca solo el prompt de ENTRADA: la salida se
+    # trunca sola al llenarse el contexto. Reservar los 3500 tokens completos de
+    # max_tokens comprimiria el historial casi siempre, sin haber llegado al
+    # limite. Reservamos como maximo 1024 (512 en voz) y el margen habitual.
+    reserva_salida = min(int(max_tokens), 1024)
     presupuesto = max(
         256,
-        int(ctx_size) - int(max_tokens) - MARGEN_TOKENS - fijos,
+        int(ctx_size) - reserva_salida - MARGEN_TOKENS - fijos,
     )
     if tokens_de(limpio) <= presupuesto:
         return limpio, False

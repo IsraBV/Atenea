@@ -299,7 +299,7 @@ def historial_dentro_del_contexto(
             max_tokens = min(
                 max_tokens, max(32, int(cfg.get("max_tokens_voz", 512) or 512))
             )
-        return comprimir_historial(
+        resultado, comprimido = comprimir_historial(
             historial,
             system_text=_SISTEMA_CONVERSA,
             texto=texto,
@@ -307,6 +307,13 @@ def historial_dentro_del_contexto(
             max_tokens=max_tokens,
             agresivo=agresivo,
         )
+        if comprimido:
+            logger.info(
+                "Historial comprimido por contexto: %s -> %s mensajes",
+                len(historial),
+                len(resultado),
+            )
+        return resultado, comprimido
     except Exception:
         logger.warning("No se pudo comprimir el historial para el contexto", exc_info=True)
         return historial, False
