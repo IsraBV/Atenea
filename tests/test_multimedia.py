@@ -266,6 +266,29 @@ def test_spotify_sin_ventana_usa_api_y_no_toca_otros(monkeypatch):
     assert "Spotify" in mensaje
 
 
+def test_siguiente_cancion_spotify_no_se_rinde_si_falla_api(monkeypatch):
+    monkeypatch.setattr(
+        multimedia, "_ventanas_media", lambda: [(11, "spotify.exe"), (22, "msedge.exe")]
+    )
+    monkeypatch.setattr(multimedia, "_foreground_hwnd", lambda: 22)
+    monkeypatch.setattr(multimedia, "_enviar_appcommand", lambda hwnd, cmd: False)
+    monkeypatch.setattr(multimedia, "_controlar_spotify_api", lambda accion: False)
+    dirigidos: list[tuple[int, int]] = []
+    monkeypatch.setattr(
+        multimedia,
+        "_tecla_en_ventana",
+        lambda hwnd, codigo: dirigidos.append((hwnd, codigo)) or True,
+    )
+
+    mensaje = multimedia.control_multimedia(
+        ParamControlMultimedia(accion="siguiente", app="spotify"), Permisos(Config())
+    )
+
+    assert dirigidos == [(11, 0xB0)]
+    assert "siguiente" in mensaje.lower()
+    assert "no pude" not in mensaje.lower()
+
+
 def test_schema_normaliza_objetivo_multimedia():
     assert ParamControlMultimedia(accion="pausar", app="música").app == "spotify"
     assert ParamControlMultimedia(accion="pausar", app="YouTube").app == "video"

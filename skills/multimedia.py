@@ -13,6 +13,7 @@ hacer las operaciones de su lista cerrada (C3/R5).
 from __future__ import annotations
 
 import sys
+import time
 from typing import Any
 
 # Codigos virtuales de tecla de Windows (winuser.h).
@@ -64,6 +65,35 @@ def _enviar_tecla(codigo: int) -> None:
     user32 = ctypes.windll.user32  # type: ignore[attr-defined]
     user32.keybd_event(codigo, 0, 0, 0)
     user32.keybd_event(codigo, 0, 2, 0)  # KEYEVENTF_KEYUP
+
+
+def _tecla_en_ventana(hwnd: int, codigo: int) -> bool:
+    """Enfoca la ventana objetivo, envía la tecla y devuelve el foco original.
+
+    Es el último recurso para Spotify cuando WM_APPCOMMAND y la Web API fallan:
+    la tecla multimedia va dirigida al reproductor elegido, nunca a un video.
+    """
+    if sys.platform != "win32" or not hwnd:
+        return False
+    import ctypes  # nosec B404 - solo focus y teclas multimedia fijas
+
+    user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+    anterior = _foreground_hwnd()
+    try:
+        user32.ShowWindow(hwnd, 5)  # SW_SHOW: no maximiza ni cambia el tamaño
+        if not user32.SetForegroundWindow(hwnd):
+            return False
+        time.sleep(0.05)
+        _enviar_tecla(codigo)
+        return True
+    except Exception:
+        return False
+    finally:
+        if anterior and anterior != hwnd:
+            try:
+                user32.SetForegroundWindow(anterior)
+            except Exception:
+                pass
 
 
 def _fijar_volumen(nivel: int) -> int:
@@ -292,7 +322,7 @@ def control_multimedia(parametros: Any, _permisos: Any) -> str:
         if _controlar_spotify_api(accion):
             return _mensaje_dirigido(accion, "spotify")
         if etiqueta == "spotify_sin_ventana":
-            return "Spotify está sonando pero no pude pausarlo; no toqué el video."
+            return "Spotify está sonando, pero no respondió el control; no toqué el video."
         return f"No encontré {app} abierto, así que no toqué los otros reproductores."
     if etiqueta == "sin_ventanas":
         # No hay reproductor identificable: conservar la tecla global de siempre.
@@ -303,6 +333,8 @@ def control_multimedia(parametros: Any, _permisos: Any) -> str:
     if _enviar_appcommand(hwnd, _APPCOMMAND[accion]):
         return _mensaje_dirigido(accion, etiqueta)
     if etiqueta == "spotify" and _controlar_spotify_api(accion):
+        return _mensaje_dirigido(accion, "spotify")
+    if etiqueta == "spotify" and _tecla_en_ventana(hwnd, codigo):
         return _mensaje_dirigido(accion, "spotify")
     # La tecla global solo es segura si el objetivo ya tiene el foco.
     if hwnd == _foreground_hwnd():
