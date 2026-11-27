@@ -4,7 +4,7 @@
     "api/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "api/local_server.py": "b681b8d396eaf25197a1fffd036c235eb7a3d259560deb540a692ec680a704c6",
     "app/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "app/desktop_app.py": "deaa0fcb14ece87fa20a2783eec0596ef904177760d6a501386cf7c49e061a9a",
+    "app/desktop_app.py": "7367ccd8f24eab44be9eb8503a8b54db235c544378195e1a43615e475385fa55",
     "app/interfaz/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "app/interfaz/laguna_chat.py": "53ca32cc8955b5cc82a174632cf11b008d8e21bdf0ff0a3108f03fb3e4de8190",
     "app/interfaz/terminal.py": "bcce686ec9377bb82e1c848437f068988d953a37e5f08fc2658d51172b0a3a84",
@@ -49,7 +49,7 @@
     "core/app_resolver.py": "251bb618891cd2758c45a38a06723384ff8afd5dea280544613b5f90270bbe3b",
     "core/audit_log.py": "1aa67c56ffa731b7494c505e71f3a2d2a453d3da4d8942860571cd459958f3d6",
     "core/browser_automation.py": "2588ce38fec3a35ffa61358c697a2388daae674132ef8f383a9da6e31d1d1127",
-    "core/config_panel.py": "72329b9f85cfda4fdd6ad2707b875b7d023d3a97986f8d088e2219d32fbbdf93",
+    "core/config_panel.py": "aa07d21d72a39418b94ee8dbf440559cc03556750543a8f4d86e562283ef6d81",
     "core/env_local.py": "96765bc85a33c1d2cd05722343b162f67fef8eaa45942a30d007dc38abe6ac29",
     "core/estado_orbe.py": "39fa3eef92294054edc78bc5772372d8335bd81d5d80192bcaf926beadc1d445",
     "core/iniciativa.py": "ec783ea747b7a1e74753a07592c87c662283d1775a80c0e7e817fa9f22ff9a61",
@@ -58,7 +58,7 @@
     "core/mcp_client.py": "8e98f1cdeedc3371c891ec0414cbceb7bc31b9c9a73033f8dbb5c6e0921b4e2a",
     "core/modo_confirmacion.py": "677f2049c3d16769354000e5502a0507ddad016a6dfd1d79b8749fa0d8be1059",
     "core/orchestrator.py": "3ca460b4ef7e8436d8ae9ab41dabd960d52ad0b25d862e2a9bea475e6d7cfb7f",
-    "core/perfiles_qwen.py": "d0d12f1c3f6de07412b36f4ea496cac871fa10ed95ea4cc307f3c2ca9aed31c2",
+    "core/perfiles_qwen.py": "f6442ae20109af7c7e0176ed23e3448fc2e75cfc3569baa215dfae756f1bda2d",
     "core/permissions.py": "44aa87d772fd13ea2bf68b56abf681b2f0bdc93c5a04b77dbcb4568bf0bc1b05",
     "core/progreso.py": "5df2ce4067a6f6d5d74fb4f88e9b93f62dbfda2c94a153d3bf8d59ba415d553d",
     "core/schemas.py": "868ae5a7b9fdee6cfb23272d29ac388c37c598d3f43eed3069418f97d0924aea",
@@ -170,6 +170,6 @@
     "tools/piloto_massive.py": "9442ccbec296740f8d689588241b61fa5bf38740829a755fa63fd502b70d8025",
     "tools/redactar_con_llm.py": "dcd40fefb0e262abd922c0ba96e88e3536e5f1b46e9fc24145d8c23924e39902"
   },
-  "generado": "2026-11-27T02:34:11.979917+00:00",
+  "generado": "2026-11-27T03:04:44.574125+00:00",
   "version": 1
 }

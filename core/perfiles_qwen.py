@@ -109,6 +109,27 @@ def _modelo_en_uso() -> bool:
         return False
 
 
+def _programar_reinicio_diferido(perfil: str) -> None:
+    """Aplica el reinicio de llama-server en segundo plano en cuanto termine la inferencia actual."""
+    def worker() -> None:
+        for _ in range(40):
+            time.sleep(0.5)
+            if not _modelo_en_uso():
+                break
+        try:
+            from app.desktop_app import reiniciar_llama_server
+
+            reiniciar_llama_server(
+                overrides=dict(_OVERRIDES[perfil]), esperar_segundos=120.0
+            )
+            _auditar(perfil, "reinicio diferido completado", True)
+        except Exception:
+            _log.warning("Fallo en reinicio diferido para perfil %s", perfil, exc_info=True)
+
+    t = threading.Thread(target=worker, daemon=True, name=f"atenea-perfil-diferido-{perfil}")
+    t.start()
+
+
 def aplicar(perfil: str, *, forzar: bool = False, motivo: str = "manual") -> bool:
     """Aplica un perfil reiniciando el motor. Devuelve True si quedo activo."""
     global _perfil, _en_juego, _iniciado, _muestras, _ultimo_cambio
@@ -134,6 +155,7 @@ def aplicar(perfil: str, *, forzar: bool = False, motivo: str = "manual") -> boo
                 _iniciado = True
                 _ultimo_cambio = time.monotonic()
             _auditar(perfil, f"{motivo} (activo en memoria, reinicio diferido)", True)
+            _programar_reinicio_diferido(perfil)
             return True
         _auditar(perfil, f"{motivo} (diferido: modelo en uso)", False)
         return False

@@ -312,6 +312,10 @@ def detener_llama_server() -> None:
             try:
                 proc = psutil.Process(pid)
                 proc.kill()
+                try:
+                    proc.wait(timeout=2.0)
+                except Exception:
+                    pass
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 pass
     except Exception:
@@ -334,6 +338,8 @@ def detener_llama_server() -> None:
             )
         except Exception:
             pass
+    # Espera breve para asegurar liberación del puerto en el stack TCP de Windows
+    time.sleep(0.4)
 
 
 def construir_args_llama_server(
@@ -352,6 +358,8 @@ def construir_args_llama_server(
     fit_habilitado = bool(llm_cfg.get("fit_habilitado", False))
     fit_target = max(512, int(llm_cfg.get("fit_target", 4096) or 4096))
     ctx_size = max(2048, int(llm_cfg.get("ctx_size", 8192) or 8192))
+    if moe_cache_mib == 0:
+        ctx_size = min(ctx_size, 4096)
     batch_size = max(128, int(llm_cfg.get("batch_size", 512) or 512))
     ubatch_size = max(64, int(llm_cfg.get("ubatch_size", 128) or 128))
     flash_attn = "on" if bool(llm_cfg.get("flash_attn", True)) else "off"
@@ -469,7 +477,11 @@ def _asegurar_llama_server_sin_lock(
             model_qwen = Path(r"C:\Users\ifgom\Atenea\models\Qwen\Qwen3.6-35B-A3B-Q4_K_M.gguf")
             mmproj_qwen = Path(r"C:\Users\ifgom\Atenea\models\Qwen\mmproj-Qwen_Qwen3.6-35B-A3B-bf16.gguf")
 
-            creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+            creationflags = (
+                getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+                | getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+                | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+            )
 
             # 1. Si existe el binario y el modelo Qwen 35B, lanzar directamente sin intermediarios de consola
             if exe.exists():
@@ -493,6 +505,9 @@ def _asegurar_llama_server_sin_lock(
                 subprocess.Popen(
                     args,
                     cwd=str(exe.parent),
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
                     creationflags=creationflags,
                 )
                 return True
