@@ -616,9 +616,32 @@ class DockOverlayQt(QWidget):
 
     def set_perfil(self, texto: str, en_juego: bool) -> None:
         limpio = texto.replace("🎮 ", "").replace("⚙️ ", "")
-        self.lbl_perfil.set_estado(limpio, SUCCESS if en_juego else ACCENT_BRIGHT)
+        self._modo_juego = en_juego
+        txt_pill = f"🎮 {limpio}" if en_juego else f"⚙️ {limpio}"
+        self.lbl_perfil.set_estado(txt_pill, SUCCESS if en_juego else ACCENT_BRIGHT)
         self.orbe.set_modo_juego(en_juego)
         self.onda.set_modo_juego(en_juego)
+        if hasattr(self, "status_label") and self.status_label:
+            if en_juego:
+                self.status_label.setText("🎮 Modo Juego (PTT para hablar)")
+                self.status_label.setStyleSheet(
+                    f"color: {SUCCESS}; font-size: 12px; font-weight: 600; border: none; background: transparent;"
+                )
+            else:
+                self.status_label.setText("Atenea lista")
+                self.status_label.setStyleSheet(
+                    f"color: {TEXT_SECONDARY}; font-size: 12px; font-weight: 500; border: none; background: transparent;"
+                )
+        if en_juego:
+            self._acento_borde = QColor(SUCCESS)
+        elif not getattr(self, "_grabando_actual", False):
+            self._acento_borde = QColor(self._color_emocion_actual)
+        if hasattr(self, "_esfera_flotante_ref") and self._esfera_flotante_ref is not None:
+            try:
+                self._esfera_flotante_ref.set_modo_juego(en_juego)
+            except Exception:
+                pass
+        self.update()
 
     def set_emocion_orbe(self, emocion: str, color: str = "") -> None:
         self.orbe.set_emocion(emocion, color)

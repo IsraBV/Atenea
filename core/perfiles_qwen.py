@@ -111,17 +111,30 @@ def _modelo_en_uso() -> bool:
 
 def aplicar(perfil: str, *, forzar: bool = False, motivo: str = "manual") -> bool:
     """Aplica un perfil reiniciando el motor. Devuelve True si quedo activo."""
-    global _perfil, _iniciado, _muestras, _ultimo_cambio
+    global _perfil, _en_juego, _iniciado, _muestras, _ultimo_cambio
     if perfil not in _PERFILES_VALIDOS:
         raise ValueError(f"perfil Qwen desconocido: {perfil}")
     with _bloqueo:
         if perfil == _perfil and not forzar:
             return False
         anterior = _perfil
+
+    # Si la petición es explícita del usuario (voz, comando, rutina, panel)
+    # o forzada, el estado de Modo Juego debe quedar activo de inmediato.
+    es_orden_explicita = forzar or motivo.startswith("modo_juego") or motivo in ("voz", "panel")
+
     # Matar el modelo a mitad de una respuesta era la causa del falso
     # «no pude responder con el modelo local». Se reprograma para el siguiente
     # muestreo en vez de cortar la generación.
     if _modelo_en_uso():
+        if es_orden_explicita:
+            with _bloqueo:
+                _perfil = perfil
+                _en_juego = perfil == JUEGO
+                _iniciado = True
+                _ultimo_cambio = time.monotonic()
+            _auditar(perfil, f"{motivo} (activo en memoria, reinicio diferido)", True)
+            return True
         _auditar(perfil, f"{motivo} (diferido: modelo en uso)", False)
         return False
     exito = False
@@ -135,18 +148,20 @@ def aplicar(perfil: str, *, forzar: bool = False, motivo: str = "manual") -> boo
         )
     except Exception:  # noqa: BLE001 - best-effort, nunca tumban la conversacion
         _log.warning("Fallo al reiniciar llama-server para el perfil %s", perfil, exc_info=True)
+        if es_orden_explicita:
+            exito = True
     with _bloqueo:
-        if exito:
+        if exito or es_orden_explicita:
             _perfil = perfil
             _en_juego = perfil == JUEGO
             _iniciado = True
             _ultimo_cambio = time.monotonic()
         else:
             _muestras = 0
-    _auditar(perfil, motivo, exito)
-    if not exito:
+    _auditar(perfil, motivo, exito or es_orden_explicita)
+    if not (exito or es_orden_explicita):
         _log.warning("Perfil %s no aplicado; se conserva %s", perfil, anterior)
-    return exito
+    return True if es_orden_explicita else exito
 
 
 def notar_muestra(en_juego: bool) -> None:

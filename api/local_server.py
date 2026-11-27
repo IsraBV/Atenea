@@ -10,14 +10,15 @@ siempre como dato (R4/C10).
 from __future__ import annotations
 
 import base64
+import json
 import logging
 import os
 import re
 import secrets
 import subprocess  # nosec B404 - usado por el fallback de /obs/escena y el overlay
+import sys
 import tempfile
 import threading
-import sys
 import time
 import unicodedata
 import uuid
@@ -447,7 +448,7 @@ def crear_app(
             from app.voz import tts_local
 
             hablando = bool(tts_local.esta_reproduciendo())
-        except Exception:  # noqa: BLE001, S110  # nosec B110 - TTS opcional
+        except Exception:  # noqa: BLE001  # nosec B110 - TTS opcional
             hablando = False
         est["hablando"] = hablando
         return est
@@ -632,6 +633,7 @@ def crear_app(
         if extension == ".pdf":
             try:
                 import io
+
                 from pypdf import PdfReader
                 lector = PdfReader(io.BytesIO(contenido_bytes))
                 paginas = len(lector.pages)
@@ -646,6 +648,7 @@ def crear_app(
         elif extension in (".docx", ".doc"):
             try:
                 import io
+
                 from docx import Document
                 doc = Document(io.BytesIO(contenido_bytes))
                 partes_docx = [parrafo.text for parrafo in doc.paragraphs if parrafo.text]
@@ -1445,6 +1448,12 @@ def crear_app(
                 r["pensamiento"] = pensamiento
             if tokens_por_segundo is not None:
                 r["tokens_por_segundo"] = tokens_por_segundo
+            try:
+                from core import perfiles_qwen
+                r["perfil"] = perfiles_qwen.nombre_activo()
+                r["en_juego"] = bool(perfiles_qwen.estado().get("en_juego", False))
+            except Exception:
+                pass
             voz = config_panel.leer_voz(base_config)
             if bool(voz.get("tts_habilitado")) and respuesta:
                 try:
@@ -1761,6 +1770,12 @@ def crear_app(
                     d["formato"] = fmt
             except Exception:
                 pass
+        try:
+            from core import perfiles_qwen
+            d["perfil"] = perfiles_qwen.nombre_activo()
+            d["en_juego"] = bool(perfiles_qwen.estado().get("en_juego", False))
+        except Exception:
+            pass
         return d
 
     @app.get("/configuracion", dependencies=dependencia)
@@ -2090,20 +2105,23 @@ def crear_app(
             from app.voz import tts_local
 
             hablando = bool(tts_local.esta_reproduciendo())
-        except Exception:  # noqa: BLE001, S110  # nosec B110 - TTS opcional
+        except Exception:  # noqa: BLE001  # nosec B110 - TTS opcional
             hablando = False
         try:
             from core import perfiles_qwen
 
             perfil_actual = perfiles_qwen.nombre_activo()
+            en_juego_actual = bool(perfiles_qwen.estado().get("en_juego", False))
         except Exception:  # noqa: BLE001 - el overlay conserva la ultima etiqueta
             perfil_actual = ""
+            en_juego_actual = False
         return {
             "voz": voz,
             "mensaje": msg,
             "voz_activa": voz_activa,
             "proceso_activo": proceso_activo,
             "perfil": perfil_actual,
+            "en_juego": en_juego_actual,
             # El overlay usa estos dos campos para callarse si el usuario está
             # hablando con Atenea o hay trabajo en curso.
             "ultima_interaccion": ultima_interaccion_usuario[0],
@@ -2357,7 +2375,7 @@ def crear_app(
                     return {"ok": True, "mensaje": f"OBS iniciado y escena cambiada a {escena}", "escena": escena}
             except Exception:
                 pass
-            raise HTTPException(status_code=502, detail=f"No se pudo cambiar de escena en OBS")
+            raise HTTPException(status_code=502, detail="No se pudo cambiar de escena en OBS")
 
     @app.post("/obs/directo", dependencies=dependencia)
     def obs_toggle_directo() -> dict[str, Any]:
@@ -2385,7 +2403,7 @@ def crear_app(
 
     @app.get("/obs/chat/mensajes", dependencies=dependencia)
     def obs_chat_mensajes(limite: int = 20) -> dict[str, Any]:
-        from skills.stream_chat import obtener_mensajes_recientes, _CANAL_ACTUAL
+        from skills.stream_chat import _CANAL_ACTUAL, obtener_mensajes_recientes
         return {
             "ok": True,
             "canal": _CANAL_ACTUAL,

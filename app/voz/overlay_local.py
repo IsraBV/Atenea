@@ -571,6 +571,28 @@ class OverlayLocal:
         """Recibe el perfil que informa la API; el overlay corre en otro proceso."""
         if perfil in (perfiles_qwen.TRABAJO, perfiles_qwen.JUEGO):
             self._perfil_solicitado = perfil
+            if self._root is not None:
+                try:
+                    self._root.after(0, self._aplicar_perfil_ui)
+                except Exception:
+                    pass
+
+    def _aplicar_perfil_ui(self) -> None:
+        """Aplica inmediatamente el cambio de perfil y estilo visual al dock y esfera."""
+        en_juego = self._perfil_solicitado == perfiles_qwen.JUEGO
+        texto = self._texto_perfil()
+        if self._qt_dock is not None:
+            try:
+                self._qt_dock.set_perfil(texto, en_juego)
+                if self._esfera_flotante is not None:
+                    self._esfera_flotante.set_modo_juego(en_juego)
+            except Exception:
+                pass
+        if hasattr(self, "_lbl_perfil") and self._lbl_perfil is not None:
+            try:
+                self._lbl_perfil.config(text=texto, fg=SUCCESS if en_juego else PURPLE_SOFT)
+            except Exception:
+                pass
 
     def _aplicar_config(self, cfg: dict[str, Any] | None = None) -> None:
         if cfg is not None:
@@ -1920,6 +1942,10 @@ class OverlayLocal:
                     timeout=120.0,
                 )
                 detener_poll.set()
+                if isinstance(chat_res, dict):
+                    perf_res = chat_res.get("perfil") or chat_res.get("perfil_qwen")
+                    if perf_res:
+                        self.registrar_perfil(perf_res)
                 msg = (chat_res.get("mensaje") or "Ejecutado") if chat_res else "Atenea tardó en responder"
 
                 # 2. Animar lo que responde Atenea (letras apareciendo para Atenea)
@@ -2339,11 +2365,7 @@ class OverlayLocal:
         def tick_perfil() -> None:
             if self._stop.is_set():
                 return
-            try:
-                self._perfil_solicitado = perfiles_qwen.nombre_activo()
-            except Exception:
-                pass
-            en_juego = (self._perfil_solicitado == perfiles_qwen.JUEGO) or bool(perfiles_qwen.estado().get("en_juego", False))
+            en_juego = self._perfil_solicitado == perfiles_qwen.JUEGO
             texto = self._texto_perfil()
             if self._qt_dock is not None:
                 try:

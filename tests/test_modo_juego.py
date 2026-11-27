@@ -98,3 +98,27 @@ def test_catalogo_rutinas_completo():
     assert any("Lectura de Pantalla" in n for n in nombres_rutinas), "Debe incluir Lectura de Pantalla"
     assert any("Recursos" in n for n in nombres_rutinas), "Debe incluir Optimizar Recursos"
     assert len(RUTINAS) >= 8, "Debe tener el inventario amplio de rutinas"
+
+
+def test_overlay_actualiza_dock_al_registrar_perfil_juego():
+    from app.voz.overlay_local import OverlayLocal
+
+    overlay = OverlayLocal()
+    mock_dock = MagicMock()
+    mock_esfera = MagicMock()
+    overlay._qt_dock = mock_dock
+    overlay._esfera_flotante = mock_esfera
+
+    overlay.registrar_perfil("juego")
+    overlay._aplicar_perfil_ui()
+
+    assert overlay._perfil_solicitado == "juego"
+    mock_dock.set_perfil.assert_called_with("🎮 Juego", True)
+    mock_esfera.set_modo_juego.assert_called_with(True)
+
+    overlay.registrar_perfil("trabajo")
+    overlay._aplicar_perfil_ui()
+    assert overlay._perfil_solicitado == "trabajo"
+    mock_dock.set_perfil.assert_called_with("⚙️ Trabajo", False)
+    mock_esfera.set_modo_juego.assert_called_with(False)
+
