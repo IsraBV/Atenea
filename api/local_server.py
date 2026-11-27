@@ -1515,7 +1515,13 @@ def crear_app(
         # La copia que reproduce la API ya se atenúa en tts_local; la copia que
         # se entrega a las UIs se atenúa en _audio_para_ui. No se escala aquí
         # para no atenuar dos veces la misma muestra.
-        return str(res.get("audio_b64") or ""), str(res.get("formato", "wav"))
+        b64 = str(res.get("audio_b64") or "")
+        if b64:
+            try:
+                _discord_enviar(b64)
+            except Exception:
+                pass
+        return b64, str(res.get("formato", "wav"))
 
     def _audio_para_ui(audio_b64: str) -> str:
         """Atenúa el WAV que reproducen el overlay, el chat nativo y el panel."""
@@ -1526,6 +1532,56 @@ def crear_app(
         return tts_local.aplicar_volumen_wav(
             audio_b64, config_panel.leer_voz(base_config)
         )
+
+    _ultimo_audio_discord: list[float] = [0.0]
+
+    def _gestor_discord() -> Any:
+        """Bot único de voz. La escucha se procesa aquí, sin nuevo servidor."""
+        from app.voz import discord_voz
+
+        def _al_transcribir(wav_bytes: bytes) -> None:
+            # Eco: mientras Atenea está hablando, no se autointerrumpe.
+            if time.time() - _ultimo_audio_discord[0] < 2.0:
+                return
+            voz_cfg = config_panel.leer_voz(base_config)
+            if not bool(voz_cfg.get("stt_habilitado", True)):
+                return
+            try:
+                from app.voz import stt_local
+                from core import progreso
+
+                res = stt_local.transcribir_audio(
+                    wav_bytes,
+                    idioma=str(voz_cfg.get("stt_idioma") or "auto").strip().lower(),
+                )
+                texto = str(res.get("texto") or "").strip()
+                if len(texto) < 2:
+                    return
+                pid = f"dc{uuid.uuid4().hex[:12]}"
+                progreso.iniciar(pid)
+                _chat_interno(
+                    PeticionTexto(texto=texto, origen_voz=True, progreso_id=pid), pid
+                )
+            except Exception:
+                pass
+
+        return discord_voz.obtener_gestor(al_transcribir=_al_transcribir)
+
+    def _discord_enviar(audio_b64: str) -> bool:
+        """Enruta el TTS al canal de voz de Discord cuando Atenea está dentro."""
+        if not audio_b64:
+            return False
+        gestor = _gestor_discord()
+        if not gestor.estado().get("conectado"):
+            return False
+        try:
+            wav = base64.b64decode(_audio_para_ui(audio_b64))
+            ok = bool(gestor.hablar(wav))
+            if ok:
+                _ultimo_audio_discord[0] = time.time()
+            return ok
+        except Exception:
+            return False
 
     def _acuse_en_segundo_plano(pid: str, texto: str, reproducir_local: bool = False) -> None:
         def _t() -> None:
@@ -2659,8 +2715,10 @@ def crear_app(
                 reproducir_local=reproducir,
                 emocion=p.get("emocion"),
             )
-            if r.get("audio_b64"):
-                r["audio_b64"] = tts_local.aplicar_volumen_wav(r["audio_b64"], voz)
+            b64 = str(r.get("audio_b64") or "")
+            if b64:
+                _discord_enviar(b64)
+                r["audio_b64"] = tts_local.aplicar_volumen_wav(b64, voz)
             return {"ok": True, **r}
         except Exception as exc:
             return {"ok": False, "mensaje": str(exc)}
@@ -2685,6 +2743,82 @@ def crear_app(
         vol = max(0, min(100, int(p.get("volumen", 100))))
         config_panel.actualizar_int("voz", "tts_volumen", vol, dir_config=base_config)
         return {"ok": True, "volumen": vol}
+
+    @app.get("/discord/estado", dependencies=dependencia)
+    def discord_estado() -> dict[str, Any]:
+        gestor = _gestor_discord()
+        estado = gestor.estado()
+        estado["canales"] = gestor.canales() if estado.get("bot_activo") else []
+        return {"ok": True, **estado}
+
+    @app.post("/discord/token", dependencies=dependencia)
+    def discord_fijar_token(p: dict[str, Any]) -> dict[str, Any]:
+        from app.voz import discord_voz
+
+        token = str(p.get("token") or "").strip()
+        if len(token) < 10:
+            raise HTTPException(status_code=422, detail="token de bot inválido")
+        discord_voz.guardar_token(token)
+        return {
+            "ok": True,
+            "mensaje": "Token guardado fuera del repo. Ahora pulsa Discord: ON en el dock.",
+        }
+
+    @app.get("/discord/canales", dependencies=dependencia)
+    def discord_listar_canales() -> dict[str, Any]:
+        gestor = _gestor_discord()
+        if not gestor.token_configurado():
+            return {"ok": False, "canales": [], "error": "Falta el token del bot"}
+        if not gestor.estado().get("bot_activo"):
+            gestor.iniciar()
+        # El gateway tarda un par de segundos en entregar los gremios.
+        for _ in range(20):
+            canales = gestor.canales()
+            if canales:
+                break
+            time.sleep(0.25)
+        return {"ok": True, "canales": gestor.canales()}
+
+    @app.post("/discord/conectar", dependencies=dependencia)
+    def discord_conectar(p: dict[str, Any] | None = None) -> dict[str, Any]:
+        gestor = _gestor_discord()
+        if not gestor.token_configurado():
+            return {
+                "ok": False,
+                "error": "Guarda el token del bot en %LOCALAPPDATA%\\Atenea\\discord_token.txt",
+            }
+        return gestor.conectar(str((p or {}).get("canal_id") or ""))
+
+    @app.post("/discord/desconectar", dependencies=dependencia)
+    def discord_desconectar() -> dict[str, Any]:
+        return _gestor_discord().desconectar()
+
+    @app.post("/discord/decir", dependencies=dependencia)
+    def discord_decir(p: dict[str, Any]) -> dict[str, Any]:
+        texto = str(p.get("texto") or "").strip()[:1000]
+        if not texto:
+            raise HTTPException(status_code=422, detail="texto requerido")
+        gestor = _gestor_discord()
+        if not gestor.estado().get("conectado"):
+            return {"ok": False, "error": "Atenea no está en un canal de voz"}
+        try:
+            from app.voz import tts_local
+
+            voz_cfg = config_panel.leer_voz(base_config)
+            res = tts_local.hablar(
+                texto,
+                voz_nombre=str(voz_cfg.get("tts_voz") or ""),
+                velocidad=int(voz_cfg.get("tts_velocidad") or 0),
+                reproducir_local=bool(p.get("reproducir", False)),
+                emocion=p.get("emocion"),
+            )
+            b64 = str(res.get("audio_b64") or "")
+            if not b64:
+                return {"ok": False, "error": "No se pudo sintetizar la voz"}
+            enviado = _discord_enviar(b64)
+            return {"ok": enviado, "enviado": enviado}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
 
     @app.get("/voz/overlay", dependencies=dependencia)
     def voz_overlay_estado() -> dict[str, Any]:

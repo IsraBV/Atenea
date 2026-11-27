@@ -331,7 +331,7 @@ class DockOverlayQt(QWidget):
         self.btn_mic_usuario.clicked.connect(self._al_toggle_mic_usuario_click)
         main_row.addWidget(self.btn_mic_usuario)
 
-        # Micrófono 2: Canal Discord (Escucha compartida mientras hablas en Discord)
+        # Micrófono 2: Voz Discord (Atenea entra como bot al canal de voz)
         self.btn_mic_canal = QPushButton("Discord: OFF")
         self.btn_mic_canal.setObjectName("BtnMicDiscord")
         self.btn_mic_canal.setIcon(svg_icon("discord", TEXT_MUTED, 13))
@@ -339,7 +339,10 @@ class DockOverlayQt(QWidget):
             f"QPushButton#BtnMicDiscord {{ background-color: {BG_ELEVATED}; color: {TEXT_MUTED}; border: 1px solid {BORDER_SUBTLE}; padding: 5px 9px; font-size: 11px; font-weight: 600; border-radius: 11px; }}"
             f"QPushButton#BtnMicDiscord:hover {{ border-color: #5865F2; color: #FFFFFF; }}"
         )
-        self.btn_mic_canal.setToolTip("Canal Discord inactivo. Clic para que Atenea escuche tu canal de voz mientras hablas en Discord.")
+        self.btn_mic_canal.setToolTip(
+            "Atenea entra al canal de voz de Discord como bot: la escuchan y escucha a quienes hablen. "
+            "Pon el token en %LOCALAPPDATA%\\Atenea\\discord_token.txt antes de dar clic."
+        )
         self.btn_mic_canal.clicked.connect(self._al_toggle_canal_discord_click)
         main_row.addWidget(self.btn_mic_canal)
 
@@ -589,7 +592,7 @@ class DockOverlayQt(QWidget):
                 "QPushButton#BtnMicDiscord { background-color: rgba(88, 101, 242, 0.25); color: #FFFFFF; border: 1.5px solid #5865F2; padding: 5px 9px; font-size: 11px; font-weight: 700; border-radius: 11px; }"
                 "QPushButton#BtnMicDiscord:hover { background-color: rgba(88, 101, 242, 0.40); }"
             )
-            self.btn_mic_canal.setToolTip("Canal Discord ACTIVO: Atenea escucha tu canal de micrófono mientras hablas en Discord.")
+            self.btn_mic_canal.setToolTip("Atenea está dentro del canal de voz de Discord: la escuchan y escucha a quienes hablen.")
             reproducir_tono_suave("hablar_inicio")
         else:
             self.btn_mic_canal.setText("Discord: OFF")
@@ -598,7 +601,10 @@ class DockOverlayQt(QWidget):
                 f"QPushButton#BtnMicDiscord {{ background-color: {BG_ELEVATED}; color: {TEXT_MUTED}; border: 1px solid {BORDER_SUBTLE}; padding: 5px 9px; font-size: 11px; font-weight: 600; border-radius: 11px; }}"
                 f"QPushButton#BtnMicDiscord:hover {{ border-color: #5865F2; color: #FFFFFF; }}"
             )
-            self.btn_mic_canal.setToolTip("Canal Discord inactivo. Clic para que Atenea escuche tu canal de voz mientras hablas en Discord.")
+            self.btn_mic_canal.setToolTip(
+                "Atenea entra al canal de voz de Discord como bot: la escuchan y escucha a quienes hablen. "
+                "Pon el token en %LOCALAPPDATA%\\Atenea\\discord_token.txt antes de dar clic."
+            )
             reproducir_tono_suave("hablar_fin")
 
     def _al_toggle_mic_usuario_click(self) -> None:

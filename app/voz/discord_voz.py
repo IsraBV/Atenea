@@ -1,0 +1,545 @@
+"""Voz de Discord: Atenea entra al canal como participante real.
+
+El botón viejo del dock solo abría el micrófono local. Aquí hay un bot de
+Discord que se une al canal de voz, **envía el TTS como audio del bot** (para
+que se vea como participante y lo escuchen los demás) y **recibe la voz de los
+demás**, que se manda al STT local para responder.
+
+El token nunca se guarda en el repo: vive en ``%LOCALAPPDATA%\\Atenea``.
+Los modelos (STT/TTS/LLM) siguen siendo 100 % locales; Discord solo es el
+transporte de voz.
+"""
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+import os
+import queue
+import struct
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable
+
+RUTA_DATOS = Path(
+    os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))
+) / "Atenea"
+RUTA_TOKEN = RUTA_DATOS / "discord_token.txt"
+RUTA_CONFIG = RUTA_DATOS / "discord.json"
+
+FRAME_PCM = 3840  # 20 ms a 48 kHz, estéreo, s16le (lo que espera Discord)
+SR_ENTRADA = 48000
+SR_STT = 16000
+
+
+def leer_token() -> str:
+    try:
+        return RUTA_TOKEN.read_text(encoding="utf-8").strip()
+    except Exception:
+        return ""
+
+
+def guardar_token(token: str) -> None:
+    RUTA_DATOS.mkdir(parents=True, exist_ok=True)
+    RUTA_TOKEN.write_text(str(token or "").strip() + "\n", encoding="utf-8")
+
+
+def leer_config() -> dict[str, Any]:
+    try:
+        dato = json.loads(RUTA_CONFIG.read_text(encoding="utf-8"))
+        return dict(dato) if isinstance(dato, dict) else {}
+    except Exception:
+        return {}
+
+
+def guardar_config(cambios: dict[str, Any]) -> dict[str, Any]:
+    actual = leer_config()
+    actual.update({k: v for k, v in cambios.items() if v is not None})
+    RUTA_DATOS.mkdir(parents=True, exist_ok=True)
+    RUTA_CONFIG.write_text(
+        json.dumps(actual, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return actual
+
+
+def wav_a_pcm48(wav_bytes: bytes) -> bytes:
+    """WAV (lo que entrega el TTS) -> PCM s16le 48 kHz estéreo para Discord."""
+    import numpy as np
+    import soundfile as sf
+
+    datos, sr = sf.read(io.BytesIO(wav_bytes), dtype="float32", always_2d=True)
+    if datos.size == 0:
+        return b""
+    if sr != SR_ENTRADA:
+        objetivo = int(len(datos) * SR_ENTRADA / sr)
+        x_orig = np.linspace(0.0, 1.0, len(datos), endpoint=False)
+        x_nuevo = np.linspace(0.0, 1.0, objetivo, endpoint=False)
+        datos = np.stack(
+            [np.interp(x_nuevo, x_orig, datos[:, i]) for i in range(datos.shape[1])],
+            axis=1,
+        )
+    if datos.shape[1] == 1:
+        datos = np.repeat(datos, 2, axis=1)
+    elif datos.shape[1] > 2:
+        datos = datos[:, :2]
+    pcm = np.clip(datos, -1.0, 1.0)
+    crudos = (pcm * 32767.0).astype("<i2").tobytes()
+    sobrante = len(crudos) % FRAME_PCM
+    if sobrante:
+        crudos += b"\x00" * (FRAME_PCM - sobrante)
+    return crudos
+
+
+def pcm48_a_wav16k(pcm: bytes) -> bytes:
+    """PCM 48 kHz estéreo recibido -> WAV mono 16 kHz para faster-whisper."""
+    import numpy as np
+    import soundfile as sf
+
+    muestras = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0
+    if muestras.size < 2:
+        return b""
+    muestras = muestras.reshape(-1, 2)[::3].mean(axis=1)
+    buf = io.BytesIO()
+    sf.write(buf, muestras, SR_STT, format="WAV", subtype="PCM_16")
+    return buf.getvalue()
+
+
+def descifrar_paquete(
+    packet: bytes, modo: str, clave: bytes
+) -> tuple[int, bytes] | None:
+    """Quita RTP y descifra el transporte. Devuelve ``(ssrc, carga DAVE/Opus)``."""
+    if len(packet) < 12:
+        return None
+    cabecera = packet[:12]
+    ssrc = struct.unpack_from(">I", cabecera, 8)[0]
+    carga = packet[12:]
+    try:
+        from nacl.secret import Aead, SecretBox
+
+        if modo == "aead_xchacha20_poly1305_rtpsize":
+            if len(carga) < 5:
+                return None
+            nonce = bytearray(24)
+            nonce[:4] = carga[-4:]
+            carga = Aead(clave).decrypt(carga[:-4], cabecera, bytes(nonce))
+        elif modo == "xsalsa20_poly1305":
+            nonce = bytearray(24)
+            nonce[:12] = cabecera
+            carga = SecretBox(clave).decrypt(carga, bytes(nonce))
+        elif modo == "xsalsa20_poly1305_suffix":
+            carga = SecretBox(clave).decrypt(carga[:-24], carga[-24:])
+        elif modo == "xsalsa20_poly1305_lite":
+            nonce = bytearray(24)
+            nonce[:4] = carga[-4:]
+            carga = SecretBox(clave).decrypt(carga[:-4], bytes(nonce))
+        else:
+            return None
+    except Exception:
+        return None
+    return ssrc, bytes(carga)
+
+
+def descifrar_dave(carga: bytes, sesion: Any) -> bytes | None:
+    """Quita la capa E2EE de Discord (DAVE) y devuelve el Opus dentro."""
+    if sesion is None:
+        return carga
+    try:
+        import davey
+
+        media = davey.MediaType.audio
+        usuarios = [int(u) for u in (sesion.get_user_ids() or [])]
+        if not usuarios:
+            return carga if not getattr(sesion, "ready", False) else None
+        for uid in usuarios:
+            if uid == int(getattr(sesion, "user_id", -1)):
+                continue
+            try:
+                return sesion.decrypt(uid, media, bytes(carga))
+            except Exception:
+                continue
+        # Sesión en modo passthrough: la carga ya venía en claro.
+        for uid in usuarios:
+            try:
+                if sesion.can_passthrough(uid):
+                    return carga
+            except Exception:
+                pass
+    except Exception:
+        return carga
+    return None
+
+
+class _FuenteCola:
+    """AudioSource de discord.py que consume PCM ya codificado para el canal."""
+
+    def __init__(self, cola: "queue.Queue[bytes]") -> None:
+        self._cola = cola
+        self._pendiente = b""
+
+    def read(self) -> bytes:
+        while len(self._pendiente) < FRAME_PCM:
+            try:
+                self._pendiente += self._cola.get_nowait()
+            except queue.Empty:
+                break
+        if not self._pendiente:
+            return b""
+        bloque = self._pendiente[:FRAME_PCM]
+        self._pendiente = self._pendiente[FRAME_PCM:]
+        if len(bloque) < FRAME_PCM:
+            bloque += b"\x00" * (FRAME_PCM - len(bloque))
+        return bloque
+
+    def is_opus(self) -> bool:
+        return False
+
+
+class GestorVozDiscord:
+    """Único bot de voz del proceso. No lanza procesos ni servidores nuevos."""
+
+    def __init__(self, al_transcribir: Callable[[bytes], None] | None = None) -> None:
+        self._al_transcribir = al_transcribir
+        self._client: Any = None
+        self._loop: Any = None
+        self._hilo: threading.Thread | None = None
+        self._vc: Any = None
+        self._oyente: Any = None
+        self._decoder: Any = None
+        self._cola: "queue.Queue[bytes]" = queue.Queue()
+        self._cola_stt: "queue.Queue[bytes]" = queue.Queue()
+        self._buffers: dict[int, list[bytes]] = {}
+        self._silencio: dict[int, int] = {}
+        self._lock = threading.RLock()
+        self._activo = False
+        self._ultimo_error = ""
+        self._canal_actual = ""
+        self._hilo_stt = threading.Thread(
+            target=self._bucle_stt, daemon=True, name="atenea-discord-stt"
+        )
+        self._hilo_stt.start()
+
+    # ---------- configuración ----------
+
+    def token_configurado(self) -> bool:
+        return bool(leer_token())
+
+    def estado(self) -> dict[str, Any]:
+        vc = self._vc
+        conectado = bool(vc is not None and vc.is_connected())
+        if conectado:
+            try:
+                self._canal_actual = str(vc.channel.name)
+            except Exception:
+                pass
+        cfg = leer_config()
+        return {
+            "token_configurado": self.token_configurado(),
+            "bot_activo": self._activo,
+            "conectado": conectado,
+            "hablando": bool(conectado and vc.is_playing()),
+            "canal": self._canal_actual if conectado else "",
+            "canal_guardado": str(cfg.get("canal_id") or ""),
+            "error": self._ultimo_error,
+        }
+
+    # ---------- ciclo de vida ----------
+
+    def iniciar(self) -> bool:
+        token = leer_token()
+        if not token:
+            self._ultimo_error = "Falta el token del bot en %LOCALAPPDATA%\\Atenea\\discord_token.txt"
+            return False
+        with self._lock:
+            if self._activo and self._client is not None:
+                return True
+            try:
+                import discord
+
+                if not discord.opus.is_loaded():
+                    dll = Path(discord.__file__).parent / "bin" / "libopus-0.x64.dll"
+                    if dll.exists():
+                        discord.opus.load_opus(str(dll))
+
+                gestor = self
+
+                class _Bot(discord.Client):
+                    async def on_ready(self) -> None:
+                        gestor._al_listo()
+
+                intents = discord.Intents.none()
+                self._client = _Bot(intents=intents)
+                self._activo = True
+                self._ultimo_error = ""
+
+                def _correr() -> None:
+                    try:
+                        self._client.run(token, reconnect=True)
+                    except Exception as exc:
+                        self._ultimo_error = str(exc)[:300]
+                    finally:
+                        self._activo = False
+                        self._vc = None
+                        self._loop = None
+
+                self._hilo = threading.Thread(
+                    target=_correr, daemon=True, name="atenea-discord-bot"
+                )
+                self._hilo.start()
+                return True
+            except Exception as exc:
+                self._activo = False
+                self._ultimo_error = str(exc)[:300]
+                return False
+
+    def _al_listo(self) -> None:
+        self._loop = asyncio.get_running_loop()
+        canal = str(leer_config().get("canal_id") or "").strip()
+        if canal:
+            try:
+                asyncio.create_task(self._unir(canal))
+            except Exception:
+                pass
+
+    def detener(self) -> None:
+        cliente, loop = self._client, self._loop
+        if cliente is None:
+            return
+        try:
+            self._desregistrar_oyente()
+            if loop is not None and loop.is_running():
+                asyncio.run_coroutine_threadsafe(cliente.close(), loop).result(timeout=5)
+        except Exception:
+            pass
+        self._activo = False
+        self._vc = None
+        self._client = None
+        self._loop = None
+
+    def _ejecutar(self, coro: Any, timeout: float = 30.0) -> Any:
+        if self._loop is None or not self._loop.is_running():
+            raise RuntimeError("El bot de Discord todavía no está listo")
+        return asyncio.run_coroutine_threadsafe(coro, self._loop).result(timeout=timeout)
+
+    # ---------- canal ----------
+
+    def canales(self) -> list[dict[str, Any]]:
+        """Canales de voz visibles, con cuántos humanos hay en cada uno."""
+        if self._client is None:
+            return []
+        resultado = []
+        for g in getattr(self._client, "guilds", []):
+            for c in getattr(g, "voice_channels", []):
+                humanos = sum(1 for m in getattr(c, "members", []) if not getattr(m, "bot", False))
+                resultado.append(
+                    {
+                        "id": str(c.id),
+                        "nombre": str(c.name),
+                        "servidor": str(g.name),
+                        "humanos": humanos,
+                    }
+                )
+        return resultado
+
+    def conectar(self, canal_id: str = "") -> dict[str, Any]:
+        if not self._activo and not self.iniciar():
+            return {"ok": False, "error": self._ultimo_error}
+        # Espera corta a que el gateway termine de darse de alta.
+        for _ in range(40):
+            if self._loop is not None and self._loop.is_running():
+                break
+            time.sleep(0.25)
+        try:
+            return self._ejecutar(self._unir(str(canal_id or "")))
+        except Exception as exc:
+            self._ultimo_error = str(exc)[:300]
+            return {"ok": False, "error": self._ultimo_error}
+
+    async def _unir(self, canal_id: str) -> dict[str, Any]:
+        import discord
+
+        cliente = self._client
+        canal = None
+        if canal_id.strip().isdigit():
+            canal = cliente.get_channel(int(canal_id.strip()))
+        if canal is None:
+            candidatos = [
+                c
+                for g in cliente.guilds
+                for c in g.voice_channels
+            ]
+            if candidatos:
+                canal = max(
+                    candidatos,
+                    key=lambda c: sum(
+                        1 for m in getattr(c, "members", []) if not getattr(m, "bot", False)
+                    ),
+                )
+        if canal is None:
+            raise RuntimeError("El bot no ve ningún canal de voz. Invítalo al servidor.")
+
+        vc = None
+        for actual in cliente.voice_clients:
+            if getattr(actual, "guild", None) is getattr(canal, "guild", None):
+                vc = actual
+                break
+        if vc is not None and getattr(vc, "channel", None) is canal:
+            pass
+        elif vc is not None:
+            await vc.move_to(canal)
+        else:
+            vc = await canal.connect(reconnect=True, self_deaf=False, self_mute=False)
+
+        self._vc = vc
+        self._registrar_oyente()
+        if not discord.opus.is_loaded():
+            dll = Path(discord.__file__).parent / "bin" / "libopus-0.x64.dll"
+            if dll.exists():
+                discord.opus.load_opus(str(dll))
+        if discord.opus.is_loaded() and self._decoder is None:
+            try:
+                self._decoder = discord.opus.Decoder()
+            except Exception:
+                pass
+        guardar_config({"canal_id": str(canal.id)})
+        self._canal_actual = str(canal.name)
+        self._ultimo_error = ""
+        return {
+            "ok": True,
+            "canal": str(canal.name),
+            "id": str(canal.id),
+            "servidor": str(canal.guild.name),
+        }
+
+    def desconectar(self) -> dict[str, Any]:
+        self._desregistrar_oyente()
+        vc = self._vc
+        self._vc = None
+        self._buffers.clear()
+        self._silencio.clear()
+        while True:
+            try:
+                self._cola.get_nowait()
+            except queue.Empty:
+                break
+        if vc is None:
+            return {"ok": True, "mensaje": "Atenea no estaba en un canal de voz."}
+        try:
+            self._ejecutar(vc.disconnect(force=False), timeout=10)
+        except Exception as exc:
+            self._ultimo_error = str(exc)[:300]
+            return {"ok": False, "error": self._ultimo_error}
+        return {"ok": True, "mensaje": "Atenea salió del canal de voz."}
+
+    def _registrar_oyente(self) -> None:
+        vc = self._vc
+        if vc is None or self._oyente is not None:
+            return
+        try:
+            vc._connection.add_socket_listener(self._on_paquete)
+            self._oyente = self._on_paquete
+        except Exception:
+            pass
+
+    def _desregistrar_oyente(self) -> None:
+        vc, cb = self._vc, self._oyente
+        if vc is not None and cb is not None:
+            try:
+                vc._connection.remove_socket_listener(cb)
+            except Exception:
+                pass
+        self._oyente = None
+
+    # ---------- hablar ----------
+
+    def hablar(self, wav_bytes: bytes) -> bool:
+        """Envía el WAV del TTS al canal; devuelve False si no hay canal."""
+        vc = self._vc
+        if vc is None or not vc.is_connected():
+            return False
+        try:
+            pcm = wav_a_pcm48(wav_bytes)
+            if pcm:
+                self._cola.put(pcm)
+            if self._loop is not None:
+                self._loop.call_soon_threadsafe(self._reproducir_siguiente)
+            return bool(pcm)
+        except Exception:
+            return False
+
+    def _reproducir_siguiente(self) -> None:
+        vc = self._vc
+        if vc is None or not vc.is_connected() or vc.is_playing():
+            return
+        try:
+            fuente = _FuenteCola(self._cola)
+
+            def _despues(error: Any) -> None:
+                if self._loop is not None and self._loop.is_running():
+                    self._loop.call_soon_threadsafe(self._reproducir_siguiente)
+
+            vc.play(fuente, after=_despues)
+        except Exception as exc:
+            self._ultimo_error = str(exc)[:300]
+
+    # ---------- escuchar ----------
+
+    def _on_paquete(self, packet: bytes) -> None:
+        vc = self._vc
+        if vc is None or self._decoder is None or not packet:
+            return
+        try:
+            desencriptado = descifrar_paquete(
+                bytes(packet), str(getattr(vc, "mode", "")), bytes(vc.secret_key)
+            )
+            if not desencriptado:
+                return
+            ssrc, carga = desencriptado
+            if ssrc == getattr(vc, "ssrc", -1) or not carga:
+                return
+            opus = descifrar_dave(carga, getattr(vc._connection, "dave_session", None))
+            if not opus:
+                return
+            pcm = self._decoder.decode(opus)
+            if not pcm:
+                return
+            import numpy as np
+
+            muestras = np.frombuffer(pcm, dtype="<i2")
+            rms = float(np.sqrt(np.mean(muestras.astype(np.float32) ** 2))) / 32768.0
+            with self._lock:
+                if rms > 0.008:
+                    self._buffers.setdefault(ssrc, []).append(bytes(pcm))
+                    self._silencio[ssrc] = 0
+                else:
+                    self._silencio[ssrc] = self._silencio.get(ssrc, 0) + 1
+                    if self._silencio[ssrc] >= 12 and len(self._buffers.get(ssrc, [])) >= 40:
+                        wav = pcm48_a_wav16k(b"".join(self._buffers.pop(ssrc, [])))
+                        self._silencio[ssrc] = 0
+                        if wav:
+                            self._cola_stt.put(wav)
+        except Exception:
+            pass
+
+    def _bucle_stt(self) -> None:
+        while True:
+            wav = self._cola_stt.get()
+            if self._al_transcribir is not None:
+                try:
+                    self._al_transcribir(wav)
+                except Exception:
+                    pass
+
+
+_GESTOR: GestorVozDiscord | None = None
+_GESTOR_LOCK = threading.Lock()
+
+
+def obtener_gestor(al_transcribir: Callable[[bytes], None] | None = None) -> GestorVozDiscord:
+    global _GESTOR
+    with _GESTOR_LOCK:
+        if _GESTOR is None:
+            _GESTOR = GestorVozDiscord(al_transcribir=al_transcribir)
+        elif al_transcribir is not None:
+            _GESTOR._al_transcribir = al_transcribir
+        return _GESTOR

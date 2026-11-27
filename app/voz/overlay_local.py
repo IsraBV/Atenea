@@ -2153,25 +2153,47 @@ class OverlayLocal:
             self.mostrar("🔒 Micrófono bloqueado a tecla (PTT)", color="#00E5FF")
 
     def _toggle_canal_discord(self, activo: bool) -> None:
+        """Entra/sale del canal de voz de Discord con el bot de la API."""
         self._canal_discord_activo = bool(activo)
-        if self._canal_discord_activo:
-            disp_in = str(self._cfg("dispositivo_entrada", "") or "").strip()
-            if self._canal_discord_listener is None:
-                self._canal_discord_listener = CanalDiscordListener(
-                    al_detectar_audio=self._al_audio_discord_rms,
-                    al_transcribir=self._al_transcribir_discord,
-                )
-            ok = self._canal_discord_listener.iniciar(dispositivo=disp_in)
-            if ok:
-                self.mostrar("🎧 Canal Discord activo (escucha compartida)", color="#A78BFA")
-            else:
-                self.mostrar("No se pudo abrir el canal de Discord", color="#EF4444")
+
+        def _t() -> None:
+            token = self._token or _leer_token()
+            try:
+                if self._canal_discord_activo:
+                    # El bot escucha el canal; el micro compartido viejo se
+                    # apaga para no transcribir dos veces la misma voz.
+                    if self._canal_discord_listener is not None:
+                        self._canal_discord_listener.detener()
+                    res = _api_post(
+                        self._base, "/discord/conectar", token, {}, timeout=25.0
+                    )
+                    if res and res.get("ok"):
+                        canal = str(res.get("canal") or "voz")
+                        self.mostrar(
+                            f"🔊 Atenea en Discord: {canal} (habla y escucha)",
+                            color="#A78BFA",
+                        )
+                    else:
+                        error = str((res or {}).get("error") or "No se pudo conectar")
+                        self.mostrar(f"Discord: {error}", color="#EF4444")
+                        self._canal_discord_activo = False
+                        if self._qt_dock is not None:
+                            self._qt_dock.set_canal_discord_activo(False)
+                else:
+                    _api_post(
+                        self._base, "/discord/desconectar", token, {}, timeout=15.0
+                    )
+                    self.mostrar("Atenea lista", color=TEXT_MUTED)
+            except Exception:
+                self._canal_discord_activo = False
                 if self._qt_dock is not None:
                     self._qt_dock.set_canal_discord_activo(False)
-        else:
-            if self._canal_discord_listener is not None:
-                self._canal_discord_listener.detener()
-            self.mostrar("Atenea lista", color=TEXT_MUTED)
+                self.mostrar(
+                    "No se pudo conectar a Discord. Revisa el token del bot.",
+                    color="#EF4444",
+                )
+
+        threading.Thread(target=_t, daemon=True, name="atenea-overlay-discord").start()
 
     def _al_audio_discord_rms(self, rms: float) -> None:
         if self._qt_dock is not None and rms > 0.015 and not self._grabando_voz:

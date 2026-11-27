@@ -2,7 +2,7 @@
   "algoritmo": "sha256",
   "archivos": {
     "api/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "api/local_server.py": "aa111dd0c44029d137ecd8d1799f617b2cd2b3d635721dad5caf43e5ac51eca9",
+    "api/local_server.py": "c5bd7d296159ea1b82c3835294b687d8d6ee9c3e42607f0fded11964b25f5344",
     "app/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "app/desktop_app.py": "4a94286869916a0d5c27678d23b24812d4b6e85f559ec15e45d2291a26c05c81",
     "app/interfaz/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -18,13 +18,14 @@
     "app/ui/icons.py": "e5e6cb454011af8f5cc3c42abc39238078498e73888f94809e12e74551482fbb",
     "app/ui/main_window.py": "b138d6b775788e41908186707a8f0723b7bb0c0092b7ec36d7516110a4186f3b",
     "app/ui/orb_widget.py": "d532a936d42465a6b87f99709c9a6aa6daca302856f4e1872557c8275a89764c",
-    "app/ui/overlay_dock.py": "7e9595289dfc187254db1cadfdf019c4b5d94f59143d6ea6b867ef2e760c6ab1",
+    "app/ui/overlay_dock.py": "a86b3b9679565e4ff3ae8191f5797af24116288e4418dbadb11c1bc61ed391e5",
     "app/ui/theme.py": "47ea72795eb3a1d7b0873d54015bb3110698c54b003c7edf3e0cd2db1214b09e",
     "app/ui/views_panel.py": "7a74e375e6c496a54d6384cdc212b2cfb1eb7d98a23963874ae0feccd1ef728b",
     "app/ui/widgets.py": "023683295c703631832d7f89bbd0e4958f84e372394229141fac461ca5602bc9",
     "app/voz/__init__.py": "a1c6c000dc64afa49af88f7c71191962a1279deb105557cd392645e017a8c692",
+    "app/voz/discord_voz.py": "d0bc29af06b12ad4a7893646d84fd3288a07fae83b10713fe4203d08482f3c59",
     "app/voz/ocr_local.py": "88d960dc9371bf2313caa1df4ebd2db0aa50dce7bbdcdd2b803c626a9fa571ad",
-    "app/voz/overlay_local.py": "baa1b2f3594ba49f1ddf8baa7e53079433422ad4da1158c9bb1a1121230a3ba8",
+    "app/voz/overlay_local.py": "e0baf8280b8e66e3439806e349843d5106ed96212aee65d45078ac916402ca2f",
     "app/voz/stt_local.py": "258e9468d905d21d4945ee76eb21d13c27885e5ea81242d74f73b4db18792eca",
     "app/voz/tts_local.py": "9dc81d1f2a28e318b25b221ba5a09cbf1f77fb55caae782c684b4f4768609d86",
     "app/voz/vision_local.py": "71e3287e15660e2eff7c57bd3f93797e4884529844ac612adbfb490c25770c90",
@@ -115,6 +116,7 @@
     "tests/test_at_14_resource_guard.py": "dbea266b416eb750fba53b13ada510ef7eede7c2645b0dae6a5b850e1ca10cfc",
     "tests/test_at_15_integridad_nucleo.py": "5838da63579b50749acaaf45cb4da22208ebdf07fb3eae1610259ed33f2ce821",
     "tests/test_compresion_chat.py": "642d9fa5636059ba3555a613b816dbdfb7b387f8997717af763e8cef140bf7ab",
+    "tests/test_discord_voz.py": "707dbf0971084827a4a8655c42a96fc7dc14ffe5f6782aa52cb36a906b24af92",
     "tests/test_documentos_flujo.py": "23ab937cb94f8e65e539f511c438adcd337cabb2656588662dd5604e05671f47",
     "tests/test_expresividad_continuidad_formato.py": "80c3043e4070308d2ed39e1dd5a1d0595a8de8e776828068236568c79e8c1648",
     "tests/test_file_snapshots_and_rollback.py": "dce61b4216b17f279a4584603aa0dea6a3131b96c5da22d375243b76bdc58cdb",
@@ -178,6 +180,6 @@
     "tools/piloto_massive.py": "9442ccbec296740f8d689588241b61fa5bf38740829a755fa63fd502b70d8025",
     "tools/redactar_con_llm.py": "dcd40fefb0e262abd922c0ba96e88e3536e5f1b46e9fc24145d8c23924e39902"
   },
-  "generado": "2026-11-27T17:55:38.585078+00:00",
+  "generado": "2026-11-27T19:09:59.714725+00:00",
   "version": 1
 }

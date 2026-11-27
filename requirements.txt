@@ -28,3 +28,6 @@ faster-whisper
 edge-tts
 f5-tts
 soundfile
+
+# Transporte de voz de Discord (bot real en el canal; modelos siguen locales)
+discord.py[voice]>=2.4,<3

@@ -1371,3 +1371,40 @@ cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
   detección, system con reglas pero corto, ruta del orquestador para preguntas,
   `/chat` con prompt compacto y **sin clasificación** para pregunta segura, y
   clasificación conservada para «investiga…». Sin tocar `brain/qwen.py`.
+
+### 9.31 Voz real de Discord: Atenea entra al canal como bot
+
+- El botón `Discord: OFF/ON` del dock antes solo abría el micro local
+  (`CanalDiscordListener`): Atenea transcribía lo que decía el usuario, pero no
+  aparecía en el canal y nadie la escuchaba. Ahora el botón entra/sale del canal
+  con un bot de Discord real alojado **dentro del proceso de la API** (`app/voz/
+  discord_voz.py`). No hay segundo servidor, segundo `llama-server` ni WebView2.
+- Dependencia: `discord.py[voice]>=2.4,<3` (PyNaCl, `davey` y Opus incluidos).
+  Es solo transporte: STT, TTS y LLM siguen 100 % locales, mismo GGUF/mmproj y
+  `reasoning off/0`.
+- Configuración del usuario (guía rápida):
+  1. Discord Developer Portal → New Application → Bot → Reset Token → copiar.
+  2. Invitar con scopes `bot` y permisos **Ver canal, Conectar, Hablar**.
+  3. Guardar el token en `%LOCALAPPDATA%\Atenea\discord_token.txt` (una línea)
+     o enviarlo a `POST /discord/token`. Nunca se escribe en el repo.
+  4. Entrar a un canal de voz y pulsar `Discord: ON` en el dock. Si hay varios
+     canales, elige el que tenga más humanos; también se puede forzar con
+     `POST /discord/conectar {"canal_id": "..."}`.
+- Hablar: el WAV del TTS se convierte a PCM 48 kHz estéreo y se reproduce como
+  audio del bot (`vc.play`), con indicador de «hablando» en Discord. El hook está
+  en `_sintetizar()` y en `/voz/hablar`, así que llega tanto a `/chat` como a las
+  respuestas por voz y a `/discord/decir`. Se aplica una sola vez
+  `tts_volumen` antes de enviar.
+- Escuchar: se registra `add_socket_listener` en la conexión de voz, se quita
+  RTP/transporte (xsalsa/AEAD), se descifra DAVE (E2EE de Discord) probando los
+  usuarios del grupo y se decodifica Opus a 16 kHz mono para faster-whisper.
+  Responde a **todos** los que hablen, sin exigir mención. Hay un guardia de eco
+  de 2 s para no autointerrumpirse mientras Atenea está hablando.
+- El micro compartido antiguo se detiene cuando el bot entra, para no transcribir
+  dos veces la misma frase. Si no hay token, el dock lo indica y no finge conexión.
+- Endpoints nuevos: `GET /discord/estado`, `POST /discord/token`,
+  `GET /discord/canales`, `POST /discord/conectar`, `POST /discord/desconectar` y
+  `POST /discord/decir`.
+- Regresiones en `tests/test_discord_voz.py`: conversión WAV↔PCM, descifrado de
+  RTP y passthrough DAVE, endpoints con bot simulado, y comprobación de que el
+  TTS se envía al canal y no solo al parlante local. Sin tocar `brain/qwen.py`.
