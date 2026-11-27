@@ -996,7 +996,7 @@ class EsferaFlotanteQt(QWidget):
             self._anim_pos.stop()
             self._anim_pos = None
 
-        if animar and self.isVisible() and not self._modo_juego and self.pos() != destino:
+        if animar and self.isVisible() and self.pos() != destino:
             anim = QPropertyAnimation(self, b"pos", self)
             anim.setDuration(420)
             anim.setStartValue(self.pos())

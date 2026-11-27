@@ -122,7 +122,6 @@ def test_dock_overlay_qt_estados_y_auto_pausa() -> None:
 
     dock.set_emocion_orbe("curiosa", "#34d399")
     dock.set_perfil("Juego", True)
-    assert not dock.orbe._timer.isActive()
     assert not dock.onda._timer.isActive()
     dock.close()
 

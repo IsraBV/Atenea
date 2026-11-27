@@ -175,7 +175,6 @@ class AteneaOrbWidget(QWidget):
     def _evaluar_timer(self) -> None:
         debe_correr = (
             self._animaciones_activas
-            and not self._modo_juego
             and self.isVisible()
         )
         if debe_correr and not self._timer.isActive():

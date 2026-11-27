@@ -16,9 +16,9 @@
     "app/ui/chat_view.py": "4221f255b88f356b5a5db1d057578e842df2ceb76ab0b4801cc6c130ca150ffe",
     "app/ui/config_panel.py": "d0ba546818555f4aed1cb8078bd590077187d94823fa74f8418b5f520c0c8904",
     "app/ui/icons.py": "e5e6cb454011af8f5cc3c42abc39238078498e73888f94809e12e74551482fbb",
-    "app/ui/main_window.py": "3b5376a8229015b49f1f840cffb649166109c026148454b4137ff3825ea3b212",
-    "app/ui/orb_widget.py": "025ae07da6b9f9d08993af78b57c5b1185e7aca1d6f67ea7409c79291dee64c0",
-    "app/ui/overlay_dock.py": "ae6a92ea9d629beccdae3e5153b7c344d628761c4a7576552efd5d9b2e58618b",
+    "app/ui/main_window.py": "63a52c875191c8ee1b093e19ce76d243c915f2fcc27ab270bdce238cda7c4f15",
+    "app/ui/orb_widget.py": "7a2790dffd7274afbb152e9f4fb021c4249974c1f0673416d63c4d3fbbaacb7b",
+    "app/ui/overlay_dock.py": "89fec384f76e3be09c557c2c0dc45663fb8c8be4ad3612cd99cd307b58232c0f",
     "app/ui/theme.py": "47ea72795eb3a1d7b0873d54015bb3110698c54b003c7edf3e0cd2db1214b09e",
     "app/ui/views_panel.py": "133344a05132b246f74214ef46049282a2ae471414af35963b3a1d16673c4d71",
     "app/ui/widgets.py": "023683295c703631832d7f89bbd0e4958f84e372394229141fac461ca5602bc9",
@@ -135,7 +135,7 @@
     "tests/test_obs_vision_chat.py": "894f4719289657e299f1823eeebe98169736fbc74ded1b9feb8d43f7d5a93028",
     "tests/test_orbe_control.py": "4afe0e3928257dd5053b17098c2a407c964c7e9516138352ee0858525bebc94b",
     "tests/test_orbe_emocional_y_whisper_turbo.py": "b03f67d9c647b9815dd0911fe9c7d9de00ef1b2dd4890aa0ba115bf6c02f228e",
-    "tests/test_overlay_ocultado.py": "59d1731fae5fe6367e103b8d0764cdfd839db5f0855ee4421e9b35bae97acd42",
+    "tests/test_overlay_ocultado.py": "39796233578ac4869ca23a5e3f76c6c0a9636d516f4a7fc46289d346573365a9",
     "tests/test_panel_config_nativo.py": "1503b88cb16d20d1f62c9da7c6f8c11e482681b94caae54ab1067daf07f11e67",
     "tests/test_panel_web.py": "1af2c53edfc6a2e52ffc0d1af6fb4d8a5c2b87a3b4d477fdfe3cf03833d82b2e",
     "tests/test_partidos_y_carga.py": "39ba3c1e0462d6b5e4e04e64d7b99ca975d7e08b25e8fe4a657fff3fd39aebd5",
@@ -170,6 +170,6 @@
     "tools/piloto_massive.py": "9442ccbec296740f8d689588241b61fa5bf38740829a755fa63fd502b70d8025",
     "tools/redactar_con_llm.py": "dcd40fefb0e262abd922c0ba96e88e3536e5f1b46e9fc24145d8c23924e39902"
   },
-  "generado": "2026-11-27T03:12:30.865143+00:00",
+  "generado": "2026-11-27T03:23:58.810673+00:00",
   "version": 1
 }

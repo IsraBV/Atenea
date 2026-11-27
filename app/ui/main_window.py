@@ -506,7 +506,7 @@ class VentanaAtenea:
             if en_juego != self._modo_juego_activo:
                 self._modo_juego_activo = en_juego
                 self.orbe_top.set_modo_juego(en_juego)
-                self.stack.animaciones_activas = not en_juego
+                self.stack.animaciones_activas = True
                 if self._esfera is not None:
                     self._esfera.orbe.set_modo_juego(en_juego)
 
