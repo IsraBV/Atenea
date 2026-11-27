@@ -205,3 +205,45 @@ def test_la_gui_no_carga_una_segunda_copia_de_la_voz() -> None:
     assert "precargar_xtts" not in gui
     assert "stt_local.precargar_modelo()" in api
     assert "tts_local.precargar_xtts()" in api
+
+
+def test_recuperacion_reutiliza_el_unico_servidor(monkeypatch) -> None:
+    """Tras un cambio de perfil fallido se espera al mismo motor, no a otro."""
+    estados = iter([False, True])
+    asegurados: list[dict] = []
+
+    monkeypatch.setattr(desktop_app, "llama_salud_ok", lambda: next(estados))
+    monkeypatch.setattr(
+        desktop_app,
+        "asegurar_llama_server",
+        lambda **kwargs: asegurados.append(kwargs) or True,
+    )
+    monkeypatch.setattr(desktop_app.time, "sleep", lambda _segundos: None)
+
+    assert desktop_app.asegurar_modelo_para_uso(esperar_segundos=5.0) is True
+    assert asegurados == [{}]
+
+
+def test_recuperacion_no_intenta_nada_si_el_servidor_ya_responde(monkeypatch) -> None:
+    def prohibido(**_kwargs):
+        raise AssertionError("no debe lanzar otro servidor si /health ya responde")
+
+    monkeypatch.setattr(desktop_app, "llama_salud_ok", lambda: True)
+    monkeypatch.setattr(desktop_app, "asegurar_llama_server", prohibido)
+
+    assert desktop_app.asegurar_modelo_para_uso() is True
+
+
+def test_recuperacion_falla_sin_lanzar_procesos_duplicados(monkeypatch) -> None:
+    monkeypatch.setattr(desktop_app, "llama_salud_ok", lambda: False)
+    monkeypatch.setattr(desktop_app, "asegurar_llama_server", lambda **kwargs: False)
+
+    assert desktop_app.asegurar_modelo_para_uso(esperar_segundos=1.0) is False
+
+
+def test_el_chat_recupera_el_modelo_antes_de_inferir() -> None:
+    codigo = (RAIZ / "api" / "local_server.py").read_text(encoding="utf-8")
+    assert "asegurar_modelo_para_uso" in codigo
+    indice_asegura = codigo.index("asegurar_modelo_para_uso")
+    indice_llamada = codigo.index("orch.responder_conversacion_detalle(")
+    assert indice_asegura < indice_llamada

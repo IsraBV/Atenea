@@ -56,6 +56,8 @@ if str(RAIZ) not in sys.path:
 from api.local_server import crear_app  # noqa: E402
 from core import config_panel  # noqa: E402
 
+_log = logging.getLogger(__name__)
+
 
 def matar_procesos_overlay() -> None:
     """Mata de forma inmediata y forzada cualquier proceso de overlay."""
@@ -358,6 +360,8 @@ def construir_args_llama_server(
     fit_habilitado = bool(llm_cfg.get("fit_habilitado", False))
     fit_target = max(512, int(llm_cfg.get("fit_target", 4096) or 4096))
     ctx_size = max(2048, int(llm_cfg.get("ctx_size", 8192) or 8192))
+    if moe_cache_mib == 0:
+        ctx_size = min(ctx_size, 4096)
     batch_size = max(128, int(llm_cfg.get("batch_size", 512) or 512))
     ubatch_size = max(64, int(llm_cfg.get("ubatch_size", 128) or 128))
     flash_attn = "on" if bool(llm_cfg.get("flash_attn", True)) else "off"
@@ -429,6 +433,18 @@ def llama_salud_ok() -> bool:
         return False
 
 
+def _abrir_log_llama_server() -> Any:
+    """Abre el log del motor; DEVNULL solo si ni siquiera se puede crear."""
+    import subprocess  # nosec B404 - solo para DEVNULL
+
+    try:
+        ruta = Path(os.environ.get("LOCALAPPDATA", str(RAIZ))) / "Atenea" / "llama_server.err.log"
+        ruta.parent.mkdir(parents=True, exist_ok=True)
+        return ruta.open("a", encoding="utf-8", errors="replace")
+    except Exception:
+        return subprocess.DEVNULL
+
+
 def asegurar_llama_server(
     dir_config: Path | None = None,
     overrides: dict[str, Any] | None = None,
@@ -467,9 +483,11 @@ def _asegurar_llama_server_sin_lock(
         s.close()
 
     if sys.platform == "win32":
+        log_llama: Any | None = None
         try:
             import subprocess
 
+            log_llama = _abrir_log_llama_server()
             localappdata = Path(os.environ.get("LOCALAPPDATA", ""))
             exe = localappdata / "Atenea" / "llama.cpp" / "bin" / "llama-server.exe"
             model_qwen = Path(r"C:\Users\ifgom\Atenea\models\Qwen\Qwen3.6-35B-A3B-Q4_K_M.gguf")
@@ -504,8 +522,8 @@ def _asegurar_llama_server_sin_lock(
                     args,
                     cwd=str(exe.parent),
                     stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
+                    stdout=log_llama,
+                    stderr=log_llama,
                     creationflags=creationflags,
                 )
                 return True
@@ -516,11 +534,20 @@ def _asegurar_llama_server_sin_lock(
                 subprocess.Popen(
                     ["powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", str(script)],
                     cwd=str(RAIZ),
+                    stdin=subprocess.DEVNULL,
+                    stdout=log_llama,
+                    stderr=log_llama,
                     creationflags=creationflags,
                 )
                 return True
         except Exception:
             pass
+        finally:
+            if log_llama is not None and hasattr(log_llama, "close"):
+                try:
+                    log_llama.close()
+                except Exception:
+                    pass
     return False
 
 
@@ -544,6 +571,29 @@ def reiniciar_llama_server(
                     return True
         except Exception:
             pass
+        time.sleep(0.5)
+    return False
+
+
+def asegurar_modelo_para_uso(esperar_segundos: float = 60.0) -> bool:
+    """Levanta el UNICO llama-server si el modelo no está respondiendo.
+
+    Se llama justo antes de una inferencia. Si el puerto ya está ocupado por el
+    motor cargando, ``asegurar_llama_server`` lo reutiliza y aquí solo se espera
+    a que ``/health`` pase a ``ok``: nunca se lanza un segundo GGUF.
+    """
+    if llama_salud_ok():
+        return True
+    try:
+        if not asegurar_llama_server():
+            return False
+    except Exception:
+        _log.warning("No se pudo asegurar el modelo local antes de responder", exc_info=True)
+        return False
+    limite = time.monotonic() + max(2.0, float(esperar_segundos))
+    while time.monotonic() < limite:
+        if llama_salud_ok():
+            return True
         time.sleep(0.5)
     return False
 

@@ -1762,6 +1762,18 @@ def crear_app(
                 ]
             if pid and progreso.cancelado(pid):
                 return {"ok": False, "cancelado": True, "mensaje": "Generación cancelada."}
+            # Un cambio de perfil (por ejemplo, Modo Juego) puede dejar el motor
+            # caído. Se reutiliza el único llama-server; nunca se levanta uno
+            # nuevo si ya hay otro cargando el mismo GGUF.
+            if not os.environ.get("PYTEST_CURRENT_TEST"):
+                try:
+                    from app.desktop_app import asegurar_modelo_para_uso
+
+                    if not asegurar_modelo_para_uso(esperar_segundos=60.0):
+                        if pid:
+                            progreso.registrar_paso(pid, "Reiniciando el modelo local...", "think")
+                except Exception:
+                    logger.warning("No se pudo comprobar el modelo local antes de responder", exc_info=True)
             respuesta, pensamiento = orch.responder_conversacion_detalle(
                 prompt_img,
                 imagenes=imagenes,
