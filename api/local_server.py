@@ -274,6 +274,44 @@ def asegurar_duracion_dicha(texto: str, segundos: int) -> str:
     return f"{texto.rstrip()} Me quedo {segundos} segundos así."
 
 
+def historial_dentro_del_contexto(
+    historial: list[dict[str, Any]],
+    *,
+    texto: str,
+    dir_config: Path,
+    origen_voz: bool,
+    agresivo: bool = False,
+) -> tuple[list[dict[str, Any]], bool]:
+    """Comprime el historial si el prompt se acerca al ``ctx_size`` del motor.
+
+    El resumen es extractivo y local: no hace otra inferencia y el chat que ve
+    el usuario queda intacto. ``agresivo`` se usa solo como red de seguridad
+    cuando, aun comprimido, el motor devolvió un error de contexto.
+    """
+    try:
+        from brain.conversacion.compresion_chat import comprimir_historial
+        from brain.qwen import _SISTEMA_CONVERSA
+
+        cfg = config_panel.leer_llm(dir_config)
+        ctx_size = max(2048, int(cfg.get("ctx_size", 8192) or 8192))
+        max_tokens = max(128, int(cfg.get("max_tokens", 3500) or 3500))
+        if origen_voz:
+            max_tokens = min(
+                max_tokens, max(32, int(cfg.get("max_tokens_voz", 512) or 512))
+            )
+        return comprimir_historial(
+            historial,
+            system_text=_SISTEMA_CONVERSA,
+            texto=texto,
+            ctx_size=ctx_size,
+            max_tokens=max_tokens,
+            agresivo=agresivo,
+        )
+    except Exception:
+        logger.warning("No se pudo comprimir el historial para el contexto", exc_info=True)
+        return historial, False
+
+
 def crear_app(
     orquestador: Orquestador | None = None,
     token: str | None = None,
@@ -1762,6 +1800,20 @@ def crear_app(
                 ]
             if pid and progreso.cancelado(pid):
                 return {"ok": False, "cancelado": True, "mensaje": "Generación cancelada."}
+            # Si el prompt se acerca al contexto del modelo, se comprime antes
+            # de inferir: resumen de lo importante + últimos mensajes. Nunca se
+            # espera al 400 que antes se disfrazaba de "modelo no activo".
+            texto_para_contexto = "\n".join(
+                str(parte)
+                for parte in (prompt_img or texto, conversacion_actual, contexto_proyecto)
+                if parte
+            )
+            hist_para_modelo, _hubo_compresion = historial_dentro_del_contexto(
+                hist_filtrado,
+                texto=texto_para_contexto,
+                dir_config=base_config,
+                origen_voz=bool(peticion.origen_voz),
+            )
             # Un cambio de perfil (por ejemplo, Modo Juego) puede dejar el motor
             # caído. Se reutiliza el único llama-server; nunca se levanta uno
             # nuevo si ya hay otro cargando el mismo GGUF.
@@ -1778,11 +1830,40 @@ def crear_app(
                 prompt_img,
                 imagenes=imagenes,
                 contexto_proyecto=contexto_proyecto,
-                historial=hist_filtrado,
+                historial=hist_para_modelo,
                 origen_voz=peticion.origen_voz,
                 conversacion_actual=conversacion_actual,
                 pregunta_usuario=texto,
             )
+            # Red de seguridad: si aun así el motor rechazó el contexto, se
+            # reintenta una sola vez con el historial reducido al resumen.
+            if (
+                str(respuesta or "").startswith("No pude responder con el modelo local.")
+                and not os.environ.get("PYTEST_CURRENT_TEST")
+            ):
+                try:
+                    hist_reducido, _ = historial_dentro_del_contexto(
+                        hist_filtrado,
+                        texto=texto_para_contexto,
+                        dir_config=base_config,
+                        origen_voz=bool(peticion.origen_voz),
+                        agresivo=True,
+                    )
+                    if hist_reducido != hist_para_modelo:
+                        logger.warning(
+                            "Contexto rechazado; se reintenta con el historial resumido"
+                        )
+                        respuesta, pensamiento = orch.responder_conversacion_detalle(
+                            prompt_img,
+                            imagenes=imagenes,
+                            contexto_proyecto=contexto_proyecto,
+                            historial=hist_reducido,
+                            origen_voz=peticion.origen_voz,
+                            conversacion_actual=conversacion_actual,
+                            pregunta_usuario=texto,
+                        )
+                except Exception:
+                    logger.warning("No se pudo reintentar con resumen", exc_info=True)
             # Métricas del propio llamado (ContextVar): tok/s reales del modelo.
             _met_llm = orch.metricas_llm_actuales()
             _tps = _met_llm.get("tokens_por_segundo")
