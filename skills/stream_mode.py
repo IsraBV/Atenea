@@ -92,6 +92,23 @@ def modo_stream(parametros: Any, permisos: Any) -> str:
         apps_str = ", ".join(cfg.get("apps", ["obs", "spotify", "nohboard"]))
         return f"El modo stream está programado para abrir: {apps_str}."
 
+    if accion in {"detener", "desactivar", "apagar", "salir"}:
+        try:
+            from core import estado_orbe
+
+            estado_orbe.fijar_stream_overlay(False)
+        except Exception:
+            pass
+        return "Modo stream desactivado: oculté la esfera del overlay de OBS."
+
+    # Activar el overlay de la esfera en OBS al entrar en Stream Mode
+    try:
+        from core import estado_orbe
+
+        estado_orbe.fijar_stream_overlay(True)
+    except Exception:
+        pass
+
     # Ejecutar modo stream
     from skills.apps import abrir_aplicacion
 

@@ -2,7 +2,7 @@
   "algoritmo": "sha256",
   "archivos": {
     "api/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "api/local_server.py": "58e51328745735b42a140a62b8ddcb793b986e756e5337071b9dd5f474090e20",
+    "api/local_server.py": "b9308d4c56801984c69e695e8f595adfc7fcf94b3cdfa615197f4f38f3fed3aa",
     "app/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "app/desktop_app.py": "7367ccd8f24eab44be9eb8503a8b54db235c544378195e1a43615e475385fa55",
     "app/interfaz/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -43,7 +43,7 @@
     "brain/programacion/gsap_skills.py": "881da8db8e15407b4d834ac33aaef475312a3dd0b4b1cd6bb52a5a7f0e3d824d",
     "brain/programacion/reality_checker.py": "4ff38c33877471fdfebe0432a8137f6b94ca3ea3d30c294f2d15c3262e4be2fb",
     "brain/qwen.py": "8b2381eb962d057cad3e45f0a8026b7e76331c1accc2dc8f3eda78a705682363",
-    "brain/rules.py": "980099ca71e401ed4c14aa7fa6b50ec77eeb80e1800bce12ee182f881858fb2f",
+    "brain/rules.py": "bd6b28e4d977eecf5093465aa49c86b34095d5575c2bccaaef7a51a12fee5ad7",
     "core/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "core/ack.py": "0895c6245e3268d8cb6255ee293d7ef58fa6600a82d3b7c823b5ae1492cc55b5",
     "core/app_resolver.py": "251bb618891cd2758c45a38a06723384ff8afd5dea280544613b5f90270bbe3b",
@@ -51,7 +51,7 @@
     "core/browser_automation.py": "2588ce38fec3a35ffa61358c697a2388daae674132ef8f383a9da6e31d1d1127",
     "core/config_panel.py": "aa07d21d72a39418b94ee8dbf440559cc03556750543a8f4d86e562283ef6d81",
     "core/env_local.py": "96765bc85a33c1d2cd05722343b162f67fef8eaa45942a30d007dc38abe6ac29",
-    "core/estado_orbe.py": "f889308fd257d31885e12d9e3ebdcf8e71704b306d7505bd4303d111803b2c7e",
+    "core/estado_orbe.py": "334856ff581fb6c1f832218185dddd136842615b53d61a29420cca2f42a7a1fc",
     "core/iniciativa.py": "ec783ea747b7a1e74753a07592c87c662283d1775a80c0e7e817fa9f22ff9a61",
     "core/integrity.py": "8654c9071acc70a26da07b6b7a8ac1ec2776d50e0c1c6cc3cc38de1f2dc17229",
     "core/intencion_perfil.py": "f3fa00378673a0601072b8e7ca9459e48af773ea7a5be83c53f10095575989aa",
@@ -90,7 +90,7 @@
     "skills/seguridad.py": "b5f87a689ae6b091384ecc0925768a06be2cfcac978f04a328bea4a0d9c6f997",
     "skills/spotify.py": "6b0695254ea2d6d55564b0fd84fdd06355ecb9013b6038a19836e6a516ea5775",
     "skills/stream_chat.py": "ad8a9f1cc374afbc7ba6cf526988790c552086cf01771f72e4a2f54a853c9d74",
-    "skills/stream_mode.py": "a337910fb8bd6292b87b6228cfa2171589b74cf9f497f79bfd879e9804a6c718",
+    "skills/stream_mode.py": "61c76807ab24f086958b4407a5d2fa01cb6074256c1bff9e8bb8730325dd1ed2",
     "skills/system_info.py": "725dc60ebff09d1fc7b53341345108ac883dc64b1efba054ab94d7b1e876558d",
     "skills/terminal.py": "faf1e353d20f6e5a52efa16011f7389c08e608767cc531f30494d1b5cae1ae66",
     "skills/web_research.py": "3bbd3129f5a943ecb9e8b188034d44747a1a4263e695cfca88e079518401f7e0",
@@ -133,7 +133,7 @@
     "tests/test_multimedia.py": "53da46cd560c3dc4d1c0ac1f2e5752ce2f02c58feaf5f2f2ece877410e04c0de",
     "tests/test_normalizacion_expresiones_voz.py": "50b30ce617ef6717d65a06b2f3f41a7e390637a9df25bef75e4d34229c7e419d",
     "tests/test_obs_vision_chat.py": "894f4719289657e299f1823eeebe98169736fbc74ded1b9feb8d43f7d5a93028",
-    "tests/test_orbe_control.py": "b1f7866b0c8da9b22a5fa7dfb172f8c85327cfa11d0357725cfb56173911039f",
+    "tests/test_orbe_control.py": "d46a0702b0e47ff7d770a075011655b765242826c6eec2a44027b0e0f77d9e3f",
     "tests/test_orbe_emocional_y_whisper_turbo.py": "b03f67d9c647b9815dd0911fe9c7d9de00ef1b2dd4890aa0ba115bf6c02f228e",
     "tests/test_overlay_ocultado.py": "39796233578ac4869ca23a5e3f76c6c0a9636d516f4a7fc46289d346573365a9",
     "tests/test_panel_config_nativo.py": "1503b88cb16d20d1f62c9da7c6f8c11e482681b94caae54ab1067daf07f11e67",
@@ -170,6 +170,6 @@
     "tools/piloto_massive.py": "9442ccbec296740f8d689588241b61fa5bf38740829a755fa63fd502b70d8025",
     "tools/redactar_con_llm.py": "dcd40fefb0e262abd922c0ba96e88e3536e5f1b46e9fc24145d8c23924e39902"
   },
-  "generado": "2026-11-27T04:00:19.540904+00:00",
+  "generado": "2026-11-27T04:06:58.369298+00:00",
   "version": 1
 }

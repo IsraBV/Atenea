@@ -996,15 +996,31 @@ class CerebroReglas(Brain):
                 confianza=0.99,
             )
 
-        # --- modo stream (N1) ---
+        # --- modo stream / stream mode (N1) ---
         if not re.search(r"\b(?:juego|game)\b", t):
-            if re.search(r"\b(?:programa(?:r)?|configura(?:r)?)\s+(?:el\s+)?modo\s+stream\b", t):
+            if re.search(
+                r"\b(?:programa(?:r)?|configura(?:r)?)\s+(?:el\s+)?(?:modo\s+stream|stream\s*mode)\b",
+                t,
+            ):
                 return Propuesta(
                     accion="modo_stream",
                     parametros={"accion": "programar"},
                     confianza=0.98,
                 )
-            if re.search(r"\b(?:activa(?:r)?|inicia(?:r)?|pon(?:er)?|ejecuta(?:r)?|arranca(?:r)?)\s+(?:el\s+)?modo\s+stream\b|^(?:modo\s+stream)$", t):
+            if re.search(
+                r"\b(?:desactiva(?:r)?|deten(?:er)?|apaga(?:r)?|quita(?:r)?|sal(?:ir)?\s+(?:del?|de)|termina(?:r)?)\s+(?:el\s+)?(?:modo\s+stream|stream\s*mode)\b",
+                t,
+            ):
+                return Propuesta(
+                    accion="modo_stream",
+                    parametros={"accion": "detener"},
+                    confianza=0.98,
+                )
+            if re.search(
+                r"\b(?:activa(?:r)?|inicia(?:r)?|pon(?:er)?|ejecuta(?:r)?|arranca(?:r)?)\s+(?:el\s+)?(?:modo\s+stream|stream\s*mode)\b|"
+                r"^(?:(?:atenea|oye|hola)\s+)*(?:modo\s+stream|stream\s*mode)$",
+                t,
+            ):
                 return Propuesta(
                     accion="modo_stream",
                     parametros={"accion": "ejecutar"},

@@ -517,6 +517,16 @@ def test_overlay_obs_unicamente_esferita_y_sincronizacion_color(tmp_path: Path):
     assert '<canvas id="atenea-obs-orb"></canvas>' in r_html.text
     assert "background: transparent !important" in r_html.text
     assert "/overlay/orbe" in r_html.text
+    assert "stream_activo" in r_html.text
+
+    # Por defecto el overlay de OBS está inactivo hasta que se diga "stream mode"
+    assert client.get("/overlay/orbe").json()["stream_activo"] is False
+
+    # Al decir "stream mode" se activa modo_stream y enciende stream_activo para el overlay de OBS
+    prop_stream = CerebroReglas().interpretar("stream mode")
+    assert prop_stream is not None and prop_stream.accion == "modo_stream"
+    estado_orbe.fijar_stream_overlay(True)
+    assert client.get("/overlay/orbe").json()["stream_activo"] is True
 
     # 2. Cambiar color por voz ("pon la esferita en rojo") o POST /orbe/estado sincroniza /overlay/orbe y /orbe/estado
     prop = CerebroReglas().interpretar("pon la esferita en rojo 45 segundos")

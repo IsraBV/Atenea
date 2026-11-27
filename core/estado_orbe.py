@@ -95,6 +95,7 @@ _esfera: dict[str, Any] = {
     "x_rel": None,
     "y_rel": None,
     "version_pos": 0,
+    "stream_activo": False,
 }
 
 _MARCA_ORBE_POS = re.compile(r"\[orbe_(?:pos|mover):\s*([^\]]+)\]", re.IGNORECASE)
@@ -280,6 +281,7 @@ def estado_para_panel() -> dict[str, Any]:
         "x_rel": _esfera["x_rel"],
         "y_rel": _esfera["y_rel"],
         "version_pos": int(_esfera["version_pos"]),
+        "stream_activo": bool(_esfera.get("stream_activo", False)),
     }
     if vigente is not None:
         return {
@@ -504,6 +506,23 @@ def mover_esfera(
     }
 
 
+def fijar_stream_overlay(activo: bool) -> bool:
+    """Activa o desactiva la visibilidad de la esfera en el overlay de OBS (/overlay)."""
+    global _version
+    nuevo = bool(activo)
+    if bool(_esfera.get("stream_activo", False)) != nuevo:
+        _esfera["stream_activo"] = nuevo
+        _version += 1
+    else:
+        _esfera["stream_activo"] = nuevo
+    return nuevo
+
+
+def stream_overlay_activo() -> bool:
+    """Devuelve True si el modo stream está activo para mostrar el overlay de OBS."""
+    return bool(_esfera.get("stream_activo", False))
+
+
 def reiniciar_esfera() -> None:
     """Restaura la esfera flotante a su estado inicial (útil en pruebas)."""
     global _version
@@ -515,6 +534,7 @@ def reiniciar_esfera() -> None:
             "x_rel": None,
             "y_rel": None,
             "version_pos": 0,
+            "stream_activo": False,
         }
     )
     _version += 1

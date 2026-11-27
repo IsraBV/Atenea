@@ -476,6 +476,8 @@ def crear_app(
                 flotante=p.get("flotante"),
                 tamano=p.get("tamano"),
             )
+        if "stream_activo" in p:
+            estado_orbe.fijar_stream_overlay(bool(p.get("stream_activo")))
         return estado_orbe.estado_para_panel()
 
     @app.get("/overlay/orbe", include_in_schema=False)
@@ -720,6 +722,11 @@ def crear_app(
   canvas#atenea-obs-orb {
     display: block !important;
     background: transparent !important;
+    opacity: 0;
+    transition: opacity 0.45s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  canvas#atenea-obs-orb.visible {
+    opacity: 1;
   }
 </style>
 </head>
@@ -782,6 +789,7 @@ def crear_app(
 
   var hablando = false;
   var escuchando = false;
+  var streamActivo = false;
   var nivelHabla = 0.0;
   var nivelEscucha = 0.0;
   var fase = 0.0;
@@ -818,6 +826,12 @@ def crear_app(
     tGlow = hexToRgb(pal.glow);
     hablando = !!est.hablando;
     escuchando = !!est.escuchando && !hablando;
+    streamActivo = !!est.stream_activo;
+    if (streamActivo) {
+      canvas.classList.add("visible");
+    } else {
+      canvas.classList.remove("visible");
+    }
   }
 
   async function sondearOrbe() {
@@ -871,6 +885,10 @@ def crear_app(
     var w = canvas.width;
     var h = canvas.height;
     ctx.clearRect(0, 0, w, h);
+    if (!streamActivo) {
+      requestAnimationFrame(render);
+      return;
+    }
 
     var cx = w / 2.0;
     var cy = h / 2.0;
