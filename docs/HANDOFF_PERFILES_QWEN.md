@@ -1389,7 +1389,9 @@ cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
      o enviarlo a `POST /discord/token`. Nunca se escribe en el repo.
   4. Entrar a un canal de voz y pulsar `Discord: ON` en el dock. Si hay varios
      canales, elige el que tenga más humanos; también se puede forzar con
-     `POST /discord/conectar {"canal_id": "..."}`.
+     `POST /discord/conectar {"canal_id": "..."}`. Si `/discord/estado` muestra
+     `4006`, cambia la **región del canal de voz** a Rotterdam o Japón (el
+     endpoint Dallas `dfw07` falla de forma conocida) y vuelve a conectar.
 - Hablar: el WAV del TTS se convierte a PCM 48 kHz estéreo y se reproduce como
   audio del bot (`vc.play`), con indicador de «hablando» en Discord. El hook está
   en `_sintetizar()` y en `/voz/hablar`, así que llega tanto a `/chat` como a las
@@ -1418,3 +1420,12 @@ cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
   `VoiceClient.play()` rechazaba el objeto (`source must be an AudioSource`).
   Ahora `crear_fuente_cola()` construye una subclase real de
   `discord.AudioSource`, así que el bot emite PCM y se ve hablando en el canal.
+- Tercera corrección en vivo: `canal.connect()` puede terminar aunque Discord
+  cerrara el handshake con `4006` (fallo conocido de discord.py según región;
+  el endpoint de Dallas `dfw07` lo repite). Antes `/discord/conectar` devolvía
+  `ok:true` con el bot desconectado. Ahora `_esperar_vc()` comprueba
+  `vc.is_connected()` y convierte el fallo en error visible con pista: cambiar
+  la región del canal a **Rotterdam o Japón**. Un handler sobre los loggers
+  `discord.voice_state` / `discord.voice_client` traduce el 4006 al mismo
+  mensaje en `/discord/estado`. El timeout de conexión subió a 60 s para los 5
+  reintentos internos de discord.py.

@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import logging
 import os
 import queue
 import struct
@@ -206,6 +207,23 @@ def crear_fuente_cola(cola: "queue.Queue[bytes]") -> Any:
     return _FUENTE_CLASE(cola)
 
 
+class _CapturadorErrorVoz(logging.Handler):
+    """ Traduce el 4006 de Discord a una pista accionable para el usuario. """
+
+    def __init__(self, gestor: "GestorVozDiscord") -> None:
+        super().__init__()
+        self._gestor = gestor
+
+    def emit(self, record: logging.LogRecord) -> None:
+        mensaje = record.getMessage()
+        if "4006" not in mensaje:
+            return
+        self._gestor._ultimo_error = (
+            "Discord rechazó la voz (4006) en esta región. "
+            "Cambia la región del canal de voz a Rotterdam o Japón y vuelve a conectar."
+        )
+
+
 class GestorVozDiscord:
     """Único bot de voz del proceso. No lanza procesos ni servidores nuevos."""
 
@@ -225,6 +243,7 @@ class GestorVozDiscord:
         self._activo = False
         self._ultimo_error = ""
         self._canal_actual = ""
+        self._capturador: _CapturadorErrorVoz | None = None
         self._hilo_stt = threading.Thread(
             target=self._bucle_stt, daemon=True, name="atenea-discord-stt"
         )
@@ -285,6 +304,10 @@ class GestorVozDiscord:
                 self._client = _Bot(intents=intents)
                 self._activo = True
                 self._ultimo_error = ""
+                if self._capturador is None:
+                    self._capturador = _CapturadorErrorVoz(self)
+                    for nombre in ("discord.voice_state", "discord.voice_client"):
+                        logging.getLogger(nombre).addHandler(self._capturador)
 
                 def _correr() -> None:
                     try:
@@ -325,6 +348,10 @@ class GestorVozDiscord:
                 asyncio.run_coroutine_threadsafe(cliente.close(), loop).result(timeout=5)
         except Exception:
             pass
+        if self._capturador is not None:
+            for nombre in ("discord.voice_state", "discord.voice_client"):
+                logging.getLogger(nombre).removeHandler(self._capturador)
+            self._capturador = None
         self._activo = False
         self._vc = None
         self._client = None
@@ -334,6 +361,18 @@ class GestorVozDiscord:
         if self._loop is None or not self._loop.is_running():
             raise RuntimeError("El bot de Discord todavía no está listo")
         return asyncio.run_coroutine_threadsafe(coro, self._loop).result(timeout=timeout)
+
+    async def _esperar_vc(self, vc: Any, segundos: float = 12.0) -> bool:
+        """`connect()` puede 'terminar' aunque Discord cerrara el handshake."""
+        inicio = time.monotonic()
+        while time.monotonic() - inicio < segundos:
+            try:
+                if vc.is_connected():
+                    return True
+            except Exception:
+                return False
+            await asyncio.sleep(0.25)
+        return False
 
     # ---------- canal ----------
 
@@ -380,7 +419,8 @@ class GestorVozDiscord:
                 break
             time.sleep(0.25)
         try:
-            return self._ejecutar(self._unir(str(canal_id or "")))
+            # discord.py reintenta el handshake hasta 5 veces antes de rendirse.
+            return self._ejecutar(self._unir(str(canal_id or "")), timeout=60.0)
         except Exception as exc:
             self._ultimo_error = str(exc)[:300]
             return {"ok": False, "error": self._ultimo_error}
@@ -421,6 +461,16 @@ class GestorVozDiscord:
             vc = await canal.connect(reconnect=True, self_deaf=False, self_mute=False)
 
         self._vc = vc
+        if not await self._esperar_vc(vc):
+            self._vc = None
+            try:
+                await vc.disconnect(force=True)
+            except Exception:
+                pass
+            raise RuntimeError(
+                self._ultimo_error
+                or "Discord no completó el handshake de voz. Cambia la región del canal e inténtalo de nuevo."
+            )
         self._registrar_oyente()
         if not discord.opus.is_loaded():
             dll = Path(discord.__file__).parent / "bin" / "libopus-0.x64.dll"

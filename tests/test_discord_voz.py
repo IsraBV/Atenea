@@ -1,8 +1,10 @@
 """Regresiones de la voz real de Discord: bot en el canal, TTS y escucha local."""
 from __future__ import annotations
 
+import asyncio
 import base64
 import io
+import logging
 import struct
 from pathlib import Path
 from typing import Any
@@ -217,3 +219,28 @@ def test_fuente_cola_es_audio_source_de_discord():
     assert isinstance(fuente, discord.AudioSource)
     assert fuente.is_opus() is False
     assert len(fuente.read()) == discord_voz.FRAME_PCM
+
+
+def test_handshake_4006_da_pista_de_region():
+    gestor = discord_voz.GestorVozDiscord()
+    registro = logging.LogRecord(
+        "discord.voice_state",
+        logging.ERROR,
+        "",
+        0,
+        "WebSocket closed with 4006",
+        (),
+        None,
+    )
+    discord_voz._CapturadorErrorVoz(gestor).emit(registro)
+    assert "4006" in gestor._ultimo_error
+    assert "Rotterdam" in gestor._ultimo_error
+
+
+def test_esperar_vc_no_finge_conexion_cuando_falla_el_handshake():
+    class VCFalsa:
+        def is_connected(self) -> bool:
+            return False
+
+    gestor = discord_voz.GestorVozDiscord()
+    assert asyncio.run(gestor._esperar_vc(VCFalsa(), segundos=0.05)) is False
