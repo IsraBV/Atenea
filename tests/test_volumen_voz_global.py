@@ -80,3 +80,46 @@ def test_un_snapshot_viejo_si_actualiza_el_volumen():
     overlay_local.OverlayLocal._aplicar_config(overlay, {"tts_volumen": 40})
 
     assert overlay.config["tts_volumen"] == 40
+
+
+def test_chat_sin_progreso_id_entrega_el_audio_atenuado(tmp_path, monkeypatch):
+    """La ruta del chat nativo (sin progreso_id) también baja con el dock."""
+    from fastapi.testclient import TestClient
+
+    from api.local_server import crear_app
+    from app.voz import tts_local
+    from core.audit_log import RegistroAuditoria
+    from core.orchestrator import Orquestador
+    from core.permissions import Config, Permisos
+    from core.schemas import Propuesta
+
+    (tmp_path / "settings.toml").write_text(
+        "[voz]\ntts_habilitado = true\ntts_volumen = 25\ntts_voz = 'VoiceLab-Atenea'\n",
+        encoding="utf-8",
+    )
+
+    class Cerebro:
+        def interpretar(self, texto: str) -> Propuesta:
+            return Propuesta(accion="conversacion", parametros={"texto": texto})
+
+        def conversar_detalle(self, texto: str, **_kwargs):
+            return {"texto": "hola", "pensamiento": "", "metricas": {}}
+
+    orq = Orquestador(
+        permisos=Permisos(Config(modo_estricto=False, internet_habilitado=False)),
+        auditoria=RegistroAuditoria(tmp_path / "a.jsonl"),
+        cerebro=Cerebro(),
+        ejecutor=lambda *_args, **_kwargs: "",
+        origen="api",
+    )
+    cliente = TestClient(crear_app(orquestador=orq, token="t", dir_config=tmp_path))
+    monkeypatch.setattr(
+        tts_local,
+        "hablar",
+        lambda *_args, **_kwargs: {"audio_b64": _wav_b64(), "formato": "wav"},
+    )
+
+    r = cliente.post("/chat", json={"texto": "hola"}, headers={"X-Atenea-Token": "t"})
+
+    assert r.status_code == 200
+    assert _amplitud(r.json()["audio_b64"]) == pytest.approx(0.2, abs=0.02)

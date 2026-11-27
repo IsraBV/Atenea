@@ -2081,7 +2081,9 @@ def crear_app(
                             emocion=d.get("emocion"),
                         )
                         if tts_res.get("audio_b64"):
-                            d["audio_b64"] = tts_res["audio_b64"]
+                            d["audio_b64"] = tts_local.aplicar_volumen_wav(
+                                tts_res["audio_b64"], voz
+                            )
                             d["formato"] = tts_res.get("formato", "wav")
                     except Exception:
                         pass
@@ -2318,7 +2320,7 @@ def crear_app(
                     emocion=emo_msg,
                 )
                 if b64:
-                    d["audio_b64"] = b64
+                    d["audio_b64"] = _audio_para_ui(b64)
                     d["formato"] = fmt
             except Exception:
                 pass
