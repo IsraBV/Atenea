@@ -170,29 +170,40 @@ def descifrar_dave(carga: bytes, sesion: Any) -> bytes | None:
     return None
 
 
-class _FuenteCola:
-    """AudioSource de discord.py que consume PCM ya codificado para el canal."""
+_FUENTE_CLASE: Any = None
 
-    def __init__(self, cola: "queue.Queue[bytes]") -> None:
-        self._cola = cola
-        self._pendiente = b""
 
-    def read(self) -> bytes:
-        while len(self._pendiente) < FRAME_PCM:
-            try:
-                self._pendiente += self._cola.get_nowait()
-            except queue.Empty:
-                break
-        if not self._pendiente:
-            return b""
-        bloque = self._pendiente[:FRAME_PCM]
-        self._pendiente = self._pendiente[FRAME_PCM:]
-        if len(bloque) < FRAME_PCM:
-            bloque += b"\x00" * (FRAME_PCM - len(bloque))
-        return bloque
+def crear_fuente_cola(cola: "queue.Queue[bytes]") -> Any:
+    """Crea un ``AudioSource`` real de discord.py que lee PCM de la cola."""
+    global _FUENTE_CLASE
+    if _FUENTE_CLASE is None:
+        import discord
 
-    def is_opus(self) -> bool:
-        return False
+        class _FuenteCola(discord.AudioSource):
+            def __init__(self, cola: "queue.Queue[bytes]") -> None:
+                super().__init__()
+                self._cola = cola
+                self._pendiente = b""
+
+            def read(self) -> bytes:
+                while len(self._pendiente) < FRAME_PCM:
+                    try:
+                        self._pendiente += self._cola.get_nowait()
+                    except queue.Empty:
+                        break
+                if not self._pendiente:
+                    return b""
+                bloque = self._pendiente[:FRAME_PCM]
+                self._pendiente = self._pendiente[FRAME_PCM:]
+                if len(bloque) < FRAME_PCM:
+                    bloque += b"\x00" * (FRAME_PCM - len(bloque))
+                return bloque
+
+            def is_opus(self) -> bool:
+                return False
+
+        _FUENTE_CLASE = _FuenteCola
+    return _FUENTE_CLASE(cola)
 
 
 class GestorVozDiscord:
@@ -491,7 +502,7 @@ class GestorVozDiscord:
         if vc is None or not vc.is_connected() or vc.is_playing():
             return
         try:
-            fuente = _FuenteCola(self._cola)
+            fuente = crear_fuente_cola(self._cola)
 
             def _despues(error: Any) -> None:
                 if self._loop is not None and self._loop.is_running():

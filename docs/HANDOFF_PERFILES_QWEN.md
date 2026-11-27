@@ -1414,3 +1414,7 @@ cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
   `Intents(guilds=True, voice_states=True)` y `conectar()` espera a los
   `GUILD_CREATE` antes de elegir canal. El conteo de humanos usa los voice
   states del gremio, no hace falta el intent privilegiado `members`.
+- Segunda corrección en vivo: la fuente de audio era una clase propia y
+  `VoiceClient.play()` rechazaba el objeto (`source must be an AudioSource`).
+  Ahora `crear_fuente_cola()` construye una subclase real de
+  `discord.AudioSource`, así que el bot emite PCM y se ve hablando en el canal.

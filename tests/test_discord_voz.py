@@ -203,3 +203,17 @@ def test_intents_incluyen_guilds_y_voice_states(monkeypatch: pytest.MonkeyPatch)
     assert gestor.iniciar() is True
     assert vistos["intents"].guilds is True
     assert vistos["intents"].voice_states is True
+
+
+def test_fuente_cola_es_audio_source_de_discord():
+    import queue
+
+    import discord
+
+    cola: queue.Queue[bytes] = queue.Queue()
+    cola.put(b"\x01" * discord_voz.FRAME_PCM)
+    fuente = discord_voz.crear_fuente_cola(cola)
+
+    assert isinstance(fuente, discord.AudioSource)
+    assert fuente.is_opus() is False
+    assert len(fuente.read()) == discord_voz.FRAME_PCM
