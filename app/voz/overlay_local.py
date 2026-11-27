@@ -2387,11 +2387,9 @@ class OverlayLocal:
                     root.after(250, tick)
                     return
                 modo_lectura = bool(getattr(self, "_vision_lectura_oculta", False))
-                bloquear_juegos = bool(self._cfg("overlay_bloquear_juegos", True))
                 modo_juego = (
                     self._perfil_solicitado == perfiles_qwen.JUEGO
                     or bool(perfiles_qwen.estado().get("en_juego", False))
-                    or (bloquear_juegos and self._es_juego_o_cursor_capturado())
                 )
 
                 ahora = time.time()

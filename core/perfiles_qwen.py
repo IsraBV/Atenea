@@ -138,6 +138,7 @@ def aplicar(perfil: str, *, forzar: bool = False, motivo: str = "manual") -> boo
     with _bloqueo:
         if exito:
             _perfil = perfil
+            _en_juego = perfil == JUEGO
             _iniciado = True
             _ultimo_cambio = time.monotonic()
         else:
@@ -191,13 +192,14 @@ def _evaluar_telemetria(muestra: Any, consecutivas: int) -> tuple[bool, int]:
 
 
 def _ciclo(guard: Any) -> None:
-    consecutivas = 0
+    # El modo juego ahora solo se activa por orden de voz explícita del usuario.
+    # Se eliminó la conmutación automática de fondo por umbrales de RAM/VRAM/GPU.
     while not _parada.wait(_INTERVALO_SEGUNDOS):
         try:
-            activo, consecutivas = _evaluar_telemetria(guard.muestrear(), consecutivas)
-        except Exception:  # noqa: BLE001 - telemetria rota => modo juego (R5)
-            activo, consecutivas = True, 0
-        notar_muestra(activo)
+            if guard is not None:
+                guard.muestrear()
+        except Exception:
+            pass
 
 
 def iniciar() -> None:
@@ -210,25 +212,17 @@ def iniciar() -> None:
     if "PYTEST_CURRENT_TEST" in os.environ:
         return
 
+    # Iniciar siempre en perfil TRABAJO (MoE rápido). Solo la voz conmuta a JUEGO.
+    with _bloqueo:
+        _en_juego = False
+    aplicar(TRABAJO, forzar=True, motivo="arranque")
+
     try:
         from monitoring.resource_guard import ResourceGuard
 
         guard = ResourceGuard.desde_config()
-        activo = _evaluar_telemetria(guard.muestrear(), 0)[0]
-    except Exception:  # noqa: BLE001 - ante duda, perfil de juego (R5)
+    except Exception:
         guard = None
-        activo = True
-    with _bloqueo:
-        _en_juego = activo
-    aplicar(JUEGO if activo else TRABAJO, forzar=True, motivo="arranque")
-
-    if guard is None:
-        try:
-            from monitoring.resource_guard import ResourceGuard
-
-            guard = ResourceGuard.desde_config()
-        except Exception:  # noqa: BLE001 - sin telemetria no hay conmutacion automatica
-            return
     _parada.clear()
     _hilo = threading.Thread(
         target=_ciclo, args=(guard,), name="atenea-perfiles-qwen", daemon=True

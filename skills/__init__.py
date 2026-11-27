@@ -28,6 +28,7 @@ from skills.notes import guardar_nota
 from skills.obs import cambiar_escena as obs_cambiar_escena
 from skills.obs import control_obs as obs_control
 from skills.orbe import control_orbe
+from skills.game_mode import modo_juego
 from skills.research_and_open import investigar_y_abrir
 from skills.screen_capture import (
     captura_pantalla,
