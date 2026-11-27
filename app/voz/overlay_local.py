@@ -1948,6 +1948,25 @@ class OverlayLocal:
                     perf_res = chat_res.get("perfil") or chat_res.get("perfil_qwen")
                     if perf_res:
                         self.registrar_perfil(perf_res)
+                    emo_res = str(chat_res.get("emocion") or "").strip().lower()
+                    dur_res = int(chat_res.get("duracion_emocion") or 0)
+                    if emo_res and self._root is not None:
+                        from core.estado_orbe import PALETA_ORBE
+
+                        info_o = PALETA_ORBE.get(emo_res, {})
+                        col_o = info_o.get("color", "")
+                        etq_o = info_o.get("etiqueta", emo_res.title())
+
+                        def _sync_emo_resp() -> None:
+                            if self._qt_dock is not None:
+                                self._qt_dock.set_emocion_orbe(emo_res, col_o)
+                            if self._esfera_flotante is not None:
+                                self._esfera_flotante.set_emocion(emo_res, col_o, etq_o, dur_res)
+
+                        try:
+                            self._root.after(0, _sync_emo_resp)
+                        except Exception:
+                            pass
                 msg = (chat_res.get("mensaje") or "Ejecutado") if chat_res else "Atenea tardó en responder"
 
                 # 2. Animar lo que responde Atenea (letras apareciendo para Atenea)
@@ -2092,6 +2111,9 @@ class OverlayLocal:
             al_toggle_esfera=self._toggle_esfera_flotante,
             al_toggle_mic_usuario=self._toggle_mic_usuario,
             al_toggle_canal_discord=self._toggle_canal_discord,
+            al_cambiar_color=lambda emo: self._publicar_estado_orbe(
+                emocion=emo, duracion=0 if emo == "automatico" else 60
+            ),
         )
         self._qt_dock = dock
         self._esfera_flotante = EsferaFlotanteQt(

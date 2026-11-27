@@ -140,7 +140,7 @@ class VentanaAtenea:
         self._shortcut_esc.activated.connect(self._al_escape)
 
         self._timer_estado = QTimer(self.root)
-        self._timer_estado.setInterval(1400)
+        self._timer_estado.setInterval(550)
         self._timer_estado.timeout.connect(self._consultar_estado)
         self._timer_estado.start()
 
@@ -249,8 +249,9 @@ class VentanaAtenea:
         tb_lay.setSpacing(10)
 
         self.orbe_top = AteneaOrbWidget(36, interactivo=True, mostrar_particulas=False)
-        self.orbe_top.setToolTip("Abrir Modo Esfera")
+        self.orbe_top.setToolTip("Click: Modo Esfera · Clic derecho: cambiar color")
         self.orbe_top.clicked.connect(self._alternar_esfera)
+        self.orbe_top.color_cambiado.connect(self._cambiar_color_orbe_manual)
         tb_lay.addWidget(self.orbe_top)
 
         self.pill_emocion = PillBadge("Serena", CYAN)
@@ -419,9 +420,44 @@ class VentanaAtenea:
             al_enviar=self.vista_chat.enviar_texto_directo,
             al_mic=self.vista_chat.alternar_microfono,
         )
+        dlg.orbe.color_cambiado.connect(self._cambiar_color_orbe_manual)
         dlg.finished.connect(lambda _r: setattr(self, "_esfera", None))
         self._esfera = dlg
         dlg.showFullScreen()
+
+    def _cambiar_color_orbe_manual(self, emo: str) -> None:
+        from core.estado_orbe import PALETA_ORBE
+
+        if emo == "automatico":
+            clave, color, etiqueta, dur = "serena", CYAN, "Serena", 0
+        else:
+            info = PALETA_ORBE.get(emo, {})
+            clave = emo
+            color = info.get("color", CYAN)
+            etiqueta = info.get("etiqueta", emo.title())
+            dur = 60
+        self._restante_orbe = dur
+        suf = f" · ⏱ {dur}s" if dur > 0 else ""
+        self.pill_emocion.set_estado(f"{etiqueta}{suf}", color)
+        self.orbe_top.set_emocion(clave, color)
+        if self._esfera is not None and self._esfera.isVisible():
+            self._esfera.actualizar_orbe(clave, color, etiqueta, dur)
+        v_obs = self._vistas_construidas.get("Overlays/OBS")
+        if v_obs is not None and hasattr(v_obs, "actualizar_orbe_preview"):
+            try:
+                v_obs.actualizar_orbe_preview(clave, color, False)  # type: ignore[attr-defined]
+            except Exception:
+                pass
+
+        def tarea() -> None:
+            try:
+                est = self.api.actualizar_orbe(emocion=emo, duracion=dur)
+                if isinstance(est, dict):
+                    self._puente.publicar(self._aplicar_estado, est, {}, None)
+            except Exception:
+                pass
+
+        self._en_hilo(tarea, "atenea-orbe-color")
 
     def _al_estado_microfono(self, grabando: bool, rms: float) -> None:
         self.orbe_top.set_audio_level(rms if grabando else 0.0)
@@ -433,15 +469,18 @@ class VentanaAtenea:
 
     def _al_estado_generando(self, generando: bool) -> None:
         if generando:
-            self.orbe_top.set_emocion("generando")
-            self.pill_emocion.set_estado("Pensando…", ACCENT_BRIGHT)
+            if self._restante_orbe <= 0:
+                self.orbe_top.set_emocion("generando")
+                self.pill_emocion.set_estado("Pensando…", ACCENT_BRIGHT)
+        else:
+            self._consultar_estado()
 
     # --- Sondeo periódico (Orbe / Modelo / Voz / Modo Juego) -------------------
     def _consultar_estado(self) -> None:
         if self._sondeando:
             return
         self._sondeando = True
-        consultar_cfg = (self._ciclo_estado % 4 == 0)
+        consultar_cfg = (self._ciclo_estado % 8 == 0)
         self._ciclo_estado += 1
 
         def tarea() -> None:
@@ -493,12 +532,19 @@ class VentanaAtenea:
             suf = f" · ⏱ {self._restante_orbe}s" if self._restante_orbe > 0 else ""
             self.pill_emocion.set_estado(f"{etiqueta}{suf}", color)
             hablando = bool(orbe.get("hablando", False))
+            fijado = bool(orbe.get("fijado", False))
             self.orbe_top.set_hablando(hablando)
-            if not self.vista_chat._enviando:
+            if not self.vista_chat._enviando or fijado:
                 self.orbe_top.set_emocion(clave, color)
             if self._esfera is not None and self._esfera.isVisible():
                 self._esfera.orbe.set_hablando(hablando)
                 self._esfera.actualizar_orbe(clave, color, etiqueta, self._restante_orbe)
+            v_obs = self._vistas_construidas.get("Overlays/OBS")
+            if v_obs is not None and hasattr(v_obs, "actualizar_orbe_preview"):
+                try:
+                    v_obs.actualizar_orbe_preview(clave, color, hablando)  # type: ignore[attr-defined]
+                except Exception:
+                    pass
 
         if modelo:
             perfil = str(modelo.get("perfil") or "trabajo")

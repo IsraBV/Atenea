@@ -16,11 +16,14 @@ from PySide6.QtCore import (
     Signal,
 )
 from PySide6.QtGui import (
+    QAction,
     QColor,
     QConicalGradient,
+    QIcon,
     QPainter,
     QPainterPath,
     QPen,
+    QPixmap,
     QRadialGradient,
 )
 from PySide6.QtWidgets import (
@@ -29,6 +32,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMenu,
     QProgressBar,
     QPushButton,
     QVBoxLayout,
@@ -67,6 +71,7 @@ class AteneaOrbWidget(QWidget):
     """Orbe vectorial animado a 60 FPS con 11 emociones y auto-pausa inteligente."""
 
     clicked = Signal()
+    color_cambiado = Signal(str)
 
     def __init__(
         self,
@@ -129,11 +134,11 @@ class AteneaOrbWidget(QWidget):
         self._target_prim = QColor(paleta["primary"])
         self._target_sec = QColor(paleta["secondary"])
         self._target_glow = QColor(paleta["glow"])
-        if not self._timer.isActive():
+        if not self._timer.isActive() or not self.isVisible():
             self._c_prim = QColor(self._target_prim)
             self._c_sec = QColor(self._target_sec)
             self._c_glow = QColor(self._target_glow)
-            self.update()
+        self.update()
 
     def set_audio_level(self, level: float) -> None:
         self._audio_level = max(0.0, min(1.0, float(level)))
@@ -194,6 +199,49 @@ class AteneaOrbWidget(QWidget):
         if self._interactivo and event.button() == Qt.MouseButton.LeftButton:
             self.clicked.emit()
         super().mouseReleaseEvent(event)
+
+    def contextMenuEvent(self, event) -> None:
+        if not self._interactivo:
+            super().contextMenuEvent(event)
+            return
+        from core.estado_orbe import PALETA_ORBE
+
+        menu = QMenu(self)
+        menu.setStyleSheet(
+            f"QMenu {{ background-color: {BG_ELEVATED}; color: {TEXT_PRIMARY}; "
+            f"border: 1px solid {BORDER_HOVER}; border-radius: 10px; padding: 6px; font-size: 12px; }}"
+            f"QMenu::item {{ padding: 6px 18px 6px 12px; border-radius: 6px; }}"
+            f"QMenu::item:selected {{ background-color: {ACCENT}; color: #FFFFFF; }}"
+            f"QMenu::separator {{ height: 1px; background: {BORDER_SUBTLE}; margin: 4px 8px; }}"
+        )
+        act_auto = QAction("Automático (según emoción)", menu)
+        act_auto.triggered.connect(lambda: self._seleccionar_color_menu("automatico"))
+        menu.addAction(act_auto)
+        menu.addSeparator()
+        for emo_k, info_c in PALETA_ORBE.items():
+            act_c = QAction(f"{info_c['etiqueta']} ({info_c['descripcion']})", menu)
+            px = QPixmap(14, 14)
+            px.fill(Qt.GlobalColor.transparent)
+            p = QPainter(px)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            p.setPen(QPen(QColor(255, 255, 255, 110), 1.0))
+            p.setBrush(QColor(info_c["color"]))
+            p.drawEllipse(QRectF(2.0, 2.0, 10.0, 10.0))
+            p.end()
+            act_c.setIcon(QIcon(px))
+            act_c.triggered.connect(lambda _=False, k=emo_k: self._seleccionar_color_menu(k))
+            menu.addAction(act_c)
+        menu.exec(event.globalPos())
+
+    def _seleccionar_color_menu(self, emo: str) -> None:
+        if emo == "automatico":
+            self.set_emocion("serena", CYAN)
+        else:
+            from core.estado_orbe import PALETA_ORBE
+
+            info = PALETA_ORBE.get(emo, {})
+            self.set_emocion(emo, info.get("color", ""))
+        self.color_cambiado.emit(emo)
 
     def _tick(self) -> None:
         dt = self._timer.interval() / 1000.0
@@ -605,7 +653,7 @@ class ModoEsferaDialog(QDialog):
         lay.addLayout(top)
 
         lay.addStretch(1)
-        self.orbe = AteneaOrbWidget(340, mostrar_particulas=True)
+        self.orbe = AteneaOrbWidget(340, interactivo=True, mostrar_particulas=True)
         lay.addWidget(self.orbe, 0, Qt.AlignmentFlag.AlignCenter)
         lay.addStretch(1)
 

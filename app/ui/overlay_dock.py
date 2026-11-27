@@ -52,6 +52,7 @@ from app.ui.theme import (
     TEXT_PRIMARY,
     TEXT_SECONDARY,
     WARNING,
+    resolver_paleta_emocion,
 )
 from app.ui.widgets import PillBadge, PuenteHilos, reproducir_tono_suave
 
@@ -188,6 +189,7 @@ class DockOverlayQt(QWidget):
         al_toggle_esfera: Callable[[], None] | None = None,
         al_toggle_mic_usuario: Callable[[bool], None] | None = None,
         al_toggle_canal_discord: Callable[[bool], None] | None = None,
+        al_cambiar_color: Callable[[str], None] | None = None,
     ) -> None:
         super().__init__(None)
         self._al_abrir_app = al_abrir_app
@@ -207,6 +209,7 @@ class DockOverlayQt(QWidget):
         self._al_toggle_esfera = al_toggle_esfera
         self._al_toggle_mic_usuario = al_toggle_mic_usuario
         self._al_toggle_canal_discord = al_toggle_canal_discord
+        self._al_cambiar_color = al_cambiar_color
         self._mic_liberado: bool = False
         self._canal_discord_activo: bool = False
 
@@ -251,8 +254,9 @@ class DockOverlayQt(QWidget):
         bp_lay.setSpacing(6)
         self.orbe = AteneaOrbWidget(26, interactivo=True, mostrar_particulas=False)
         self.orbe.set_emocion("serena")
-        self.orbe.setToolTip("Click: sacar esfera flotante al escritorio")
+        self.orbe.setToolTip("Click: sacar esfera flotante · Clic derecho: cambiar color")
         self.orbe.clicked.connect(self._al_clic_orbe_dock)
+        self.orbe.color_cambiado.connect(self._al_cambiar_color_orbe_dock)
         self.lbl_brand = QLabel("ATENEA")
         self.lbl_brand.setCursor(Qt.CursorShape.PointingHandCursor)
         self.lbl_brand.setToolTip("Click: abrir ventana principal de Atenea")
@@ -634,11 +638,28 @@ class DockOverlayQt(QWidget):
 
     def set_emocion_orbe(self, emocion: str, color: str = "") -> None:
         self.orbe.set_emocion(emocion, color)
-        if color and color.startswith("#"):
-            self._color_emocion_actual = QColor(color)
-            if not self._grabando_actual:
-                self._acento_borde = QColor(self._color_emocion_actual)
-            self.update()
+        paleta = resolver_paleta_emocion(emocion, color)
+        c_hex = color if (color and color.startswith("#")) else paleta.get("primary", CYAN)
+        self._color_emocion_actual = QColor(c_hex)
+        if not self._grabando_actual:
+            self._acento_borde = QColor(self._color_emocion_actual)
+        self.update()
+
+    def _al_cambiar_color_orbe_dock(self, emo: str) -> None:
+        if emo == "automatico":
+            self.set_emocion_orbe("serena", CYAN)
+            if self._esfera_flotante_ref is not None:
+                self._esfera_flotante_ref.set_emocion("serena", CYAN, "Serena", 0)
+        else:
+            from core.estado_orbe import PALETA_ORBE
+
+            info = PALETA_ORBE.get(emo, {})
+            col = info.get("color", CYAN)
+            self.set_emocion_orbe(emo, col)
+            if self._esfera_flotante_ref is not None:
+                self._esfera_flotante_ref.set_emocion(emo, col, info.get("etiqueta", emo.title()), 60)
+        if self._al_cambiar_color is not None:
+            self._al_cambiar_color(emo)
 
     def set_voz_activa(self, activa: bool, grabando: bool = False) -> None:
         self.onda.set_estado(activa, grabando)
@@ -1286,11 +1307,16 @@ class EsferaFlotanteQt(QWidget):
     def _aplicar_color_menu(self, emo: str) -> None:
         if emo == "automatico":
             self.set_emocion("serena", CYAN, "Serena", 0)
+            if self._dock_ref is not None:
+                self._dock_ref.set_emocion_orbe("serena", CYAN)
         else:
             from core.estado_orbe import PALETA_ORBE
 
             info = PALETA_ORBE.get(emo, {})
-            self.set_emocion(emo, info.get("color", CYAN), info.get("etiqueta", emo.title()), 60)
+            col = info.get("color", CYAN)
+            self.set_emocion(emo, col, info.get("etiqueta", emo.title()), 60)
+            if self._dock_ref is not None:
+                self._dock_ref.set_emocion_orbe(emo, col)
         if self._al_cambiar_color is not None:
             self._al_cambiar_color(emo)
 

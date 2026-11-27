@@ -451,6 +451,7 @@ def crear_app(
         except Exception:  # noqa: BLE001  # nosec B110 - TTS opcional
             hablando = False
         est["hablando"] = hablando
+        est["escuchando"] = (time.time() - ultimo_evento_voz[0] < 3.5) and not hablando
         return est
 
     @app.post("/orbe/estado", dependencies=dependencia)
@@ -476,6 +477,16 @@ def crear_app(
                 tamano=p.get("tamano"),
             )
         return estado_orbe.estado_para_panel()
+
+    @app.get("/overlay/orbe", include_in_schema=False)
+    def estado_orbe_obs() -> dict[str, Any]:
+        """Estado en tiempo real del orbe para el Browser Source de OBS en loopback."""
+        return estado_orbe_panel()
+
+    @app.post("/overlay/orbe", include_in_schema=False)
+    def actualizar_orbe_obs(p: dict[str, Any]) -> dict[str, Any]:
+        """Permite cambiar el color del orbe desde el Browser Source en loopback."""
+        return actualizar_orbe_estado(p)
 
     @app.get("/estado/modelo", dependencies=dependencia)
     def estado_modelo() -> dict[str, Any]:
@@ -682,6 +693,352 @@ def crear_app(
         if not PANEL_HTML.is_file():
             raise HTTPException(status_code=404, detail="panel no encontrado")
         return HTMLResponse(PANEL_HTML.read_text(encoding="utf-8"))
+
+    @app.get("/overlay", response_class=HTMLResponse, include_in_schema=False)
+    def overlay_obs_browser_source() -> HTMLResponse:
+        """Browser Source transparente para OBS Studio: muestra únicamente la esfera de Atenea."""
+        html_obs = """<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atenea · Esfera OBS</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    background: transparent !important;
+    background-color: rgba(0, 0, 0, 0) !important;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    user-select: none;
+  }
+  canvas#atenea-obs-orb {
+    display: block;
+    width: 100vmin;
+    height: 100vmin;
+    max-width: 100%;
+    max-height: 100%;
+    background: transparent !important;
+  }
+</style>
+</head>
+<body>
+<canvas id="atenea-obs-orb"></canvas>
+<script>
+(function() {
+  var PALETAS = {
+    serena:     { primary: "#00E5FF", secondary: "#7C5CFF", glow: "#38BDF8", pattern: "orbital", vel: 1.0 },
+    pensativa:  { primary: "#EC4899", secondary: "#00E5FF", glow: "#F472B6", pattern: "gyro",    vel: 1.0 },
+    alegre:     { primary: "#FBBF24", secondary: "#FB7185", glow: "#FDE047", pattern: "spark",   vel: 1.2 },
+    triste:     { primary: "#60A5FA", secondary: "#312E81", glow: "#93C5FD", pattern: "rain",    vel: 0.55 },
+    enojada:    { primary: "#FF1744", secondary: "#F97316", glow: "#FF5252", pattern: "flare",   vel: 1.8 },
+    sorpresa:   { primary: "#22D3EE", secondary: "#FACC15", glow: "#67E8F9", pattern: "ripple",  vel: 1.6 },
+    curiosa:    { primary: "#34D399", secondary: "#00E5FF", glow: "#6EE7B7", pattern: "radar",   vel: 1.05 },
+    orgullosa:  { primary: "#A78BFA", secondary: "#F59E0B", glow: "#C4B5FD", pattern: "crown",   vel: 1.0 },
+    tierna:     { primary: "#FB7185", secondary: "#C084FC", glow: "#FDA4AF", pattern: "bloom",   vel: 0.9 },
+    nerviosa:   { primary: "#FB923C", secondary: "#F43F5E", glow: "#FDBA74", pattern: "jitter",  vel: 2.1 },
+    escuchando: { primary: "#FF5370", secondary: "#7C5CFF", glow: "#FF869A", pattern: "voice",   vel: 1.9 },
+    generando:  { primary: "#A38BFF", secondary: "#00E5FF", glow: "#C4B5FD", pattern: "gyro",    vel: 1.5 }
+  };
+
+  function hexToRgb(hex) {
+    var s = String(hex || "#00E5FF").replace("#", "").trim();
+    if (s.length === 3) s = s[0]+s[0]+s[1]+s[1]+s[2]+s[2];
+    var n = parseInt(s, 16);
+    if (isNaN(n)) return { r: 0, g: 229, b: 255 };
+    return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+  }
+
+  function lerpRgb(a, b, t) {
+    t = Math.max(0, Math.min(1, t));
+    return {
+      r: a.r + (b.r - a.r) * t,
+      g: a.g + (b.g - a.g) * t,
+      b: a.b + (b.b - a.b) * t
+    };
+  }
+
+  function rgba(c, alpha) {
+    var a = Math.max(0, Math.min(1, alpha));
+    return "rgba(" + Math.round(c.r) + "," + Math.round(c.g) + "," + Math.round(c.b) + "," + a.toFixed(3) + ")";
+  }
+
+  function darken(c, factor) {
+    return { r: c.r * factor, g: c.g * factor, b: c.b * factor };
+  }
+
+  var canvas = document.getElementById("atenea-obs-orb");
+  var ctx = canvas.getContext("2d");
+
+  var emocionActual = "serena";
+  var patternActual = "orbital";
+  var cPrim = hexToRgb(PALETAS.serena.primary);
+  var cSec  = hexToRgb(PALETAS.serena.secondary);
+  var cGlow = hexToRgb(PALETAS.serena.glow);
+  var tPrim = hexToRgb(PALETAS.serena.primary);
+  var tSec  = hexToRgb(PALETAS.serena.secondary);
+  var tGlow = hexToRgb(PALETAS.serena.glow);
+
+  var hablando = false;
+  var escuchando = false;
+  var nivelHabla = 0.0;
+  var nivelEscucha = 0.0;
+  var fase = 0.0;
+  var lastTime = performance.now();
+
+  var particulas = [];
+  for (var i = 0; i < 18; i++) {
+    particulas.push({
+      ang: (i / 18) * Math.PI * 2 + (i % 3) * 0.4,
+      dist: 0.58 + ((i * 37) % 58) / 100.0,
+      vel: (0.4 + ((i * 23) % 75) / 100.0) * (i % 2 === 0 ? 1 : -1),
+      radio: 1.6 + (i % 4) * 0.55,
+      fase: (i * 1.13) % (Math.PI * 2)
+    });
+  }
+
+  function aplicarEstadoOrbe(est) {
+    if (!est || typeof est !== "object") return;
+    var emo = String(est.emocion || "serena").toLowerCase().trim();
+    var alias = {
+      entusiasta: "alegre",
+      melancolica: "triste",
+      "melancólica": "triste",
+      firme: "enojada",
+      sorprendida: "sorpresa"
+    };
+    emo = alias[emo] || emo;
+    var pal = PALETAS[emo] || PALETAS.serena;
+    emocionActual = PALETAS[emo] ? emo : "serena";
+    patternActual = pal.pattern;
+    var colHex = (est.color && String(est.color).indexOf("#") === 0) ? String(est.color) : pal.primary;
+    tPrim = hexToRgb(colHex);
+    tSec  = hexToRgb(pal.secondary);
+    tGlow = hexToRgb(pal.glow);
+    hablando = !!est.hablando;
+    escuchando = !!est.escuchando && !hablando;
+  }
+
+  async function sondearOrbe() {
+    try {
+      var r = await fetch("/overlay/orbe", { cache: "no-store" });
+      if (r.ok) {
+        var datos = await r.json();
+        aplicarEstadoOrbe(datos);
+      }
+    } catch (_e) {}
+  }
+  sondearOrbe();
+  setInterval(sondearOrbe, 250);
+
+  function ajustarTamano() {
+    var dpr = window.devicePixelRatio || 1;
+    var side = Math.max(64, Math.min(window.innerWidth || 360, window.innerHeight || 360));
+    if (canvas.width !== Math.round(side * dpr) || canvas.height !== Math.round(side * dpr)) {
+      canvas.width = Math.round(side * dpr);
+      canvas.height = Math.round(side * dpr);
+    }
+  }
+  window.addEventListener("resize", ajustarTamano);
+  ajustarTamano();
+
+  function render(now) {
+    ajustarTamano();
+    var dt = Math.min(0.08, Math.max(0.001, (now - lastTime) / 1000.0));
+    lastTime = now;
+
+    var pal = PALETAS[emocionActual] || PALETAS.serena;
+    var velMul = pal.vel || 1.0;
+    if (hablando) velMul *= 1.4;
+    else if (escuchando) velMul *= 1.3;
+    fase += dt * 1.45 * velMul;
+
+    var targetHabla = hablando ? 1.0 : 0.0;
+    nivelHabla += (targetHabla - nivelHabla) * (hablando ? 0.22 : 0.15);
+    var targetEscucha = escuchando ? 1.0 : 0.0;
+    nivelEscucha += (targetEscucha - nivelEscucha) * (escuchando ? 0.24 : 0.16);
+
+    cPrim = lerpRgb(cPrim, tPrim, 0.14);
+    cSec  = lerpRgb(cSec,  tSec,  0.14);
+    cGlow = lerpRgb(cGlow, tGlow, 0.14);
+
+    var w = canvas.width;
+    var h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    var cx = w / 2.0;
+    var cy = h / 2.0;
+    var radio = Math.min(w, h) * 0.305;
+    var energiaHabla = nivelHabla * (
+      0.55 + 0.45 * Math.abs(Math.sin(fase * 6.4) * 0.6 + Math.cos(fase * 10.3) * 0.4)
+    );
+    var respiracion = 1.0 + 0.042 * Math.sin(fase * 1.8) + 0.11 * energiaHabla;
+    var rCore = radio * respiracion;
+
+    // 1. Halo ambiental externo
+    var rHalo = Math.min(Math.min(w, h) * 0.49, radio * (1.42 + 0.14 * energiaHabla));
+    var gHalo = ctx.createRadialGradient(cx, cy, 0, cx, cy, rHalo);
+    gHalo.addColorStop(0.0, rgba(cGlow, Math.min(0.96, (95 + 85 * energiaHabla) / 255.0)));
+    gHalo.addColorStop(0.55, rgba(cSec, (35 + 45 * energiaHabla) / 255.0));
+    gHalo.addColorStop(1.0, rgba(cPrim, 0.0));
+    ctx.fillStyle = gHalo;
+    ctx.beginPath();
+    ctx.arc(cx, cy, rHalo, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 2. Efecto sónico mientras Atenea habla o escucha
+    if (nivelHabla > 0.02) {
+      for (var k = 0; k < 3; k++) {
+        var prog = (fase * 0.95 + k * 0.333) % 1.0;
+        var rRip = Math.min(Math.min(w, h) * 0.48, rCore * (1.02 + prog * 0.42));
+        var cRip = (k % 2 === 0) ? cPrim : cGlow;
+        var aRip = Math.max(0, Math.min(0.9, (210 * (1.0 - prog) * nivelHabla) / 255.0));
+        ctx.strokeStyle = rgba(cRip, aRip);
+        ctx.lineWidth = Math.max(1.3, radio * (0.045 - 0.02 * prog));
+        ctx.beginPath();
+        ctx.arc(cx, cy, rRip, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      var puntos = 84;
+      ctx.beginPath();
+      for (var i = 0; i < puntos; i++) {
+        var ang = (i / puntos) * Math.PI * 2;
+        var onda = Math.sin(ang * 6.0 + fase * 8.0) * Math.cos(ang * 3.0 - fase * 5.0);
+        var rC = rCore * (1.08 + 0.12 * energiaHabla * onda + 0.03 * energiaHabla);
+        var px = cx + Math.cos(ang) * rC;
+        var py = cy + Math.sin(ang) * rC;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.strokeStyle = rgba(cPrim, (215 * nivelHabla) / 255.0);
+      ctx.lineWidth = Math.max(1.4, radio * 0.045);
+      ctx.stroke();
+      ctx.strokeStyle = "rgba(255,255,255," + ((115 * nivelHabla) / 255.0).toFixed(3) + ")";
+      ctx.lineWidth = Math.max(0.8, radio * 0.018);
+      ctx.stroke();
+    } else if (nivelEscucha > 0.02) {
+      for (var ke = 0; ke < 2; ke++) {
+        var pe = (fase * 0.8 + ke * 0.5) % 1.0;
+        var rIn = radio * (1.42 - pe * 0.36);
+        var aIn = (175 * Math.sin(pe * Math.PI) * nivelEscucha) / 255.0;
+        ctx.strokeStyle = rgba(cPrim, aIn);
+        ctx.lineWidth = Math.max(1.2, radio * 0.036);
+        ctx.beginPath();
+        ctx.arc(cx, cy, rIn, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+
+    // 3. Anillos orbitales / giroscópicos según patrón emocional
+    var rOrb1 = radio * (1.14 + 0.06 * Math.sin(fase));
+    ctx.strokeStyle = rgba(cPrim, 170 / 255.0);
+    ctx.lineWidth = Math.max(1.3, radio * 0.045);
+    ctx.lineCap = "round";
+
+    if (patternActual === "gyro" || patternActual === "radar" || patternActual === "jitter") {
+      var a1 = (fase * 1.6) % (Math.PI * 2);
+      ctx.beginPath();
+      ctx.arc(cx, cy, rOrb1, a1, a1 + (110 * Math.PI / 180));
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(cx, cy, rOrb1, a1 + Math.PI, a1 + Math.PI + (95 * Math.PI / 180));
+      ctx.stroke();
+    } else if (patternActual === "ripple" || patternActual === "voice") {
+      for (var kr = 0; kr < 2; kr++) {
+        var pr = (fase * 0.65 + kr * 0.5) % 1.0;
+        var rr = rCore * (1.0 + pr * 0.48);
+        ctx.strokeStyle = rgba(cPrim, (190 * (1.0 - pr)) / 255.0);
+        ctx.lineWidth = Math.max(1.2, radio * 0.035);
+        ctx.beginPath();
+        ctx.arc(cx, cy, rr, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    } else {
+      var ao = (fase * 1.1) % (Math.PI * 2);
+      ctx.beginPath();
+      ctx.arc(cx, cy, rOrb1, ao, ao + (220 * Math.PI / 180));
+      ctx.stroke();
+    }
+
+    var rOrb2 = radio * 1.27;
+    var a2 = (-fase * 1.3) % (Math.PI * 2);
+    ctx.strokeStyle = rgba(cSec, 145 / 255.0);
+    ctx.lineWidth = Math.max(1.1, radio * 0.032);
+    ctx.beginPath();
+    ctx.arc(cx, cy, rOrb2, a2, a2 + (140 * Math.PI / 180));
+    ctx.stroke();
+
+    // 4. Núcleo bioluminiscente multicapa
+    var gx = cx - rCore * 0.25;
+    var gy = cy - rCore * 0.28;
+    var gCore = ctx.createRadialGradient(gx, gy, 0, cx, cy, rCore * 1.2);
+    gCore.addColorStop(0.0, "rgba(255,255,255,0.92)");
+    gCore.addColorStop(0.28, rgba(cPrim, 1.0));
+    gCore.addColorStop(0.85, rgba(cSec, 1.0));
+    gCore.addColorStop(1.0, rgba(darken(cSec, 0.7), 1.0));
+    ctx.fillStyle = gCore;
+    ctx.beginPath();
+    ctx.arc(cx, cy, rCore, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 5. Corona o pétalos suaves para emociones específicas
+    if (patternActual === "crown" || patternActual === "bloom" || patternActual === "flare") {
+      var punt = (patternActual === "flare") ? 8 : 6;
+      ctx.beginPath();
+      for (var ip = 0; ip < punt * 2; ip++) {
+        var angP = (ip * Math.PI / punt) + fase * 0.4;
+        var rP = rCore * (ip % 2 === 0 ? 1.12 : 0.96);
+        var xP = cx + Math.cos(angP) * rP;
+        var yP = cy + Math.sin(angP) * rP;
+        if (ip === 0) ctx.moveTo(xP, yP);
+        else ctx.lineTo(xP, yP);
+      }
+      ctx.closePath();
+      ctx.strokeStyle = rgba(cGlow, 65 / 255.0);
+      ctx.lineWidth = Math.max(1.4, radio * 0.025);
+      ctx.stroke();
+    }
+
+    // 6. Partículas orbitales
+    var scalePt = Math.max(1.0, radio / 55.0);
+    for (var j = 0; j < particulas.length; j++) {
+      var pt = particulas[j];
+      var angPt = pt.ang + fase * pt.vel;
+      var distPt = radio * (pt.dist + 0.08 * Math.sin(fase * 1.4 + pt.fase));
+      var pxPt, pyPt;
+      if (patternActual === "rain") {
+        pxPt = cx + Math.cos(pt.ang) * radio * 0.9;
+        var fall = ((fase * 0.45 + pt.fase) % 2.0) - 1.0;
+        pyPt = cy + fall * radio * 1.2;
+      } else if (patternActual === "spark") {
+        pxPt = cx + Math.cos(angPt) * distPt * 1.1;
+        pyPt = cy + Math.sin(angPt) * distPt * 1.1 - Math.abs(Math.sin(fase + pt.fase)) * 12;
+      } else {
+        pxPt = cx + Math.cos(angPt) * distPt;
+        pyPt = cy + Math.sin(angPt) * distPt;
+      }
+      var alphaPt = (120 + 100 * Math.sin(fase * 2 + pt.fase)) / 255.0;
+      var cPt = (j % 2 === 0) ? cGlow : cPrim;
+      ctx.fillStyle = rgba(cPt, Math.max(0.12, Math.min(0.9, alphaPt)));
+      ctx.beginPath();
+      ctx.arc(pxPt, pyPt, pt.radio * scalePt, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    requestAnimationFrame(render);
+  }
+  requestAnimationFrame(render);
+})();
+</script>
+</body>
+</html>"""
+        return HTMLResponse(html_obs)
 
     @app.post("/app/mostrar", dependencies=dependencia)
     def app_mostrar() -> dict[str, Any]:
@@ -2208,7 +2565,7 @@ def crear_app(
             script = raiz / "app" / "voz" / "overlay_local.py"
             env = {str(k): str(v) for k, v in os.environ.items() if isinstance(k, str)}
             env["ATENEA_API_URL"] = f"http://{HOST}:{PUERTO}"
-            env["ATENEA_TOKEN"] = str(token or "")
+            env["ATENEA_TOKEN"] = str(clave or token or "")
             env["PYTHONPATH"] = str(raiz)
             env["ATENEA_PADRE_PID"] = str(os.getpid())
 

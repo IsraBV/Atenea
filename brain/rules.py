@@ -619,7 +619,14 @@ def interpretar_orbe(texto: str) -> Propuesta | None:
     # "¿por qué tu orbe está rojo?" es conversacion, no un cambio.
     if re.match(r"^(?:por\s+que|que|como|cuando|donde|cual|quien)\b", t):
         return None
-    if not re.search(r"\b(orbe|esfera|orb)\b", t):
+    tiene_sujeto_orbe = bool(re.search(r"\b(orbe|esfera|esferita|orb)\b", t))
+    tiene_orden_color = bool(
+        re.search(
+            r"\b(?:ponte|ponerte|cambia(?:r|te)?|pon(?:me)?)\s+(?:de\s+color|tu\s+color|el\s+color)\b",
+            t,
+        )
+    )
+    if not (tiene_sujeto_orbe or tiene_orden_color):
         return None
     if re.search(
         r"\b(?:no|nunca|sin)\s+(?:pon|cambia|cambiar|deja|fija|muestra|"
@@ -646,14 +653,14 @@ def interpretar_orbe(texto: str) -> Propuesta | None:
         duracion = 0
     else:
         mando = re.search(
-            r"\b(pon|pone|ponme|ponerme|cambia|cambiar|cambiale|deja|dejar|fija|fijar|"
+            r"\b(pon|pone|ponte|ponerte|ponme|ponerme|cambia|cambiar|cambiale|cambiate|deja|dejar|fija|fijar|"
             r"muestra|mostrar|configura|configurar|establece|establecer|viste|vestir|"
             r"quiero|deseo|me gustaria|saca|sacar|desacopla|desacoplar|oculta|ocultar|"
             r"guarda|guardar|esconde|esconder|mueve|mover|muevela|lleva|llevar|pasa|"
             r"pasar|haz|hazla|agranda|agrandar|achica|achicar|ajusta|ajustar)\b",
             t,
         )
-        if not (mando or re.match(r"^(?:orbe|esfera|orb)\b", t)):
+        if not (mando or re.match(r"^(?:orbe|esfera|esferita|orb)\b", t)):
             return None
         emocion = estado_orbe.emocion_en_texto(t)
         duracion = estado_orbe.duracion_en_texto(t) or 30 if emocion else 0

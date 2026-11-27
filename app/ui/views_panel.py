@@ -234,7 +234,21 @@ class VistaOBS(QWidget):
         bs_lay = QVBoxLayout(card_bs)
         bs_lay.setContentsMargins(18, 16, 18, 16)
         bs_lay.setSpacing(10)
-        bs_lay.addWidget(etiqueta_seccion("Browser Source para OBS", "Agrega esta URL como Fuente de Navegador en OBS."))
+        bs_hdr = QHBoxLayout()
+        bs_hdr.addWidget(
+            etiqueta_seccion(
+                "Browser Source para OBS (Esfera Atenea)",
+                "Muestra únicamente la esferita animada de Atenea con fondo transparente y color sincronizado.",
+            ),
+            1,
+        )
+        from app.ui.orb_widget import AteneaOrbWidget
+
+        self.orbe_obs_preview = AteneaOrbWidget(44, interactivo=True, mostrar_particulas=False)
+        self.orbe_obs_preview.setToolTip("Vista previa de la esfera de OBS · Clic derecho: cambiar color")
+        self.orbe_obs_preview.color_cambiado.connect(self._cambiar_color_obs_preview)
+        bs_hdr.addWidget(self.orbe_obs_preview)
+        bs_lay.addLayout(bs_hdr)
         fila_url = QHBoxLayout()
         self.url_overlay = QLineEdit("http://127.0.0.1:8765/overlay")
         self.url_overlay.setReadOnly(True)
@@ -399,6 +413,21 @@ class VistaOBS(QWidget):
         if cb is not None:
             cb.setText(self.url_overlay.text())
         self._avisar("URL de Browser Source copiada")
+
+    def actualizar_orbe_preview(self, emocion: str, color: str = "", hablando: bool = False) -> None:
+        self.orbe_obs_preview.set_emocion(emocion, color)
+        self.orbe_obs_preview.set_hablando(hablando)
+
+    def _cambiar_color_obs_preview(self, emo: str) -> None:
+        dur = 0 if emo == "automatico" else 60
+
+        def tarea() -> None:
+            try:
+                self.api.actualizar_orbe(emocion=emo, duracion=dur)
+            except Exception:
+                pass
+
+        self._en_hilo(tarea, "atenea-obs-orbe-color")
 
     def _conectar_chat(self) -> None:
         canal = self.canal_chat.text().strip().lstrip("#")

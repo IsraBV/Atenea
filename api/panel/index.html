@@ -5555,11 +5555,22 @@
   // el estado publicado por el servidor hace que la esfera cambie también cuando
   // Atenea responde por voz y cuando ella decide su color por iniciativa propia.
   var _versionOrbeServidor = -1;
+  var _hablandoOrbeServidor = false;
   setInterval(async function () {
     if (!token) return;
     try {
       var est = await api("/orbe/estado");
-      if (!est || est.version === _versionOrbeServidor) return;
+      if (!est) return;
+      var hablandoSrv = !!est.hablando;
+      if (hablandoSrv !== _hablandoOrbeServidor) {
+        _hablandoOrbeServidor = hablandoSrv;
+        [$("jarvis-orb"), $("orbe-modo-esfera"), $("hud-preview-orb")].forEach(function(el) {
+          if (!el) return;
+          if (hablandoSrv || _audioSonando) el.classList.add("hablando");
+          else el.classList.remove("hablando");
+        });
+      }
+      if (est.version === _versionOrbeServidor) return;
       _versionOrbeServidor = est.version;
       var emo = normalizarEmocion(est.emocion);
       if (est.fijado) {
@@ -5568,11 +5579,14 @@
         } else {
           setOrbeEmocion(emo, "Atenea", true, Number(est.duracion || 0), false);
         }
-      } else if (!_audioSonando && !enviandoMensaje && _emocionFijadaHasta <= Date.now()) {
-        setOrbeEmocion(emo, "Atenea", false, 0, true);
+      } else {
+        _emocionFijadaHasta = 0;
+        if (!_audioSonando && !enviandoMensaje) {
+          setOrbeEmocion(emo, "Atenea", false, 0, false);
+        }
       }
     } catch (_e) {}
-  }, 700);
+  }, 450);
 
   async function crearNuevoChat() {
     var pid = proyectoActual ? proyectoActual.id : null;

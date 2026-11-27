@@ -500,3 +500,40 @@ def test_mover_esfera_libremente_y_sin_emocion(monkeypatch):
     assert prop_q.accion == "control_orbe"
     assert prop_q.parametros == {"posicion": "arriba_izquierda", "flotante": True}
     estado_orbe.reiniciar_esfera()
+
+
+def test_overlay_obs_unicamente_esferita_y_sincronizacion_color(tmp_path: Path):
+    """El endpoint /overlay para OBS muestra únicamente la esferita y sincroniza el color con todos los orbes."""
+    from fastapi.testclient import TestClient
+
+    from api.local_server import crear_app
+
+    app = crear_app(token="tok-obs-test", dir_config=tmp_path)
+    client = TestClient(app)
+
+    # 1. GET /overlay sirve el HTML transparente con únicamente el canvas de la esferita
+    r_html = client.get("/overlay")
+    assert r_html.status_code == 200
+    assert '<canvas id="atenea-obs-orb"></canvas>' in r_html.text
+    assert "background: transparent !important" in r_html.text
+    assert "/overlay/orbe" in r_html.text
+
+    # 2. Cambiar color por voz ("pon la esferita en rojo") o POST /orbe/estado sincroniza /overlay/orbe y /orbe/estado
+    prop = CerebroReglas().interpretar("pon la esferita en rojo 45 segundos")
+    assert prop is not None and prop.accion == "control_orbe"
+    assert prop.parametros["emocion"] == "enojada"
+
+    r_post = client.post(
+        "/orbe/estado",
+        json={"emocion": "curiosa", "duracion": 30},
+        headers={"X-Atenea-Token": "tok-obs-test"},
+    )
+    assert r_post.status_code == 200
+
+    est_obs = client.get("/overlay/orbe").json()
+    est_chat = client.get("/orbe/estado", headers={"X-Atenea-Token": "tok-obs-test"}).json()
+    assert est_obs["emocion"] == "curiosa"
+    assert est_obs["color"] == "#34d399"
+    assert est_chat["emocion"] == "curiosa"
+    assert est_chat["color"] == "#34d399"
+    assert est_obs["version"] == est_chat["version"]

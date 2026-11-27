@@ -165,7 +165,7 @@ def test_splash_esfera_buscador_modo_juego_y_markdown_funcionan(monkeypatch) -> 
             )
             estado["atajo"] = ventana._atajo_mic_actual
             estado["modo_juego"] = ventana._modo_juego_activo
-            estado["orbe_pausado"] = not ventana.orbe_top._timer.isActive()
+            estado["orbe_activo"] = ventana.orbe_top._timer.isActive()
 
             ventana.vista_chat.inp_buscar.setText("Beta")
             estado["busqueda_count"] = ventana.vista_chat.lista.count()
@@ -198,7 +198,7 @@ def test_splash_esfera_buscador_modo_juego_y_markdown_funcionan(monkeypatch) -> 
     assert "error" not in estado, estado.get("error")
     assert estado["atajo"] == "ctrl+space"
     assert estado["modo_juego"] is True
-    assert estado["orbe_pausado"] is True
+    assert estado["orbe_activo"] is True
     assert estado["busqueda_count"] == 1
     assert "Beta Codigo" in str(estado["busqueda_item"])
     assert estado["texto_original"] == contenido

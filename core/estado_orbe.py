@@ -224,8 +224,8 @@ def aplicar_marca_orbe(texto: str) -> dict[str, Any] | None:
 # de una pregunta. Sin este filtro, "me gustó el color rojo de tu esfera" sería
 # confundido con un cambio de color.
 _DECLARACION_ORBE = re.compile(
-    r"\b(?:me puse|me pongo|me pondre|me quede|me quedo|cambio mi (?:orbe|esfera|color)"
-    r"|puse mi (?:orbe|esfera)|mi (?:orbe|esfera) (?:esta|es|se puso)|estoy de color)\b"
+    r"\b(?:me puse|me pongo|me pondre|me quede|me quedo|cambi[eo] mi (?:orbe|esfera|esferita|color)"
+    r"|puse mi (?:orbe|esfera|esferita)|mi (?:orbe|esfera|esferita) (?:esta|es|se puso)|estoy de color)\b"
 )
 
 
