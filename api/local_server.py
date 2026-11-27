@@ -705,24 +705,20 @@ def crear_app(
 <title>Atenea · Esfera OBS</title>
 <style>
   html, body {
-    margin: 0;
-    padding: 0;
-    width: 100%;
-    height: 100%;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100vw !important;
+    height: 100vh !important;
     background: transparent !important;
     background-color: rgba(0, 0, 0, 0) !important;
-    overflow: hidden;
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    overflow: hidden !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
     user-select: none;
   }
   canvas#atenea-obs-orb {
-    display: block;
-    width: 100vmin;
-    height: 100vmin;
-    max-width: 100%;
-    max-height: 100%;
+    display: block !important;
     background: transparent !important;
   }
 </style>
@@ -838,10 +834,15 @@ def crear_app(
 
   function ajustarTamano() {
     var dpr = window.devicePixelRatio || 1;
-    var side = Math.max(64, Math.min(window.innerWidth || 360, window.innerHeight || 360));
-    if (canvas.width !== Math.round(side * dpr) || canvas.height !== Math.round(side * dpr)) {
-      canvas.width = Math.round(side * dpr);
-      canvas.height = Math.round(side * dpr);
+    var vw = Math.max(120, window.innerWidth || document.documentElement.clientWidth || 600);
+    var vh = Math.max(120, window.innerHeight || document.documentElement.clientHeight || 600);
+    var side = Math.max(64, Math.min(vw, vh));
+    canvas.style.width = side + "px";
+    canvas.style.height = side + "px";
+    var targetPx = Math.round(side * dpr);
+    if (canvas.width !== targetPx || canvas.height !== targetPx) {
+      canvas.width = targetPx;
+      canvas.height = targetPx;
     }
   }
   window.addEventListener("resize", ajustarTamano);
