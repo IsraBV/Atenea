@@ -1113,3 +1113,12 @@ cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
   memoria sigue creyendo que está en `juego`. Para que el nuevo código y el
   perfil queden alineados hay que salir desde la bandeja y usar el lanzador
   oficial; no se mató ningún proceso a mano.
+- Verificación en vivo tras reiniciar desde bandeja → **Salir** y
+  `scripts/iniciar_atenea.ps1` (con `ExecutionPolicy Bypass`): `/salud` → `ok`,
+  `/estado/modelo` → `servidor_ok:true`, `perfil:"trabajo"`,
+  `/app/estado_carga` → `listo:true`, y `/chat` real con
+  `{"texto":"Responde exactamente: OK"}` → `ok:true`, `mensaje:"OK"`,
+  `tokens_por_segundo:25.6`, sin el fallback del modelo caído. Un solo
+  `llama-server` en 1234 y una sola API en 8765; los pares `pythonw` son los
+  *shims* del venv, no instancias duplicadas. `python -m core.integrity
+  verificar` → OK.
