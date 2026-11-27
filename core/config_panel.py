@@ -395,13 +395,19 @@ def guardar_voz(valores: dict[str, Any], dir_config: Path | None = None) -> dict
                 raise ConfigInvalida(f"{clave} debe ser booleano")
             actual[clave] = v
         elif isinstance(defecto, int) and not isinstance(defecto, bool):
-            if type(v) is not int or isinstance(v, bool):
+            if isinstance(v, bool):
                 raise ConfigInvalida(f"{clave} debe ser entero")
-            actual[clave] = int(v)
+            try:
+                actual[clave] = int(v)
+            except (ValueError, TypeError):
+                raise ConfigInvalida(f"{clave} debe ser entero")
         elif isinstance(defecto, float):
-            if type(v) not in {int, float} or isinstance(v, bool):
+            if isinstance(v, bool):
                 raise ConfigInvalida(f"{clave} debe ser numero")
-            actual[clave] = float(v)
+            try:
+                actual[clave] = float(v)
+            except (ValueError, TypeError):
+                raise ConfigInvalida(f"{clave} debe ser numero")
         elif isinstance(defecto, str):
             if not isinstance(v, str):
                 raise ConfigInvalida(f"{clave} debe ser texto")

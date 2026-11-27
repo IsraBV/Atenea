@@ -105,3 +105,14 @@ def test_el_panel_config_se_construye_con_la_api_falsa() -> None:
     assert estado["voz"] == "es_ES-PruebaNeural"
     assert estado["entradas"] == ("Mic local", "Otro mic")
     assert estado["temperatura"] == 0.7
+
+
+def test_guardar_voz_convierte_sensibilidad_y_soporta_strings(tmp_path: Path) -> None:
+    from core import config_panel as cp
+
+    # Simular settings.toml en directorio temporal
+    base = tmp_path
+    actual = cp.guardar_voz({"overlay_sensibilidad": "10"}, dir_config=base)
+    assert actual["overlay_sensibilidad"] == 10
+    actual2 = cp.guardar_voz({"overlay_sensibilidad": 16}, dir_config=base)
+    assert actual2["overlay_sensibilidad"] == 16

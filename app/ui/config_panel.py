@@ -609,7 +609,14 @@ class PanelConfiguracion(QWidget):
             if isinstance(w, ToggleSwitch):
                 res[k] = bool(w.isChecked())
             elif isinstance(w, QComboBox):
-                res[k] = w.currentText()
+                val = w.currentText()
+                if k == "overlay_sensibilidad":
+                    try:
+                        res[k] = int(val)
+                    except Exception:
+                        res[k] = 5
+                else:
+                    res[k] = val
             elif isinstance(w, QSpinBox):
                 res[k] = int(w.value())
             elif isinstance(w, QLineEdit):
