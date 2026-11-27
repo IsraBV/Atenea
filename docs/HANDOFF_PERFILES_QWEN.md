@@ -1122,3 +1122,19 @@ cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
   `llama-server` en 1234 y una sola API en 8765; los pares `pythonw` son los
   *shims* del venv, no instancias duplicadas. `python -m core.integrity
   verificar` → OK.
+- Causa adicional al reproducir el escenario exacto: con `/health` ok el chat
+  seguía devolviendo el fallback. `llama_server.err.log` mostraba
+  `request (7434 tokens) exceeds the available context size (4096 tokens)`:
+  `construir_args_llama_server` forzaba `-c 4096` cuando `moe_cache_mib == 0`.
+  El system prompt, la memoria y el historial de Atenea superan ese límite
+  (incluso podado: 5188 tokens). Commit `21d9557`: el perfil juego conserva
+  `ctx_size = 8192` (mismo KV cache que trabajo) y mantiene el ahorro real con
+  `moe_cache_mib = 0`, `-b 512` y `-ub 128`. Regresión añadida en
+  `tests/test_servidor_modelo_unico.py`.
+- Verificación final del escenario `stream + juego` ya con el fix: activar
+  Modo Juego por `/chat` con voz → un solo `llama-server` con
+  `-c 8192 -b 512 -ub 128 --moe-cache-mib 0`, `/estado/modelo` →
+  `servidor_ok:true`, `perfil:"juego"`, `modo_juego:true`; `/chat` con
+  `{"texto":"Responde exactamente: OK","origen_voz":true}` → `ok:true`,
+  `mensaje:"OK"`, `23.2 tokens/s`, `perfil:"juego"`, sin fallback. El log del
+  motor evalúa 5298 tokens sin errores de contexto. Suite completa en verde.
