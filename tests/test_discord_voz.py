@@ -18,6 +18,14 @@ from api.local_server import crear_app
 from app.voz import discord_voz
 
 
+def test_requirements_fija_davey_compatible_con_discord_py():
+    """discord.py 2.7.1 rompe con davey 0.2.x en transiciones E2EE."""
+    req = (Path(__file__).resolve().parents[1] / "requirements.txt").read_text(
+        encoding="utf-8"
+    )
+    assert "davey>=0.1.0,<0.2.0" in req
+
+
 class _GestorFalso:
     def __init__(self) -> None:
         self.enviados: list[bytes] = []

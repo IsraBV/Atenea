@@ -1376,12 +1376,14 @@ cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
 
 - El botón `Discord: OFF/ON` del dock antes solo abría el micro local
   (`CanalDiscordListener`): Atenea transcribía lo que decía el usuario, pero no
-  aparecía en el canal y nadie la escuchaba. Ahora el botón entra/sale del canal
-  con un bot de Discord real alojado **dentro del proceso de la API** (`app/voz/
-  discord_voz.py`). No hay segundo servidor, segundo `llama-server` ni WebView2.
-- Dependencia: `discord.py[voice]>=2.4,<3` (PyNaCl, `davey` y Opus incluidos).
-  Es solo transporte: STT, TTS y LLM siguen 100 % locales, mismo GGUF/mmproj y
-  `reasoning off/0`.
+  aparecía en el canal y nadie la escuchaba. Ahora hay un bot de Discord real
+  alojado **dentro del proceso de la API** (`app/voz/discord_voz.py`); el botón
+  solo consulta el estado y la entrada exige voz o DM. No hay segundo servidor,
+  segundo `llama-server` ni WebView2.
+- Dependencia: `discord.py[voice]>=2.4,<3` (PyNaCl y Opus incluidos) con
+  `davey>=0.1.0,<0.2.0` fijado: discord.py 2.7.1 no aplica las transiciones
+  E2EE de davey 0.2.x. Es solo transporte: STT, TTS y LLM siguen 100 % locales,
+  mismo GGUF/mmproj y `reasoning off/0`.
 - Configuración del usuario (guía rápida):
   1. Discord Developer Portal → New Application → Bot → Reset Token → copiar.
   2. Invitar con scopes `bot` y permisos **Ver canal, Conectar, Hablar**.
@@ -1495,3 +1497,22 @@ cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
   ignorado, intents sin MESSAGE_CONTENT, `/chat` por voz sin clasificación,
   dock que no conecta, preguntas `hoy/cuándo + equipo` hacia research, y fecha
   sin año sin respaldo.
+
+### 9.34 4021 recurrente: incompatibilidad davey 0.2 con discord.py 2.7.1
+
+- Verificación en vivo tras reiniciar: el atajo por voz funciona, entra a
+  `Juegos` y el TTS se envía por el bot (`hablando=12` muestras, evento `audio`),
+  pero a los ~5 s Discord cierra con `4021` una y otra vez, incluso esperando
+  el cooldown completo. El log confirma un solo `Connecting to voice...` por
+  intento: no hay auto-conexión ni doble handshake desde Atenea.
+- Causa encontrada: `discord.py 2.7.1` no es compatible con `davey 0.2.0`
+  (issues #10557 / PR #10548 de discord.py). En 0.2.0 la derivación de claves
+  E2EE se movió a `prepare_transition()`, que 2.7.1 nunca llama; el canal tiene
+  un humano, así que hay transiciones DAVE y la sesión queda desincronizada.
+- Corrección: fijar `davey>=0.1.0,<0.2.0` en `requirements.txt` (installed
+  0.1.7) y reimportar al reiniciar. El proceso en vivo todavía tenía 0.2.0 en
+  memoria, así que **no se volvió a intentar la conexión** después del cambio.
+- Procedimiento: bandeja → Salir, lanzador oficial, esperar a que
+  `/discord/estado` muestre `reconectar_en: 0` y entonces una sola prueba por
+  voz o DM. Si vuelve el 4021, la causa ya no es davey y toca revisar el límite
+  de la cuenta de Discord, sin seguir reintentando.

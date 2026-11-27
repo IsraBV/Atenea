@@ -31,3 +31,6 @@ soundfile
 
 # Transporte de voz de Discord (bot real en el canal; modelos siguen locales)
 discord.py[voice]>=2.4,<3
+# discord.py 2.7.1 no es compatible con davey 0.2.x (DAVE E2EE):
+# usa 0.1.x hasta que discord.py corrija la transición de epochs.
+davey>=0.1.0,<0.2.0
