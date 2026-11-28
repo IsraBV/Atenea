@@ -264,6 +264,7 @@ class GestorVozDiscord:
         self._canal_actual = ""
         self._cooldown_hasta = 0.0
         self._reintentos_4021 = 0
+        self._ultimo_fin_habla: float = 0.0
         self._capturador: _CapturadorErrorVoz | None = None
         self._hilo_stt = threading.Thread(
             target=self._bucle_stt, daemon=True, name="atenea-discord-stt"
@@ -698,11 +699,16 @@ class GestorVozDiscord:
         vc = self._vc
         if vc is None or not vc.is_connected() or vc.is_playing():
             return
+        if self._cola.empty():
+            return
         try:
             fuente = crear_fuente_cola(self._cola)
 
             def _despues(error: Any) -> None:
-                if self._loop is not None and self._loop.is_running():
+                self._ultimo_fin_habla = time.time()
+                if error:
+                    _log.warning("Error reproduciendo audio en Discord: %s", error)
+                if self._loop is not None and self._loop.is_running() and not self._cola.empty():
                     self._loop.call_soon_threadsafe(self._reproducir_siguiente)
 
             vc.play(fuente, after=_despues)
@@ -740,11 +746,13 @@ class GestorVozDiscord:
                     self._silencio[ssrc] = 0
                 else:
                     self._silencio[ssrc] = self._silencio.get(ssrc, 0) + 1
-                    if self._silencio[ssrc] >= 12 and len(self._buffers.get(ssrc, [])) >= 40:
-                        wav = pcm48_a_wav16k(b"".join(self._buffers.pop(ssrc, [])))
+                    if self._silencio[ssrc] >= 12:
+                        bufs = self._buffers.pop(ssrc, [])
                         self._silencio[ssrc] = 0
-                        if wav:
-                            self._cola_stt.put(wav)
+                        if len(bufs) >= 15:
+                            wav = pcm48_a_wav16k(b"".join(bufs))
+                            if wav:
+                                self._cola_stt.put(wav)
         except Exception:
             pass
 

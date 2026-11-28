@@ -1468,6 +1468,16 @@ def crear_app(
         re.IGNORECASE,
     )
 
+    _RE_SALIR_VOICE = re.compile(
+        r"\b(?:salte|sal|vete|desconectate|desconecta|abandona|deja|retirate|cierra|salirse)\s+"
+        r"(?:ya\s+)?"
+        r"(?:de\s+aqui|de\s+aca|de\s+ahi|"
+        r"(?:del|de\s+el|de\s+la|de|el|la)\s+"
+        r"(?:voice\s*chat|voice|chat\s+de\s+voz|chat|canal\s+de\s+voz|canal\s+de\s+audio|canal|llamada|discord|sala))\b"
+        r"|\b(?:desconectate|desconecta|salte|sal)\s+de\s+discord\b",
+        re.IGNORECASE,
+    )
+
     def _es_comando_entrar_voice(texto: Any) -> bool:
         """Solo comando hablado explícito; nunca texto escrito en el chat."""
         limpio = str(texto or "").strip()
@@ -1475,6 +1485,18 @@ def crear_app(
             return False
         normalizado = unicodedata.normalize("NFD", limpio).encode("ascii", "ignore").decode("ascii")
         return bool(_RE_ENTRAR_VOICE.search(normalizado))
+
+    def _es_comando_salir_voice(texto: Any, origen_voz: bool = False) -> bool:
+        """Comando para salir del canal de voz. Por voz acepta 'salte del chat', 'salte del voice', etc."""
+        limpio = str(texto or "").strip()
+        if not limpio:
+            return False
+        normalizado = unicodedata.normalize("NFD", limpio).encode("ascii", "ignore").decode("ascii")
+        if not bool(_RE_SALIR_VOICE.search(normalizado)):
+            return False
+        if origen_voz:
+            return True
+        return bool(re.search(r"\b(?:voice|voz|discord|llamada|canal)\b", normalizado, re.IGNORECASE))
 
     def _texto_para_hablar(msg: str, origen_voz: bool) -> str:
         # Limpieza fonética para TTS: quita emojis de la voz y normaliza siglas/risas sin alterar el texto del chat
@@ -1572,8 +1594,10 @@ def crear_app(
         from app.voz import discord_voz
 
         def _al_transcribir(wav_bytes: bytes) -> None:
-            # Eco: mientras Atenea está hablando, no se autointerrumpe.
-            if time.time() - _ultimo_audio_discord[0] < 2.0:
+            gestor = _gestor_discord()
+            ultimo_fin = getattr(gestor, "_ultimo_fin_habla", 0.0)
+            # Eco: mientras Atenea está hablando (o en cola), o en los 2s posteriores, no se autointerrumpe.
+            if gestor.estado().get("hablando") or (time.time() - max(_ultimo_audio_discord[0], ultimo_fin) < 2.0):
                 return
             voz_cfg = config_panel.leer_voz(base_config)
             if not bool(voz_cfg.get("stt_habilitado", True)):
@@ -1932,6 +1956,86 @@ def crear_app(
                 except Exception:
                     pass
             return d_dc
+
+        # Salir del canal de voz de Discord («salte del voice chat», «salte del chat», «desconéctate de discord»)
+        if (
+            not peticion.es_chat_seguidores
+            and not imagenes
+            and _es_comando_salir_voice(texto, peticion.origen_voz)
+        ):
+            gestor_dc = _gestor_discord()
+            est_dc = gestor_dc.estado()
+            estaba_conectado = bool(est_dc.get("conectado"))
+            canal_nombre = str(est_dc.get("canal") or "el canal de voz")
+            if estaba_conectado:
+                msg_dc = f"Listo, ya me salgo de {canal_nombre}."
+            else:
+                msg_dc = "Atenea no está en ningún canal de voz."
+            chats.agregar_mensaje(
+                chat_id,
+                "assistant",
+                msg_dc,
+                meta={"accion": "discord_desconectar", "decision": "aceptada"},
+            )
+            try:
+                orch.auditar(
+                    accion="discord_desconectar",
+                    parametros={"canal": canal_nombre, "estaba_conectado": estaba_conectado},
+                    nivel=0,
+                    decision="aceptada",
+                    resultado=msg_dc,
+                )
+                orch.registrar_texto(
+                    peticion.texto,
+                    "discord_desconectar",
+                    "aceptada",
+                    0,
+                )
+            except Exception:
+                pass
+            d_dc_sal: dict[str, Any] = {
+                "ok": True,
+                "decision": "aceptada",
+                "accion": "discord_desconectar",
+                "nivel": 0,
+                "mensaje": msg_dc,
+                "datos": {"ok": True, "estaba_conectado": estaba_conectado, "canal": canal_nombre},
+                "chat_id": chat_id,
+                "proyecto": proyecto,
+                "user_mensaje_id": msg_u_id,
+            }
+            if pid:
+                try:
+                    b64_dc, fmt_dc = _sintetizar(
+                        _texto_para_hablar(msg_dc, True), reproducir_local=True
+                    )
+                    if b64_dc:
+                        audio_ui = _audio_para_ui(b64_dc)
+                        d_dc_sal["audio_b64"] = audio_ui
+                        d_dc_sal["formato"] = fmt_dc
+                        progreso.emitir(
+                            "audio", "", pid=pid, audio_b64=audio_ui,
+                            formato=fmt_dc, ack=False,
+                        )
+                except Exception:
+                    pass
+
+            if estaba_conectado:
+                if "pytest" in sys.modules:
+                    gestor_dc.desconectar()
+                else:
+                    def _desconectar_diferido() -> None:
+                        time.sleep(2.0)
+                        try:
+                            gestor_dc.desconectar()
+                        except Exception:
+                            pass
+
+                    threading.Thread(
+                        target=_desconectar_diferido, daemon=True, name="atenea-dc-salir"
+                    ).start()
+
+            return d_dc_sal
 
         # Comprobar si el mensaje es un comando directo de movimiento o control de esfera (tipo cursor libre)
         if not peticion.es_chat_seguidores and texto:

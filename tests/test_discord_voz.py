@@ -642,3 +642,82 @@ def test_chat_escrito_no_entra_al_voice(cliente_discord, tmp_path: Path):
 
     assert r.status_code == 200
     assert conexiones == []
+
+
+@pytest.mark.parametrize(
+    "frase",
+    [
+        "salte del voice chat",
+        "salte del chat",
+        "sal del voice chat",
+        "salte de la llamada",
+        "desconectate de discord",
+    ],
+)
+def test_chat_con_comando_de_voz_sale_del_voice_sin_clasificar(
+    cliente_discord, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, frase: str
+):
+    """«salte del voice chat» o «salte del chat» por voz desconecta el bot sin pasar por el LLM."""
+    _cliente, _cab, gestor, _ = cliente_discord
+    desconexiones: list[str] = []
+    original_desc = gestor.desconectar
+
+    def contar_desc(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        desconexiones.append("desconectado")
+        return original_desc(*args, **kwargs)
+
+    gestor.desconectar = contar_desc
+
+    (tmp_path / "settings.toml").write_text(
+        "[voz]\ntts_habilitado = true\ntts_voz = 'VoiceLab-Atenea'\n",
+        encoding="utf-8",
+    )
+    client = TestClient(
+        crear_app(
+            orquestador=_orquestador_sin_llm(tmp_path, falla_clasificacion=True),
+            token="discord-test",
+            dir_config=tmp_path,
+        )
+    )
+    cab = {"X-Atenea-Token": "discord-test"}
+    pid = "p-voice-leave"
+    # Simular que estaba conectado
+    gestor.conectar()
+    r = client.post(
+        "/chat",
+        json={"texto": frase, "origen_voz": True, "progreso_id": pid},
+        headers=cab,
+    )
+
+    assert r.status_code == 200
+    datos = r.json()
+    assert datos["accion"] == "discord_desconectar"
+    assert datos["decision"] == "aceptada"
+    assert "salgo" in datos["mensaje"]
+    assert desconexiones == ["desconectado"]
+    eventos = client.get(f"/chat/progreso/{pid}?desde=0", headers=cab).json()["eventos"]
+    assert any(e.get("tipo") == "audio" for e in eventos)
+
+
+def test_chat_con_comando_salir_cuando_no_estaba_conectado(
+    cliente_discord, tmp_path: Path
+):
+    """Si no está en voz, el comando avisa amablemente sin fallar."""
+    _cliente, _cab, gestor, _ = cliente_discord
+    client = TestClient(
+        crear_app(
+            orquestador=_orquestador_sin_llm(tmp_path),
+            token="discord-test",
+            dir_config=tmp_path,
+        )
+    )
+    cab = {"X-Atenea-Token": "discord-test"}
+    r = client.post(
+        "/chat",
+        json={"texto": "salte del voice chat", "origen_voz": True},
+        headers=cab,
+    )
+    assert r.status_code == 200
+    datos = r.json()
+    assert datos["accion"] == "discord_desconectar"
+    assert "no está" in datos["mensaje"] or "no estaba" in datos["mensaje"]
