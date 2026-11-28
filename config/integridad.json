@@ -66,7 +66,7 @@
     "core/perfiles_qwen.py": "0ad734d0cbfed8b7852d2e5b30e384260f9b360441d2ddff6850b09329b9ada8",
     "core/permissions.py": "44aa87d772fd13ea2bf68b56abf681b2f0bdc93c5a04b77dbcb4568bf0bc1b05",
     "core/progreso.py": "5df2ce4067a6f6d5d74fb4f88e9b93f62dbfda2c94a153d3bf8d59ba415d553d",
-    "core/prompt_rapido.py": "603100f03b0d527fd0d8675e4080a4bd54ce2101cad0a26e148f56d09d7e55c0",
+    "core/prompt_rapido.py": "7186e8d8707e6c2ab66a9f11cd14c7315cde34f8d17534c3e198511830e01d3e",
     "core/schemas.py": "16e28295668cdaed57bd107285746c14984048b65132aad5ec6d742d8a82a52f",
     "core/skill_router.py": "5401cef8c1d51a4552592a248dc78dba9464eb32e3aee6d5fd0ac3c97dadbe21",
     "core/snapshots.py": "78c46d0bae734e490122f628793d69c85aec73779305a8e39e70e2e44d8f4ca3",
@@ -167,7 +167,7 @@
     "tests/test_perfiles_qwen.py": "cbf298f23e8423bb0849d45a687e0cc2627c4a9198e1db22c97d31fc677a9151",
     "tests/test_progreso_chat.py": "442a678caacd3ad001a53d7c130272a48566b52b09da8369905937a940eb021f",
     "tests/test_propuesta_app.py": "d44ee9e2878d82d103eaa8f36b6f7e253141eb5bdb18c983e3fb55ef1e68b492",
-    "tests/test_respuesta_rapida.py": "89070aba6330d663c2308f1bb30dd6336c5f496a6e6346263cf46c4a9ddbad20",
+    "tests/test_respuesta_rapida.py": "10edd31b42d5bbc19d9ce441d62c2cfe813ad1cddf63aa6f25986bb50200ad62",
     "tests/test_schemas.py": "770cc7eec49583289f5197bd9ced1ebc368bd80b8b1f614a73cbf06c45b457a3",
     "tests/test_seguridad_antivirus.py": "891972e9f5006e513bfbb472a9821e06bc7060086b94b6100b30744ebd739bdb",
     "tests/test_seguridad_n3_y_frecuencia.py": "ad4a1658cc67f424d5f973f2406c683f3c840ad1fb2e7bd8f121780f6e2afeb3",
@@ -202,6 +202,6 @@
     "tools/piloto_massive.py": "9442ccbec296740f8d689588241b61fa5bf38740829a755fa63fd502b70d8025",
     "tools/redactar_con_llm.py": "dcd40fefb0e262abd922c0ba96e88e3536e5f1b46e9fc24145d8c23924e39902"
   },
-  "generado": "2026-11-28T21:21:45.529348+00:00",
+  "generado": "2026-11-28T21:34:46.790798+00:00",
   "version": 1
 }

@@ -1820,3 +1820,36 @@ cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
 - `tests\conftest.py`: cierre de ventanas/timers de Qt al terminar la sesión;
   estabiliza el `EXIT=-1073740791` intermitente al apagar PySide6 en Windows.
 - Suite completa en verde en ejecuciones repetidas; manifiesto regenerado.
+
+### 9.45 Los saludos no promocionan skills (TripoSR «de la nada»)
+
+- Israel reportó que al decir «hola» (el STT transcribió «Hola, Tania.») Atenea
+  soltó sin que se lo pidiera una explicación de TripoSR: «está instalado y listo
+  para usarse… puedo ayudarte a generar modelos al instante».
+- Causa raíz: `core\prompt_rapido.py` inyectaba
+  `obtener_resumen_skills_para_prompt()` en **toda** conversación y añadía la
+  regla «explica para qué sirven… y destaca que están listas». Como «Hola,
+  Tania.» no encajaba en el detector de charla breve, caía en el prompt general
+  con ese resumen (donde TripoSR aparece descrito como *state-of-the-art
+  fast feedforward 3D reconstruction*) y el modelo seguía la instrucción.
+- Cambios:
+  - `pregunta_por_capacidades()` (nuevo): el resumen de skills y la regla de
+    «reconócelas como tuyas» solo se envían si el mensaje pide hablar de
+    skills/habilidades/capacidades/herramientas. Si no, el prompt lleva
+    «INICIATIVA CONSERVADORA: no menciones skills, modelos ni herramientas…».
+    Cuando sí pregunta, se añade «Responde SOLAMENTE lo que preguntó, sin
+    catálogos ni otras skills».
+  - `es_saludo_corto()` (nuevo): detecta saludos con o sin nombre («hola», «Hola,
+    Tania.», «buenas noches, Atenea»), sin verbos de acción. Se usa en
+    `es_charla_rapida()` y `es_conversacion_segura()` para no clasificarlos con
+    el LLM ni abrir la puerta a respuestas de catálogo.
+  - En `mensajes_charla_rapida()` y `mensajes_conversacion_compacta()`, un
+    saludo **no arrastra** historial ni `conversacion_actual`: antes las dos
+    menciones previas de TripoSRVolvían a entrar por la ventana. El saludo se
+    se responde con el system breve y el turno actual.
+  - `sistema_charla_rapida()` lleva también la regla corta «No ofrezcas skills
+    si no te las preguntan» (sin romper el límite de 2000 caracteres del test).
+- `tests\test_respuesta_rapida.py`: 5 regresiones nuevas (saludos sin skills,
+  pregunta explícita sí recibe resumen, prompt de la ruta rápida, aislamiento
+  del historial y system prompt del orquestador sin TripoSR). Suite completa en
+  verde en tres corridas seguidas; manifiesto regenerado.
