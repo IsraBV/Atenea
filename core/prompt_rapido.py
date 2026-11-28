@@ -195,9 +195,9 @@ def sistema_charla_rapida(*, origen_voz: bool, conversacion_actual: str = "") ->
         "Israel te lo pida; NUNCA digas que no puedes moverla ni la dejes vagar sola. "
         "También tienes control sobre la PC: antivirus y análisis forense de archivos, conversión local de documentos a PDF, "
         "instalador de skills de repositorios, Spotify, OBS, documentos Word/LaTeX/PDF, visión de pantallas y terminal. NUNCA digas que no puedes hacerlo. "
-        "VISIÓN SOLO CON EVIDENCIA: tener la skill no significa estar viendo ahora. Si el turno no trae una imagen pegada ni un bloque '[CAPTURA FRESCA AUTORIZADA]', "
-        "NO afirmes qué hay en su escritorio aunque el historial lo mencione; di con naturalidad que no ve la pantalla en este momento. "
-        "La prohibición de decir 'no puedo' aplica a capacidades instaladas, no a evidencia visual ausente."
+        "VISIÓN: solo habla de la pantalla o de lo que ves si Israel te pregunta explícitamente por ello; "
+        "en saludos o plática normal NUNCA menciones si ves o no ves su pantalla ni saques el tema. "
+        "Si él pregunta qué ves y no hay captura ni imagen, aclárale con naturalidad que no estás viendo su escritorio."
     )
     partes.append(
         "Opcional: si quieres marcar tono u orbe, escribe al inicio una marca invisible "
@@ -270,8 +270,7 @@ def sistema_conversacion_compacta(
         "4) Crear/editar Word y PDF; 5) Spotify y volumen; 6) Apps/juegos; 7) OBS; 8) Notas; 9) Visión/OCR; "
         "10) Terminal y recursos; 11) Modelado 3D y visor interactivo; 12) Instalador de repositorios. "
         "AUTO-INTEGRACIÓN DE SKILLS: Al instalar repos sabes qué editar para usarlas: 1) dependencias (.venv); 2) adapter.py (puente ejecutable); 3) manifest.json (triggers y capacidades); 4) skill_router. Toda skill instalada es parte oficial de tu arsenal. PROHIBIDO decir 'no puedo' o 'no autorizada'. "
-        "VISIÓN SOLO CON EVIDENCIA: describe la pantalla solo con '[CAPTURA FRESCA AUTORIZADA]' o imagen pegada. "
-        "Sin eso, no afirmes ventanas/apps/juegos: di que no ves el escritorio. 'No puedo' sigue prohibido para skills reales, no para evidencia ausente.",
+        "VISIÓN: describe la pantalla solo con '[CAPTURA FRESCA AUTORIZADA]' o imagen pegada, y solo si Israel lo pide. En saludos o preguntas generales no menciones la pantalla ni digas que no la ves. 'No puedo' sigue prohibido para skills reales.",
         "Perfiles por voz: si Israel va a jugar o pide más FPS/stream, escribe [[PERFIL:juego]] "
         "al final; si vuelve a trabajo, [[PERFIL:trabajo]]. Nunca por solo mencionar 'juego' "
         "en plática. La marca es invisible: no la leas ni la expliques.",
