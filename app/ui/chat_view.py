@@ -7,6 +7,7 @@ import base64
 import html
 import io
 import mimetypes
+import os
 import queue
 import re
 import threading
@@ -323,6 +324,7 @@ class MessageBubbleWidget(QFrame):
         al_copiar: Callable[[str], None],
         al_editar: Callable[[dict[str, Any]], None],
         al_borrar: Callable[[dict[str, Any]], None],
+        al_ver_imagen: Callable[[str, str], None] | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -332,6 +334,7 @@ class MessageBubbleWidget(QFrame):
         self._al_copiar = al_copiar
         self._al_editar = al_editar
         self._al_borrar = al_borrar
+        self._al_ver_imagen = al_ver_imagen
 
         if self.rol == "user":
             self.setObjectName("UserBubble")
@@ -390,13 +393,8 @@ class MessageBubbleWidget(QFrame):
 
         lay.addLayout(head)
 
-        # Acordeón de pasos guardados en meta
-        meta = mensaje.get("meta") if isinstance(mensaje.get("meta"), dict) else {}
-        pasos = meta.get("pasos") if isinstance(meta.get("pasos"), list) else []
-        if pasos:
-            lay.addWidget(PasoReasoningAccordion(f"Proceso · {len(pasos)} pasos", pasos, abierto=False))
-
         # Miniaturas de las imágenes pegadas/adjuntas guardadas en meta.
+        meta = mensaje.get("meta") if isinstance(mensaje.get("meta"), dict) else {}
         imagenes = meta.get("imagenes") if isinstance(meta.get("imagenes"), list) else []
         if imagenes:
             fila_imagenes = QHBoxLayout()
@@ -422,7 +420,11 @@ class MessageBubbleWidget(QFrame):
                 lbl_img.setStyleSheet(
                     f"background: transparent; border: 1px solid {BORDER_SUBTLE}; border-radius: 8px;"
                 )
+                lbl_img.setCursor(Qt.PointingHandCursor)
                 lbl_img.setToolTip("Imagen adjunta")
+                lbl_img.mousePressEvent = lambda _e, d=dato: (
+                    self._al_ver_imagen(d, "Imagen adjunta") if self._al_ver_imagen else None
+                )
                 fila_imagenes.addWidget(lbl_img)
             if fila_imagenes.count():
                 fila_imagenes.addStretch(1)
@@ -716,6 +718,106 @@ class NuevoProyectoModal(QDialog):
     def _aceptar(self) -> None:
         if self.inp_nombre.text().strip():
             self.accept()
+
+
+class VisorImagenModal(QDialog):
+    """Modal emergente para inspeccionar una imagen en alta resolución antes o después de enviarla."""
+
+    def __init__(
+        self,
+        parent: QWidget | None,
+        dato_o_ruta: str,
+        titulo: str = "Vista previa de imagen",
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setModal(True)
+
+        pix = QPixmap()
+        if str(dato_o_ruta).startswith("data:image/"):
+            try:
+                b64 = str(dato_o_ruta).split(",", 1)[1]
+                pix.loadFromData(base64.b64decode(b64))
+            except Exception:
+                pass
+        elif os.path.isfile(str(dato_o_ruta)):
+            pix.load(str(dato_o_ruta))
+
+        raiz = QVBoxLayout(self)
+        raiz.setContentsMargins(16, 16, 16, 16)
+
+        card = QFrame()
+        card.setStyleSheet(
+            f"QFrame {{ background-color: #0c0e1a; border: 1px solid rgba(0, 240, 255, 0.45); border-radius: 16px; }}"
+        )
+        raiz.addWidget(card)
+
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(18, 14, 18, 18)
+        lay.setSpacing(12)
+
+        # Barra superior con título y botón de cerrar
+        top = QHBoxLayout()
+        lbl_tit = QLabel(titulo)
+        lbl_tit.setStyleSheet(
+            f"color: {TEXT_PRIMARY}; font-size: 14px; font-weight: 700; background: transparent; border: none;"
+        )
+        top.addWidget(lbl_tit)
+        top.addStretch(1)
+
+        btn_cerrar = QPushButton("✕")
+        btn_cerrar.setCursor(Qt.PointingHandCursor)
+        btn_cerrar.setStyleSheet(
+            f"""
+            QPushButton {{
+                background: #1b1c2b;
+                color: #c0c6e8;
+                border: 1px solid {BORDER_SUBTLE};
+                border-radius: 14px;
+                font-size: 13px;
+                font-weight: bold;
+                min-width: 28px;
+                max-width: 28px;
+                min-height: 28px;
+                max-height: 28px;
+            }}
+            QPushButton:hover {{
+                background: rgba(255, 0, 85, 0.3);
+                color: #ff3366;
+                border-color: #ff3366;
+            }}
+            """
+        )
+        btn_cerrar.clicked.connect(self.accept)
+        top.addWidget(btn_cerrar)
+        lay.addLayout(top)
+
+        # Imagen
+        lbl_img = QLabel()
+        lbl_img.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lbl_img.setStyleSheet("background: #05060c; border: 1px solid #1c1e30; border-radius: 10px; padding: 6px;")
+        if not pix.isNull():
+            screen = QGuiApplication.primaryScreen()
+            tam_max = screen.availableGeometry().size() if screen else QSize(1200, 800)
+            max_w = max(450, min(1000, int(tam_max.width() * 0.72)))
+            max_h = max(350, min(750, int(tam_max.height() * 0.72)))
+            lbl_img.setPixmap(
+                pix.scaled(
+                    max_w,
+                    max_h,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+            )
+        else:
+            lbl_img.setText("No se pudo cargar la vista previa de la imagen.")
+            lbl_img.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 13px;")
+
+        lay.addWidget(lbl_img, 1)
+
+    def mousePressEvent(self, event) -> None:
+        super().mousePressEvent(event)
 
 
 class _SilentItemDelegate(QStyledItemDelegate):
@@ -1103,13 +1205,32 @@ class VistaChat(QWidget):
             al_copiar=self._copiar_texto,
             al_editar=self._editar_mensaje,
             al_borrar=self._borrar_mensaje,
+            al_ver_imagen=self._mostrar_visor_imagen,
         )
         ancho = max(300, int(self.scroll.viewport().width() * 0.78))
         burbuja.setMaximumWidth(min(720, ancho))
+
+        es_usuario = str(mensaje.get("rol") or mensaje.get("role") or "") == "user"
+        meta = mensaje.get("meta") if isinstance(mensaje.get("meta"), dict) else {}
+        pasos = meta.get("pasos") if isinstance(meta.get("pasos"), list) else []
+
+        # El thinking/razonamiento queda FUERA de la burbuja de Atenea, situado justo encima
+        if not es_usuario and pasos:
+            acordeon = PasoReasoningAccordion(f"Proceso · {len(pasos)} pasos", pasos, abierto=False)
+            acordeon.setMaximumWidth(min(720, ancho))
+            fila_ac = QHBoxLayout()
+            fila_ac.setContentsMargins(0, 0, 0, 0)
+            fila_ac.setSpacing(0)
+            fila_ac.addWidget(acordeon, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+            fila_ac.addStretch(1)
+            cont_ac = QWidget()
+            cont_ac.setStyleSheet("background: transparent;")
+            cont_ac.setLayout(fila_ac)
+            self._lay_msgs.insertWidget(max(0, self._lay_msgs.count() - 1), cont_ac)
+
         fila = QHBoxLayout()
         fila.setContentsMargins(0, 0, 0, 0)
         fila.setSpacing(0)
-        es_usuario = str(mensaje.get("rol") or mensaje.get("role") or "") == "user"
         if es_usuario:
             fila.addStretch(1)
             fila.addWidget(burbuja, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
@@ -1120,6 +1241,13 @@ class VistaChat(QWidget):
         contenedor.setStyleSheet("background: transparent;")
         contenedor.setLayout(fila)
         self._lay_msgs.insertWidget(max(0, self._lay_msgs.count() - 1), contenedor)
+
+    def _mostrar_visor_imagen(self, dato_o_ruta: str, titulo: str = "Vista previa de imagen") -> None:
+        try:
+            modal = VisorImagenModal(self, dato_o_ruta, titulo)
+            modal.exec()
+        except Exception:
+            pass
 
     def _bajar_scroll(self) -> None:
         QTimer.singleShot(
@@ -1993,20 +2121,47 @@ class VistaChat(QWidget):
             f"QFrame {{ background-color: {BG_ELEVATED}; border: 1px solid {BORDER_HOVER}; border-radius: 10px; }}"
         )
         lay = QHBoxLayout(chip)
-        lay.setContentsMargins(8, 4, 6, 4)
-        lay.setSpacing(6)
-        ico = QLabel()
-        ico.setPixmap(svg_pixmap("image" if adjunto.get("tipo") == "imagen" else "document", CYAN, 14))
-        ico.setStyleSheet("background: transparent; border: none;")
-        lbl = QLabel(str(adjunto.get("nombre") or "adjunto")[:28])
+        lay.setContentsMargins(6, 4, 6, 4)
+        lay.setSpacing(8)
+
+        dato_img = str(adjunto.get("dato") or "")
+        nombre_adj = str(adjunto.get("nombre") or "adjunto")
+        es_img = adjunto.get("tipo") == "imagen" and dato_img.startswith("data:image/")
+
+        if es_img:
+            thumb = QLabel()
+            thumb.setCursor(Qt.PointingHandCursor)
+            thumb.setToolTip("Clic para ver imagen en tamaño completo antes de enviar")
+            try:
+                pix_th = QPixmap()
+                pix_th.loadFromData(base64.b64decode(dato_img.split(",", 1)[1]))
+                thumb.setPixmap(
+                    pix_th.scaled(28, 28, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                )
+                thumb.setStyleSheet("background: #080a14; border: 1px solid #00f0ff; border-radius: 6px;")
+            except Exception:
+                thumb.setPixmap(svg_pixmap("image", CYAN, 14))
+            thumb.mousePressEvent = lambda _e, d=dato_img, n=nombre_adj: self._mostrar_visor_imagen(d, n)
+            lay.addWidget(thumb)
+        else:
+            ico = QLabel()
+            ico.setPixmap(svg_pixmap("document", CYAN, 14))
+            ico.setStyleSheet("background: transparent; border: none;")
+            lay.addWidget(ico)
+
+        lbl = QLabel(nombre_adj[:28])
         lbl.setStyleSheet(f"color: {TEXT_PRIMARY}; font-size: 12px; background: transparent; border: none;")
+        if es_img:
+            lbl.setCursor(Qt.PointingHandCursor)
+            lbl.setToolTip("Clic para ver imagen en tamaño completo antes de enviar")
+            lbl.mousePressEvent = lambda _e, d=dato_img, n=nombre_adj: self._mostrar_visor_imagen(d, n)
+        lay.addWidget(lbl)
+
         btn_x = QPushButton()
         btn_x.setProperty("variant", "ghost")
         btn_x.setIcon(svg_icon("close", TEXT_SECONDARY, 12))
         btn_x.setFixedSize(20, 20)
         btn_x.clicked.connect(lambda: self._quitar_adjunto(adjunto, chip))
-        lay.addWidget(ico)
-        lay.addWidget(lbl)
         lay.addWidget(btn_x)
         self._lay_adjuntos.insertWidget(max(0, self._lay_adjuntos.count() - 1), chip)
 
