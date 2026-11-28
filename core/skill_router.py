@@ -125,7 +125,17 @@ def enrutar_intencion_skill(
             )
 
     # 4. Peticiones de modelado o reconstrucción 3D general
-    if re.search(r"\b(?:modelo\s*3d|figura\s*3d|malla\s*3d|triposr|tripo\s*sr|conviert(?:e|ir)\s+a\s*3d)\b", t_limpio):
+    if re.search(
+        r"\b(?:modelo\s*3d|figura\s*3d|malla\s*3d|triposr|tripo\s*sr|"
+        r"conviert(?:e|ir)\s+a\s*3d|"
+        r"transform(?:a|ar|es|e)\s+(?:esta\s+|la\s+|tu\s+|esa\s+)?imagen\s+"
+        r"(?:en|a)\s*(?:un\s+)?(?:modelo|modelado|figura|malla)(?:\s*3d)?|"
+        r"usa(?:r)?\s+(?:tu\s+|esa\s+|la\s+)?skill\s+(?:de\s+)?"
+        r"(?:modelad\w*|3d|tripos?r|tripo\s*sr)|"
+        r"pon(?:er)?\s+(?:esta\s+|la\s+)?imagen\s+en\s+(?:un\s+)?"
+        r"(?:modelado|modelo)\s*3d)\b",
+        t_limpio,
+    ):
         return Propuesta(
             accion="generar_modelo_3d",
             parametros={

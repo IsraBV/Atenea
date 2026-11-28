@@ -405,6 +405,78 @@ def ultimos_informes() -> list[dict[str, Any]]:
     return [dict(registro) for registro in ULTIMOS_INFORMES]
 
 
+# Reparación de enrutamiento: el modelo puede prometer una skill con una imagen
+# adjunta aunque el clasificador haya devuelto "conversacion". No reintentamos
+# una acción ejecutada (eso ya lo hace `procesar`), sino que reenviamos la
+# intención evidente a la acción local antes de contestar con una promesa vacía.
+_RE_INTENCION_3D = re.compile(
+    r"\b(?:skills?|habilidades?|capacidades|herramientas?|modelado|modela(?:r|do)|"
+    r"tripos?r|tripo\s*sr|3d|modelo|figura|malla)\b",
+    re.IGNORECASE,
+)
+_RE_ACCION_SKILL = re.compile(
+    r"\b(?:transform\w*|convierte|convertir|conviertes|haz|hacer|"
+    r"genera(?:r|s)?|crea(?:r|s)?|pone(?:r|s)?|pon|"
+    r"prueba|probar|testea|renderiza(?:r)?)\b",
+    re.IGNORECASE,
+)
+_RE_SOLO_PREGUNTA = re.compile(
+    r"^(?:qu[eé]|que|para\s+qu[eé]|para\s+que|c[oó]mo|como|cu[aá]l|cual)\b",
+    re.IGNORECASE,
+)
+_RE_IMAGEN_MENCIONADA = re.compile(
+    r"\b(?:imagen|im[aá]genes|foto|adjunta|esta|este|esa|ese)\b", re.IGNORECASE
+)
+
+
+def reparar_intencion_sin_accion(texto: Any, imagen: Any = None) -> Any:
+    """Reenruta una skill 3D evidente que el clasificador no despachó.
+
+    Solo actúa con imagen adjunta, palabras de modelado/3D y un verbo de
+    acción. No edita código, no reinicia, no toca voz/Discord y no sale a
+    internet. Devuelve ``None`` si la petición es solo una pregunta.
+    """
+    if not imagen:
+        return None
+    limpio = str(texto or "").strip()
+    if not limpio or len(limpio) > 400:
+        return None
+    if _RE_SOLO_PREGUNTA.match(limpio) and not _RE_ACCION_SKILL.search(limpio):
+        return None
+    if not _RE_INTENCION_3D.search(limpio) or not _RE_ACCION_SKILL.search(limpio):
+        return None
+    if not _RE_IMAGEN_MENCIONADA.search(limpio):
+        return None
+
+    from core.schemas import Propuesta
+
+    registrar(
+        Informe(
+            accion="generar_modelo_3d",
+            ok=True,
+            hallazgos=[
+                Hallazgo(
+                    "accion_no_despachada",
+                    "Clasificador devolvió conversación con imagen adjunta e intención 3D.",
+                )
+            ],
+            diagnostico="La frase no coincidió con las reglas estrictas de generar_modelo_3d.",
+            reparacion="Reenrutado localmente a generar_modelo_3d con la imagen adjunta.",
+            reintentos=1,
+        )
+    )
+    return Propuesta(
+        accion="generar_modelo_3d",
+        parametros={
+            "imagen": str(imagen),
+            "nombre": "output",
+            "formato": "glb",
+            "abrir_visor": True,
+        },
+        confianza=0.9,
+    )
+
+
 __all__ = [
     "Hallazgo",
     "Informe",
@@ -415,4 +487,5 @@ __all__ = [
     "mensaje_para_usuario",
     "registrar",
     "ultimos_informes",
+    "reparar_intencion_sin_accion",
 ]

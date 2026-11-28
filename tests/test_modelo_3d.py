@@ -92,6 +92,25 @@ def test_reglas_cerebro_detectan_prueba_3d():
     assert p4.accion == "generar_modelo_3d"
 
 
+def test_reglas_y_router_cubren_el_modelado_con_imagen_adjunta():
+    """Regresión: frases del test en vivo que antes caían en conversación."""
+    from core.skill_router import enrutar_intencion_skill
+
+    cerebro = CerebroReglas()
+    frases = (
+        "Usando la skill de modelado 3D quiero que transformes la imagen en un modelo",
+        "Ahora usa tu skill de modelado para poner esta imagen en un modelado 3D",
+        "Ahora pon a prueba esa skill con esta imagen",
+    )
+    imagen = "data:image/jpeg;base64,abc"
+    for frase in frases:
+        assert cerebro.interpretar(frase).accion == "generar_modelo_3d", frase
+        propuesta = enrutar_intencion_skill(frase, imagenes=[imagen])
+        assert propuesta is not None, frase
+        assert propuesta.accion == "generar_modelo_3d", frase
+        assert propuesta.parametros["imagen"] == imagen, frase
+
+
 def test_abrir_visor_envia_token_y_no_crea_widgets_en_worker(tmp_path, monkeypatch):
     """El aviso al visor debe autenticarse y nunca tocar Qt desde el worker."""
     import urllib.request

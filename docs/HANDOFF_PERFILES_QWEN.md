@@ -1873,3 +1873,30 @@ cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
   completa en verde; manifiesto regenerado.
 - Nota operativa: el proceso ya colgado no se recupera con el parche; hay que
   cerrar desde la bandeja → Salir y relanzar con `scripts\iniciar_atenea.ps1`.
+
+### 9.47 La skill 3D prometida también se autorepara
+
+- Israel puso a prueba «Usando la skill de modelado 3D quiero que transformes
+  la imagen en un modelo» con imagen adjunta. Atenea describió la imagen y
+  prometió ejecutar `run.py` con rutas de Linux inventadas, pero no despachó
+  ninguna acción: en la bitácora quedó como `conversacion`, no apareció GLB
+  nuevo y `/autoverificacion/estado` estaba vacío.
+- La autoverificación anterior solo revisaba **acciones ejecutadas**; aquí no
+  hubo acción que verificar, así que no podía reparar nada. El clasificador por
+  reglas y `core\skill_router.py` no reconocían «transformes la imagen en un
+  modelo» (sin `3D` pegado a `modelo`).
+- `core\autoverificacion.py`: nueva `reparar_intencion_sin_accion()` para el
+  caso «prometió pero no despachó». Solo actúa con imagen adjunta, intención
+  3D/skill y verbo de acción; ignora preguntas sobre la skill y peticiones de
+  explicación. Registra un informe `accion_no_despachada` visible en
+  `/autoverificacion/estado` y devuelve `generar_modelo_3d` con la imagen.
+- `api\local_server.py`: antes de contestar con charla, si no hubo orden, no es
+  chat de seguidores y hay imagen, intenta esa reparación en ejecución. No
+  edita código, no reinicia, no toca voz/Discord ni sale a internet.
+- `brain\rules.py` y `core\skill_router.py`: expresiones regulares ampliadas
+  para esa frase y variantes («usa tu skill de modelado…», «pon esta imagen en
+  un modelado 3D»).
+- `tests\test_autoverificacion.py` y `tests\test_modelo_3d.py`: 5 regresiones
+  (reenrutamiento con informe, no reparar preguntas, no reparar sin imagen ni
+  intención, frases del test en vivo detectadas por reglas y router). Suite
+  completa en verde; manifiesto regenerado.

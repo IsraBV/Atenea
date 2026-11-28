@@ -177,3 +177,51 @@ def test_informes_quedan_disponibles_para_inspeccion(tmp_path):
     assert len(informes) == 1
     assert informes[0]["accion"] == "consultar_hora"
     assert "t" in informes[0]
+
+
+def test_repara_intencion_3d_que_no_llego_a_despacharse():
+    """Regresión: 'transformes la imagen en un modelo' quedó en conversación."""
+    autoverificacion.ULTIMOS_INFORMES.clear()
+    imagen = "data:image/jpeg;base64,abc"
+
+    propuesta = autoverificacion.reparar_intencion_sin_accion(
+        "Usando la skill de modelado 3D quiero que transformes la imagen en un modelo",
+        imagen,
+    )
+
+    assert propuesta is not None
+    assert propuesta.accion == "generar_modelo_3d"
+    assert propuesta.parametros["imagen"] == imagen
+    assert propuesta.parametros["abrir_visor"] is True
+    informes = autoverificacion.ultimos_informes()
+    assert len(informes) == 1
+    assert informes[0]["accion"] == "generar_modelo_3d"
+    assert informes[0]["hallazgos"][0]["tipo"] == "accion_no_despachada"
+    assert "Reenrutado" in informes[0]["reparacion"]
+
+
+def test_no_repara_una_pregunta_sobre_la_skill():
+    autoverificacion.ULTIMOS_INFORMES.clear()
+
+    assert (
+        autoverificacion.reparar_intencion_sin_accion(
+            "¿Para qué es tu skill de TripoSR?", "data:image/jpeg;base64,abc"
+        )
+        is None
+    )
+    assert autoverificacion.ultimos_informes() == []
+
+
+def test_no_repara_sin_imagen_ni_intencion():
+    imagen = "data:image/jpeg;base64,abc"
+    frase = "Usando la skill de modelado 3D quiero que transformes la imagen en un modelo"
+
+    assert autoverificacion.reparar_intencion_sin_accion(frase, None) is None
+    assert autoverificacion.reparar_intencion_sin_accion("Hola, Tania.", imagen) is None
+    assert autoverificacion.reparar_intencion_sin_accion("¿Qué contiene esta imagen?", imagen) is None
+    assert (
+        autoverificacion.reparar_intencion_sin_accion(
+            "Usa tu skill de modelado para explicarme esta imagen", imagen
+        )
+        is None
+    )

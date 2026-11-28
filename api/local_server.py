@@ -2214,6 +2214,36 @@ def crear_app(
             except Exception:
                 es_orden_accion = False
 
+        # Autoreparación de enrutamiento: si el clasificador no vio la acción
+        # pero hay imagen adjunta e intención clara de skill 3D, se reenvía a
+        # la acción local antes de contestar con una promesa que no se cumple.
+        # Es una reparación en ejecución: no edita código ni reinicia nada.
+        if (
+            not es_orden_accion
+            and not peticion.es_chat_seguidores
+            and imagenes
+            and not correccion_visual
+            and not seguimiento_visual
+        ):
+            try:
+                from core import autoverificacion
+
+                reparo = autoverificacion.reparar_intencion_sin_accion(
+                    texto, imagenes[0]
+                )
+                if reparo is not None:
+                    p_cand = reparo
+                    nivel_cand = schemas.ACCIONES.get(reparo.accion)
+                    es_orden_accion = True
+                    if pid:
+                        progreso.registrar_paso(
+                            pid,
+                            "Autoreparación: reenrutando skill 3D prometida",
+                            "think",
+                        )
+            except Exception:
+                pass
+
         if pid and progreso.cancelado(pid):
             return {"ok": False, "cancelado": True, "mensaje": "Generación cancelada."}
 
