@@ -41,7 +41,43 @@ _SOCIAL = re.compile(
     re.IGNORECASE,
 )
 
+_SALUDO_INICIAL = re.compile(
+    r"^(?:hola|buenas?|buen\s+d[ií]a|buenos\s+d[ií]as|buenas\s+tardes|"
+    r"buenas\s+noches|qu[eé]\s+tal|que\s+tal|c[oó]mo\s+est[aá]s|"
+    r"como\s+estas|qu[eé]\s+onda|que\s+onda|qu[eé]\s+hubo|hey|oye)\b",
+    re.IGNORECASE,
+)
+
+# Solo se mencionan las skills si Israel pregunta por ellas o por capacidades.
+# Antes se inyectaban siempre y el modelo soltaba TripoSR a la menor ocasión.
+_CAPACIDADES = re.compile(
+    r"\b(?:skills?|habilidades|capacidades|funciones|herramientas|"
+    r"tripo\s*sr|triposr|vert)\b"
+    r"|\b(?:qu[eé]\s+(?:sabes|puedes)\s+hacer|"
+    r"para\s+qu[eé]\s+(?:sirve|es)\s+(?:tu|tus)\b|"
+    r"en\s+qu[eé]\s+(?:me\s+)?puedes\s+ayudar)\b",
+    re.IGNORECASE,
+)
+
 _LONGITUD_MAX = 180
+
+
+def es_saludo_corto(texto: Any) -> bool:
+    """Saludo directo, con o sin nombre, sin verbos de acción."""
+    limpio = str(texto or "").strip()
+    if not limpio or len(limpio) > 120 or len(limpio.split()) > 8:
+        return False
+    if _EXCLUIR_ACCION.search(limpio):
+        return False
+    return bool(_SALUDO_INICIAL.match(limpio))
+
+
+def pregunta_por_capacidades(texto: Any) -> bool:
+    """True solo si pidió hablar de skills/habilidades, no si solo saludó."""
+    limpio = str(texto or "").strip()
+    if not limpio or _EXCLUIR.search(limpio):
+        return False
+    return bool(_CAPACIDADES.search(limpio))
 
 
 def es_charla_rapida(texto: Any) -> bool:
@@ -51,7 +87,7 @@ def es_charla_rapida(texto: Any) -> bool:
         return False
     if _EXCLUIR.search(limpio):
         return False
-    return bool(_SOCIAL.search(limpio))
+    return bool(_SOCIAL.search(limpio) or es_saludo_corto(limpio))
 
 
 # Para saltar la clasificación LLM solo descartamos acciones reales; explicar
@@ -122,7 +158,11 @@ def es_conversacion_segura(texto: Any) -> bool:
         or requiere_datos_actuales(limpio)
     ):
         return False
-    return bool(_SOCIAL.search(limpio) or _SOLICITUD_CHARLA.search(limpio))
+    return bool(
+        _SOCIAL.search(limpio)
+        or es_saludo_corto(limpio)
+        or _SOLICITUD_CHARLA.search(limpio)
+    )
 
 
 def sistema_charla_rapida(*, origen_voz: bool, conversacion_actual: str = "") -> str:
@@ -133,6 +173,7 @@ def sistema_charla_rapida(*, origen_voz: bool, conversacion_actual: str = "") ->
         "de atención al cliente.",
         "En charla breve responde en una o dos oraciones, sin listas ni rodeos y sin "
         "cerrar con preguntas de relleno.",
+        "No ofrezcas skills si no te las preguntan.",
     ]
     if origen_voz:
         partes.append(
@@ -175,6 +216,13 @@ def mensajes_charla_rapida(
     max_historial: int = 3,
 ) -> list[dict[str, str]]:
     """System corto + los últimos mensajes + el turno actual."""
+    # Un saludo no debe arrastrar temas de turnos anteriores: era lo que hacía
+    # que soltara TripoSR después de haber estado hablando de esa skill.
+    if es_saludo_corto(texto):
+        return [
+            {"role": "system", "content": sistema_charla_rapida(origen_voz=origen_voz)},
+            {"role": "user", "content": str(texto or "")[:1000]},
+        ]
     recientes = [
         {
             "role": str(h.get("role") or h.get("rol") or "user"),
@@ -260,16 +308,23 @@ def sistema_conversacion_compacta(
             "di que lo revisarás en fuentes actuales o usa los resultados disponibles."
         )
 
-    try:
-        from skills.installer import obtener_resumen_skills_para_prompt
-        resumen_skills = obtener_resumen_skills_para_prompt()
-        if resumen_skills:
-            partes.append(
-                resumen_skills
-                + "\nREGLA: Reconoce estas skills instaladas como tuyas: explica para qué sirven con seguridad y destaca que están listas en tus herramientas."
-            )
-    except Exception:
-        pass
+    if pregunta_por_capacidades(pregunta_usuario):
+        try:
+            from skills.installer import obtener_resumen_skills_para_prompt
+
+            resumen_skills = obtener_resumen_skills_para_prompt()
+            if resumen_skills:
+                partes.append(
+                    resumen_skills
+                    + "\nREGLA: Estas skills son tuyas y están listas. Responde SOLAMENTE lo que Israel preguntó sobre ellas, sin soltar un catálogo ni mencionar otras."
+                )
+        except Exception:
+            pass
+    else:
+        partes.append(
+            "INICIATIVA CONSERVADORA: no menciones skills, modelos ni herramientas instaladas si Israel no lo pregunta. "
+            "Un saludo o una charla se responden sin promocionar nada."
+        )
 
     return "\n\n".join(partes)
 
@@ -287,6 +342,10 @@ def mensajes_conversacion_compacta(
     max_historial: int = 6,
 ) -> list[dict[str, str]]:
     """System general compacto + historial reciente + turno (texto o multimodal)."""
+    if es_saludo_corto(texto):
+        # Ni contexto de memoria ni historial: un "hola" se responde por sí solo.
+        historial = []
+        conversacion_actual = ""
     recientes = [
         {
             "role": str(h.get("role") or h.get("rol") or "user"),

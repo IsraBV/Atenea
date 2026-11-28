@@ -17,6 +17,37 @@ def test_detecta_solo_charla_breve():
     assert not prompt_rapido.es_charla_rapida("x" * 200)
 
 
+def test_un_saludo_no_saca_el_tema_de_skills():
+    """Regresión: 'Hola, Tania.' soltaba TripoSR sin que nadie lo preguntara."""
+    for frase in (
+        "hola",
+        "Hola, Tania.",
+        "Hola, ¿cómo estás?",
+        "buenas noches, Atenea",
+    ):
+        assert prompt_rapido.es_saludo_corto(frase), frase
+        assert prompt_rapido.es_charla_rapida(frase), frase
+        assert not prompt_rapido.pregunta_por_capacidades(frase), frase
+        sistema = prompt_rapido.sistema_conversacion_compacta(
+            origen_voz=False, pregunta_usuario=frase
+        )
+        assert "SKILLS INSTALADAS" not in sistema, frase
+        assert "TripoSR" not in sistema, frase
+        assert "INICIATIVA CONSERVADORA" in sistema, frase
+
+
+def test_si_pregunta_por_una_skill_si_recibe_el_resumen():
+    frase = "Hola Atenea, ¿me puedes decir para qué es tu skill de TripoSR?"
+
+    assert prompt_rapido.pregunta_por_capacidades(frase)
+    sistema = prompt_rapido.sistema_conversacion_compacta(
+        origen_voz=False, pregunta_usuario=frase
+    )
+
+    assert "SKILLS INSTALADAS" in sistema
+    assert "Responde SOLAMENTE" in sistema
+
+
 def test_system_prompt_es_compacto_y_conserva_identidad():
     sistema = prompt_rapido.sistema_charla_rapida(origen_voz=True)
 
@@ -24,6 +55,7 @@ def test_system_prompt_es_compacto_y_conserva_identidad():
     assert "Atenea" in sistema
     assert "Israel" in sistema
     assert "No inventes fechas" in sistema
+    assert "No ofrezcas skills" in sistema
     assert "[emocion" in sistema
 
 
@@ -37,6 +69,22 @@ def test_mensajes_incluyen_ultimos_y_no_el_historial_largo():
     assert mensajes[0]["role"] == "system"
     assert mensajes[-1] == {"role": "user", "content": "felicita a carlos"}
     assert len(mensajes) == 5  # system + 3 recientes + turno actual
+
+
+def test_un_saludo_no_arrastra_historial_de_otras_skills():
+    mensajes = prompt_rapido.mensajes_charla_rapida(
+        "Hola, Tania.",
+        [
+            {"role": "user", "content": "¿para qué es tu skill de TripoSR?"},
+            {"role": "assistant", "content": "Es un modelo de reconstrucción 3D."},
+        ],
+        origen_voz=False,
+        conversacion_actual="Israel: ¿para qué es tu skill de TripoSR?",
+    )
+
+    assert len(mensajes) == 2
+    assert mensajes[-1] == {"role": "user", "content": "Hola, Tania."}
+    assert all("TripoSR" not in m["content"] for m in mensajes)
 
 
 def test_orquestador_usa_la_ruta_rapida_con_el_mismo_cliente(tmp_path):
@@ -169,6 +217,34 @@ def test_orquestador_compacta_preguntas_y_explicaciones(tmp_path):
     assert len(sistema) < 3000
     assert visto["max_tokens"] == 3500
     assert orq.metricas_llm_actuales()["tokens_por_segundo"] == 38.0
+
+
+def test_orquestador_no_inyecta_skills_en_un_saludo(tmp_path):
+    visto = {}
+
+    class Cerebro:
+        def _cliente_activo(self):
+            return SimpleNamespace(
+                config=SimpleNamespace(habilitado=True, max_tokens=3500, temperatura=0.7)
+            )
+
+        def _texto_respuesta_detalle(self, cliente, mensajes, temperatura, max_tokens, *, origen_voz=False):
+            visto["mensajes"] = mensajes
+            return {"texto": "Hola, Israel. ¿Qué onda?", "pensamiento": ""}
+
+    orq = Orquestador(
+        permisos=Permisos(Config(modo_estricto=False, internet_habilitado=False)),
+        auditoria=RegistroAuditoria(tmp_path / "a.jsonl"),
+        cerebro=Cerebro(),
+        ejecutor=lambda *_args, **_kwargs: "",
+        origen="api",
+    )
+
+    orq.responder_conversacion_compacta("Hola, Tania.", pregunta_usuario="Hola, Tania.")
+
+    sistema = visto["mensajes"][0]["content"]
+    assert "TripoSR" not in sistema
+    assert "SKILLS INSTALADAS" not in sistema
 
 
 def test_chat_de_pregunta_general_tambien_usa_prompt_compacto(tmp_path):
