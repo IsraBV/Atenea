@@ -10,9 +10,11 @@ este vigente. Al vencer el tiempo, el orbe vuelve a reaccionar solo.
 """
 from __future__ import annotations
 
+import functools
 import math
 import random
 import re
+import threading
 import time
 import unicodedata
 from typing import Any
@@ -60,7 +62,7 @@ _MAX_SEGUNDOS = 600
 _DURACION_REACCION = 8.5
 
 # Deriva autonoma ("aburrida"): movimiento libre tipo puntero, nunca a puntos fijos.
-_DERIVA_INACTIVIDAD = 8.0          # segundos sin orden del usuario para empezar a vagar
+_DERIVA_INACTIVIDAD = 2.5          # segundos sin orden del usuario para empezar a vagar
 _DERIVA_MARGEN = 0.06              # no se pega a los bordes de la pantalla
 _DERIVA_VEL = 0.030                # fraccion de pantalla por segundo
 _DERIVA_VEL_MIN = 0.012
@@ -77,6 +79,20 @@ _estado: dict[str, Any] = {"emocion": "", "inicio": 0.0, "segundos": 0}
 # llegado por el overlay en vez de por el chat del panel.
 _reaccion: dict[str, Any] = {"emocion": "serena", "inicio": 0.0}
 _version = 0
+
+# FastAPI atiende los GET en hilos del pool: panel, OBS y overlay consultan a la
+# vez. Un RLock evita perder incrementos de version_pos al derivar.
+_lock_estado = threading.RLock()
+
+
+def _sincronizado(fn: Any) -> Any:
+    @functools.wraps(fn)
+    def _envuelto(*args: Any, **kwargs: Any) -> Any:
+        with _lock_estado:
+            return fn(*args, **kwargs)
+
+    return _envuelto
+
 
 POSICIONES_ORBE: dict[str, dict[str, Any]] = {
     "arriba_izquierda": {"x": 0.0, "y": 0.0, "etiqueta": "arriba a la izquierda"},
@@ -280,6 +296,7 @@ def registrar_reaccion(emocion: str) -> None:
     _version += 1
 
 
+@_sincronizado
 def estado_para_panel() -> dict[str, Any]:
     """Estado completo que el panel consulta para pintar el orbe.
 
@@ -467,6 +484,7 @@ def tamano_en_texto(texto: str) -> int:
     return 0
 
 
+@_sincronizado
 def mover_esfera(
     posicion: str = "",
     *,
@@ -522,6 +540,7 @@ def mover_esfera(
     }
 
 
+@_sincronizado
 def obtener_coords_actuales() -> tuple[float, float]:
     """Devuelve las coordenadas relativas actuales (x_rel, y_rel) entre 0.0 y 1.0."""
     xr = _esfera.get("x_rel")
@@ -537,6 +556,7 @@ def obtener_coords_actuales() -> tuple[float, float]:
     return 1.0, 1.0
 
 
+@_sincronizado
 def mover_esfera_delta(
     dx: float,
     dy: float,
@@ -553,6 +573,7 @@ def mover_esfera_delta(
     return mover_esfera("", x_rel=nx, y_rel=ny, flotante=flotante)
 
 
+@_sincronizado
 def _resultado_esfera() -> dict[str, Any]:
     """Snapshot de posición/tamaño/visibilidad con el estado de deriva libre."""
     return {
@@ -567,6 +588,7 @@ def _resultado_esfera() -> dict[str, Any]:
     }
 
 
+@_sincronizado
 def registrar_interaccion_orbe() -> None:
     """El usuario mandó algo: pausa la deriva unos segundos para no pelear con él."""
     ahora = time.time()
@@ -580,6 +602,7 @@ def _velocidad_deriva_inicial() -> tuple[float, float]:
     return math.cos(angulo) * velocidad, math.sin(angulo) * velocidad
 
 
+@_sincronizado
 def activar_deriva_orbe(
     activo: bool = True, *, now: float | None = None
 ) -> dict[str, Any]:
@@ -610,6 +633,7 @@ def activar_deriva_orbe(
     return _resultado_esfera()
 
 
+@_sincronizado
 def avanzar_deriva_orbe(now: float | None = None) -> dict[str, Any]:
     """Mueve la esfera un paso pequeño y continuo, rebotando en los bordes.
 
@@ -942,6 +966,7 @@ def parsear_comando_movimiento_esfera(
     return None
 
 
+@_sincronizado
 def fijar_stream_overlay(activo: bool) -> bool:
     """Activa o desactiva la visibilidad de la esfera en el overlay de OBS (/overlay)."""
     global _version
@@ -959,6 +984,7 @@ def stream_overlay_activo() -> bool:
     return bool(_esfera.get("stream_activo", False))
 
 
+@_sincronizado
 def reiniciar_esfera() -> None:
     """Restaura la esfera flotante a su estado inicial (útil en pruebas)."""
     global _version

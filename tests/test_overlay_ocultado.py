@@ -380,3 +380,87 @@ def test_desacoplar_y_acoplar_esfera_con_dock() -> None:
 
     dock.close()
     esf.close()
+
+
+def test_sondeo_orbe_no_acumula_hilos(monkeypatch: Any) -> None:
+    """El tick rápido de deriva no debe lanzar un GET nuevo si el anterior sigue vivo."""
+    import threading
+    import time
+
+    ov = overlay_local.OverlayLocal()
+    ov._base = "http://127.0.0.1:0"
+    ov._root = object()
+    puerta = threading.Event()
+    llamadas: list[int] = []
+
+    def _api_get_lento(base: str, ruta: str, token: str) -> dict[str, Any] | None:
+        llamadas.append(1)
+        puerta.wait(2.0)
+        return None
+
+    monkeypatch.setattr(overlay_local, "_api_get", _api_get_lento)
+    ov._sondear_orbe("token")
+    ov._sondear_orbe("token")
+    assert llamadas == [1]
+    assert ov._orbe_fetch_activo is True
+
+    puerta.set()
+    limite = time.monotonic() + 2.0
+    while ov._orbe_fetch_activo and time.monotonic() < limite:
+        time.sleep(0.01)
+    assert ov._orbe_fetch_activo is False
+
+
+def test_aplicar_estado_orbe_no_repinta_emocion_igual() -> None:
+    ov = overlay_local.OverlayLocal()
+
+    class _DockFalso:
+        def __init__(self) -> None:
+            self.emociones: list[tuple[str, str]] = []
+            self.voz: list[tuple[bool, bool]] = []
+
+        def set_emocion_orbe(self, emo: str, color: str) -> None:
+            self.emociones.append((emo, color))
+
+        def set_voz_activa(self, habla: bool, grab: bool) -> None:
+            self.voz.append((habla, grab))
+
+    dock = _DockFalso()
+    ov._qt_dock = dock
+    estado: dict[str, Any] = {
+        "emocion": "serena",
+        "color": "#00e5ff",
+        "etiqueta": "Serena",
+        "duracion": 0,
+        "version_pos": 5,
+        "deriva": True,
+        "flotante": True,
+    }
+    ov._aplicar_estado_orbe(estado)
+    ov._aplicar_estado_orbe(dict(estado, version_pos=6))
+    assert dock.emociones == [("serena", "#00e5ff")]
+    assert len(dock.voz) == 2
+
+
+def test_deriva_no_corta_animacion_de_acople() -> None:
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+
+    from app.ui.overlay_dock import EsferaFlotanteQt
+
+    _app = QApplication.instance() or QApplication(["AteneaDerivaAcopleTest"])
+    esf = EsferaFlotanteQt(tamano_inicial=120)
+    esf.show()
+    esf.move(300, 200)
+    antes = esf.pos()
+    esf._dockeando = True
+    esf._anim_kind = "acople"
+
+    # Un sondeo de deriva llega justo cuando la esfera se está acoplando.
+    esf.mover_a_posicion("centro", x_rel=0.5, y_rel=0.5, animar=False)
+    assert esf.pos() == antes
+    esf._dockeando = False
+    esf._anim_kind = ""
+    esf.close()

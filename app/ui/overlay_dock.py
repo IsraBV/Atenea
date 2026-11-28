@@ -908,6 +908,7 @@ class EsferaFlotanteQt(QWidget):
         tamano_inicial: int = 144,
         al_abrir_app: Callable[[], None] | None = None,
         al_ocultar: Callable[[], None] | None = None,
+        al_acoplar: Callable[[], None] | None = None,
         al_cambiar_color: Callable[[str], None] | None = None,
         al_cambiar_posicion: Callable[[str, float, float], None] | None = None,
         al_cambiar_tamano: Callable[[int], None] | None = None,
@@ -915,6 +916,7 @@ class EsferaFlotanteQt(QWidget):
         super().__init__(None)
         self._al_abrir_app = al_abrir_app
         self._al_ocultar = al_ocultar
+        self._al_acoplar = al_acoplar
         self._al_cambiar_color = al_cambiar_color
         self._al_cambiar_posicion = al_cambiar_posicion
         self._al_cambiar_tamano = al_cambiar_tamano
@@ -929,6 +931,8 @@ class EsferaFlotanteQt(QWidget):
         self._movio_en_drag = False
         self._hover = False
         self._anim_pos: QPropertyAnimation | None = None
+        self._anim_kind: str = ""
+        self._acople_publicado: bool = False
         self._dock_ref: Any | None = None
         self._ultima_pos_valida: QPoint | None = None
         self._dockeando: bool = False
@@ -1005,6 +1009,11 @@ class EsferaFlotanteQt(QWidget):
         animar: bool = True,
     ) -> None:
         from core.estado_orbe import POSICIONES_ORBE, resolver_posicion
+
+        # Un sondeo de deriva no debe cortar el acople/desacople ni un arrastre:
+        # stop() no emite finished(), y eso dejaba _dockeando clavado en True.
+        if self._dockeando or self._arrastrando or self._anim_kind in ("acople", "desacople"):
+            return
 
         avail = self._pantalla_disponible()
         margin = 24
@@ -1096,13 +1105,27 @@ class EsferaFlotanteQt(QWidget):
         anim.setStartValue(start_pos)
         anim.setEndValue(target)
         anim.setEasingCurve(QEasingCurve.Type.OutBack)
+        anim.finished.connect(lambda: self._limpiar_anim("desacople"))
         anim.start()
         self._anim_pos = anim
+        self._anim_kind = "desacople"
+
+    def _limpiar_anim(self, kind: str) -> None:
+        if self._anim_kind == kind:
+            self._anim_kind = ""
+        if self._anim_pos is not None and self._anim_pos.state() != QPropertyAnimation.State.Running:
+            self._anim_pos = None
 
     def animar_acople_a_dock(self) -> None:
         if self._dockeando or not self.isVisible():
             return
         self._dockeando = True
+        self._anim_kind = "acople"
+        self._acople_publicado = False
+        # El servidor debe dejar de derivar ya, no 320 ms después al terminar.
+        if self._al_acoplar is not None:
+            self._al_acoplar()
+            self._acople_publicado = True
         reproducir_tono_suave("orbe_acoplar")
         if self._dock_ref is not None:
             self._dock_ref.resaltar_socket_magnetico(False)
@@ -1121,10 +1144,11 @@ class EsferaFlotanteQt(QWidget):
 
         def _finalizar_acople() -> None:
             self._dockeando = False
+            self._limpiar_anim("acople")
             self.hide()
             if self._dock_ref is not None:
                 self._dock_ref.marcar_orbe_acoplado(True)
-            if self._al_ocultar is not None:
+            if self._al_ocultar is not None and not self._acople_publicado:
                 self._al_ocultar()
 
         anim.finished.connect(_finalizar_acople)

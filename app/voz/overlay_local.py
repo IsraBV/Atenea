@@ -505,6 +505,9 @@ class OverlayLocal:
         self._esfera_flotante: Any = None
         self._version_pos_orbe: int = 0
         self._orbe_deriva: bool = False
+        # Un único sondeo en vuelo: a 90 ms se acumulaban hilos y se congelaba Qt.
+        self._orbe_fetch_activo: bool = False
+        self._orbe_visual_cache: tuple[str, str, str, int] | None = None
         self._hablando_api: bool = False
         self._habilitado_api: bool = True
         self._vision_subframe: Any = None
@@ -2058,9 +2061,9 @@ class OverlayLocal:
             token = self._token or _leer_token()
             if not token:
                 return
-            est = _api_post(self._base, "/orbe/estado", token, datos, timeout=3.0)
-            if isinstance(est, dict) and "version_pos" in est:
-                self._version_pos_orbe = int(est["version_pos"])
+            # No escribir version_pos desde aquí: compite con el sondeo GET y
+            # puede hacer que se omita o se reaplique un paso de la deriva.
+            _api_post(self._base, "/orbe/estado", token, datos, timeout=3.0)
 
         threading.Thread(target=_bg, daemon=True, name="atenea-ov-orbe-post").start()
 
@@ -2120,6 +2123,7 @@ class OverlayLocal:
         self._esfera_flotante = EsferaFlotanteQt(
             al_abrir_app=self._abrir_ventana_principal,
             al_ocultar=lambda: self._publicar_estado_orbe(flotante=False),
+            al_acoplar=lambda: self._publicar_estado_orbe(flotante=False),
             al_cambiar_color=lambda emo: self._publicar_estado_orbe(
                 emocion=emo, duracion=0 if emo == "automatico" else 60
             ),
@@ -2297,6 +2301,71 @@ class OverlayLocal:
             return
         self._run_tk()
 
+    def _aplicar_estado_orbe(self, e_dict: dict[str, Any]) -> None:
+        """Aplica un snapshot del orbe en el hilo de Qt, sin repintar de más."""
+        emo = str(e_dict.get("emocion") or "serena")
+        col = str(e_dict.get("color") or "")
+        etq = str(e_dict.get("etiqueta") or emo.title())
+        dur = int(e_dict.get("duracion") or 0)
+        habla_srv = bool(e_dict.get("hablando", False))
+        self._hablando_api = habla_srv
+        self._orbe_deriva = bool(e_dict.get("deriva", False))
+        ahora_o = time.time()
+        habla = habla_srv or bool(self._voz_activa) or ahora_o < float(self._fin_voz_activa)
+        grab = bool(self._grabando_voz)
+
+        # set_emocion y los stylesheet son caros: solo cuando cambian de verdad.
+        clave_visual = (emo, col, etq, dur)
+        if clave_visual != self._orbe_visual_cache:
+            self._orbe_visual_cache = clave_visual
+            if self._qt_dock is not None:
+                self._qt_dock.set_emocion_orbe(emo, col)
+            esf_visual = self._esfera_flotante
+            if esf_visual is not None:
+                esf_visual.set_emocion(emo, col, etq, dur)
+        if self._qt_dock is not None:
+            self._qt_dock.set_voz_activa(habla, grab)
+
+        esf = self._esfera_flotante
+        if esf is None:
+            return
+        esf.set_escuchando(grab)
+        esf.set_hablando(habla and not grab)
+
+        ver_pos = int(e_dict.get("version_pos") or 0)
+        if ver_pos == self._version_pos_orbe:
+            return
+        self._version_pos_orbe = ver_pos
+        esf.set_tamano_px(int(e_dict.get("tamano") or 144))
+        if bool(e_dict.get("flotante", False)):
+            if not esf.isVisible():
+                esf.mostrar_esfera()
+            # En deriva libre no reanimamos 420 ms en cada sondeo: se vería a saltos.
+            esf.mover_a_posicion(
+                str(e_dict.get("posicion") or ""),
+                e_dict.get("x_rel"),
+                e_dict.get("y_rel"),
+                animar=not bool(e_dict.get("deriva", False)),
+            )
+        else:
+            esf.ocultar_esfera()
+
+    def _sondear_orbe(self, token: str) -> None:
+        """Un solo GET /orbe/estado en vuelo; nunca acumula hilos ni trabajos en Qt."""
+        if self._orbe_fetch_activo:
+            return
+        self._orbe_fetch_activo = True
+
+        def _fetch() -> None:
+            try:
+                est = _api_get(self._base, "/orbe/estado", token)
+                if isinstance(est, dict) and self._root is not None:
+                    self._root.after(0, lambda e=est: self._aplicar_estado_orbe(e))
+            finally:
+                self._orbe_fetch_activo = False
+
+        threading.Thread(target=_fetch, daemon=True, name="atenea-ov-orbe").start()
+
     def _iniciar_hilos_y_loops(self, root: Any) -> None:
         # Iniciar escucha de tecla PTT global en Windows
         threading.Thread(target=self._loop_hotkey_ptt, daemon=True, name="atenea-overlay-ptt").start()
@@ -2316,63 +2385,13 @@ class OverlayLocal:
             if self._qt_dock is not None or self._esfera_flotante is not None:
                 token = self._token or _leer_token()
                 if token:
-                    def _fetch() -> None:
-                        est = _api_get(self._base, "/orbe/estado", token)
-                        if isinstance(est, dict) and self._root is not None:
-                            def _aplicar_orbe_qt(e_dict: dict[str, Any] = est) -> None:
-                                emo = str(e_dict.get("emocion") or "serena")
-                                col = str(e_dict.get("color") or "")
-                                etq = str(e_dict.get("etiqueta") or emo.title())
-                                dur = int(e_dict.get("duracion") or 0)
-                                habla_srv = bool(e_dict.get("hablando", False))
-                                self._hablando_api = habla_srv
-                                self._orbe_deriva = bool(e_dict.get("deriva", False))
-                                ahora_o = time.time()
-                                habla = (
-                                    habla_srv
-                                    or bool(self._voz_activa)
-                                    or (ahora_o < float(self._fin_voz_activa))
-                                )
-                                grab = bool(self._grabando_voz)
-
-                                if self._qt_dock is not None:
-                                    self._qt_dock.set_emocion_orbe(emo, col)
-                                    self._qt_dock.set_voz_activa(habla, grab)
-
-                                esf = self._esfera_flotante
-                                if esf is not None:
-                                    esf.set_emocion(emo, col, etq, dur)
-                                    esf.set_escuchando(grab)
-                                    esf.set_hablando(habla and not grab)
-
-                                    ver_pos = int(e_dict.get("version_pos") or 0)
-                                    if ver_pos != self._version_pos_orbe:
-                                        self._version_pos_orbe = ver_pos
-                                        tam_px = int(e_dict.get("tamano") or 144)
-                                        esf.set_tamano_px(tam_px)
-                                        flotante = bool(e_dict.get("flotante", False))
-                                        if flotante:
-                                            if not esf.isVisible():
-                                                esf.mostrar_esfera()
-                                            # En deriva libre no reanimamos 420 ms en cada
-                                            # sondeo: eso convertiría el paseo en saltos.
-                                            esf.mover_a_posicion(
-                                                str(e_dict.get("posicion") or ""),
-                                                e_dict.get("x_rel"),
-                                                e_dict.get("y_rel"),
-                                                animar=not bool(e_dict.get("deriva", False)),
-                                            )
-                                        else:
-                                            esf.ocultar_esfera()
-
-                            self._root.after(0, _aplicar_orbe_qt)
-                    threading.Thread(target=_fetch, daemon=True, name="atenea-ov-orbe").start()
+                    self._sondear_orbe(token)
             try:
-                root.after(90 if self._orbe_deriva else 180, tick_orbe)
+                root.after(160 if self._orbe_deriva else 180, tick_orbe)
             except Exception:
                 pass
 
-        root.after(90 if self._orbe_deriva else 180, tick_orbe)
+        root.after(160 if self._orbe_deriva else 180, tick_orbe)
 
         def tick_onda() -> None:
             if self._stop.is_set():

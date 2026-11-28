@@ -865,6 +865,28 @@ def test_deriva_arranca_sola_cuando_esta_aburrida():
     assert estado_orbe.obtener_coords_actuales() != (0.5, 0.5)
 
 
+def test_version_pos_no_se_pierde_con_sondeos_concurrentes():
+    """Panel, OBS y overlay consultan a la vez: ningún incremento debe perderse."""
+    import threading
+
+    estado_orbe.reiniciar_esfera()
+    estado_orbe.mover_esfera("centro")
+    inicial = int(estado_orbe._esfera["version_pos"])
+    barrera = threading.Barrier(8)
+
+    def _mover(i: int) -> None:
+        barrera.wait()
+        estado_orbe.mover_esfera("", x_rel=0.2 + i * 0.01, y_rel=0.4)
+
+    hilos = [threading.Thread(target=_mover, args=(i,)) for i in range(8)]
+    for h in hilos:
+        h.start()
+    for h in hilos:
+        h.join()
+
+    assert int(estado_orbe._esfera["version_pos"]) == inicial + 8
+
+
 def test_parar_la_deriva_no_se_reactiva_sola():
     estado_orbe.reiniciar_esfera()
     estado_orbe.mover_esfera("centro")
