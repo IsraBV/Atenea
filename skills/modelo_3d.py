@@ -181,6 +181,11 @@ def generar_modelo_3d(
         "visor_abierto": visor_ok,
         "mensaje": (
             f"Modelo 3D generado físicamente en '{ruta_salida}' ({tamano_bytes} bytes, "
-            f"{len(malla.vertices)} vértices). El visor 3D interactivo ha sido abierto en pantalla para girarlo e inspeccionarlo."
+            f"{len(malla.vertices)} vértices). "
+            + (
+                "El visor 3D interactivo se abrirá en pantalla para girarlo e inspeccionarlo."
+                if visor_ok
+                else "No pude pedirle a la ventana que abra el visor; el archivo está en Descargas."
+            )
         ),
     }

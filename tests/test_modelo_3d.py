@@ -131,43 +131,44 @@ def test_abrir_visor_envia_token_y_no_crea_widgets_en_worker(tmp_path, monkeypat
     assert headers.get("x-atenea-token") == "token-de-prueba"
 
 
-def test_visor_se_programa_en_el_hilo_gui(monkeypatch):
-    """solicitar_mostrar_modelo() encola la apertura si no estamos en la GUI."""
-    from PySide6.QtCore import QCoreApplication, QThread
-    from PySide6.QtWidgets import QApplication
+def test_mensaje_no_dice_visor_abierto_cuando_falla_el_aviso(tmp_path, monkeypatch):
+    import urllib.request
 
-    from app.ui import visor_3d
+    from PIL import Image as _Image
 
-    app = QApplication.instance() or QApplication([])
-    app.thread()
-    llamadas: list[str] = []
-    monkeypatch.setattr(
-        visor_3d, "mostrar_modelo_en_visor", lambda ruta: llamadas.append(ruta) or True
+    from skills import modelo_3d
+
+    monkeypatch.setattr("skills.modelo_3d.RUTA_DESCARGAS_DEFAULT", tmp_path)
+    img = _Image.new("RGBA", (8, 8), (0, 0, 0, 0))
+    img.putpixel((4, 4), (200, 100, 50, 255))
+    ruta_img = tmp_path / "fig.png"
+    img.save(ruta_img)
+
+    def falla(*_a, **_kw):
+        raise OSError("sin servidor")
+
+    monkeypatch.setattr(urllib.request, "urlopen", falla)
+
+    resultado = modelo_3d.generar_modelo_3d(
+        {"imagen": str(ruta_img), "nombre": "sin_visor", "abrir_visor": True}
     )
-    visor_3d._PUENTE_VISOR = None
 
-    # Desde el hilo GUI se ejecuta directo.
-    assert visor_3d.solicitar_mostrar_modelo("modelo.glb") is True
-    assert llamadas and llamadas[0].endswith("modelo.glb")
+    assert resultado["status"] == "completado"
+    assert resultado["visor_abierto"] is False
+    assert "se abrirá" not in resultado["mensaje"]
+    assert "Descargas" in resultado["mensaje"]
 
-    # Desde otro hilo solo se programa: nunca se crea el widget allí.
-    resultado: list[bool] = []
 
-    def worker():
-        resultado.append(visor_3d.solicitar_mostrar_modelo("otro.glb"))
+def test_solicitar_mostrar_modelo_sin_qt_deja_peticion(tmp_path, monkeypatch):
+    """Sin QApplication (proceso API) se deja el relevo, no se toca Qt."""
+    from app.ui import visor_3d
+    from core import visor_solicitud
 
-    import threading
+    destino = tmp_path / "visor_solicitud.json"
+    monkeypatch.setenv("ATENEA_VISOR_SOLICITUD", str(destino))
+    monkeypatch.setattr("app.ui.visor_3d.QCoreApplication.instance", lambda: None)
 
-    hilo = threading.Thread(target=worker)
-    hilo.start()
-    hilo.join(timeout=5)
-
-    assert resultado == [True]
-    assert visor_3d._PUENTE_VISOR.thread() is app.thread()
-    assert QThread.currentThread() is app.thread()
-    # No dejar un QObject vivo hasta el cierre del interprete: PySide6 puede
-    # fallar si se destruye despues del QApplication.
-    from PySide6.QtWidgets import QApplication as _QApplication
-
-    _QApplication.processEvents()
-    visor_3d._PUENTE_VISOR = None
+    assert visor_3d.solicitar_mostrar_modelo(tmp_path / "modelo.glb") is True
+    pendiente = visor_solicitud.leer()
+    assert pendiente is not None
+    assert pendiente["ruta"].endswith("modelo.glb")

@@ -547,11 +547,12 @@ def crear_app(
         if not ruta:
             ruta = str(Path(os.path.expanduser("~/Downloads/output.glb")).resolve())
         try:
-            from app.ui.visor_3d import solicitar_mostrar_modelo
+            from core import visor_solicitud
 
-            # El endpoint corre en un worker: nada de crear widgets aqui.
-            aceptado = solicitar_mostrar_modelo(ruta)
-            return {"ok": bool(aceptado), "ruta": ruta}
+            # La API corre en otro proceso sin Qt: dejar la peticion en disco y
+            # que la ventana nativa la abra en su hilo GUI.
+            identificador = visor_solicitud.solicitar(ruta)
+            return {"ok": True, "ruta": ruta, "id": identificador}
         except Exception as exc:
             logger.warning(f"No se pudo mostrar visor 3D: {exc}")
             return {"ok": False, "error": str(exc)}

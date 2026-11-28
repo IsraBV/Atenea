@@ -520,10 +520,13 @@ def solicitar_mostrar_modelo(ruta_glb: str | Path) -> bool:
     """
     global _PUENTE_VISOR
     app = QCoreApplication.instance()
-    if app is None:
-        logger.warning("Sin aplicacion Qt: no se puede abrir el visor 3D")
-        return False
     ruta = str(Path(ruta_glb).resolve())
+    if app is None:
+        # Proceso API: no hay Qt, se deja la peticion para la ventana nativa.
+        from core import visor_solicitud
+
+        visor_solicitud.solicitar(ruta)
+        return True
     if QThread.currentThread() is app.thread():
         return mostrar_modelo_en_visor(ruta)
     try:
@@ -537,3 +540,40 @@ def solicitar_mostrar_modelo(ruta_glb: str | Path) -> bool:
     except Exception as exc:
         logger.warning("No se pudo programar el visor 3D en el hilo GUI: %s", exc)
         return False
+
+
+_SONDEO_VISOR: Any = None
+_ULTIMO_ID_VISOR = ""
+
+
+def iniciar_sondeo_solicitudes(intervalo_ms: int = 700) -> bool:
+    """Arranca en el hilo GUI un sondeo de las peticiones que deja la API."""
+    global _SONDEO_VISOR, _ULTIMO_ID_VISOR
+    from PySide6.QtCore import QTimer
+
+    app = QCoreApplication.instance()
+    if app is None or QThread.currentThread() is not app.thread():
+        return False
+    if _SONDEO_VISOR is not None and _SONDEO_VISOR.isActive():
+        return True
+
+    def revisar() -> None:
+        global _ULTIMO_ID_VISOR
+        from core import visor_solicitud
+
+        dato = visor_solicitud.leer()
+        if not dato or str(dato.get("id")) == _ULTIMO_ID_VISOR:
+            return
+        _ULTIMO_ID_VISOR = str(dato["id"])
+        visor_solicitud.consumir(_ULTIMO_ID_VISOR)
+        try:
+            mostrar_modelo_en_visor(str(dato["ruta"]))
+        except Exception as exc:
+            logger.warning("No se pudo mostrar el modelo 3D solicitado: %s", exc)
+
+    temporizador = QTimer(app)
+    temporizador.setInterval(intervalo_ms)
+    temporizador.timeout.connect(revisar)
+    temporizador.start()
+    _SONDEO_VISOR = temporizador
+    return True
