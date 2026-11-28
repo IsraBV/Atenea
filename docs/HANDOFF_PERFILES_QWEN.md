@@ -1716,3 +1716,37 @@ cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
   texto/keyframe/monitor rojo no crean evidencia, captura fresca con monitor
   verde sí, y «dime tres ideas para ordenar mi escritorio» sigue siendo una
   pregunta normal. Suite completa en verde; manifiesto regenerado y verificado.
+
+### 9.42 Skill 3D sin congelamiento y detalles de la vista nativa
+
+- Israel reportó que la app se congeló al pedirle usar la skill de modelado 3D.
+  La ruta pasa por `/confirmar` → orquestador → `generar_modelo_3d`, y el
+  congelamiento ocurría al abrir el visor: `abrir_visor_3d_local()` hacía un POST
+  a `/visor-3d/mostrar` **sin la cabecera `X-Atenea-Token`**, el endpoint exigía
+  token (401) y el código caía en un fallback que creaba `QWebEngineView` desde
+  el worker de FastAPI. Qt desde un hilo no-GUI es el deadlock.
+- `skills\modelo_3d.py`: el POST ahora envía el token local (o `ATENEA_TOKEN`) y
+  **se eliminó el fallback que creaba widgets**. Si el aviso falla, solo se
+  registra y se devuelve `False`.
+- `app\ui\visor_3d.py`: nuevo `solicitar_mostrar_modelo()` usa `PuenteHilos`
+  (`QueuedConnection`) y mueve el puente al hilo GUI antes de encolar, así que
+  el visor se abre en el hilo correcto tanto desde la UI como desde el worker.
+  `api\local_server.py` usa este helper en lugar de `QTimer.singleShot` dentro
+  del worker (ese timer no tiene event loop en ese hilo y nunca disparaba).
+- Regresiones: el POST lleva la cabecera correcta y no toca Qt; la solicitud
+  desde otro hilo se programa en el hilo GUI. La malla sigue tardando ~1,2 s
+  localmente; eso no es el congelamiento.
+- Cambios **locales** en `app\ui\chat_view.py` (archivo excluido de commits):
+  - Editar y enviar ya se refleja al instante. Se añadió `_gen_recarga`: cada
+    `abrir_chat()` incrementa la generación y `_aplicar_mensajes_si_actual()`
+    descarta recargas viejas (la del `retroceder` podía llegar después y
+    sobrescribir el texto editado). La recarga ahora ocurre también en la rama
+    `pendiente_confirmacion` y en `_respuesta_error()`.
+  - Las burbujas van alineadas: «Tú» a la derecha, «Atenea» a la izquierda, con
+    ancho máximo del 78 % para no encimarse.
+  - Se quitó el título repetido arriba del chat (ya está en la lista lateral).
+  - `Mayús+Enter` duplica la altura de la caja solo al pulsarlo; `Enter` al
+    enviar la restaura. El placeholder es únicamente «Escribe a Atenea».
+- Regresiones nuevas en `tests\test_chat_ui_detalles.py`, `test_modelo_3d.py`,
+  `test_ventana_nativa.py` y `test_chat_imagen_pegar.py`. Suite completa en verde
+  (incluye la estabilidad de cierre de Qt al destruir los widgets de prueba).
