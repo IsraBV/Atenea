@@ -799,23 +799,23 @@ def test_se_puede_detener_la_deriva_libre():
 
 
 def test_orden_vaga_no_elige_posicion_fija():
-    """«mueve tu esfera» sin dirección ya no cae en una esquina ni en el centro."""
+    """«mueve tu esfera» sin dirección se desplaza libremente tipo puntero sin vagar sola."""
     cmd = estado_orbe.parsear_comando_movimiento_esfera("mueve tu esfera", aplicar=False)
     assert cmd is not None
-    assert cmd["tipo"] == "libre"
-    assert cmd["deriva"] is True
+    assert cmd["tipo"] == "delta"
+    assert cmd["dx"] != 0.0 or cmd["dy"] != 0.0
 
     cerebro = CerebroReglas()
     prop = cerebro.interpretar("mueve tu esfera")
     assert prop is not None
     assert prop.accion == "control_orbe"
-    assert prop.parametros.get("deriva") is True
+    assert "dx" in prop.parametros or "dy" in prop.parametros
 
     estado_orbe.reiniciar_esfera()
     estado_orbe.mover_esfera("centro")
     mensaje = control_orbe(validar("control_orbe", prop.parametros), Permisos(Config()))
-    assert "libremente" in mensaje
-    assert estado_orbe._esfera["deriva"] is True
+    assert "Listo" in mensaje
+    assert estado_orbe._esfera["deriva"] is False
     assert estado_orbe._esfera["posicion"] == "libre"
 
 

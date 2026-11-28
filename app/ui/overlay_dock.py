@@ -1032,21 +1032,31 @@ class EsferaFlotanteQt(QWidget):
         dest_x = int(avail.x() + margin + usable_w * rx)
         dest_y = int(avail.y() + margin + usable_h * ry)
         destino = QPoint(dest_x, dest_y)
+        curr = self.pos()
+        dist = math.hypot(destino.x() - curr.x(), destino.y() - curr.y())
+        if dist < 3:
+            return
 
         if self._anim_pos is not None:
             self._anim_pos.stop()
             self._anim_pos = None
 
-        if animar and self.isVisible() and self.pos() != destino:
+        if animar and self.isVisible():
+            # Movimiento dinámico y suave tipo puntero: entre 260ms y 520ms según distancia
+            dur = int(max(260, min(520, 200 + dist * 0.30)))
             anim = QPropertyAnimation(self, b"pos", self)
-            anim.setDuration(420)
-            anim.setStartValue(self.pos())
+            anim.setDuration(dur)
+            anim.setStartValue(curr)
             anim.setEndValue(destino)
             anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+            anim.finished.connect(self._limpiar_anim_pos)
             anim.start()
             self._anim_pos = anim
         else:
             self.move(destino)
+
+    def _limpiar_anim_pos(self) -> None:
+        self._anim_pos = None
 
     def set_emocion(self, emocion: str, color: str = "", etiqueta: str = "", duracion: int = 0) -> None:
         cambio = emocion != self._emocion or (color and color != self._color_hex)

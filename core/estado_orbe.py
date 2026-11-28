@@ -120,7 +120,7 @@ _esfera: dict[str, Any] = {
     "version_pos": 0,
     "stream_activo": False,
     "deriva": False,
-    "deriva_automatica": True,
+    "deriva_automatica": False,
     "vel_x": 0.0,
     "vel_y": 0.0,
     "ultima_interaccion": time.time(),
@@ -647,8 +647,8 @@ def avanzar_deriva_orbe(now: float | None = None) -> dict[str, Any]:
         return _resultado_esfera()
 
     if not bool(_esfera.get("deriva")):
-        # El usuario puede haber dicho «para de moverte libremente»: no reanimar.
-        if not bool(_esfera.get("deriva_automatica", True)):
+        # La esfera no vaga sola de forma automática por inactividad.
+        if not bool(_esfera.get("deriva_automatica", False)):
             return _resultado_esfera()
         if ahora - float(_esfera.get("ultima_interaccion") or 0.0) < _DERIVA_INACTIVIDAD:
             return _resultado_esfera()
@@ -864,7 +864,7 @@ def parsear_comando_movimiento_esfera(
     # Si tiene modificadores de delta ("un poco", "más"), se trata como movimiento relativo de cursor.
     es_delta_relativo = bool(re.search(r"\b(?:un\s+poco|poquito|tantito|m[aá]s|otro\s+poco|leve|ligero)\b", t))
     pos_nom = posicion_en_texto(t)
-    if pos_nom in POSICIONES_ORBE and not es_delta_relativo and pos_nom not in ("centro_derecha", "centro_izquierda"):
+    if pos_nom in ("arriba_derecha", "arriba_izquierda", "abajo_derecha", "abajo_izquierda") and not es_delta_relativo:
         res = mover_esfera(pos_nom, flotante=True) if aplicar else {"posicion": pos_nom, "flotante": True}
         etq = POSICIONES_ORBE[pos_nom]["etiqueta"]
         return {
@@ -939,14 +939,20 @@ def parsear_comando_movimiento_esfera(
         dx = -paso
         desc_dir = "a la izquierda"
     elif tiene_sujeto and (verbo_mover or es_movimiento_reflexivo):
-        # Sin dirección concreta ya no salta a un punto fijo: entra en deriva libre.
-        res = activar_deriva_orbe(True) if aplicar else {"deriva": True, "flotante": True}
+        # Mover libremente tipo puntero a una nueva posición sin activar deriva continua
+        cur_x, cur_y = obtener_coords_actuales()
+        sign_x = -1 if cur_x > 0.6 else (1 if cur_x < 0.4 else random.choice([-1, 1]))
+        sign_y = -1 if cur_y > 0.6 else (1 if cur_y < 0.4 else random.choice([-1, 1]))
+        dx = round(sign_x * random.uniform(0.12, 0.22), 3)
+        dy = round(sign_y * random.uniform(0.12, 0.22), 3)
+        res = mover_esfera_delta(dx, dy, flotante=True) if aplicar else {"dx": dx, "dy": dy, "flotante": True}
         return {
             "ok": True,
             "accion": "orbe_mover",
-            "tipo": "libre",
-            "deriva": True,
-            "mensaje": "Listo, me muevo libremente por el escritorio como un puntero.",
+            "tipo": "delta",
+            "dx": dx,
+            "dy": dy,
+            "mensaje": "Listo, muevo mi esfera a una nueva posición.",
             "estado": res,
         }
 
@@ -998,7 +1004,7 @@ def reiniciar_esfera() -> None:
             "version_pos": 0,
             "stream_activo": False,
             "deriva": False,
-            "deriva_automatica": True,
+            "deriva_automatica": False,
             "vel_x": 0.0,
             "vel_y": 0.0,
             "ultima_interaccion": time.time(),

@@ -291,9 +291,6 @@ class VentanaAtenea:
             btn.setText("" if self._sidebar_colapsado else nombre)
             btn.setToolTip(nombre if self._sidebar_colapsado else "")
 
-        if self._modo_juego_activo:
-            self.sidebar.setFixedWidth(ancho_destino)
-            return
         anim = QPropertyAnimation(self.sidebar, b"minimumWidth", self.sidebar)
         anim2 = QPropertyAnimation(self.sidebar, b"maximumWidth", self.sidebar)
         for a in (anim, anim2):
@@ -561,12 +558,6 @@ class VentanaAtenea:
             if tecla != self._atajo_mic_actual:
                 self._atajo_mic_actual = tecla
                 self._enlazar_atajo_mic(tecla)
-
-        if self._ciclo_estado % 2 == 0 and not self.vista_chat._enviando:
-            try:
-                self.vista_chat.sincronizar_chat_activo()
-            except Exception:
-                pass
 
     def _enlazar_atajo_mic(self, tecla: str) -> None:
         if self._shortcut_mic is not None:

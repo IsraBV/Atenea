@@ -489,8 +489,6 @@ def crear_app(
         """Estado vigente del orbe (color, habla, posición y tamaño flotante)."""
         from core import estado_orbe
 
-        # Cada sondeo avanza un paso pequeño de la deriva "aburrida".
-        estado_orbe.avanzar_deriva_orbe()
         est = estado_orbe.estado_para_panel()
         hablando = False
         try:
