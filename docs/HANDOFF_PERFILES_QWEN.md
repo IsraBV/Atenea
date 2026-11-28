@@ -1783,3 +1783,40 @@ cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
 - Regresiones nuevas: `tests\test_visor_solicitud.py` y
   `test_mensaje_no_dice_visor_abierto_cuando_falla_el_aviso`. Suite completa en
   verde en ejecuciones repetidas; manifiesto regenerado y verificado.
+
+### 9.44 Autoverificación y reparación local de cualquier acción
+
+- Israel pidió que Atenea **compruebe por su cuenta** lo que dice haber hecho
+  (no solo en la skill 3D): si afirma que dejó un archivo en Descargas, debe
+  ver que exista; si no, decir que algo salió mal, investigar con evidencia
+  local y arreglarlo. Alcance elegido: **reparación en ejecución**. Nada de editar
+  código, reiniciar ni tocar Discord/voz.
+- `core\autoverificacion.py` (nuevo) se engancha en el único punto de ejecución
+  (`core\orchestrator.py`, justo tras `self.ejecutor(...)`):
+  - extrae rutas de campos conocidos (`ruta_archivo`, `destino`, …) y de frases
+    como «Guardado en: …» y comprueba que existan y no estén vacías;
+  - valida flags (`status`, `ok`, `guardado`) y, si `visor_abierto` es cierto,
+    exige constancia de la ventana nativa (hasta 2 s);
+  - si algo falla, diagnostica con el error de la skill, últimas líneas de
+    `servidor.err.log` y entradas de auditoría, y deduce una causa heurística
+    (dependencia, permisos, ruta, Qt, servicio local, espacio);
+  - repara solo acciones idempotentes/seguras (`REPARABLES`): normaliza rutas,
+    revalida parámetros y repite la acción **una sola vez**; para el visor
+    reenvía la petición por `core\visor_solicitud.py` sin regenerar la malla.
+    Nunca reintenta N3, terminal, instalaciones, skills dinámicas ni voz.
+- Si no puede reparar, el mensaje al usuario es «Algo salió mal: … + causa +
+  No pude arreglarlo automáticamente». Si repara, lo dice. `Resultado` incluye
+  `verificacion` con hallazgos, diagnóstico, reparación y reintentos.
+- `core\visor_solicitud.py`: nueva constancia atómica
+  (`visor_ultimo.json`, override `ATENEA_VISOR_APERTURA`) que escribe la GUI en
+  `mostrar_modelo_en_visor()`. Es la prueba entre procesos de que el visor se
+  abrió de verdad.
+- `api\local_server.py`: `GET /autoverificacion/estado` expone los últimos
+  informes (con token local) para inspección.
+- `tests\test_autoverificacion.py`: 10 regresiones (artefacto presente, ausente,
+  vacío, reintento exitoso vía orquestador, acciones no reparables, reparación
+  del visor por relevo, mensaje honesto, sin artefactos, diagnóstico de
+  dependencia e informes inspeccionables).
+- `tests\conftest.py`: cierre de ventanas/timers de Qt al terminar la sesión;
+  estabiliza el `EXIT=-1073740791` intermitente al apagar PySide6 en Windows.
+- Suite completa en verde en ejecuciones repetidas; manifiesto regenerado.
