@@ -9,7 +9,7 @@ import os
 import sqlite3
 import threading
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -17,8 +17,24 @@ DIR_DATOS = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Atenea"
 RUTA_POR_DEFECTO = DIR_DATOS / "chats.db"
 
 
+_ULTIMO_AHORA = ""
+_BLOQUEO_AHORA = threading.Lock()
+
+
 def _ahora() -> str:
-    return datetime.now(UTC).isoformat()
+    """Marca de tiempo estrictamente creciente.
+
+    El reloj de Windows puede repetir la misma marca durante varias inserciones
+    rapidas; como el historial ordena por ``creado``, eso dejaba los ultimos
+    mensajes en orden aleatorio (desempataba por id, que es un UUID).
+    """
+    global _ULTIMO_AHORA
+    with _BLOQUEO_AHORA:
+        actual = datetime.now(UTC).isoformat()
+        if actual <= _ULTIMO_AHORA:
+            actual = (datetime.fromisoformat(_ULTIMO_AHORA) + timedelta(microseconds=1)).isoformat()
+        _ULTIMO_AHORA = actual
+        return actual
 
 
 def _id() -> str:
