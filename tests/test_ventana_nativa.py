@@ -174,11 +174,9 @@ def test_splash_esfera_buscador_modo_juego_y_markdown_funcionan(monkeypatch) -> 
             ventana.vista_chat.aplicar_mensajes([
                 {"rol": "assistant", "texto": contenido, "id": "m1", "creado": "", "meta": {"tps": 32.1}}
             ])
-            burbujas = [
-                ventana.vista_chat._lay_msgs.itemAt(i).widget()
-                for i in range(ventana.vista_chat._lay_msgs.count())
-            ]
-            b = next((w for w in burbujas if isinstance(w, chat_view.MessageBubbleWidget)), None)
+            # Cada burbuja va dentro de un contenedor alineado a izquierda/derecha.
+            burbujas = ventana.vista_chat._cont_msgs.findChildren(chat_view.MessageBubbleWidget)
+            b = burbujas[0] if burbujas else None
             estado["texto_original"] = b.texto_original if b else ""
 
             ventana._alternar_esfera()
