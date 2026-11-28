@@ -1750,3 +1750,36 @@ cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
 - Regresiones nuevas en `tests\test_chat_ui_detalles.py`, `test_modelo_3d.py`,
   `test_ventana_nativa.py` y `test_chat_imagen_pegar.py`. Suite completa en verde
   (incluye la estabilidad de cierre de Qt al destruir los widgets de prueba).
+
+### 9.43 Relevo del visor 3D entre la API y la ventana nativa
+
+- Israel volvió a pedir el modelado (20:23 UTC). La bitácora marca
+  `generar_modelo_3d / pendiente_confirmacion` y `output.glb` se generó en
+  Descargas (127 KB, 02:23:06 p. m.), pero `servidor.err.log` decía
+  «Sin aplicacion Qt: no se puede abrir el visor 3D». La API corre en **otro
+  proceso** (`pythonw -m api.local_server`) y no tiene `QApplication`, así que
+  el helper encolado tampoco podía crear la ventana. El modelo se hizo; el visor
+  no.
+- `core\visor_solicitud.py` (nuevo): la API escribe `%LOCALAPPDATA%\Atenea\
+  visor_solicitud.json` de forma atómica con `id`, `ruta` y `t`. La ventana lo
+  lee y lo consume solo si sigue siendo el mismo `id`.
+- `api\local_server.py`: `/visor-3d/mostrar` ahora deja la petición en disco y
+  responde `{"ok": true, "ruta", "id"}`; ya no intenta crear widgets ni timers
+  de Qt dentro del worker.
+- `app\ui\visor_3d.py`: `solicitar_mostrar_modelo()` sin `QApplication`
+  deja la petición en disco; con GUI la encola como antes. Nuevo
+  `iniciar_sondeo_solicitudes()` (QTimer de 700 ms en el hilo GUI) abre el visor
+  cuando aparece una petición nueva. **El enganche está en
+  `app\ui\main_window.py`, que se deja como cambio local fuera de commits
+  según la regla de archivos excluidos.** Si se commitea solo el núcleo, ese
+  enganche debe aplicarse aparte para que el visor se abra.
+- `skills\modelo_3d.py`: el mensaje ya no afirma «ha sido abierto» cuando el
+  aviso falla; dice «se abrirá» si se encoló, o que el archivo quedó en
+  Descargas si no.
+- `memory\chat_store.py`: `creado` ahora es estrictamente creciente. El reloj
+  de Windows repetía la misma marca en inserciones rápidas y `listar_mensajes`
+  desempataba por `id` (UUID), dejando los últimos mensajes en orden aleatorio;
+  era una falla intermitente de `test_chat_store_devuelve_los_ultimos_mensajes_en_orden`.
+- Regresiones nuevas: `tests\test_visor_solicitud.py` y
+  `test_mensaje_no_dice_visor_abierto_cuando_falla_el_aviso`. Suite completa en
+  verde en ejecuciones repetidas; manifiesto regenerado y verificado.
