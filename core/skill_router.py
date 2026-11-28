@@ -67,10 +67,20 @@ def enrutar_intencion_skill(
     # 2. Buscar coincidencias con los nombres o capacidades de skills instaladas
     for nombre_skill, meta in skills_map.items():
         nombre_clean = nombre_skill.lower().replace("_", " ").replace("-", " ")
+        triggers = meta.get("triggers", []) if isinstance(meta, dict) else []
+        tipo_entrada = meta.get("tipo_entrada", "texto") if isinstance(meta, dict) else "texto"
+
+        entrada_skill = entrada_principal
+        if tipo_entrada == "imagen" and imagenes:
+            entrada_skill = imagenes[0]
+        elif tipo_entrada == "archivo" and archivos:
+            entrada_skill = archivos[0]
+
         menciona_nombre = (
             nombre_clean in t_limpio
             or nombre_skill.lower() in t_limpio
             or (nombre_clean.split()[0] in t_limpio and len(nombre_clean.split()[0]) > 4)
+            or any(trig.lower() in t_limpio for trig in triggers)
         )
 
         if menciona_nombre or (pide_probar_skill and len(skills_map) == 1):
@@ -79,7 +89,7 @@ def enrutar_intencion_skill(
                 return Propuesta(
                     accion="generar_modelo_3d",
                     parametros={
-                        "imagen": entrada_principal,
+                        "imagen": entrada_skill,
                         "nombre": "output",
                         "formato": "glb",
                         "abrir_visor": True,
@@ -92,7 +102,7 @@ def enrutar_intencion_skill(
                 accion="ejecutar_skill",
                 parametros={
                     "skill": nombre_skill,
-                    "entrada": entrada_principal,
+                    "entrada": entrada_skill,
                     "parametros": {},
                     "abrir_resultado": True,
                 },

@@ -85,6 +85,8 @@ def test_instalacion_skill_local(monkeypatch, tmp_path):
     assert dir_creado.is_dir()
     assert (dir_creado / "SKILL.md").exists()
     assert (dir_creado / "scripts" / "tool_helper.py").exists()
+    assert (dir_creado / "adapter.py").exists()
+    assert len(resultado.get("puntos_de_integracion_editados", [])) >= 3
 
     # Verificar manifest.json
     assert test_manifest_path.exists()
@@ -92,6 +94,8 @@ def test_instalacion_skill_local(monkeypatch, tmp_path):
         data = json.load(f)
     assert "awesome_skill" in data["skills"]
     assert data["skills"]["awesome_skill"]["categoria"] == "testing"
+    assert "triggers" in data["skills"]["awesome_skill"]
+    assert "tipo_entrada" in data["skills"]["awesome_skill"]
 
     # Listar skills instaladas
     listado = listar_skills_instaladas()

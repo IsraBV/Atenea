@@ -72,6 +72,51 @@ def ejecutar_skill(
                 "mensaje": f"La skill '{nombre_skill}' no se encuentra instalada en el sistema. Puedes pedírmela pasando el enlace de su repositorio.",
             }
 
+    # 2.5. Si existe adapter.py generado, ejecutarlo prioritariamente
+    ruta_adaptador = dir_skill / "adapter.py"
+    if ruta_adaptador.is_file():
+        args_cmd = [
+            sys.executable,
+            str(ruta_adaptador),
+            "--entrada",
+            str(entrada),
+            "--params",
+            json.dumps(params, ensure_ascii=False),
+        ]
+        try:
+            proc = subprocess.run(
+                args_cmd,
+                cwd=str(dir_skill),
+                capture_output=True,
+                text=True,
+                timeout=120,
+                check=False,
+            )
+            salida_raw = proc.stdout.strip()
+            if proc.returncode == 0 and salida_raw:
+                try:
+                    res_json = json.loads(salida_raw)
+                    if isinstance(res_json, dict) and "status" in res_json:
+                        return res_json
+                except Exception:
+                    pass
+                return {
+                    "status": "completado",
+                    "skill": nombre_skill,
+                    "salida": salida_raw,
+                    "mensaje": f"Skill '{nombre_skill}' ejecutada con éxito mediante su adaptador.",
+                }
+            elif proc.returncode != 0:
+                err = proc.stderr.strip() or salida_raw
+                return {
+                    "status": "error",
+                    "skill": nombre_skill,
+                    "error": err[:400],
+                    "mensaje": f"Error al ejecutar la skill '{nombre_skill}' con su adaptador: {err[:300]}",
+                }
+        except Exception as exc:
+            logger.warning(f"Error invocando adapter.py para {nombre_skill}: {exc}")
+
     # 3. Identificar script ejecutable
     scripts_dir = dir_skill / "scripts"
     candidatos_py = []

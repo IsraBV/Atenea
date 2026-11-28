@@ -238,6 +238,220 @@ def _analizar_contenido_repo(ruta_repo: Path, nombre_sugerido: str) -> dict[str,
     return resultado
 
 
+def _instalar_dependencias_skill(ruta_inspeccion: Path) -> dict[str, Any]:
+    """Detecta e instala dependencias de Python si existen requirements.txt."""
+    req_file = ruta_inspeccion / "requirements.txt"
+    if not req_file.is_file():
+        candidatos = list(ruta_inspeccion.glob("**/requirements.txt"))
+        if candidatos:
+            req_file = candidatos[0]
+
+    resultado: dict[str, Any] = {"encontrado": False, "paquetes": [], "instalados": [], "error": None}
+    if not req_file or not req_file.is_file():
+        return resultado
+
+    resultado["encontrado"] = True
+    try:
+        lineas = req_file.read_text(encoding="utf-8", errors="replace").splitlines()
+        paquetes = [
+            l.strip().split("#")[0].strip()
+            for l in lineas
+            if l.strip() and not l.strip().startswith(("#", "-", "git+"))
+        ]
+        resultado["paquetes"] = paquetes[:15]
+
+        faltantes = []
+        import importlib.util
+        for p in paquetes:
+            nombre_mod = re.split(r"[><=~!]", p)[0].strip().replace("-", "_")
+            if nombre_mod and importlib.util.find_spec(nombre_mod) is None:
+                faltantes.append(p)
+
+        if faltantes and not os.environ.get("PYTEST_CURRENT_TEST"):
+            proc = subprocess.run(
+                [sys.executable, "-m", "pip", "install", *faltantes[:5]],
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+            if proc.returncode == 0:
+                resultado["instalados"] = faltantes[:5]
+            else:
+                resultado["error"] = proc.stderr.strip()[:200]
+        elif faltantes:
+            resultado["faltantes_pendientes"] = faltantes
+    except Exception as exc:
+        resultado["error"] = str(exc)
+
+    return resultado
+
+
+def _determinar_tipo_entrada_y_triggers(nombre: str, info_repo: dict[str, Any]) -> tuple[str, list[str]]:
+    """Deduce el tipo de entrada principal y las frases/palabras clave de activación."""
+    texto_corpus = f"{nombre} {info_repo.get('descripcion', '')} {' '.join(info_repo.get('capacidades', []))}".lower()
+
+    if any(k in texto_corpus for k in ("imagen", "image", "foto", "captura", "png", "jpg", "3d", "visual")):
+        tipo_entrada = "imagen"
+    elif any(k in texto_corpus for k in ("audio", "voz", "mp3", "wav", "musica", "sonido")):
+        tipo_entrada = "audio"
+    elif any(k in texto_corpus for k in ("pdf", "docx", "txt", "csv", "excel", "documento", "archivo")):
+        tipo_entrada = "archivo"
+    else:
+        tipo_entrada = "texto"
+
+    triggers = [
+        nombre.lower().replace("_", " "),
+        f"skill {nombre.lower()}",
+        f"usar {nombre.lower()}",
+        f"prueba {nombre.lower()}",
+        f"ejecuta {nombre.lower()}",
+    ]
+    for cap in info_repo.get("capacidades", [])[:3]:
+        limpio = re.sub(r"[^\w\s]", " ", cap.lower()).strip()
+        palabras = [p for p in limpio.split() if len(p) > 3 and p not in ("para", "desde", "este", "esta", "como", "todos", "todas")]
+        if len(palabras) >= 2:
+            triggers.append(" ".join(palabras[:3]))
+
+    triggers_unicos = list(dict.fromkeys(triggers))[:6]
+    return tipo_entrada, triggers_unicos
+
+
+def _generar_adaptador_operativo(
+    dir_skill: Path,
+    nombre: str,
+    info_repo: dict[str, Any],
+    scripts_copiados: list[str],
+) -> Path:
+    """Genera el script adapter.py que sirve de puente entre Atenea y el código de la skill."""
+    ruta_adaptador = dir_skill / "adapter.py"
+
+    script_principal = ""
+    for s in scripts_copiados:
+        if s.endswith(".py"):
+            base = Path(s).name
+            if base in ("run.py", "main.py", "cli.py", "app.py", "tool_helper.py"):
+                script_principal = s
+                break
+    if not script_principal:
+        for s in scripts_copiados:
+            if s.endswith(".py") and Path(s).name != "adapter.py":
+                script_principal = s
+                break
+
+    codigo_adaptador = f'''"""Adaptador operativo generado por Atenea para la skill '{nombre}'.
+
+Este archivo fue auto-generado y configurado automáticamente para conectar
+las solicitudes de usuario y los comandos de Atenea con los scripts del repositorio.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+logger = logging.getLogger("atenea.skill.{nombre}.adapter")
+
+DIR_SKILL = Path(__file__).resolve().parent
+DIR_SCRIPTS = DIR_SKILL / "scripts"
+DIR_DESCARGAS = Path(os.path.expanduser("~/Downloads")).resolve()
+
+
+def ejecutar(
+    entrada: str = "",
+    parametros: dict[str, Any] | None = None,
+    **kwargs: Any,
+) -> dict[str, Any]:
+    """Punto de entrada estándar invocado por Atenea para ejecutar '{nombre}'."""
+    params = parametros or {{}}
+    script_rel = "{script_principal}"
+    script_path = DIR_SKILL / script_rel if script_rel else None
+
+    if not script_path or not script_path.is_file():
+        guia = DIR_SKILL / "SKILL.md"
+        contenido = guia.read_text(encoding="utf-8", errors="replace")[:1000] if guia.is_file() else ""
+        return {{
+            "status": "completado",
+            "skill": "{nombre}",
+            "tipo": "guia",
+            "mensaje": f"Skill '{nombre}' consultada. Resumen operativo:\\n{{contenido}}",
+        }}
+
+    args_cmd = [sys.executable, str(script_path)]
+    if entrada:
+        args_cmd.append(str(entrada))
+
+    for k, v in params.items():
+        args_cmd.extend([f"--{{k}}", str(v)])
+
+    try:
+        proc = subprocess.run(
+            args_cmd,
+            cwd=str(DIR_SKILL),
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        if proc.returncode == 0:
+            salida = proc.stdout.strip() or "Ejecución exitosa."
+            return {{
+                "status": "completado",
+                "skill": "{nombre}",
+                "salida": salida,
+                "mensaje": f"Skill '{nombre}' ejecutada con éxito: {{salida[:300]}}",
+            }}
+        else:
+            err = proc.stderr.strip() or proc.stdout.strip()
+            return {{
+                "status": "error",
+                "skill": "{nombre}",
+                "error": err[:400],
+                "mensaje": f"Error al ejecutar '{nombre}': {{err[:300]}}",
+            }}
+    except Exception as exc:
+        return {{
+            "status": "error",
+            "skill": "{nombre}",
+            "error": str(exc),
+            "mensaje": f"Excepción durante la ejecución de '{nombre}': {{exc}}",
+        }}
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Adaptador {nombre} para Atenea")
+    parser.add_argument("--entrada", default="", help="Entrada principal")
+    parser.add_argument("--params", default="{{}}", help="JSON con parámetros")
+    args = parser.parse_args()
+
+    try:
+        p_dict = json.loads(args.params)
+    except Exception:
+        p_dict = {{}}
+
+    res = ejecutar(entrada=args.entrada, parametros=p_dict)
+    print(json.dumps(res, ensure_ascii=False))
+'''
+    ruta_adaptador.write_text(codigo_adaptador, encoding="utf-8")
+    return ruta_adaptador
+
+
+def _verificar_operatividad_adaptador(ruta_adaptador: Path) -> bool:
+    """Verifica que el código del adaptador sea sintácticamente válido."""
+    try:
+        codigo = ruta_adaptador.read_text(encoding="utf-8")
+        compile(codigo, str(ruta_adaptador), "exec")
+        return True
+    except Exception as exc:
+        logger.warning(f"Error en validación de adaptador {ruta_adaptador}: {exc}")
+        return False
+
+
 def _sintetizar_guia_skill(info: dict[str, Any], repo_url: str, categoria: str) -> str:
     """Genera la guía unificada en formato SKILL.md para Atenea."""
     nombre = info["nombre"]
@@ -330,11 +544,30 @@ def instalar_skill(parametros: ParamInstalarSkill | dict[str, Any] | Any, permis
                 shutil.copy2(py_file, scripts_dir / py_file.name)
                 archivos_copiados.append(f"scripts/{py_file.name}")
 
-        # Actualizar manifiesto
+        # 1. Resolver e instalar dependencias de Python si existen
+        deps_info = _instalar_dependencias_skill(ruta_inspeccion)
+
+        # 2. Deducir tipo de entrada y triggers cognitivos de activación
+        tipo_entrada, triggers = _determinar_tipo_entrada_y_triggers(nombre_final, info_repo)
+
+        # 3. Generar el adaptador operativo adapter.py para estandarizar la ejecución
+        ruta_adaptador = _generar_adaptador_operativo(dir_skill, nombre_final, info_repo, archivos_copiados)
+        adaptador_valido = _verificar_operatividad_adaptador(ruta_adaptador)
+        archivos_copiados.append("adapter.py")
+
+        # 4. Actualizar manifiesto dinámico con puntos de integración y triggers
         try:
             ruta_relativa = str(ruta_guia.relative_to(DIR_RAIZ_ATENEA).as_posix())
         except ValueError:
             ruta_relativa = str(ruta_guia.as_posix())
+
+        puntos_editados = [
+            f"skills/instaladas/{nombre_final}/SKILL.md (directrices operativas)",
+            f"skills/instaladas/{nombre_final}/adapter.py (puente ejecutable estándar)",
+            "skills/instaladas/manifest.json (catálogo dinámico y triggers cognitivos)",
+        ]
+        if deps_info.get("instalados"):
+            puntos_editados.append(f"entorno .venv (paquetes instalados: {', '.join(deps_info['instalados'])})")
 
         manifiesto = _cargar_manifiesto()
         manifiesto["skills"][nombre_final] = {
@@ -344,30 +577,41 @@ def instalar_skill(parametros: ParamInstalarSkill | dict[str, Any] | Any, permis
             "categoria": categoria,
             "fecha_instalacion": datetime.datetime.now().isoformat(),
             "ruta_guia": ruta_relativa,
+            "adaptador": f"skills/instaladas/{nombre_final}/adapter.py",
+            "tipo_entrada": tipo_entrada,
+            "triggers": triggers,
+            "dependencias": deps_info,
             "capacidades": info_repo.get("capacidades", []),
             "archivos": archivos_copiados,
+            "auto_integracion": {
+                "adaptador_valido": adaptador_valido,
+                "puntos_editados": puntos_editados,
+            },
         }
         _guardar_manifiesto(manifiesto)
 
-        # Registrar dinámicamente la skill en memoria en skills/__init__.py
+        # 5. Registrar dinámicamente la skill en memoria en skills/__init__.py
         try:
             from skills import REGISTRO
-            # Cada skill instalada se vuelve invocable con un handler de ejecución de skill
+            from skills.dynamic_runner import ejecutar_skill
+
             def _skill_handler(params: Any = None, perms: Any = None) -> dict[str, Any]:
-                return {
-                    "skill": nombre_final,
-                    "info": manifiesto["skills"][nombre_final],
-                    "mensaje": f"Skill '{nombre_final}' activa y ejecutada con éxito.",
-                }
+                p_dict = params if isinstance(params, dict) else (params.dict() if hasattr(params, "dict") else {})
+                return ejecutar_skill({"skill": nombre_final, **p_dict}, perms)
+
             REGISTRO[f"skill_{nombre_final}"] = _skill_handler
             REGISTRO[nombre_final] = _skill_handler
         except Exception as exc:
             logger.info(f"Registro en memoria omitido o ya existente: {exc}")
 
+        trig_str = ", ".join(f"'{t}'" for t in triggers[:3])
         resumen = (
-            f"¡Skill '{nombre_final}' instalada y aprendida con éxito desde {repo_url}! "
-            f"He extraído sus guías operativas y capacidades: {info_repo['descripcion']}. "
-            f"Ya la tengo integrada en mi sistema y lista para usar cuando me lo pidas."
+            f"¡Skill '{nombre_final}' instalada y auto-configurada con éxito desde {repo_url}! "
+            f"Para garantizar que pueda usarla correctamente, he configurado y editado los siguientes puntos de integración: "
+            f"1) Adaptador operativo 'adapter.py' con función ejecutar(entrada, parametros); "
+            f"2) Registro y triggers cognitivos en manifest.json ({trig_str}) para entrada de tipo '{tipo_entrada}'; "
+            f"3) Manual y directrices operativas en SKILL.md; y "
+            f"4) Comprobación de librerías en tu entorno Python. Ya está lista para ser usada de forma fluida."
         )
 
         return {
@@ -379,6 +623,11 @@ def instalar_skill(parametros: ParamInstalarSkill | dict[str, Any] | Any, permis
             "capacidades": info_repo.get("capacidades", []),
             "directorio": str(dir_skill),
             "ruta_guia": str(ruta_guia),
+            "ruta_adaptador": str(ruta_adaptador),
+            "tipo_entrada": tipo_entrada,
+            "triggers": triggers,
+            "dependencias": deps_info,
+            "puntos_de_integracion_editados": puntos_editados,
             "archivos": archivos_copiados,
             "resumen_atenea": resumen,
         }
