@@ -171,14 +171,20 @@ def test_overlay_vision_toggle():
     mock_btn = MagicMock()
     overlay._btn_vision = mock_btn
 
-    # Activar visión
+    # Abrir el subpanel NO autoriza a mirar la pantalla
     overlay._toggle_vision()
+    assert overlay._vision_expandido is True
+    assert overlay._vision_activa is False
+    assert "Visión" in mock_btn.config.call_args[1].get("text", "")
+
+    # Solo un monitor en verde activa la visión real
+    vision_local.fijar_monitores_visibles([0])
+    overlay._actualizar_boton_vision()
     assert overlay._vision_activa is True
-    # El botón puede mostrar '👁️ Visión: Monitores' (subpanel abierto) o '👁️ Visión: ON / X/X' si hay monitores visibles
-    assert mock_btn.config.call_args[1].get("text") in ("👁️ Visión: ON", "👁️ Visión: Monitores") or "Visión" in mock_btn.config.call_args[1].get("text", "")
 
     # Desactivar visión
-    overlay._toggle_vision()
+    vision_local.fijar_monitores_visibles([])
+    overlay._actualizar_boton_vision()
     assert overlay._vision_activa is False
 
 
@@ -193,9 +199,10 @@ def test_gemma_personalidad_femenina_y_sin_compa():
         assert "femenin" in s.lower()
         # Prohibición de jerga masculina 'compa', 'bro', etc.
         assert "PROHIBIDO terminantemente llamar a Israel 'compa'" in s
-        # Visión de pantalla en tiempo real declarada
+        # Visión declarada como skill, pero condicionada a evidencia real
         assert "VISIÓN DE PANTALLA" in s
-        assert "SÍ TIENES OJOS Y VISIÓN DE LA PANTALLA" in s
+        assert "CAPTURA FRESCA AUTORIZADA" in s
+        assert "No veo tu escritorio" in s or "no veo tu escritorio" in s
 
 
 def test_gemma_max_tokens_optimizados_latencia():

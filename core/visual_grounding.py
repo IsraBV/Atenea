@@ -40,10 +40,17 @@ _RE_AFIRMACION_VISUAL = re.compile(
 )
 
 _INSTRUCCION_SIN_CAPTURA = (
-    "[SIN CAPTURA NUEVA EN ESTE TURNO]: No hay imagen ni captura de pantalla recién tomada. "
-    "No afirmes qué hay en pantalla ahora, nombres de juegos, apps ni ventanas abiertas. "
-    "Si el historial menciona una captura anterior, habla en pasado y di explícitamente que era una captura anterior, "
-    "nunca 'ahora', 'ahorita' ni 'en este momento'. Ofrece tomar una captura nueva si Israel quiere que mires de nuevo."
+    "[SIN CAPTURA EN VIVO EN ESTE TURNO]: no hay monitor compartido ni captura reciente autorizada. "
+    "PROHIBIDO afirmar qué hay en la pantalla de Israel ahora (ni juegos, apps, ventanas ni vídeos), "
+    "aunque el historial o un bloque '[ESTADO VISUAL EN TIEMPO REAL]' lo mencionen: eso es dato anterior. "
+    "Si Israel preguntó qué ves, responde con naturalidad que no ve su escritorio en este momento y que puede "
+    "poner un monitor en verde o pegarte una imagen. "
+    "Esta prohibición aplica SOLO a afirmar el estado visual presente: no te impide usar tus skills ni describir una imagen que sí te pasó."
+)
+
+_INSTRUCCION_CON_IMAGEN_ADJUNTA = (
+    "En este turno SÍ hay una imagen pegada/subida por Israel: puedes describir ESA IMAGEN, "
+    "pero jamás presentarla como tu visión en vivo de su escritorio ni decir 'ahora tienes abierto...'."
 )
 
 
@@ -77,8 +84,24 @@ def es_seguimiento_sin_captura(texto: str, ultimo_asistente: str = "") -> bool:
     return bool(ultimo_asistente and _RE_AFIRMACION_VISUAL.search(ultimo_asistente))
 
 
-def instruccion_sin_captura() -> str:
-    return _INSTRUCCION_SIN_CAPTURA
+def instruccion_sin_captura(*, con_imagen_adjunta: bool = False) -> str:
+    texto = _INSTRUCCION_SIN_CAPTURA
+    if con_imagen_adjunta:
+        texto += "\n" + _INSTRUCCION_CON_IMAGEN_ADJUNTA
+    return texto
+
+
+def es_afirmacion_visual(texto: str) -> bool:
+    """True si el texto afirma ver contenido de pantalla en presente."""
+    return bool(_RE_AFIRMACION_VISUAL.search(str(texto or "")))
+
+
+def respuesta_sin_captura() -> str:
+    """Respuesta honesta y determinista cuando no hay evidencia visual autorizada."""
+    return (
+        "No veo tu escritorio en este momento: no hay ningún monitor compartido ni captura nueva autorizada. "
+        "Si quieres que le eche un ojo, pon un monitor en verde en el panel de Visión o pégame una captura y la miro."
+    )
 
 
 def respuesta_correccion_visual(cosa: str) -> str:
@@ -118,11 +141,14 @@ def marcar_historial_visual_antiguo(historial: list[dict[str, Any]]) -> list[dic
     for h in historial:
         item = dict(h)
         contenido = str(item.get("content", ""))
-        if (
-            str(item.get("role", "")).lower() == "assistant"
-            and _RE_AFIRMACION_VISUAL.search(contenido)
-            and not contenido.startswith("[CAPTURA ANTERIOR")
-        ):
+        rol = str(item.get("role", "")).lower()
+        es_visual = (
+            rol == "assistant" and bool(_RE_AFIRMACION_VISUAL.search(contenido))
+        ) or (
+            rol == "user"
+            and ("[ESTADO VISUAL" in contenido or ("DESCRIPCI" in contenido and "VISUAL" in contenido))
+        )
+        if es_visual and not contenido.startswith("[CAPTURA ANTERIOR"):
             item["content"] = "[CAPTURA ANTERIOR - NO ES ESTADO ACTUAL] " + contenido
         salida.append(item)
     return salida
@@ -130,10 +156,12 @@ def marcar_historial_visual_antiguo(historial: list[dict[str, Any]]) -> list[dic
 
 __all__ = [
     "detectar_correccion_visual",
+    "es_afirmacion_visual",
     "es_seguimiento_sin_captura",
     "historial_sin_reclamo",
     "instruccion_sin_captura",
     "marcar_historial_visual_antiguo",
     "respuesta_correccion_visual",
     "respuesta_seguimiento_sin_captura",
+    "respuesta_sin_captura",
 ]

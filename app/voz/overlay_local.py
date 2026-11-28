@@ -974,12 +974,9 @@ class OverlayLocal:
             from app.voz import vision_local
             visibles = vision_local.cargar_monitores_visibles()
             total = len(vision_local.obtener_telemetria().get("monitores", [])) or 3
-            if visibles:
-                self._vision_activa = True
-            elif self._vision_expandido:
-                self._vision_activa = True
-            else:
-                self._vision_activa = False
+            # Abrir el panel de visión NO es permiso para mirar: solo cuenta
+            # un monitor en verde. Evita describir pantallas sin autorización.
+            self._vision_activa = bool(visibles)
 
             if self._qt_dock is not None:
                 self._qt_dock.actualizar_boton_vision(len(visibles), total, self._vision_expandido)

@@ -29,7 +29,7 @@ from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, Response
-from pydantic import BaseModel, Field, field_validator
+from pydantic import AliasChoices, BaseModel, Field, field_validator
 
 try:
     from core.env_local import cargar_env
@@ -38,7 +38,7 @@ except Exception:
     pass
 
 from brain.documentos import EXTENSIONES, LIMITE_ARCHIVO_BYTES, extraer_texto
-from core import config_panel, progreso, visual_grounding
+from core import config_panel, evidencia_visual, progreso, visual_grounding
 from core.ack import acuse_para
 from core.orchestrator import AccionInexistente, Orquestador, ParametrosInvalidos
 from core.permissions import DIR_CONFIG, cargar_config
@@ -70,7 +70,11 @@ TOKEN_POR_DEFECTO = (
 class PeticionTexto(BaseModel):
     texto: str = Field(default="", max_length=5_000_000)
     texto_usuario: str | None = Field(default=None, max_length=500_000)
-    imagenes: list[str] = Field(default_factory=list, max_length=100)
+    imagenes: list[str] = Field(
+        default_factory=list,
+        max_length=100,
+        validation_alias=AliasChoices("imagenes", "image", "imagen"),
+    )
     archivos_info: list[dict[str, Any]] = Field(default_factory=list)
     chat_id: str | None = None
     proyecto_id: str | None = None
@@ -84,8 +88,7 @@ class PeticionTexto(BaseModel):
         return str(v or "")
 
     def model_post_init(self, __context: Any) -> None:
-        if not str(self.texto or "").strip() and not self.imagenes:
-            raise ValueError("texto o imagen requerido")
+        recibidas = len(self.imagenes or [])
         limpias: list[str] = []
         for img in self.imagenes or []:
             if not isinstance(img, str):
@@ -97,6 +100,14 @@ class PeticionTexto(BaseModel):
                 continue
             limpias.append(s)
         self.imagenes = limpias
+        # Validar DESPUÉS de filtrar: antes, una imagen descartada silenciosamente
+        # con texto cualquiera devolvía 200 sin imagen y el modelo no la veía.
+        if recibidas and not limpias:
+            raise ValueError(
+                "La imagen pegada no se pudo enviar: usa data:image/... de hasta 6.000.000 caracteres"
+            )
+        if not str(self.texto or "").strip() and not self.imagenes:
+            raise ValueError("texto o imagen válida requerido")
 
 
 class PeticionProyecto(BaseModel):
@@ -1725,6 +1736,12 @@ def crear_app(
             ultimo_evento_voz[0] = time.time()
         imagenes = [img for img in (peticion.imagenes or []) if isinstance(img, str) and img.startswith("data:image/")]
         texto = str(peticion.texto or "").strip()
+        # Unica autoridad visual del turno. El texto del overlay por sí solo no
+        # prueba nada: sin imagen, cualquier bloque "EN TIEMPO REAL" es dato viejo.
+        marca_overlay = "[ESTADO VISUAL EN TIEMPO REAL" in texto
+        evidencia = evidencia_visual.desde_adjuntas(
+            imagenes, origen="stream" if marca_overlay else "adjunta"
+        )
 
         # Corrección explícita del usuario sobre una afirmación visual anterior
         # (ej. "nunca abrí Valorant"). Se guarda como prioridad alta y se saca
@@ -1794,7 +1811,8 @@ def crear_app(
         # Si el usuario pregunta si Atenea puede ver su pantalla o pide analizarla y no adjuntó imagen,
         # capturar la pantalla localmente de forma automática (visión en tiempo real de todos los monitores).
         _re_pantalla = re.compile(
-            r"\b(?:pantalla|pantallas|monitor|monitores|escritorio)\b"
+            r"\b(?:pantalla|pantallas|monitor|monitores)\b"
+            r"|\b(?:describe|describir|descríbeme|describeme|mira|mirar|veo|vi|qué\s+hay|que\s+hay)\s+(?:en\s+)?(?:mi\s+)?escritorio\b"
             r"|\b(?:puedes|podrias|podrías|sabes|logras?|llegas?|alcanzas?)\s+(?:a\s+)?(?:ver|mirar)\b"
             r"|\b(?:que|qué)\s+(?:videos?|vídeos?|ves|estoy\s+viendo|hay\s+en\s+mi\s+pantalla|se\s+ve|muestran?)\b"
             r"|\b(?:describe|describir|descríbeme|describeme)\s+(?:que|qué|lo\s+que|los\s+videos?|los\s+vídeos?)\b"
@@ -1822,15 +1840,19 @@ def crear_app(
             or (usuario_confirma_pantalla and bool(visibles_activos))
             or (bool(visibles_activos) and bool(texto and _re_palabras_pantalla.search(texto)))
         )
-        es_captura_overlay = bool("[ESTADO VISUAL EN TIEMPO REAL" in texto)
+        # Antes bastaba con que el texto contuviera la marca; ahora hace falta
+        # una imagen real y autorizada para tratarlo como captura en vivo.
+        es_captura_overlay = bool(marca_overlay and evidencia.fresca_y_autorizada)
         if imagenes and not es_captura_overlay:
             # 1. El usuario adjuntó o pegó una o más imágenes directamente en el chat
             if pid:
                 progreso.registrar_paso(pid, "Inspecting attached image with multimodal vision...", "reading")
             contexto_pantallas = (
+                f"[{evidencia.etiqueta()}]\n"
                 "[IMAGEN ADJUNTA/PEGADA POR ISRAEL EN EL CHAT - VISIÓN MULTIMODAL DIRECTA]:\n"
                 "[INSTRUCCIÓN ESTRICTA PARA ATENEA]: Israel acaba de pegar o adjuntar esta imagen directamente en el chat.\n"
-                "- Comenta lo que se observa de forma 100% natural, cercana y relajada como su compañera que está viendo el monitor con él (ej. 'Veo que estás en YouTube...', 'Tienes abierto...').\n"
+                "- Describe SOLO lo que aparece en esa imagen, con naturalidad y cercanía, sin tono forense ni robótico.\n"
+                "- PROHIBIDO afirmar que estás viendo su escritorio o sus monitores en vivo: lo único que tienes es la imagen que te pasó.\n"
                 "- PROHIBIDO usar lenguaje robótico o forense como 'Veo que me pasaste una captura de un navegador' o 'La pestaña activa es...'.\n"
                 "- PROHIBIDO terminantemente recitar URLs, enlaces técnicos o parámetros (como 'youtube.com/watch?...'). Refiérete a las webs y apps solo por su nombre común (YouTube, Discord, Chrome, etc.).\n"
                 "- IDENTIDAD CLARA: La barra o dock superior que dice 'ATENEA' eres TÚ misma (el overlay de Atenea). Israel se llama Israel; jamás digas 'una barra con tu nombre ATENEA'.\n"
@@ -1847,10 +1869,12 @@ def crear_app(
                 if pid:
                     progreso.registrar_paso(pid, "Reading screen capture and active windows...", "reading")
                 b64 = vision_local.capturar_b64(voz_cfg)
-                if b64:
+                captura = evidencia_visual.desde_captura(b64)
+                if captura.estado_actual_autorizado and isinstance(b64, str):
+                    evidencia = captura
                     imagenes = [f"data:image/jpeg;base64,{b64}"]
-                contexto_pantallas = vision_local.obtener_contexto_pantallas(pregunta_usuario=texto, b64=b64)
-                if usuario_confirma_pantalla or atenea_pregunto_pantalla:
+                    contexto_pantallas = vision_local.obtener_contexto_pantallas(pregunta_usuario=texto, b64=b64)
+                if contexto_pantallas and (usuario_confirma_pantalla or atenea_pregunto_pantalla):
                     contexto_pantallas += (
                         "\n\n[CONTINUIDAD DIRECTA CON ISRAEL - VISIÓN EN VIVO]:\n"
                         "Israel acaba de responderte confirmando ('ya lo ves', 'aquí está', etc.) a tu propuesta o pregunta previa de ver su pantalla.\n"
@@ -1858,12 +1882,16 @@ def crear_app(
                         "- TERMINANTEMENTE PROHIBIDO responder con frases evasivas como 'deja checo los detalles', 'no sé de qué me hablas' o actuar como si hubieras olvidado lo que pediste.\n"
                         "- Conéctalo directamente con calidez: '¡Eso! Ya te veo, a ver...', 'Órale, veo que traes abierto...', 'A ver, qué tenemos aquí...'.\n"
                     )
-                if pid:
+                if contexto_pantallas and pid:
                     progreso.registrar_paso(pid, "Analyzed screen context and multimodal vision", "search")
             except Exception:
                 pass
 
-        sin_captura_nueva = not imagenes and not contexto_pantallas and not es_captura_overlay
+        # Ni el texto ni una caché cuentan como captura: manda la evidencia real.
+        sin_captura_nueva = not evidencia.estado_actual_autorizado
+        consulta_sin_evidencia = bool(
+            es_consulta_pantalla and not evidencia.fresca_y_autorizada
+        )
         seguimiento_visual = sin_captura_nueva and visual_grounding.es_seguimiento_sin_captura(
             texto, ultimo_asistente
         )
@@ -2176,17 +2204,12 @@ def crear_app(
                     )
             if contexto_proyecto:
                 prompt_img = f"Contexto del proyecto:\n{contexto_proyecto}\n\n{prompt_img}"
-            if (
-                sin_captura_nueva
-                and not correccion_visual
-                and ultimo_asistente
-                and re.search(
-                    r"\b(?:veo|vi|pantalla|monitor|juego|jugando|abierto|men[uú]|partida)\b",
-                    ultimo_asistente,
-                    re.IGNORECASE,
+            if evidencia.fresca_y_autorizada and not contexto_pantallas:
+                prompt_img = f"[{evidencia.etiqueta()}]\n\n{prompt_img}"
+            if sin_captura_nueva and not correccion_visual:
+                prompt_img += "\n\n" + visual_grounding.instruccion_sin_captura(
+                    con_imagen_adjunta=bool(imagenes)
                 )
-            ):
-                prompt_img += "\n\n" + visual_grounding.instruccion_sin_captura()
             if pid:
                 progreso.registrar_paso(pid, f"Analyzed user prompt ({len(texto)} chars)", "search")
                 if imagenes or contexto_pantallas:
@@ -2212,7 +2235,9 @@ def crear_app(
                 hist_filtrado = visual_grounding.historial_sin_reclamo(
                     hist_filtrado, correccion_visual
                 )
-            elif sin_captura_nueva and historial:
+            elif historial:
+                # Idempotente: también se marca cuando hay imagen nueva en este
+                # turno para que una descripción vieja no se lea como presente.
                 hist_filtrado = visual_grounding.marcar_historial_visual_antiguo(hist_filtrado)
             if pid and progreso.cancelado(pid):
                 return {"ok": False, "cancelado": True, "mensaje": "Generación cancelada."}
@@ -2229,6 +2254,12 @@ def crear_app(
                 respuesta = visual_grounding.respuesta_seguimiento_sin_captura()
                 if pid:
                     progreso.registrar_paso(pid, "No fresh capture; refusing live screen claim", "think")
+            elif consulta_sin_evidencia:
+                # Sin imagen autorizada no se le pide al modelo que "vea": sus
+                # prompts de personalidad lo empujan a inventar el escritorio.
+                respuesta = visual_grounding.respuesta_sin_captura()
+                if pid:
+                    progreso.registrar_paso(pid, "No authorized capture; answering honestly", "think")
             else:
                 # Si el prompt se acerca al contexto del modelo, se comprime antes
                 # de inferir: resumen de lo importante + últimos mensajes. Nunca se
@@ -2345,6 +2376,10 @@ def crear_app(
             emo_resp, dur_resp = emocion_y_duracion_respuesta(respuesta, aplicar_marca=False)
             from skills.apps import sanitizar_texto_salida
             respuesta = sanitizar_texto_salida(respuesta)
+            # Red de seguridad: ninguna respuesta puede afirmar estado visual
+            # cuando este turno no trajo evidencia autorizada.
+            if consulta_sin_evidencia and visual_grounding.es_afirmacion_visual(respuesta):
+                respuesta = visual_grounding.respuesta_sin_captura()
             if _marca_orbe and _marca_orbe.get("segundos"):
                 respuesta = asegurar_duracion_dicha(respuesta, int(_marca_orbe["segundos"]))
             respuesta, cambios_temporales = _validar_temporal(

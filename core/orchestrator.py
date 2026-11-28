@@ -674,23 +674,35 @@ class Orquestador:
                         pass
             texto_param = str(getattr(parametros, "texto", "") or "")
             resp_dir = getattr(parametros, "respuesta_directa", "")
-            es_consulta_vision = bool(re.search(r"\b(?:pantalla|pantallas|monitor|monitores|escritorio)\b|\b(?:puedes|podrias|podrías|sabes|logras?)\s+ver\b", texto_param, re.IGNORECASE))
+            es_consulta_vision = bool(re.search(
+                r"\b(?:pantalla|pantallas|monitor|monitores)\b"
+                r"|\b(?:describe|describir|descríbeme|describeme|mira|mirar|veo|vi)\s+(?:en\s+)?(?:mi\s+)?escritorio\b"
+                r"|\b(?:puedes|podrias|podrías|sabes|logras?)\s+ver\b",
+                texto_param, re.IGNORECASE,
+            ))
             if es_consulta_vision:
+                # El texto "veo/en tiempo real" por sí solo no es evidencia.
+                # Solo se inyecta contexto de pantalla si hay captura autorizada.
+                prompt_vis = texto_param
                 try:
                     from app.voz import vision_local
-                    ctx_pantallas = vision_local.obtener_contexto_pantallas()
-                    prompt_vis = f"{ctx_pantallas}\n\nPregunta o instrucción de Israel:\n{texto_param}"
-                    mensaje = self._responder_conversacion(
-                        prompt_vis,
-                        historial=historial,
-                        origen_voz=origen_voz,
-                    )
+                    from core import config_panel, evidencia_visual
+
+                    b64 = vision_local.capturar_b64(config_panel.leer_voz())
+                    ev = evidencia_visual.desde_captura(b64)
+                    if ev.estado_actual_autorizado and isinstance(b64, str):
+                        ctx_pantallas = vision_local.obtener_contexto_pantallas(b64=b64)
+                        prompt_vis = (
+                            f"[{ev.etiqueta()}]\n\n{ctx_pantallas}\n\n"
+                            f"Pregunta o instrucción de Israel:\n{texto_param}"
+                        )
                 except Exception:
-                    mensaje = self._responder_conversacion(
-                        texto_param,
-                        historial=historial,
-                        origen_voz=origen_voz,
-                    )
+                    prompt_vis = texto_param
+                mensaje = self._responder_conversacion(
+                    prompt_vis,
+                    historial=historial,
+                    origen_voz=origen_voz,
+                )
             elif resp_dir and self._conversador is None and not historial:
                 mensaje = resp_dir
             else:

@@ -493,16 +493,24 @@ def obtener_contexto_pantallas(pregunta_usuario: str = "", b64: str | None = Non
         f"- Monitores físicos detectados: {len(monitores)} | Monitores visibles (VERDE): {len(visibles)} | Monitores privados (ROJO): {len(monitores) - len(visibles)}",
     ]
 
-    # Ojo multimodal de visión en tiempo real (Qwen-Vision local)
+    # Ojo multimodal de visión en tiempo real (Qwen-Vision local). Si no hay
+    # captura nueva, un keyframe en caché NUNCA se etiqueta como estado actual.
     try:
         b64_activo = b64
+        es_cache = False
         if b64_activo is None:
             keyframe_stream = obtener_ultimo_stream_keyframe()
             if keyframe_stream:
                 b64_activo = keyframe_stream.get("b64")
+                es_cache = bool(b64_activo)
         vision_desc = analizar_pantalla_multimodal(b64_activo, pregunta_usuario)
         if vision_desc:
-            lineas.append("\n[DESCRIPCIÓN VISUAL EXACTA EN TIEMPO REAL - OJO MULTIMODAL QWEN-VISION]:")
+            etiqueta = (
+                "[DESCRIPCIÓN VISUAL DE CACHE - NO ES ESTADO ACTUAL - OJO MULTIMODAL QWEN-VISION]"
+                if es_cache
+                else "[DESCRIPCIÓN VISUAL EXACTA EN TIEMPO REAL - OJO MULTIMODAL QWEN-VISION]"
+            )
+            lineas.append("\n" + etiqueta + ":")
             lineas.append(vision_desc)
             lineas.append("")
     except Exception:
