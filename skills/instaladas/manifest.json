@@ -1,0 +1,23 @@
+{
+  "version": "1.0",
+  "skills": {
+    "triposr": {
+      "nombre": "triposr",
+      "descripcion": "This is the official codebase for TripoSR, a state-of-the-art open-source model for fast feedforward 3D reconstruction from a single image, collaboratively developed by Tripo AI and Stability AI.",
+      "repo_url": "https://github.com/VAST-AI-Research/TripoSR",
+      "categoria": "general",
+      "fecha_instalacion": "2026-11-28T12:08:16.358019",
+      "ruta_guia": "skills/instaladas/triposr/SKILL.md",
+      "capacidades": [
+        "Reconstrucción 3D ultrarrápida a partir de una sola imagen (feedforward en <0.5s)",
+        "Generación y exportación de modelos 3D basados en Large Reconstruction Model (LRM)",
+        "Inferencia por línea de comandos y demo interactiva en Gradio (gradio_app.py y run.py)"
+      ],
+      "archivos": [
+        "SKILL.md",
+        "scripts/gradio_app.py",
+        "scripts/run.py"
+      ]
+    }
+  }
+}
