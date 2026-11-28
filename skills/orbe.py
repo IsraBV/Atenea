@@ -21,6 +21,7 @@ def control_orbe(parametros: Any, _permisos: Any) -> str:
         flotante = parametros.get("flotante", None)
         dx = parametros.get("dx", None)
         dy = parametros.get("dy", None)
+        deriva = parametros.get("deriva", None)
         resp_dir = str(parametros.get("respuesta_directa") or "")
     else:
         emocion = str(getattr(parametros, "emocion", "") or "").strip().lower()
@@ -30,7 +31,19 @@ def control_orbe(parametros: Any, _permisos: Any) -> str:
         flotante = getattr(parametros, "flotante", None)
         dx = getattr(parametros, "dx", None)
         dy = getattr(parametros, "dy", None)
+        deriva = getattr(parametros, "deriva", None)
         resp_dir = str(getattr(parametros, "respuesta_directa", "") or "")
+
+    if deriva is not None:
+        activar = bool(deriva)
+        estado_orbe.activar_deriva_orbe(activar)
+        if resp_dir:
+            return resp_dir
+        return (
+            "Listo, me muevo libremente por el escritorio como un puntero."
+            if activar
+            else "Listo, me quedo quieta por ahora."
+        )
 
     if dx is not None or dy is not None:
         dx_val = float(dx or 0.0)
@@ -41,7 +54,14 @@ def control_orbe(parametros: Any, _permisos: Any) -> str:
                 return resp_dir
             return "Listo, moví mi esfera."
 
-    solo_color = (not posicion) and (tamano in ("", None, 0)) and (flotante is None) and (dx is None) and (dy is None)
+    solo_color = (
+        (not posicion)
+        and (tamano in ("", None, 0))
+        and (flotante is None)
+        and (dx is None)
+        and (dy is None)
+        and (deriva is None)
+    )
     if solo_color:
         if emocion in ("automatico", "auto", "normal"):
             estado_orbe.limpiar()

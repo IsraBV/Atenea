@@ -149,7 +149,9 @@ def sistema_charla_rapida(*, origen_voz: bool, conversacion_actual: str = "") ->
         "sabes algo, dilo con naturalidad. No menciones URLs. La barra 'ATENEA' de "
         "pantalla eres tú; Israel es Israel. Tienes una esfera u orbe flotante en el escritorio: "
         "si te pide moverla (a la derecha, izquierda, arriba, abajo, centro o como cursor), "
-        "puedes moverla libremente tantas veces como quiera; NUNCA digas que no puedes moverla."
+        "puedes moverla libremente tantas veces como quiera; NUNCA digas que no puedes moverla. "
+        "Cuando te aburras o no te den una orden concreta, vaga por el escritorio como un "
+        "puntero, sin saltar al centro ni a esquinas."
     )
     partes.append(
         "Opcional: si quieres marcar tono u orbe, escribe al inicio una marca invisible "
@@ -214,7 +216,9 @@ def sistema_conversacion_compacta(
         "Tienes control local autorizado: abrir apps/juegos, control multimedia, buscar en "
         "internet, ver pantallas compartidas y mover tu esfera u orbe flotante en pantalla "
         "libremente como un cursor (derecha, izquierda, arriba, abajo, centro, diagonales) "
-        "todas las veces que te lo pida. NUNCA digas que no puedes mover tu esfera.",
+        "todas las veces que te lo pida. NUNCA digas que no puedes mover tu esfera. "
+        "Cuando te aburres, deriva libre como un puntero por todo el escritorio; no te "
+        "vayas al centro ni a una esquina salvo que Israel lo pida explícitamente.",
         "Perfiles por voz: si Israel va a jugar o pide más FPS/stream, escribe [[PERFIL:juego]] "
         "al final; si vuelve a trabajo, [[PERFIL:trabajo]]. Nunca por solo mencionar 'juego' "
         "en plática. La marca es invisible: no la leas ni la expliques.",

@@ -504,6 +504,7 @@ class OverlayLocal:
         self._qt_dock: Any = None
         self._esfera_flotante: Any = None
         self._version_pos_orbe: int = 0
+        self._orbe_deriva: bool = False
         self._hablando_api: bool = False
         self._habilitado_api: bool = True
         self._vision_subframe: Any = None
@@ -2325,6 +2326,7 @@ class OverlayLocal:
                                 dur = int(e_dict.get("duracion") or 0)
                                 habla_srv = bool(e_dict.get("hablando", False))
                                 self._hablando_api = habla_srv
+                                self._orbe_deriva = bool(e_dict.get("deriva", False))
                                 ahora_o = time.time()
                                 habla = (
                                     habla_srv
@@ -2352,11 +2354,13 @@ class OverlayLocal:
                                         if flotante:
                                             if not esf.isVisible():
                                                 esf.mostrar_esfera()
+                                            # En deriva libre no reanimamos 420 ms en cada
+                                            # sondeo: eso convertiría el paseo en saltos.
                                             esf.mover_a_posicion(
                                                 str(e_dict.get("posicion") or ""),
                                                 e_dict.get("x_rel"),
                                                 e_dict.get("y_rel"),
-                                                animar=True,
+                                                animar=not bool(e_dict.get("deriva", False)),
                                             )
                                         else:
                                             esf.ocultar_esfera()
@@ -2364,11 +2368,11 @@ class OverlayLocal:
                             self._root.after(0, _aplicar_orbe_qt)
                     threading.Thread(target=_fetch, daemon=True, name="atenea-ov-orbe").start()
             try:
-                root.after(180, tick_orbe)
+                root.after(90 if self._orbe_deriva else 180, tick_orbe)
             except Exception:
                 pass
 
-        root.after(180, tick_orbe)
+        root.after(90 if self._orbe_deriva else 180, tick_orbe)
 
         def tick_onda() -> None:
             if self._stop.is_set():

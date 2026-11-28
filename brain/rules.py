@@ -645,6 +645,8 @@ def interpretar_orbe(texto: str) -> Propuesta | None:
             if cmd_mov.get("tipo") == "delta":
                 params["dx"] = cmd_mov.get("dx", 0.0)
                 params["dy"] = cmd_mov.get("dy", 0.0)
+            elif cmd_mov.get("tipo") == "libre":
+                params["deriva"] = bool(cmd_mov.get("deriva", True))
             elif cmd_mov.get("tipo") == "posicion":
                 params["posicion"] = cmd_mov.get("estado", {}).get("posicion", "centro")
             elif cmd_mov.get("tipo") == "visibilidad":

@@ -700,3 +700,181 @@ def test_chat_intercepta_movimiento_de_esfera_sin_clasificar(tmp_path: Path):
     assert datos["decision"] == "aceptada"
     assert datos["datos"]["dx"] < 0
     assert estado_orbe.obtener_coords_actuales()[0] < 0.5
+
+
+def test_deriva_libre_no_salta_a_puntos_fijos():
+    """La deriva integra velocidad: nunca teletransporta al centro ni a una esquina."""
+    estado_orbe.reiniciar_esfera()
+    estado_orbe.mover_esfera("centro")
+    estado_orbe.activar_deriva_orbe(True)
+    estado_orbe._esfera.update(
+        {
+            "x_rel": 0.5,
+            "y_rel": 0.5,
+            "posicion": "libre",
+            "vel_x": 0.02,
+            "vel_y": -0.015,
+            "ultima_interaccion": 0.0,
+            "ultimo_tick_deriva": 1000.0,
+            "proximo_cambio_vel": 9999.0,
+        }
+    )
+    version_inicial = int(estado_orbe._esfera["version_pos"])
+    puntos_fijos = {
+        (float(p["x"]), float(p["y"])) for p in estado_orbe.POSICIONES_ORBE.values()
+    }
+
+    ahora = 1000.0
+    for _ in range(20):
+        ahora += 0.4
+        res = estado_orbe.avanzar_deriva_orbe(now=ahora)
+        assert res["posicion"] == "libre"
+        assert res["x_rel"] is not None and res["y_rel"] is not None
+        assert (res["x_rel"], res["y_rel"]) not in puntos_fijos
+
+    assert estado_orbe._esfera["version_pos"] > version_inicial
+    x, y = estado_orbe.obtener_coords_actuales()
+    assert x > 0.5 and y < 0.5
+
+
+def test_deriva_espera_inactividad_y_rebota_en_bordes():
+    """Mientras el usuario interactúa no pelea con él; al vagar rebota antes del borde."""
+    estado_orbe.reiniciar_esfera()
+    estado_orbe.mover_esfera("centro")
+    estado_orbe.activar_deriva_orbe(True)
+    estado_orbe._esfera.update(
+        {
+            "x_rel": 0.07,
+            "y_rel": 0.5,
+            "vel_x": -0.05,
+            "vel_y": 0.0,
+            "ultima_interaccion": 0.0,
+            "ultimo_tick_deriva": 1000.0,
+            "proximo_cambio_vel": 9999.0,
+        }
+    )
+    estado_orbe.avanzar_deriva_orbe(now=1001.0)
+    version_tras_paso = int(estado_orbe._esfera["version_pos"])
+
+    # Usuario moviendo la esfera: se congela la deriva temporalmente.
+    estado_orbe._esfera["ultima_interaccion"] = 1001.0
+    estado_orbe.avanzar_deriva_orbe(now=1002.0)
+    assert estado_orbe._esfera["version_pos"] == version_tras_paso
+
+    # Vuelve la inactividad y el borde izquierdo rebota hacia la derecha.
+    estado_orbe._esfera["ultima_interaccion"] = 0.0
+    res = estado_orbe.avanzar_deriva_orbe(now=1012.0)
+    assert res["x_rel"] > estado_orbe._DERIVA_MARGEN
+    assert res["x_rel"] <= estado_orbe._DERIVA_MARGEN + 0.02
+    assert estado_orbe._esfera["vel_x"] > 0
+
+
+@pytest.mark.parametrize(
+    "frase",
+    [
+        "muévete libremente",
+        "mueve tu esfera como un puntero",
+        "cuando te aburras",
+        "cuando esté aburrida",
+        "cuanto quiera",
+        "sin parar",
+        "por todo el escritorio",
+    ],
+)
+def test_frases_activan_deriva_libre(frase: str):
+    cmd = estado_orbe.parsear_comando_movimiento_esfera(frase, aplicar=False)
+    assert cmd is not None
+    assert cmd["tipo"] == "libre"
+    assert cmd["deriva"] is True
+    assert "libremente" in cmd["mensaje"]
+
+
+def test_se_puede_detener_la_deriva_libre():
+    cmd = estado_orbe.parsear_comando_movimiento_esfera(
+        "para de moverte libremente", aplicar=False
+    )
+    assert cmd is not None
+    assert cmd["tipo"] == "libre"
+    assert cmd["deriva"] is False
+
+
+def test_orden_vaga_no_elige_posicion_fija():
+    """«mueve tu esfera» sin dirección ya no cae en una esquina ni en el centro."""
+    cmd = estado_orbe.parsear_comando_movimiento_esfera("mueve tu esfera", aplicar=False)
+    assert cmd is not None
+    assert cmd["tipo"] == "libre"
+    assert cmd["deriva"] is True
+
+    cerebro = CerebroReglas()
+    prop = cerebro.interpretar("mueve tu esfera")
+    assert prop is not None
+    assert prop.accion == "control_orbe"
+    assert prop.parametros.get("deriva") is True
+
+    estado_orbe.reiniciar_esfera()
+    estado_orbe.mover_esfera("centro")
+    mensaje = control_orbe(validar("control_orbe", prop.parametros), Permisos(Config()))
+    assert "libremente" in mensaje
+    assert estado_orbe._esfera["deriva"] is True
+    assert estado_orbe._esfera["posicion"] == "libre"
+
+
+def test_endpoint_publica_y_guarda_la_deriva(tmp_path: Path):
+    from fastapi.testclient import TestClient
+
+    from api.local_server import crear_app
+
+    cliente = TestClient(crear_app(token="deriva-test", dir_config=tmp_path))
+    cab = {"X-Atenea-Token": "deriva-test"}
+    estado_orbe.reiniciar_esfera()
+
+    r = cliente.post(
+        "/orbe/estado",
+        json={"flotante": True, "deriva": True},
+        headers=cab,
+    )
+    assert r.status_code == 200
+    datos = r.json()
+    assert datos["deriva"] is True
+    assert datos["posicion"] == "libre"
+    assert datos["flotante"] is True
+
+    r = cliente.post("/orbe/estado", json={"deriva": False}, headers=cab)
+    assert r.json()["deriva"] is False
+
+
+def test_deriva_arranca_sola_cuando_esta_aburrida():
+    """Sin orden explícita, tras 8 s quieto la esfera empieza a vagar libre."""
+    estado_orbe.reiniciar_esfera()
+    estado_orbe.mover_esfera("centro")
+    estado_orbe._esfera.update(
+        {
+            "deriva": False,
+            "deriva_automatica": True,
+            "ultima_interaccion": 0.0,
+            "ultimo_tick_deriva": 1000.0,
+        }
+    )
+
+    res = estado_orbe.avanzar_deriva_orbe(now=1000.5)
+    assert res["deriva"] is True
+    assert res["posicion"] == "libre"
+    assert res["x_rel"] is not None and res["y_rel"] is not None
+
+    estado_orbe.avanzar_deriva_orbe(now=1001.0)
+    assert estado_orbe.obtener_coords_actuales() != (0.5, 0.5)
+
+
+def test_parar_la_deriva_no_se_reactiva_sola():
+    estado_orbe.reiniciar_esfera()
+    estado_orbe.mover_esfera("centro")
+    estado_orbe.activar_deriva_orbe(False)
+    estado_orbe._esfera.update(
+        {"ultima_interaccion": 0.0, "ultimo_tick_deriva": 1000.0}
+    )
+    version = int(estado_orbe._esfera["version_pos"])
+
+    res = estado_orbe.avanzar_deriva_orbe(now=2000.0)
+    assert res["deriva"] is False
+    assert res["deriva_automatica"] is False
+    assert estado_orbe._esfera["version_pos"] == version

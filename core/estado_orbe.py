@@ -59,6 +59,13 @@ _MAX_SEGUNDOS = 600
 # Tiempo que una reaccion automatica se muestra antes de volver a serena.
 _DURACION_REACCION = 8.5
 
+# Deriva autonoma ("aburrida"): movimiento libre tipo puntero, nunca a puntos fijos.
+_DERIVA_INACTIVIDAD = 8.0          # segundos sin orden del usuario para empezar a vagar
+_DERIVA_MARGEN = 0.06              # no se pega a los bordes de la pantalla
+_DERIVA_VEL = 0.030                # fraccion de pantalla por segundo
+_DERIVA_VEL_MIN = 0.012
+_DERIVA_VEL_MAX = 0.048
+
 # Marca invisible con la que Atenea elige su propio color: [orbe: curiosa, 30].
 _MARCA_ORBE = re.compile(
     r"\[orbe:\s*([A-Za-zÁÉÍÓÚáéíóúÑñ]+)\s*(?:[,;]\s*(\d{1,3}))?\]",
@@ -96,6 +103,13 @@ _esfera: dict[str, Any] = {
     "y_rel": None,
     "version_pos": 0,
     "stream_activo": False,
+    "deriva": False,
+    "deriva_automatica": True,
+    "vel_x": 0.0,
+    "vel_y": 0.0,
+    "ultima_interaccion": time.time(),
+    "ultimo_tick_deriva": time.time(),
+    "proximo_cambio_vel": 0.0,
 }
 
 _MARCA_ORBE_POS = re.compile(r"\[orbe_(?:pos|mover):\s*([^\]]+)\]", re.IGNORECASE)
@@ -282,6 +296,7 @@ def estado_para_panel() -> dict[str, Any]:
         "y_rel": _esfera["y_rel"],
         "version_pos": int(_esfera["version_pos"]),
         "stream_activo": bool(_esfera.get("stream_activo", False)),
+        "deriva": bool(_esfera.get("deriva", False)),
     }
     if vigente is not None:
         return {
@@ -462,6 +477,7 @@ def mover_esfera(
 ) -> dict[str, Any]:
     """Actualiza posición, tamaño o visibilidad de la esfera flotante."""
     global _version
+    registrar_interaccion_orbe()
     cambio = False
     pos_res = resolver_posicion(posicion) if posicion else ""
     if pos_res == "aleatoria":
@@ -537,6 +553,134 @@ def mover_esfera_delta(
     return mover_esfera("", x_rel=nx, y_rel=ny, flotante=flotante)
 
 
+def _resultado_esfera() -> dict[str, Any]:
+    """Snapshot de posición/tamaño/visibilidad con el estado de deriva libre."""
+    return {
+        "flotante": bool(_esfera["flotante"]),
+        "posicion": str(_esfera["posicion"]),
+        "tamano": int(_esfera["tamano"]),
+        "x_rel": _esfera["x_rel"],
+        "y_rel": _esfera["y_rel"],
+        "version_pos": int(_esfera["version_pos"]),
+        "deriva": bool(_esfera.get("deriva", False)),
+        "deriva_automatica": bool(_esfera.get("deriva_automatica", True)),
+    }
+
+
+def registrar_interaccion_orbe() -> None:
+    """El usuario mandó algo: pausa la deriva unos segundos para no pelear con él."""
+    ahora = time.time()
+    _esfera["ultima_interaccion"] = ahora
+    _esfera["ultimo_tick_deriva"] = ahora
+
+
+def _velocidad_deriva_inicial() -> tuple[float, float]:
+    angulo = random.uniform(0.0, 2.0 * math.pi)
+    velocidad = random.uniform(_DERIVA_VEL_MIN, _DERIVA_VEL_MAX)
+    return math.cos(angulo) * velocidad, math.sin(angulo) * velocidad
+
+
+def activar_deriva_orbe(
+    activo: bool = True, *, now: float | None = None
+) -> dict[str, Any]:
+    """Activa o detiene la deriva libre; convierte el punto fijo actual en coordenada libre."""
+    global _version
+    ahora = float(now if now is not None else time.time())
+    if activo:
+        x, y = obtener_coords_actuales()
+        _esfera["x_rel"] = round(max(0.0, min(1.0, x)), 4)
+        _esfera["y_rel"] = round(max(0.0, min(1.0, y)), 4)
+        _esfera["posicion"] = "libre"
+        _esfera["flotante"] = True
+        if _esfera.get("vel_x", 0.0) == 0.0 and _esfera.get("vel_y", 0.0) == 0.0:
+            _esfera["vel_x"], _esfera["vel_y"] = _velocidad_deriva_inicial()
+        _esfera["deriva"] = True
+        _esfera["deriva_automatica"] = True
+        _esfera["ultima_interaccion"] = 0.0
+        _esfera["ultimo_tick_deriva"] = ahora
+        _esfera["proximo_cambio_vel"] = ahora + random.uniform(1.5, 3.5)
+    else:
+        _esfera["deriva"] = False
+        _esfera["deriva_automatica"] = False
+        _esfera["vel_x"] = 0.0
+        _esfera["vel_y"] = 0.0
+        _esfera["ultimo_tick_deriva"] = ahora
+    _esfera["version_pos"] = int(_esfera["version_pos"]) + 1
+    _version += 1
+    return _resultado_esfera()
+
+
+def avanzar_deriva_orbe(now: float | None = None) -> dict[str, Any]:
+    """Mueve la esfera un paso pequeño y continuo, rebotando en los bordes.
+
+    No elige esquinas ni centros: solo integra una velocidad suave. Si lleva
+    varios segundos sin que el usuario la toque, arranca sola ("aburrida").
+    Se llama desde GET /orbe/estado, así panel, overlay y OBS ven lo mismo.
+    """
+    global _version
+    ahora = float(now if now is not None else time.time())
+    if not bool(_esfera.get("flotante")):
+        return _resultado_esfera()
+
+    if not bool(_esfera.get("deriva")):
+        # El usuario puede haber dicho «para de moverte libremente»: no reanimar.
+        if not bool(_esfera.get("deriva_automatica", True)):
+            return _resultado_esfera()
+        if ahora - float(_esfera.get("ultima_interaccion") or 0.0) < _DERIVA_INACTIVIDAD:
+            return _resultado_esfera()
+        activar_deriva_orbe(True, now=ahora)
+        return _resultado_esfera()
+
+    ultimo = float(_esfera.get("ultimo_tick_deriva") or ahora)
+    dt = ahora - ultimo
+    if dt <= 0.0:
+        return _resultado_esfera()
+    _esfera["ultimo_tick_deriva"] = ahora
+
+    # Mientras el usuario está interactuando, la esfera se queda quieta.
+    if ahora - float(_esfera.get("ultima_interaccion") or 0.0) < _DERIVA_INACTIVIDAD:
+        return _resultado_esfera()
+
+    dt = min(dt, 0.25)
+    x, y = obtener_coords_actuales()
+    vx = float(_esfera.get("vel_x") or 0.0)
+    vy = float(_esfera.get("vel_y") or 0.0)
+
+    if ahora >= float(_esfera.get("proximo_cambio_vel") or 0.0):
+        vx += random.uniform(-0.010, 0.010)
+        vy += random.uniform(-0.010, 0.010)
+        modulo = math.hypot(vx, vy)
+        if modulo < _DERIVA_VEL_MIN:
+            vx, vy = _velocidad_deriva_inicial()
+        elif modulo > _DERIVA_VEL_MAX:
+            escala = _DERIVA_VEL_MAX / modulo
+            vx, vy = vx * escala, vy * escala
+        _esfera["vel_x"], _esfera["vel_y"] = vx, vy
+        _esfera["proximo_cambio_vel"] = ahora + random.uniform(1.5, 3.5)
+
+    nx = max(0.0, min(1.0, x + vx * dt))
+    ny = max(0.0, min(1.0, y + vy * dt))
+    if nx <= _DERIVA_MARGEN:
+        nx = _DERIVA_MARGEN
+        _esfera["vel_x"] = abs(vx)
+    elif nx >= 1.0 - _DERIVA_MARGEN:
+        nx = 1.0 - _DERIVA_MARGEN
+        _esfera["vel_x"] = -abs(vx)
+    if ny <= _DERIVA_MARGEN:
+        ny = _DERIVA_MARGEN
+        _esfera["vel_y"] = abs(vy)
+    elif ny >= 1.0 - _DERIVA_MARGEN:
+        ny = 1.0 - _DERIVA_MARGEN
+        _esfera["vel_y"] = -abs(vy)
+
+    _esfera["x_rel"] = round(nx, 4)
+    _esfera["y_rel"] = round(ny, 4)
+    _esfera["posicion"] = "libre"
+    _esfera["version_pos"] = int(_esfera["version_pos"]) + 1
+    _version += 1
+    return _resultado_esfera()
+
+
 def parsear_comando_movimiento_esfera(
     texto: str,
     *,
@@ -598,6 +742,37 @@ def parsear_comando_movimiento_esfera(
             t,
         )
     )
+
+    # Movimiento 100 % libre / deriva autónoma: nunca salta al centro ni a esquinas.
+    libre = bool(
+        re.search(
+            r"\b(?:libremente|como\s+un\s+puntero|como\s+puntero|por\s+todo\s+el\s+escritorio"
+            r"|por\s+toda\s+la\s+pantalla|cuando\s+(?:te\s+)?aburras|cuando\s+te\s+aburra"
+            r"|cuando\s+(?:este|esta)\s+aburrida|cuando\s+aburrida|aburrida"
+            r"|cuando\s+quiera(?:s)?|cuanto\s+quiera(?:s)?|a\s+tu\s+antojo|autonoma|autonomo"
+            r"|sin\s+parar|nunca\s+pare|vagar|vagues)\b",
+            t,
+        )
+    )
+    if libre:
+        detener = bool(
+            re.search(r"\b(?:para|deten|deja|quita|desactiva|no\s+te\s+muevas)\b", t)
+        ) and not bool(re.search(r"\b(?:no\s+pare|sin\s+parar|nunca\s+pare)\b", t))
+        activar = not detener
+        mensaje = (
+            "Listo, me quedo quieta por ahora."
+            if detener
+            else "Listo, me muevo libremente por el escritorio como un puntero."
+        )
+        res = activar_deriva_orbe(activar) if aplicar else {"deriva": activar, "flotante": activar}
+        return {
+            "ok": True,
+            "accion": "orbe_mover",
+            "tipo": "libre",
+            "deriva": activar,
+            "mensaje": mensaje,
+            "estado": res,
+        }
 
     if not (tiene_sujeto or es_movimiento_reflexivo or es_cursor_directo):
         return None
@@ -740,14 +915,14 @@ def parsear_comando_movimiento_esfera(
         dx = -paso
         desc_dir = "a la izquierda"
     elif tiene_sujeto and (verbo_mover or es_movimiento_reflexivo):
-        # Mover sin dirección fija: desplazar o elegir una posición distinta
-        res = mover_esfera("aleatoria", flotante=True) if aplicar else {"posicion": "aleatoria", "flotante": True}
-        etq = POSICIONES_ORBE.get(res.get("posicion", ""), {}).get("etiqueta", "a otra posición")
+        # Sin dirección concreta ya no salta a un punto fijo: entra en deriva libre.
+        res = activar_deriva_orbe(True) if aplicar else {"deriva": True, "flotante": True}
         return {
             "ok": True,
             "accion": "orbe_mover",
-            "tipo": "posicion",
-            "mensaje": f"Listo, muevo mi esfera {etq}.",
+            "tipo": "libre",
+            "deriva": True,
+            "mensaje": "Listo, me muevo libremente por el escritorio como un puntero.",
             "estado": res,
         }
 
@@ -796,6 +971,13 @@ def reiniciar_esfera() -> None:
             "y_rel": None,
             "version_pos": 0,
             "stream_activo": False,
+            "deriva": False,
+            "deriva_automatica": True,
+            "vel_x": 0.0,
+            "vel_y": 0.0,
+            "ultima_interaccion": time.time(),
+            "ultimo_tick_deriva": time.time(),
+            "proximo_cambio_vel": 0.0,
         }
     )
     _version += 1

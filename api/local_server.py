@@ -489,6 +489,8 @@ def crear_app(
         """Estado vigente del orbe (color, habla, posición y tamaño flotante)."""
         from core import estado_orbe
 
+        # Cada sondeo avanza un paso pequeño de la deriva "aburrida".
+        estado_orbe.avanzar_deriva_orbe()
         est = estado_orbe.estado_para_panel()
         hablando = False
         try:
@@ -523,6 +525,8 @@ def crear_app(
                 flotante=p.get("flotante"),
                 tamano=p.get("tamano"),
             )
+        if "deriva" in p:
+            estado_orbe.activar_deriva_orbe(bool(p.get("deriva")))
         if "stream_activo" in p:
             estado_orbe.fijar_stream_overlay(bool(p.get("stream_activo")))
         return estado_orbe.estado_para_panel()

@@ -150,6 +150,8 @@ class ParamControlOrbe(_Parametros):
     flotante: bool | None = Field(default=None)
     dx: float | None = Field(default=None)
     dy: float | None = Field(default=None)
+    deriva: bool | None = Field(default=None)
+    respuesta_directa: str = Field(default="", max_length=300)
 
     @field_validator("emocion", mode="before")
     @classmethod
@@ -206,6 +208,7 @@ class ParamControlOrbe(_Parametros):
             and self.flotante is None
             and self.dx is None
             and self.dy is None
+            and self.deriva is None
         ):
             raise ValueError("indica color, posición, tamaño o visibilidad del orbe")
         return self
