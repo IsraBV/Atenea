@@ -2681,6 +2681,28 @@ def crear_app(
                 )
             else:
                 msg_conf = f"Voy a {propuesta.accion.replace('_', ' ')}. ¿Confirmas? (nivel {nivel.name})"
+            # Atenea acaba de hablar esta confirmación: guárdala también en el
+            # chat nativo. Antes solo se devolvía en `mensaje` y se reproducía
+            # por voz, así que el usuario oía la pregunta pero no la veía.
+            try:
+                m_conf = chats.agregar_mensaje(
+                    chat_id,
+                    "assistant",
+                    msg_conf,
+                    meta={
+                        "accion": propuesta.accion,
+                        "decision": "pendiente_confirmacion",
+                        "nivel": int(nivel),
+                        "pasos": progreso.obtener_pasos(pid),
+                    },
+                )
+                msg_conf_id = str(m_conf.get("id") or "") if isinstance(m_conf, dict) else ""
+            except Exception:
+                msg_conf_id = ""
+            try:
+                orch._ultimo_mensaje_overlay = msg_conf[:300]
+            except Exception:
+                pass
             return {
                 "ok": False,
                 "decision": "pendiente_confirmacion",
@@ -2690,6 +2712,8 @@ def crear_app(
                 "mensaje": msg_conf,
                 "confirmaciones_requeridas": requeridas,
                 "confirmaciones_recibidas": 0,
+                "chat_id": chat_id,
+                "mensaje_id": msg_conf_id,
             }
         acuse = acuse_para(propuesta.accion, propuesta.parametros)
         debe_reproducir_local = bool(peticion.origen_voz)

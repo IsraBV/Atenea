@@ -1900,3 +1900,17 @@ cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
   (reenrutamiento con informe, no reparar preguntas, no reparar sin imagen ni
   intención, frases del test en vivo detectadas por reglas y router). Suite
   completa en verde; manifiesto regenerado.
+
+### 9.48 Lo que Atenea habla para pedir confirmación también se ve en el chat
+
+- Israel reportó que Atenea hablaba pero el mensaje no aparecía en el chat. En
+  la bitácora las peticiones de skill N1 (`19:56` y `20:23` UTC) quedaron como
+  `pendiente_confirmacion`: Atenea decía «¿Confirmas…?» por TTS, pero el
+  servidor devolvía ese texto solo en `mensaje` y nunca llamaba a
+  `chats.agregar_mensaje`. La UI no tenía nada que sincronizar.
+- `api\local_server.py`: la rama `pendiente_confirmacion` ahora guarda el
+  mensaje como asistente con meta `accion`, `decision`, `nivel` y pasos, y
+  devuelve `chat_id` y `mensaje_id`. La VistaChat ya recargaba el chat en esa
+  decisión, así que la burbuja aparece sin tocar la UI ni la voz.
+- `tests\test_panel_web.py`: regresión que comprueba que la confirmación
+  hablada queda en `/chats/{id}` con el mismo texto devuelto al cliente.

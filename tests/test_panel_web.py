@@ -214,6 +214,29 @@ def test_chat_n1_queda_pendiente_y_se_confirma(tmp_path):
     assert ejecutadas == ["abrir_aplicacion"]
 
 
+def test_chat_n1_guarda_la_confirmacion_que_atenea_habla(tmp_path):
+    """Regresión: Atenea hablaba la confirmación pero no aparecía en el chat."""
+    propuesta = Propuesta(
+        accion="abrir_aplicacion", parametros={"app": "calculadora"}
+    )
+    cliente, _, _ = _cliente(
+        tmp_path, propuesta, Config(apps={"calculadora": "calc.exe"})
+    )
+
+    pendiente = cliente.post("/chat", json={"texto": "abrela"}, headers=CABECERA).json()
+
+    assert pendiente["decision"] == "pendiente_confirmacion"
+    assert pendiente.get("chat_id")
+    assert pendiente.get("mensaje_id")
+    chats = cliente.get("/chats", headers=CABECERA).json()["chats"]
+    assert chats
+    datos = cliente.get(f"/chats/{chats[0]['id']}", headers=CABECERA).json()
+    assert any(
+        m.get("rol") == "assistant" and m.get("texto") == pendiente["mensaje"]
+        for m in datos["mensajes"]
+    )
+
+
 def test_chat_confirmar_con_no_no_ejecuta(tmp_path):
     propuesta = Propuesta(
         accion="abrir_aplicacion", parametros={"app": "calculadora"}
