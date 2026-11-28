@@ -1595,7 +1595,8 @@ cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
   ir a puntos fijos como el centro o la esquina inferior izquierda.
 - `core\estado_orbe.py`: nueva deriva con velocidad suave (`vel_x`/`vel_y`),
   rebote antes de los bordes (`_DERIVA_MARGEN = 0.06`) y arranque automático
-  tras 8 s sin que el usuario toque nada. `registrar_interaccion_orbe()` pausa
+  tras 2,5 s sin que el usuario toque nada (antes 8 s, se sentía congelada).
+  `registrar_interaccion_orbe()` pausa
   la deriva mientras Israel manda órdenes o arrastra la esfera, y se reanuda
   sola pasado ese tiempo.
 - `activar_deriva_orbe()` convierte cualquier posición fija en coordenada libre
@@ -1619,3 +1620,36 @@ cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
   activación/detención y publicación por endpoint. Suite completa en verde.
 - Commit de código: `2d5bbf5`. El handoff y `config/integridad.json` se
   registran aparte; los cinco archivos excluidos siguen sin commitear.
+
+### 9.39 Historial en vivo y estabilidad del overlay durante la deriva
+
+- Israel reportó dos fallos al probar la deriva: el historial de la ventana
+  nativa no aparecía hasta volver a pulsar la conversación (ni con chats
+  creados por pruebas ni con voz del overlay), y la esfera/overlay se
+  congelaron por completo.
+- Historial (cambio **local**, en `app\ui\chat_view.py`, archivo excluido de
+  commits): el diff local había borrado `sincronizar_chat_activo()` y su
+  gancho desde `main_window.py`. Se restaura como `QTimer` propio de 1600 ms
+  dentro de `VistaChat`, con un solo worker en vuelo: consulta `/chats` y
+  `/chats/{id}` en hilo daemon y publica en Qt por `PuenteHilos`. Comprueba
+  firma `(id, rol, texto)` antes de recrear burbujas, inserta solo mensajes
+  nuevos al final y actualiza la lista de chats sin volver a abrir otro chat
+  ni reconstruirla si no cambió. `main_window.py` queda como estaba.
+- Overlay (commiteable): `app\voz\overlay_local.py` extrae
+  `_sondear_orbe()`/`_aplicar_estado_orbe()`. Hay **un solo GET en vuelo**
+  (antes se lanzaba un hilo cada 90 ms y podían acumularse ~55 con timeout de
+  5 s), se baja a 160 ms en deriva y se evita repintar/reparsear estilos si
+  emoción, color, etiqueta y duración no cambiaron. El POST ya no escribe
+  `version_pos` desde otro hilo.
+- `app\ui\overlay_dock.py`: `mover_a_posicion()` ya no detiene una animación
+  de acople/desacople en curso (`Qt.stop()` no emite `finished()` y dejaba
+  `_dockeando=True` para siempre). Se añade `_anim_kind`, `al_acoplar` publica
+  `flotante=false` al empezar el acople y el cierre final no duplica el POST.
+- `core\estado_orbe.py`: `RLock` con decorador `_sincronizado` en las funciones
+  que tocan posición/deriva/versión; FastAPI atiende los GET en pool de hilos
+  y panel, OBS, ventana y overlay podían perder incrementos de `version_pos`.
+  La pausa por interacción baja de 8 s a 2,5 s.
+- Regresiones nuevas: un solo sondeo en vuelo, sin repintado innecesario,
+  deriva que no corta el acople y 8 incrementos concurrentes de `version_pos`.
+  Suite completa en verde. Commit de código: `c362546`; el handoff y el
+  manifiesto se registran aparte.
