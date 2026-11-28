@@ -1527,3 +1527,63 @@ cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
   5-10 min, el cooldown ahora crece de forma exponencial: **5 → 10 → 20 → 40 →
   60 min** (tope) y se reinicia solo tras una conexión exitosa. Es para no
   extender indefinidamente el castigo de la cuenta de Discord.
+
+### 9.35 Esfera flotante: movimiento libre tipo puntero y colores
+
+- Israel pidió mover la esfera del overlay **cuanto quiera**, con colores y con
+  movimiento comparable a un puntero, «no solo moverse a la derecha y ya».
+- `core\estado_orbe.py`: nuevas `obtener_coords_actuales()` y
+  `mover_esfera_delta(dx, dy)` (clamp 0.0–1.0) y
+  `parsear_comando_movimiento_esfera()`. Este último entiende izquierda,
+  derecha, arriba, abajo y diagonales; pasos «un poco», «más», «mucho» y
+  porcentajes; posiciones fijas/esquinas; visibilidad y tamaño. Nunca mueve el
+  puntero físico de Windows.
+- `/chat` intercepta la orden de movimiento **antes** de clasificar con el LLM,
+  la ejecuta y responde con TTS local. `brain\rules.py` traduce la misma orden a
+  `control_orbe` con `dx`/`dy`; `core\schemas.py` acepta esos parámetros y
+  `skills\orbe.py` aplica el desplazamiento. `core\prompt_rapido.py` deja claro
+  al modelo que puede mover la esfera libremente en cualquier dirección.
+- `app\voz\overlay_local.py` baja el sondeo de `/orbe/estado` de 450 ms a 180 ms
+  para que el cambio se vea casi al instante. El arrastre Qt ya permitía
+  cualquier dirección; se conserva el menú de 10 colores y el acoplado al dock.
+- Regresiones: `tests\test_orbe_control.py` cubre los cuatro sentidos,
+  diagonales, coordenadas absolutas y la intercepción de `/chat` sin
+  clasificador; `tests\test_overlay_ocultado.py` comprueba el arrastre Qt hacia
+  la izquierda y arriba. La modificación del prompt completo en `brain\qwen.py`
+  se deja fuera de commits por instrucción explícita; el prompt compacto sí
+  queda registrado.
+- Para verlo en vivo hace falta reiniciar desde bandeja → Salir y lanzador
+  oficial; el proceso anterior no tiene estos cambios cargados.
+
+### 9.36 Discord: salir del canal de voz por voz
+
+- `/chat` añade `_RE_SALIR_VOICE` y `_es_comando_salir_voice`: «salte del voice
+  chat», «salte del chat», «sal del voice», «salte de la llamada» o
+  «desconectate de discord» desconectan al bot sin pasar por el LLM. Por chat
+  escrito hace falta mencionar voz/canal/llamada/Discord para evitar falsos
+  positivos. La desconexión se difiere 2 s para que termine el TTS.
+- `api\local_server.py`: `_al_transcribir` consulta `_ultimo_fin_habla` para no
+  autointerrumpirse mientras Atenea habla o en los 2 s siguientes.
+  `app\voz\discord_voz.py`: la cola de audio no reprograma un turno vacío,
+  registra el fin de cada reproducción y el capturador STT baja el umbral de
+  40 a 15 tramas, con lo que la voz se procesa antes.
+- `tests\test_discord_voz.py` cubre las cinco variantes de salida, el caso de
+  no estar conectado y la respuesta con evento `audio`. Sigue sin haber
+  auto-conexión: la entrada al VC sigue siendo solo por voz o DM con humano.
+
+### 9.37 Overlay nativo: micrófono libre y subtítulos en Qt
+
+- `app\voz\overlay_local.py`: la transcripción local espera hasta 35 s (antes
+  20 s) porque el STT puede tardar más en equipos lentos; al bloquear el
+  micrófono libre se limpia `_procesando_voz`, se detiene el grabador y se
+  apaga la escucha en vez de dejar un hilo colgado.
+- La animación de subtítulos ya no se descarta cuando solo existe el dock Qt
+  (`_status_label` es `None`): escribe en `self._qt_dock.set_status`. Así el
+  texto progresivo sigue viéndose en la ventana nativa sin WebView2.
+- Estos cambios acompañan al reinicio pendiente; el proceso actual los ignora.
+- Commits por tema: `eadbc73` (esfera), `9888dd7` (salida de voz de Discord) y
+  `de7fede` (overlay de voz). Este handoff y `config/integridad.json` se
+  registran aparte; los cinco archivos excluidos siguen sin commitear.
+- Queda pendiente únicamente el reinicio desde bandeja → Salir y lanzador
+  oficial para cargarlos, y después la comprobación en vivo de `/salud`,
+  `/discord/estado` y `llama_count=1` antes de cualquier prueba de voz.
