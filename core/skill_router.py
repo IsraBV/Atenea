@@ -30,6 +30,7 @@ def enrutar_intencion_skill(
     *,
     imagenes: list[str] | None = None,
     archivos: list[str] | None = None,
+    historial: list[dict[str, Any]] | None = None,
 ) -> Propuesta | None:
     """Analiza la intención del usuario para mapearla a una skill instalada o nativa."""
     t_limpio = texto.strip().lower()
@@ -53,6 +54,37 @@ def enrutar_intencion_skill(
         entrada_principal = imagenes[0]
     elif archivos and len(archivos) > 0:
         entrada_principal = archivos[0]
+
+    # 0. Continuidad Multiturno: Si hay imagen adjunta y en el historial reciente
+    # el usuario o Atenea hablaron de generar un modelo 3D / TripoSR / convertir imagen a 3D
+    if entrada_principal and (imagenes or archivos):
+        hist_reciente = ""
+        if historial:
+            hist_reciente = " ".join(
+                str(m.get("content") or m.get("texto") or "").lower()
+                for m in historial[-3:]
+            )
+
+        hubo_peticion_3d_reciente = bool(
+            re.search(r"\b(?:modelo\s*3d|figura\s*3d|triposr|tripo\s*sr|3d|reconstrucci[oó]n\s*3d)\b", hist_reciente)
+            or re.search(r"\b(?:hacer\s+de\s+una\s+imagen\s+a\s+un\s+modelo|convertir\s+(?:im[aá]genes|imagen)\s+en\s+modelos\s+3d)\b", hist_reciente)
+            or re.search(r"\b(?:pegar\s+una\s+captura\s+de\s+pantalla|subir\s+(?:la\s+)?imagen)\b", hist_reciente)
+        )
+        es_entrega_material = bool(
+            re.search(r"\b(?:mira\s+(?:esta\s+es\s+)?(?:la\s+)?imagen|aqu[ií]\s+(?:est[aá]|tienes)|esta\s+es|mira|con\s+esta|esta|hazlo|procede|dale)\b", t_limpio)
+            or len(t_limpio) < 35
+        )
+        if hubo_peticion_3d_reciente and (es_entrega_material or not t_limpio):
+            return Propuesta(
+                accion="generar_modelo_3d",
+                parametros={
+                    "imagen": entrada_principal,
+                    "nombre": "output",
+                    "formato": "glb",
+                    "abrir_visor": True,
+                },
+                confianza=0.98,
+            )
 
     # 1. Comprobar si el usuario menciona explícitamente alguna skill instalada
     # (o pide probar "esa skill" / "la skill recién instalada")
@@ -132,6 +164,12 @@ def enrutar_intencion_skill(
         r"(?:en|a)\s*(?:un\s+)?(?:modelo|modelado|figura|malla)(?:\s*3d)?|"
         r"usa(?:r)?\s+(?:tu\s+|esa\s+|la\s+)?skill\s+(?:de\s+)?"
         r"(?:modelad\w*|3d|tripos?r|tripo\s*sr)|"
+        r"usa(?:r)?\s+(?:tu\s+|esa\s+|la\s+)?skill\s+para\s+"
+        r"(?:hacer|convertir|transformar|generar|crear|pasar)\b.*?\b(?:modelo\s*3d|3d)|"
+        r"(?:hacer|haz|convertir|transformar|generar|crear|pasar)\s+(?:de\s+)?"
+        r"(?:una\s+|esta\s+|la\s+)?imagen\s+(?:en|a)\s*(?:un\s+)?modelo\s*3d|"
+        r"(?:quiero|queria|deseo)\s+(?:testear|probar|poner\s+a\s+prueba)\b.*?"
+        r"\b(?:skill|modelo\s*3d|3d|tripo)|"
         r"pon(?:er)?\s+(?:esta\s+|la\s+)?imagen\s+en\s+(?:un\s+)?"
         r"(?:modelado|modelo)\s*3d)\b",
         t_limpio,

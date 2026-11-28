@@ -225,3 +225,40 @@ def test_no_repara_sin_imagen_ni_intencion():
         )
         is None
     )
+
+
+def test_repara_la_frase_de_la_prueba_en_vivo():
+    autoverificacion.ULTIMOS_INFORMES.clear()
+    imagen = "data:image/jpeg;base64,abc"
+
+    propuesta = autoverificacion.reparar_intencion_sin_accion(
+        "Quiero testear si puedes usar tu skill para hacer de una imagen a un modelo 3D.",
+        imagen,
+    )
+
+    assert propuesta is not None
+    assert propuesta.accion == "generar_modelo_3d"
+    assert propuesta.parametros["imagen"] == imagen
+
+
+def test_repara_cuando_la_intencion_vino_en_el_turno_anterior():
+    autoverificacion.ULTIMOS_INFORMES.clear()
+    imagen = "data:image/jpeg;base64,abc"
+    contexto = (
+        "Israel: Quiero testear si puedes usar tu skill para hacer de una imagen "
+        "a un modelo 3D."
+    )
+
+    propuesta = autoverificacion.reparar_intencion_sin_accion(
+        "Mira esta es la imagen", imagen, contexto
+    )
+
+    assert propuesta is not None
+    assert propuesta.accion == "generar_modelo_3d"
+    assert propuesta.parametros["imagen"] == imagen
+    assert (
+        autoverificacion.reparar_intencion_sin_accion(
+            "¿Qué contiene esta imagen?", imagen, contexto
+        )
+        is None
+    )

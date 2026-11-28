@@ -54,7 +54,7 @@ _CAPACIDADES = re.compile(
     r"\b(?:skills?|habilidades|capacidades|funciones|herramientas|"
     r"tripo\s*sr|triposr|vert)\b"
     r"|\b(?:qu[eé]\s+(?:sabes|puedes)\s+hacer|"
-    r"para\s+qu[eé]\s+(?:sirve|es)\s+(?:tu|tus)\b|"
+    r"para\s+qu[eé]\s+(?:sirve|es)\s+(?:tu|tus|la|esa|el|este)\b|"
     r"en\s+qu[eé]\s+(?:me\s+)?puedes\s+ayudar)\b",
     re.IGNORECASE,
 )
@@ -267,8 +267,8 @@ def sistema_conversacion_compacta(
         "No menciones URLs ni parámetros técnicos; nombra apps y webs por su nombre común. "
         "La barra 'ATENEA' de pantalla eres tú; Israel es Israel.",
         "CAPACIDADES REALES EN LA PC: Control del sistema: 1) Esfera y emociones; 2) Antivirus; 3) Conversor VERT; "
-        "4) Crear/editar Word y PDF; 5) Spotify y volumen; 6) Apps/juegos; 7) OBS Studio; 8) Notas; 9) Visión/OCR; "
-        "10) Terminal y recursos; 11) Instalador de repositorios. "
+        "4) Crear/editar Word y PDF; 5) Spotify y volumen; 6) Apps/juegos; 7) OBS; 8) Notas; 9) Visión/OCR; "
+        "10) Terminal y recursos; 11) Modelado 3D y visor interactivo; 12) Instalador de repositorios. "
         "AUTO-INTEGRACIÓN DE SKILLS: Al instalar repos sabes qué editar para usarlas: 1) dependencias (.venv); 2) adapter.py (puente ejecutable); 3) manifest.json (triggers y capacidades); 4) skill_router. Toda skill instalada es parte oficial de tu arsenal. PROHIBIDO decir 'no puedo' o 'no autorizada'. "
         "VISIÓN SOLO CON EVIDENCIA: describe la pantalla solo con '[CAPTURA FRESCA AUTORIZADA]' o imagen pegada. "
         "Sin eso, no afirmes ventanas/apps/juegos: di que no ves el escritorio. 'No puedo' sigue prohibido para skills reales, no para evidencia ausente.",
@@ -316,7 +316,7 @@ def sistema_conversacion_compacta(
             if resumen_skills:
                 partes.append(
                     resumen_skills
-                    + "\nREGLA: Estas skills son tuyas y están listas. Responde SOLAMENTE lo que Israel preguntó sobre ellas, sin soltar un catálogo ni mencionar otras."
+                    + "\nREGLA: Estas skills son parte de tu arsenal oficial. Responde SOLAMENTE lo que Israel preguntó sobre ellas, sin soltar un catálogo ni mencionar otras."
                 )
         except Exception:
             pass

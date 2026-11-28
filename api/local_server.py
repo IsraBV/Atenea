@@ -2206,6 +2206,7 @@ def crear_app(
                             texto,
                             imagenes=peticion.imagenes,
                             archivos=getattr(peticion, "archivos", None),
+                            historial=historial,
                         )
                         if prop_skill is not None:
                             p_cand = prop_skill
@@ -2229,7 +2230,7 @@ def crear_app(
                 from core import autoverificacion
 
                 reparo = autoverificacion.reparar_intencion_sin_accion(
-                    texto, imagenes[0]
+                    texto, imagenes[0], conversacion_actual
                 )
                 if reparo is not None:
                     p_cand = reparo

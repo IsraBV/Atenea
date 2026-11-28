@@ -191,3 +191,41 @@ def test_solicitar_mostrar_modelo_sin_qt_deja_peticion(tmp_path, monkeypatch):
     pendiente = visor_solicitud.leer()
     assert pendiente is not None
     assert pendiente["ruta"].endswith("modelo.glb")
+
+
+def test_multiturno_y_enrutamiento_triposr():
+    """Verifica que 'Ahora pon a prueba esa skill con esta imagen' y flujos multiturno enruten a generar_modelo_3d."""
+    from core.skill_router import enrutar_intencion_skill
+
+    # Petición con imagen y orden directa
+    p1 = enrutar_intencion_skill(
+        "Ahora pon a prueba esa skill con esta imagen",
+        imagenes=["data:image/png;base64,abc1234"],
+    )
+    assert p1 is not None
+    assert p1.accion == "generar_modelo_3d"
+    assert p1.parametros["imagen"] == "data:image/png;base64,abc1234"
+
+    # Multiturno: turno previo sobre 3D/TripoSR y turno actual entregando material
+    historial = [
+        {"role": "user", "content": "Atenea, ¿sabes para qué sirve la skill de Tripo SR?"},
+        {"role": "assistant", "content": "TripoSR es para reconstrucción 3D rápida."},
+    ]
+    p2 = enrutar_intencion_skill(
+        "Mira esta es la imagen",
+        imagenes=["data:image/png;base64,dragon567"],
+        historial=historial,
+    )
+    assert p2 is not None
+    assert p2.accion == "generar_modelo_3d"
+    assert p2.parametros["imagen"] == "data:image/png;base64,dragon567"
+
+
+def test_qwen_reconoce_triposr_y_skills_dinamicas():
+    """Verifica que el prompt de conversación de Qwen incluya la skill de modelado 3D y repos dinámicos."""
+    from brain import qwen
+
+    assert "Modelado 3D y Visor Interactivo" in qwen._SISTEMA_CONVERSA
+    assert "Instalación de Repositorios y Skills Dinámicas" in qwen._SISTEMA_CONVERSA
+    assert "TripoSR" in qwen._SISTEMA_CONVERSA
+

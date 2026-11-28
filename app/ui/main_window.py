@@ -119,6 +119,11 @@ class VentanaAtenea:
 
         self.root = _AteneaMainWindow(self)
         self._puente = PuenteHilos(self.root)
+        # La API corre en otro proceso sin Qt: recogemos aqui sus peticiones
+        # de visor 3D y las abrimos en el hilo de la interfaz.
+        from app.ui.visor_3d import iniciar_sondeo_solicitudes
+
+        iniciar_sondeo_solicitudes()
         self._toast_mgr = ToastManager(self.root)
 
         self._sidebar_colapsado = False

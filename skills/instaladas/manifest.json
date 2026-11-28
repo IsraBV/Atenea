@@ -6,6 +6,16 @@
       "descripcion": "This is the official codebase for TripoSR, a state-of-the-art open-source model for fast feedforward 3D reconstruction from a single image, collaboratively developed by Tripo AI and Stability AI.",
       "repo_url": "https://github.com/VAST-AI-Research/TripoSR",
       "categoria": "general",
+      "tipo_entrada": "imagen",
+      "triggers": [
+        "triposr",
+        "tripo sr",
+        "skill triposr",
+        "skill 3d",
+        "modelo 3d",
+        "reconstruccion 3d",
+        "convertir imagen a 3d"
+      ],
       "fecha_instalacion": "2026-11-28T12:08:16.358019",
       "ruta_guia": "skills/instaladas/triposr/SKILL.md",
       "capacidades": [

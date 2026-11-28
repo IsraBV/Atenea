@@ -421,31 +421,46 @@ _RE_ACCION_SKILL = re.compile(
     re.IGNORECASE,
 )
 _RE_SOLO_PREGUNTA = re.compile(
-    r"^(?:qu[eé]|que|para\s+qu[eé]|para\s+que|c[oó]mo|como|cu[aá]l|cual)\b",
+    r"^\s*¿?\s*(?:qu[eé]|que|para\s+qu[eé]|para\s+que|c[oó]mo|como|"
+    r"cu[aá]l|cual|cu[aá]ndo|cuando|d[oó]nde|donde)\b",
     re.IGNORECASE,
 )
 _RE_IMAGEN_MENCIONADA = re.compile(
     r"\b(?:imagen|im[aá]genes|foto|adjunta|esta|este|esa|ese)\b", re.IGNORECASE
 )
+# El usuario puede anunciar la intención en un turno y pasar la imagen en el
+# siguiente («Mira esta es la imagen»); el contexto reciente trae esa intención.
+_RE_CONTINUACION_IMAGEN = re.compile(
+    r"^\s*(?:mira|mire|aqu[ií]|aki|esta\s+es|este\s+es|esa\s+es|ese\s+es|"
+    r"te\s+la\s+(?:paso|mando)|ya\s+est[aá]|listo)\b",
+    re.IGNORECASE,
+)
 
 
-def reparar_intencion_sin_accion(texto: Any, imagen: Any = None) -> Any:
+def reparar_intencion_sin_accion(
+    texto: Any, imagen: Any = None, contexto: str = ""
+) -> Any:
     """Reenruta una skill 3D evidente que el clasificador no despachó.
 
-    Solo actúa con imagen adjunta, palabras de modelado/3D y un verbo de
-    acción. No edita código, no reinicia, no toca voz/Discord y no sale a
-    internet. Devuelve ``None`` si la petición es solo una pregunta.
+    Solo actúa con imagen adjunta, intención de modelado/3D (en el turno actual
+    o en el contexto reciente) y un verbo de acción. No edita código, no
+    reinicia, no toca voz/Discord y no sale a internet. Devuelve ``None`` si la
+    petición es solo una pregunta.
     """
     if not imagen:
         return None
     limpio = str(texto or "").strip()
     if not limpio or len(limpio) > 400:
         return None
-    if _RE_SOLO_PREGUNTA.match(limpio) and not _RE_ACCION_SKILL.search(limpio):
+    if _RE_SOLO_PREGUNTA.match(limpio):
         return None
-    if not _RE_INTENCION_3D.search(limpio) or not _RE_ACCION_SKILL.search(limpio):
-        return None
-    if not _RE_IMAGEN_MENCIONADA.search(limpio):
+    ctx = str(contexto or "")[:800]
+    intencion = bool(_RE_INTENCION_3D.search(limpio) or _RE_INTENCION_3D.search(ctx))
+    accion = bool(_RE_ACCION_SKILL.search(limpio) or _RE_ACCION_SKILL.search(ctx))
+    imagen_mencionada = bool(
+        _RE_IMAGEN_MENCIONADA.search(limpio) or _RE_CONTINUACION_IMAGEN.match(limpio)
+    )
+    if not (intencion and accion and imagen_mencionada):
         return None
 
     from core.schemas import Propuesta
@@ -460,8 +475,8 @@ def reparar_intencion_sin_accion(texto: Any, imagen: Any = None) -> Any:
                     "Clasificador devolvió conversación con imagen adjunta e intención 3D.",
                 )
             ],
-            diagnostico="La frase no coincidió con las reglas estrictas de generar_modelo_3d.",
-            reparacion="Reenrutado localmente a generar_modelo_3d con la imagen adjunta.",
+            diagnostico="La frase o su contexto reciente no coincidió con las reglas estrictas de generar_modelo_3d.",
+            reparacion="Reenrutado localmente a generar_modelo_3d con la imagen adjunta y la intención 3D pendiente.",
             reintentos=1,
         )
     )

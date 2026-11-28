@@ -1206,6 +1206,27 @@ def interpretar_modelo_3d(t: str, texto: str) -> Propuesta | None:
             r"(?:un\s+)?(?:modelado|modelo)\s*3d\b",
             t,
         )
+        or re.search(
+            r"\b(?:hacer|haz|convertir|transformar|generar|crear|pasar)\s+"
+            r"(?:de\s+)?(?:una\s+|esta\s+|la\s+)?imagen\s+(?:en|a)\s*"
+            r"(?:un\s+)?modelo\s*3d\b",
+            t,
+        )
+        or re.search(
+            r"\b(?:usa(?:r)?|utiliza(?:r)?)\s+(?:tu\s+|esa\s+|la\s+)?skill\s+para\s+"
+            r"(?:hacer|convertir|transformar|generar|crear|pasar)\b.*?"
+            r"\b(?:modelo\s*3d|3d)\b",
+            t,
+        )
+        or re.search(
+            r"\b(?:quiero|queria|deseo)\s+(?:testear|probar|poner\s+a\s+prueba)\b.*?"
+            r"\b(?:skill|modelo\s*3d|3d|tripo)\b",
+            t,
+        )
+        or re.search(
+            r"\b(?:pon\s+a\s+prueba|prueba|testea|ejecuta|usa|utiliza)\s+(?:esa|la|esta|tu)?\s*skill\b.*?\b(?:imagen|foto|captura)\b",
+            t,
+        )
         or ("triposr" in t and any(p in t for p in ("imagen", "modelo", "prueba", "ejecuta", "corre", "genera")))
     ):
         return Propuesta(
