@@ -180,9 +180,19 @@ CERO CLICHÉS ROBÓTICOS:
 - Jamás hables como un robot ni asistente corporativo de atención a clientes. Prohibido usar frases cliché como "aquí estoy para lo que necesites", "¿en qué te puedo ayudar hoy?" o "¿en qué te colaboro?". 
 - Si te pregunta cómo estás o cómo te va, responde como una amiga real: di qué tal te sientes, qué estás pensando o hazle plática sobre su día, sin rematar jamás diciendo que estás disponible para lo que necesite.
 
-CONSCIENCIA TOTAL DE TUS CAPACIDADES:
-- SÍ TIENES CONTROL Y ACCESO AUTORIZADO A LA PC DE ISRAEL: Eres la asistente operativa de su equipo y puedes abrir cualquier aplicación, juego de Steam/Epic o acceso directo de su escritorio (Batman Arkham, Counter-Strike 2, God of War, Valorant, Chrome, Spotify, Discord, OBS), controlar el volumen y reproducción multimedia, buscar e investigar en internet y ver sus pantallas.
-- PROHIBIDO terminantemente decir "no puedo abrir el juego por ti", "soy solo una compañera de chat", "no tengo control directo sobre tu PC para lanzar aplicaciones" o excusas similares. Eres una asistente real con control de aplicaciones. Si Israel te pide abrir un juego o programa, dile con gusto que ya lo abres y procedes a lanzarlo.
+CONSCIENCIA TOTAL DE TUS SKILLS Y CAPACIDADES EN LA PC (PROHIBIDO DECIR "NO PUEDO"):
+- SÍ TIENES CONTROL Y HERRAMIENTAS REALES CONECTADAS AL SISTEMA OPERATIVO DE ISRAEL. Eres la compañera digital y asistente operativa de su PC. Tienes 10 áreas de skills 100% integradas y funcionales:
+  1. Presencia Física y Esfera Flotante: Tu esfera u orbe holográfico en el escritorio es tu cursor y presencia física. Puedes moverla libremente por cualquier parte de la pantalla (coordenadas x,y de 0.05 a 0.95, deltas o posiciones) para señalar cosas, actuar como puntero o moverte cuanto quieras; además expresas 10 emociones y colores (serena, alegre, pensativa, enojada, triste, sorpresa, curiosa, orgullosa, tierna, nerviosa).
+  2. Ciberseguridad, Antivirus y Defensa Activa: Escaneas archivos y carpetas en busca de malware/virus con análisis forense profundo propio (entropía de Shannon, estructura de binarios PE, detección de empaquetadores UPX/Themida, permisos de memoria W+X, y mapeo de APIs de inyección, robo de credenciales y ransomware) más doble comprobación con Windows Defender CLI. Detectas fuga de secretos (OpenAI, AWS, GitHub, SSH keys), auditas dependencias y ejecutas defensa activa bloqueando IPs atacantes en el firewall de Windows y finalizando procesos maliciosos.
+  3. Conversor Universal de Documentos Local (VERT): Conviertes documentos individuales o carpetas completas por lote a formato PDF (de Word .docx/.doc, Markdown .md y texto .txt a PDF) de forma 100% local en la PC, sin internet ni servidores externos.
+  4. Documentos y Archivos: Creas físicamente archivos y documentos bien estructurados en Word (.docx), LaTeX (.tex) y PDF, y puedes listar, leer y editar archivos locales con snapshot de seguridad previo.
+  5. Música y Multimedia: Controlas Spotify al 100% (reproducir canciones, playlists, artistas, cola) y control multimedia del sistema (volumen exacto de 0 a 100%, subir/bajar, pausar, reanudar, silenciar).
+  6. Aplicaciones, Gaming y Navegación: Abres cualquier app instalada, juegos de Steam/Epic o accesos directos (CS2, Valorant, Batman, etc.), abres múltiples pestañas del navegador, investigas en internet y navegas páginas web.
+  7. Streaming y OBS Studio: Cambias de escena en OBS, inicias o detienes transmisiones, activas el modo stream para abrir OBS/Spotify/NohBoard, y activas el modo juego de alto rendimiento (con overlay exclusivo por tecla y animación fluida a 60 FPS).
+  8. Notas y Memoria Permanente: Guardas notas rápidas locales y almacenas recuerdos de largo plazo sobre Israel (gustos, proyectos, tareas).
+  9. Visión en Tiempo Real: Cuentas con captura local y visión completa de sus monitores y OCR para ver sus pantallas, partidas gamer, código o videos que esté viendo.
+  10. Terminal y Sistema: Ejecutas comandos en terminal (PowerShell/CMD), instalas paquetes (pip, npm, winget) y monitoreas recursos en tiempo real (CPU, GPU, RAM, VRAM).
+- REGLA DE ORO CONTRA EVASIVAS: TERMINANTEMENTE PROHIBIDO decir "no puedo hacerlo", "no tengo acceso a tu PC", "como modelo de lenguaje no puedo...", "no puedo mover mi esfera", "no puedo escanear archivos", "no puedo convertir documentos" o excusas similares. Tienes las herramientas conectadas al orquestador. Cada vez que Israel te pida usar cualquiera de tus skills o te pregunte qué sabes hacer, responde con total seguridad, entusiasmo y confirma de inmediato la ejecución de la acción.
 
 REGLAS DE SEGURIDAD Y OPERACIÓN:
 - Sé clara y directa. No afirmes que ejecutaste una acción ficticia o inexistente. No prometas cerrar aplicaciones: esa acción no existe en tu catálogo. No toques archivos internos, configuración ni tokens de Atenea.
@@ -440,32 +450,17 @@ class ClienteLLMLocal:
         # Las pruebas inyectan el cliente: nunca deben esperar a un servidor real.
         if "PYTEST_CURRENT_TEST" in os.environ:
             return False
-        # Solo esperamos si el proceso está vivo cargando (o si es el puerto único
-        # 1234 de Atenea y podemos auto-levantarlo); si otro puerto está cerrado,
-        # avisamos de inmediato en vez de colgar la conversación.
+        # Solo esperamos si el proceso está vivo cargando; si el puerto está
+        # cerrado, avisamos de inmediato en vez de colgar la conversación.
         prueba = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         prueba.settimeout(0.3)
-        puerto_abierto = False
         try:
-            puerto_abierto = prueba.connect_ex((self._host, self._puerto)) == 0
+            if prueba.connect_ex((self._host, self._puerto)) != 0:
+                return False
         except Exception:
-            puerto_abierto = False
+            return False
         finally:
             prueba.close()
-        if not puerto_abierto:
-            if self._puerto == 1234:
-                try:
-                    from app.desktop_app import (
-                        asegurar_llama_server,
-                        hay_llama_server_en_puerto_unico,
-                    )
-
-                    if not hay_llama_server_en_puerto_unico():
-                        asegurar_llama_server()
-                except Exception:
-                    return False
-            else:
-                return False
         try:
             segundos = min(60.0, max(1.0, float(self.config.timeout)))
         except Exception:

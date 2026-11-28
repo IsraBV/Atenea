@@ -977,6 +977,145 @@ def interpretar_medios(texto: str) -> Propuesta | None:
     return None
 
 
+def _extraer_ruta_seguridad(texto: str) -> str:
+    """Extrae rutas de archivos o carpetas delimitadas o por contexto."""
+    m_comillas = re.search(r"['\"]([^'\"]+)['\"]", texto)
+    if m_comillas:
+        return m_comillas.group(1).strip()
+    m_win = re.search(r"([a-zA-Z]:\\[^\s,]+)", texto)
+    if m_win:
+        return m_win.group(1).strip()
+    m_rel = re.search(r"(?:en|de|archivo|carpeta|fichero)\s+([a-zA-Z0-9_\-\.\/\\]+)", texto)
+    if m_rel:
+        return m_rel.group(1).strip()
+    return ""
+
+
+def interpretar_conversion_documentos(t: str, texto: str) -> Propuesta | None:
+    """Interpreta intenciones de convertir archivos o documentos (individual o por lotes a PDF)."""
+    if not re.search(r"\b(?:convierte|convertir|transforma|transformar|pasa|pasar)\b", t):
+        return None
+
+    # Detectar lote / varios archivos / carpeta
+    es_lote = bool(
+        re.search(r"\b(?:varios\s+archivos|todos\s+los\s+archivos|por\s+lote|en\s+lote|la\s+carpeta)\b", t)
+        or ("carpeta" in t and "pdf" in t)
+    )
+
+    m_comillas = re.search(r"['\"]([^'\"]+)['\"]", texto)
+    m_win = re.search(r"([a-zA-Z]:\\[^\s,]+)", texto)
+    m_rel = re.search(r"(?:de|en|archivo|carpeta)\s+([a-zA-Z0-9_\-\.\/\\]+)", texto)
+
+    ruta = ""
+    if m_comillas:
+        ruta = m_comillas.group(1).strip()
+    elif m_win:
+        ruta = m_win.group(1).strip()
+    elif m_rel:
+        ruta = m_rel.group(1).strip()
+
+    if "pdf" in t or re.search(r"\b(?:docs?|word|docx|texto|txt|md)\b", t):
+        if es_lote or ("carpeta" in t and not ruta.endswith((".docx", ".doc", ".txt", ".md"))):
+            return Propuesta(
+                accion="convertir_documentos",
+                parametros={"accion": "lote", "origen": ruta or ".", "extension": "docx"},
+                confianza=0.95,
+            )
+        elif ruta:
+            return Propuesta(
+                accion="convertir_documentos",
+                parametros={"accion": "archivo", "origen": ruta, "destino": ""},
+                confianza=0.95,
+            )
+
+    return None
+
+
+def interpretar_seguridad_antivirus(t: str, texto: str) -> Propuesta | None:
+    """Detecta intenciones de ciberseguridad, antivirus, escaneo y defensa activa."""
+    # 1. Defensa activa (bloquear IP o terminar proceso atacante)
+    m_bloquear = re.search(r"\b(?:bloquea|bloquear|banea|banear)\s+(?:la\s+)?ip\s+([0-9a-fA-F\.\:]+)\b", t)
+    if m_bloquear:
+        return Propuesta(
+            accion="escanear_seguridad",
+            parametros={
+                "accion": "defensa_activa",
+                "tipo_defensa": "bloquear_ip",
+                "objetivo": m_bloquear.group(1).strip(),
+            },
+            confianza=0.95,
+        )
+
+    m_matar_proc = re.search(
+        r"\b(?:termina|terminar|mata|matar|finaliza|finalizar|cierra\s+forzoso)\s+(?:el\s+)?(?:proceso\s+)?([a-zA-Z0-9_\-\.]+\.exe|\d+)\b",
+        t,
+    )
+    if m_matar_proc and any(k in t for k in ("proceso", "malicioso", "hostil", "pid", "atacante", "virus")):
+        return Propuesta(
+            accion="escanear_seguridad",
+            parametros={
+                "accion": "defensa_activa",
+                "tipo_defensa": "terminar_proceso",
+                "objetivo": m_matar_proc.group(1).strip(),
+            },
+            confianza=0.95,
+        )
+
+    # 2. Inspección del sistema / puertos / conexiones / hackeo
+    if re.search(
+        r"\b(?:inspecciona(?:r)?\s+(?:el\s+)?sistema|revisa(?:r)?\s+(?:las\s+)?conexiones(?:\s+sospechosas)?|revisa(?:r)?\s+puertos(?:\s+abiertos)?|checa(?:r)?\s+(?:las\s+)?conexiones|defiendete\s+de\s+(?:un\s+)?hackeo|busca(?:r)?\s+intrusiones|defensa\s+contra\s+hackeo)\b",
+        t,
+    ):
+        return Propuesta(
+            accion="escanear_seguridad",
+            parametros={"accion": "inspeccionar_sistema", "objetivo": ""},
+            confianza=0.95,
+        )
+
+    # 3. Auditoría de dependencias
+    if re.search(r"\b(?:audita(?:r)?|revisa(?:r)?)\s+(?:las\s+)?(?:dependencias|paquetes|vulnerabilidades\s+de\s+librerias)\b", t):
+        obj = _extraer_ruta_seguridad(texto) or "."
+        return Propuesta(
+            accion="escanear_seguridad",
+            parametros={"accion": "auditar_dependencias", "objetivo": obj},
+            confianza=0.95,
+        )
+
+    # 4. Fuga de secretos / credenciales / API keys
+    if re.search(r"\b(?:busca(?:r)?|escanea(?:r)?|detecta(?:r)?)\s+(?:fuga\s+de\s+)?(?:secretos|api\s*keys?|credenciales|tokens|passwords?)\b", t) or re.search(r"\baudita(?:r)?\s+(?:los\s+)?secretos\b", t):
+        obj = _extraer_ruta_seguridad(texto) or "."
+        return Propuesta(
+            accion="escanear_seguridad",
+            parametros={"accion": "escanear_secretos", "objetivo": obj},
+            confianza=0.95,
+        )
+
+    # 5. Escaneo de carpeta en busca de virus
+    if re.search(r"\b(?:escanea(?:r)?|analiza(?:r)?|revisa(?:r)?)\s+(?:la\s+)?carpeta\b", t) and any(k in t for k in ("virus", "malware", "amenaza", "seguridad", "infeccion")):
+        obj = _extraer_ruta_seguridad(texto) or "."
+        return Propuesta(
+            accion="escanear_seguridad",
+            parametros={"accion": "escanear_carpeta", "objetivo": obj},
+            confianza=0.95,
+        )
+
+    # 6. Escaneo de archivo / antivirus
+    if any(k in t for k in ("antivirus", "malware", "troyano", "ransomware")) or (
+        any(v in t for v in ("escanea", "escanear", "analiza", "analizar", "revisa", "revisar", "checa", "checar"))
+        and any(n in t for n in ("virus", "sospechoso", "amenaza", "infeccion"))
+    ) or (
+        re.search(r"\b(?:escanea|escanear|analiza|analizar)\s+(?:este\s+|el\s+)?archivo\b", t)
+    ):
+        obj = _extraer_ruta_seguridad(texto)
+        return Propuesta(
+            accion="escanear_seguridad",
+            parametros={"accion": "escanear_archivo", "objetivo": obj},
+            confianza=0.92,
+        )
+
+    return None
+
+
 class CerebroReglas(Brain):
     """Cerebro por reglas de la etapa A."""
 
@@ -994,6 +1133,11 @@ class CerebroReglas(Brain):
         if nuevo is not None:
             return nuevo
 
+        # --- ciberseguridad, antivirus y defensa activa (N2) ---
+        prop_sec = interpretar_seguridad_antivirus(t, texto)
+        if prop_sec is not None:
+            return prop_sec
+
         # --- color de la esfera / orbe (N0, solo visual) ---
         prop_orbe = interpretar_orbe(texto)
         if prop_orbe is not None:
@@ -1003,6 +1147,11 @@ class CerebroReglas(Brain):
         prop_doc = interpretar_documentos(texto)
         if prop_doc is not None:
             return prop_doc
+
+        # --- conversión de documentos a PDF (VERT / local) ---
+        prop_conv = interpretar_conversion_documentos(t, texto)
+        if prop_conv is not None:
+            return prop_conv
 
         # --- preguntas o comentarios sobre ver/mirar monitor o pantalla -> siempre conversacion ---
         if re.search(
@@ -1188,6 +1337,34 @@ class CerebroReglas(Brain):
         if re.search(r"\b(hola|buenas|buenos dias|buenas tardes|buenas noches)\b", t):
             return Propuesta(
                 accion="conversacion", parametros={"texto": texto}, confianza=1.0
+            )
+
+        # --- consulta de capacidades, habilidades o skills de Atenea (N0) ---
+        if re.search(
+            r"\b(?:qu[eé]\s+(?:sabes|puedes)\s+hacer|cu[aá]les\s+son\s+tus\s+(?:skills|habilidades|capacidades|funciones)|"
+            r"qu[eé]\s+skills?\s+tienes|qu[eé]\s+habilidades\s+tienes|qu[eé]\s+funciones\s+tienes|"
+            r"qu[eé]\s+cosas\s+puedes\s+hacer|en\s+qu[eé]\s+(?:me\s+)?puedes\s+ayudar|tus\s+capacidades)\b",
+            t,
+            re.IGNORECASE,
+        ):
+            resp_skills = (
+                "¡Tengo un montón de habilidades conectadas a tu PC, Israel! Aquí te resumo las principales:\n\n"
+                "1. **Presencia Física**: Muevo mi esfera u orbe flotante como cursor o puntero interactivo a cualquier coordenada y cambio mis 10 colores emocionales.\n"
+                "2. **Ciberseguridad y Antivirus**: Escaneo archivos y carpetas con mi propio análisis forense profundo (entropía, binarios PE, APIs de inyección, scripts ofuscados) más Windows Defender nativo, detecto secretos filtrados y bloqueo IPs atacantes en el firewall.\n"
+                "3. **Conversión de Documentos**: Convierto archivos individuales o carpetas por lote de Word (.docx/.doc), Markdown y texto a PDF 100% en local sin internet.\n"
+                "4. **Documentos**: Creo archivos físicos en Word (.docx), LaTeX (.tex) y PDF, y leo o edito archivos locales.\n"
+                "5. **Spotify y Multimedia**: Reproduzco música, playlists y cola en Spotify, y controlo tu volumen exacto (0-100%).\n"
+                "6. **Apps y Gaming**: Abro programas, juegos de Steam/Epic, pestañas e investigo en internet.\n"
+                "7. **Streaming y OBS**: Cambio escenas en OBS, inicio directo, modo stream y activo el modo juego a 60 FPS.\n"
+                "8. **Visión en Vivo**: Veo tus monitores en tiempo real con OCR y lectura de pantalla.\n"
+                "9. **Notas y Memoria**: Guardo notas rápidas y recuerdos a largo plazo sobre ti.\n"
+                "10. **Terminal**: Ejecuto comandos de terminal (PowerShell/CMD), instalo paquetes y monitoreo tus recursos (CPU, GPU, RAM, VRAM).\n\n"
+                "¿Qué se te antoja que pongamos a prueba ahorita?"
+            )
+            return Propuesta(
+                accion="conversacion",
+                parametros={"texto": texto, "respuesta_directa": resp_skills},
+                confianza=0.99,
             )
 
         # --- memoria explicita (N1) ---

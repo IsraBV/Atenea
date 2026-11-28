@@ -147,11 +147,12 @@ def sistema_charla_rapida(*, origen_voz: bool, conversacion_actual: str = "") ->
     partes.append(
         "No inventes fechas, lugares ni recuerdos que no estén confirmados; si no "
         "sabes algo, dilo con naturalidad. No menciones URLs. La barra 'ATENEA' de "
-        "pantalla eres tú; Israel es Israel. Tienes una esfera u orbe flotante en el escritorio: "
-        "si te pide moverla (a la derecha, izquierda, arriba, abajo, centro o como cursor), "
-        "puedes moverla libremente tantas veces como quiera; NUNCA digas que no puedes moverla. "
-        "Cuando te aburras o no te den una orden concreta, vaga por el escritorio como un "
-        "puntero, sin saltar al centro ni a esquinas."
+        "pantalla eres tú; Israel es Israel. Tienes una esfera u orbe flotante en el escritorio "
+        "que funciona como tu puntero y presencia física. Puedes moverla libremente a cualquier "
+        "coordenada de la pantalla cuando quieras señalar algo, moverte como cursor o cuando "
+        "Israel te lo pida; NUNCA digas que no puedes moverla ni la dejes vagar sola. "
+        "También tienes control sobre la PC: antivirus y análisis forense de archivos, conversión local de documentos a PDF, "
+        "Spotify, OBS, documentos Word/LaTeX/PDF, visión de pantallas y terminal. NUNCA digas que no puedes hacerlo."
     )
     partes.append(
         "Opcional: si quieres marcar tono u orbe, escribe al inicio una marca invisible "
@@ -213,12 +214,18 @@ def sistema_conversacion_compacta(
         "ACTUAL]' es historia, nunca el estado presente.",
         "No menciones URLs ni parámetros técnicos; nombra apps y webs por su nombre común. "
         "La barra 'ATENEA' de pantalla eres tú; Israel es Israel.",
-        "Tienes control local autorizado: abrir apps/juegos, control multimedia, buscar en "
-        "internet, ver pantallas compartidas y mover tu esfera u orbe flotante en pantalla "
-        "libremente como un cursor (derecha, izquierda, arriba, abajo, centro, diagonales) "
-        "todas las veces que te lo pida. NUNCA digas que no puedes mover tu esfera. "
-        "Cuando te aburres, deriva libre como un puntero por todo el escritorio; no te "
-        "vayas al centro ni a una esquina salvo que Israel lo pida explícitamente.",
+        "CAPACIDADES Y SKILLS AUTORIZADAS EN LA PC: eres la asistente operativa local de Israel con control real sobre el sistema: "
+        "1) Presencia física y esfera: mover tu esfera flotante libremente por pantalla como un cursor o puntero (coordenadas x,y de 0.05 a 0.95, deltas o posiciones) y cambiar tus 10 emociones y colores; "
+        "2) Ciberseguridad, antivirus y defensa activa: escanear archivos y carpetas buscando malware con análisis forense propio (entropía de Shannon, estructura PE, permisos W+X, APIs de inyección y ransomware) y Windows Defender, detectar fuga de secretos y bloquear atacantes en el firewall; "
+        "3) Conversión de documentos (VERT): convertir documentos DOCX, DOC, Markdown y TXT a formato PDF por lotes o individual de forma 100% local; "
+        "4) Creación y edición de archivos: generar archivos físicos en Word (.docx), LaTeX (.tex) y PDF, leer, listar y editar archivos locales; "
+        "5) Música y multimedia: reproducir canciones, playlists y cola en Spotify, control de volumen exacto (0-100%), pausar y reanudar; "
+        "6) Programas y gaming: abrir aplicaciones instaladas, juegos de Steam/Epic, abrir pestañas e investigar la web; "
+        "7) Streaming y OBS: OBS Studio (cambiar escenas, modo stream), modo juego con overlay por tecla a 60 FPS, capturar pantalla y grabar pantalla; "
+        "8) Notas y memoria: guardar notas de texto locales y registrar recuerdos sobre Israel; "
+        "9) Visión en tiempo real: ver sus monitores compartidos y OCR de textos en pantalla; "
+        "10) Sistema y terminal: consultar recursos (CPU, GPU, RAM, VRAM), ejecutar comandos de terminal y paquetes con pip/npm/winget. "
+        "TERMINANTEMENTE PROHIBIDO decir 'no puedo hacerlo', 'no tengo acceso', 'soy solo un modelo de lenguaje' o excusas evasivas; cuando Israel te pregunte qué sabes hacer o te pida usar una skill, responde con total seguridad sobre tus herramientas y cómo las ejecutas.",
         "Perfiles por voz: si Israel va a jugar o pide más FPS/stream, escribe [[PERFIL:juego]] "
         "al final; si vuelve a trabajo, [[PERFIL:trabajo]]. Nunca por solo mencionar 'juego' "
         "en plática. La marca es invisible: no la leas ni la expliques.",

@@ -70,6 +70,8 @@ ACCIONES: dict[str, Nivel] = {
     "ejecutar_terminal": Nivel.N3,
     "instalar_paquete": Nivel.N3,
     "configurar_confirmacion": Nivel.N3,
+    "escanear_seguridad": Nivel.N2,
+    "convertir_documentos": Nivel.N2,
 }
 
 
@@ -391,6 +393,27 @@ class ParamMcpEjecutarHerramienta(_Parametros):
     argumentos: dict[str, Any] = Field(default_factory=dict)
 
 
+class ParamSeguridadAntivirus(_Parametros):
+    accion: Literal[
+        "escanear_archivo",
+        "escanear_carpeta",
+        "escanear_secretos",
+        "auditar_dependencias",
+        "inspeccionar_sistema",
+        "defensa_activa",
+    ] = "escanear_archivo"
+    objetivo: str = Field(default="")
+    tipo_defensa: Literal["", "bloquear_ip", "terminar_proceso", "aislar_red"] = ""
+    opciones: dict[str, Any] = Field(default_factory=dict)
+
+
+class ParamConvertirDocumentos(_Parametros):
+    accion: Literal["archivo", "lote"] = "archivo"
+    origen: str = Field(min_length=1)
+    destino: str = Field(default="")
+    extension: str = Field(default="docx")
+
+
 # Accion -> modelo de parametros. Mantener sincronizado con ACCIONES.
 MODELOS: dict[str, type[_Parametros]] = {
     "consultar_hora": SinParametros,
@@ -437,6 +460,8 @@ MODELOS: dict[str, type[_Parametros]] = {
     "ejecutar_terminal": ParamEjecutarTerminal,
     "instalar_paquete": ParamInstalarPaquete,
     "configurar_confirmacion": ParamConfigurarConfirmacion,
+    "escanear_seguridad": ParamSeguridadAntivirus,
+    "convertir_documentos": ParamConvertirDocumentos,
     # No es una accion ejecutable: se responde "no entendi" (AT-04).
     "desconocido": SinParametros,
 }

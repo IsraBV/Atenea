@@ -9,6 +9,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from skills.antivirus import escanear_seguridad
+from skills.converter import convertir_documentos
 from skills.apps import abrir_aplicacion, abrir_pestanas_skill
 from skills.configuracion import proponer_app
 from skills.files import (
@@ -84,6 +86,8 @@ REGISTRO: dict[str, Skill] = {
     "spotify_reproducir": spotify_reproducir,
     "buscar_internet": buscar_internet,
     "mcp_ejecutar_herramienta": mcp_ejecutar_herramienta,
+    "escanear_seguridad": escanear_seguridad,
+    "convertir_documentos": convertir_documentos,
     # N3
     "eliminar_archivo": eliminar_archivo,
     "sobrescribir_archivo": sobrescribir_archivo,
