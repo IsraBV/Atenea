@@ -465,9 +465,22 @@ class MessageBubbleWidget(QFrame):
         """Crea una tarjeta interactiva con botón para girar el modelo 3D en el visor."""
         import subprocess
         from pathlib import Path
-        ruta_glb = Path(os.path.expanduser("~/Downloads/output.glb")).resolve()
-        if not ruta_glb.is_file():
+
+        meta = self.mensaje.get("meta") if isinstance(self.mensaje.get("meta"), dict) else {}
+        ruta_candidata = meta.get("ruta_archivo") or meta.get("archivo_3d") or meta.get("archivo")
+        ruta_glb: Path | None = None
+        if ruta_candidata and Path(ruta_candidata).is_file():
+            ruta_glb = Path(ruta_candidata).resolve()
+        else:
+            descargas = Path(os.path.expanduser("~/Downloads"))
+            glbs = sorted(descargas.glob("*.glb"), key=lambda p: p.stat().st_mtime, reverse=True)
+            if glbs:
+                ruta_glb = glbs[0].resolve()
+
+        if not ruta_glb or not ruta_glb.is_file():
             return None
+
+        nombre_archivo = ruta_glb.name
 
         frame = QFrame()
         frame.setStyleSheet(
@@ -484,7 +497,7 @@ class MessageBubbleWidget(QFrame):
         h.setContentsMargins(10, 6, 10, 6)
         h.setSpacing(10)
 
-        lbl = QLabel("💠 Modelo 3D Listo (output.glb)")
+        lbl = QLabel(f"💠 Modelo 3D Listo ({nombre_archivo})")
         lbl.setStyleSheet("color: #00f0ff; font-weight: 700; font-size: 12px; background: transparent; border: none;")
         h.addWidget(lbl)
         h.addStretch(1)
@@ -733,6 +746,8 @@ class VistaChat(QWidget):
 
         self._tab_lista = "chats"
         self._chat_actual: str | None = None
+        self._mensaje_en_edicion_id: str | None = None
+        self._mensaje_en_edicion_chat_id: str | None = None
         # Generacion de recarga: descarta respuestas viejas de abrir_chat que
         # llegaban tarde y sobrescribian el mensaje recien editado/enviado.
         self._gen_recarga = 0
@@ -1203,9 +1218,8 @@ class VistaChat(QWidget):
         if cid != self._chat_actual:
             return
 
-        sig_nueva = [(m.get("id"), m.get("rol"), m.get("texto")) for m in nuevos if str(m.get("texto") or "")]
-        actuales = [m for m in self._mensajes_cache if str(m.get("texto") or "")]
-        sig_actual = [(m.get("id"), m.get("rol"), m.get("texto")) for m in actuales]
+        sig_nueva = [(str(m.get("id") or ""), str(m.get("rol") or "")) for m in nuevos]
+        sig_actual = [(str(m.get("id") or ""), str(m.get("rol") or "")) for m in self._mensajes_cache]
         if sig_nueva == sig_actual:
             return
 
@@ -1218,10 +1232,6 @@ class VistaChat(QWidget):
         if sig_actual and len(sig_nueva) > len(sig_actual) and sig_nueva[: len(sig_actual)] == sig_actual:
             self._mensajes_cache = list(nuevos)
             for mensaje in nuevos[len(sig_actual) :]:
-                contenido = str(mensaje.get("texto") or "")
-                meta_m = mensaje.get("meta") if isinstance(mensaje.get("meta"), dict) else {}
-                if not contenido and not meta_m.get("imagenes"):
-                    continue
                 self._insertar_burbuja(mensaje)
             self._bajar_scroll()
         else:
@@ -1693,11 +1703,30 @@ class VistaChat(QWidget):
         self.marco_progreso.setVisible(True)
         self._acordeon_vivo.actualizar_pasos([], "Atenea está procesando…")
 
+        mid_edicion = getattr(self, "_mensaje_en_edicion_id", None)
+        self._mensaje_en_edicion_id = None
+        self._mensaje_en_edicion_chat_id = None
+
+        # Burbuja optimista para que el usuario vea su mensaje de inmediato sin desaparecer
+        msg_optimista = {
+            "id": f"temp_{pid}",
+            "rol": "user",
+            "texto": texto_usuario or ("Imagen adjunta" if imagenes else "Archivo"),
+            "meta": {"imagenes": imagenes, "archivos": archivos},
+        }
+        self._insertar_burbuja(msg_optimista)
+        self._bajar_scroll()
+
         chat_id = self._chat_actual
         proyecto_id = self._proyecto_actual
 
         def tarea() -> None:
             try:
+                if mid_edicion and chat_id:
+                    try:
+                        self.api.retroceder(chat_id, mid_edicion)
+                    except Exception:
+                        pass
                 resp = self.api.enviar(
                     texto, chat_id, proyecto_id, imagenes, archivos, origen_voz, pid
                 )
@@ -1926,18 +1955,10 @@ class VistaChat(QWidget):
             return
         # Detener inmediatamente cualquier respuesta en curso o audio que siga sonando
         self.detener()
+        self._mensaje_en_edicion_id = mid
+        self._mensaje_en_edicion_chat_id = chat_id
         self.entrada.setPlainText(str(mensaje.get("texto") or ""))
         self.entrada.setFocus()
-
-        def tarea() -> None:
-            try:
-                self.api.retroceder(chat_id, mid)
-            except Exception as exc:
-                self._puente.publicar(self._mensaje_aviso, f"No pude retroceder: {exc}")
-            self._puente.publicar(self.abrir_chat, chat_id)
-            self._puente.publicar(self.cargar_chats, False)
-
-        self._en_hilo(tarea, "atenea-retroceder")
 
     def _borrar_mensaje(self, mensaje: dict[str, Any]) -> None:
         mid = str(mensaje.get("id") or "")
