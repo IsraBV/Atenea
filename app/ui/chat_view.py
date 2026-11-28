@@ -585,9 +585,10 @@ class ComposerTextEdit(QPlainTextEdit):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setPlaceholderText("Escribe a Atenea… (Enter envía · Mayús+Enter nueva línea · Arrastra archivos)")
+        self.setPlaceholderText("Escribe a Atenea")
+        self._altura_expandida = 0
         self.setMinimumHeight(46)
-        self.setMaximumHeight(140)
+        self.setMaximumHeight(320)
         self.setStyleSheet(
             f"QPlainTextEdit {{ background: transparent; border: none; color: {TEXT_PRIMARY}; "
             "font-size: 13.5px; padding: 8px 4px; }}"
@@ -598,13 +599,26 @@ class ComposerTextEdit(QPlainTextEdit):
     def _ajustar_altura(self) -> None:
         doc = self.document()
         lineas = max(1, min(6, int(doc.blockCount())))
-        self.setFixedHeight(max(46, 28 + lineas * 21))
+        normal = max(46, 28 + lineas * 21)
+        # Mayús+Enter agranda la caja al doble; el resto del tiempo crece solo
+        # con el número de líneas, como antes.
+        if self._altura_expandida:
+            self.setFixedHeight(min(320, max(self._altura_expandida, normal)))
+        else:
+            self.setFixedHeight(normal)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+                # Solo Mayús+Enter dispara el crecimiento, una sola vez por
+                # hasta que se envía el mensaje.
+                if not self._altura_expandida:
+                    self._altura_expandida = min(320, self.height() * 2)
                 super().keyPressEvent(event)
+                self._ajustar_altura()
                 return
+            self._altura_expandida = 0
+            self._ajustar_altura()
             self.enviar_solicitado.emit()
             return
         if (event.modifiers() & Qt.KeyboardModifier.ControlModifier) and event.key() == Qt.Key.Key_V:
@@ -719,6 +733,9 @@ class VistaChat(QWidget):
 
         self._tab_lista = "chats"
         self._chat_actual: str | None = None
+        # Generacion de recarga: descarta respuestas viejas de abrir_chat que
+        # llegaban tarde y sobrescribian el mensaje recien editado/enviado.
+        self._gen_recarga = 0
         self._proyecto_actual: str | None = None
         self._proyecto_nombre = ""
         self._chats_cache: list[dict[str, Any]] = []
@@ -907,10 +924,12 @@ class VistaChat(QWidget):
         btn_toggle_sub.setToolTip("Mostrar u ocultar lista de chats")
         btn_toggle_sub.setFixedSize(32, 32)
         btn_toggle_sub.clicked.connect(lambda: self.subpanel.setVisible(not self.subpanel.isVisible()))
+        # El título ya se muestra en la lista de chats de la derecha: aquí no
+        # se repite. Se conserva el objeto porque otras rutas le escriben texto.
         self.lbl_titulo_chat = QLabel("Conversación local")
-        self.lbl_titulo_chat.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 13px; font-weight: 600;")
+        self.lbl_titulo_chat.setVisible(False)
         sub_head.addWidget(btn_toggle_sub)
-        sub_head.addWidget(self.lbl_titulo_chat, 1)
+        sub_head.addStretch(1)
         conv_lay.addLayout(sub_head)
 
         # Scroll de burbujas
@@ -1062,6 +1081,31 @@ class VistaChat(QWidget):
         self._lay_msgs.insertWidget(max(0, self._lay_msgs.count() - 1), lbl)
         self._bajar_scroll()
 
+    def _insertar_burbuja(self, mensaje: dict[str, Any]) -> None:
+        """Coloca 'Tú' a la derecha y 'Atenea' a la izquierda, sin encimarlos."""
+        burbuja = MessageBubbleWidget(
+            mensaje,
+            al_copiar=self._copiar_texto,
+            al_editar=self._editar_mensaje,
+            al_borrar=self._borrar_mensaje,
+        )
+        ancho = max(300, int(self.scroll.viewport().width() * 0.78))
+        burbuja.setMaximumWidth(min(720, ancho))
+        fila = QHBoxLayout()
+        fila.setContentsMargins(0, 0, 0, 0)
+        fila.setSpacing(0)
+        es_usuario = str(mensaje.get("rol") or mensaje.get("role") or "") == "user"
+        if es_usuario:
+            fila.addStretch(1)
+            fila.addWidget(burbuja, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
+        else:
+            fila.addWidget(burbuja, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+            fila.addStretch(1)
+        contenedor = QWidget()
+        contenedor.setStyleSheet("background: transparent;")
+        contenedor.setLayout(fila)
+        self._lay_msgs.insertWidget(max(0, self._lay_msgs.count() - 1), contenedor)
+
     def _bajar_scroll(self) -> None:
         QTimer.singleShot(
             30,
@@ -1081,13 +1125,7 @@ class VistaChat(QWidget):
             meta_m = mensaje.get("meta") if isinstance(mensaje.get("meta"), dict) else {}
             if not contenido and not meta_m.get("imagenes"):
                 continue
-            burbuja = MessageBubbleWidget(
-                mensaje,
-                al_copiar=self._copiar_texto,
-                al_editar=self._editar_mensaje,
-                al_borrar=self._borrar_mensaje,
-            )
-            self._lay_msgs.insertWidget(max(0, self._lay_msgs.count() - 1), burbuja)
+            self._insertar_burbuja(mensaje)
         self._bajar_scroll()
 
     def _fin_sincronizacion_chat(self) -> None:
@@ -1184,13 +1222,7 @@ class VistaChat(QWidget):
                 meta_m = mensaje.get("meta") if isinstance(mensaje.get("meta"), dict) else {}
                 if not contenido and not meta_m.get("imagenes"):
                     continue
-                burbuja = MessageBubbleWidget(
-                    mensaje,
-                    al_copiar=self._copiar_texto,
-                    al_editar=self._editar_mensaje,
-                    al_borrar=self._borrar_mensaje,
-                )
-                self._lay_msgs.insertWidget(max(0, self._lay_msgs.count() - 1), burbuja)
+                self._insertar_burbuja(mensaje)
             self._bajar_scroll()
         else:
             self.aplicar_mensajes(nuevos)
@@ -1538,8 +1570,18 @@ class VistaChat(QWidget):
                 self._mostrar_estado_vacio("Chat eliminado. Crea o abre otra conversación.")
             self.cargar_chats()
 
+    def _aplicar_mensajes_si_actual(
+        self, gen: int, mensajes: list[dict[str, Any]]
+    ) -> None:
+        """Solo la recarga mas reciente puede pintar la conversacion."""
+        if gen != self._gen_recarga or not self._chat_actual:
+            return
+        self.aplicar_mensajes(mensajes)
+
     def abrir_chat(self, chat_id: str) -> None:
         self._chat_actual = chat_id
+        self._gen_recarga += 1
+        gen = self._gen_recarga
 
         def tarea() -> None:
             try:
@@ -1559,7 +1601,8 @@ class VistaChat(QWidget):
                 contexto = f"{proyecto['nombre']} · {contexto}"
             self._puente.publicar(self.lbl_titulo_chat.setText, contexto)
             self._puente.publicar(
-                self.aplicar_mensajes,
+                self._aplicar_mensajes_si_actual,
+                gen,
                 [m for m in mensajes if isinstance(m, dict)] if isinstance(mensajes, list) else [],
             )
 
@@ -1780,6 +1823,10 @@ class VistaChat(QWidget):
 
         chat_id = str(respuesta.get("chat_id") or self._chat_actual or "")
         self._chat_actual = chat_id or None
+        # Recarga autoritativa tambien cuando queda pendiente una confirmacion:
+        # el mensaje del usuario ya se guardo en la BD antes de pedirla.
+        if chat_id:
+            self.abrir_chat(chat_id)
 
         if str(respuesta.get("decision") or "") == "pendiente_confirmacion":
             pendiente = str(respuesta.get("id") or "")
@@ -1802,8 +1849,6 @@ class VistaChat(QWidget):
                 self._en_hilo(confirmar, "atenea-confirmar")
             return
 
-        if chat_id:
-            self.abrir_chat(chat_id)
         self.cargar_chats(seleccionar_actual=True)
         if respuesta.get("audio_b64") and not self._audio_streaming_visto:
             self._encolar_audio(str(respuesta["audio_b64"]))
@@ -1817,6 +1862,9 @@ class VistaChat(QWidget):
         self.btn_enviar.setEnabled(True)
         self.marco_progreso.setVisible(False)
         self._mensaje_aviso(f"No pude responder: {error}")
+        if self._chat_actual:
+            self.abrir_chat(self._chat_actual)
+            self.cargar_chats(False)
 
     def _encolar_audio(self, audio_b64: str) -> None:
         if not audio_b64:
