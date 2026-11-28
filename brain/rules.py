@@ -636,6 +636,29 @@ def interpretar_orbe(texto: str) -> Propuesta | None:
     # "¿por qué tu orbe está rojo?" es conversacion, no un cambio.
     if re.match(r"^(?:por\s+que|que|como|cuando|donde|cual|quien)\b", t):
         return None
+
+    # Si no tiene cambio de color explícito, evaluamos movimiento directo / cursor autónomo
+    if not estado_orbe.emocion_en_texto(t):
+        cmd_mov = estado_orbe.parsear_comando_movimiento_esfera(texto, aplicar=False)
+        if cmd_mov is not None:
+            params: dict[str, Any] = {"flotante": True}
+            if cmd_mov.get("tipo") == "delta":
+                params["dx"] = cmd_mov.get("dx", 0.0)
+                params["dy"] = cmd_mov.get("dy", 0.0)
+            elif cmd_mov.get("tipo") == "posicion":
+                params["posicion"] = cmd_mov.get("estado", {}).get("posicion", "centro")
+            elif cmd_mov.get("tipo") == "visibilidad":
+                params["flotante"] = cmd_mov.get("estado", {}).get("flotante", True)
+            elif cmd_mov.get("tipo") == "tamano":
+                params["tamano"] = cmd_mov.get("estado", {}).get("tamano", 144)
+            if "mensaje" in cmd_mov:
+                params["respuesta_directa"] = cmd_mov["mensaje"]
+            return Propuesta(
+                accion="control_orbe",
+                parametros=params,
+                confianza=0.98,
+            )
+
     tiene_sujeto_orbe = bool(re.search(r"\b(orbe|esfera|esferita|orb)\b", t))
     tiene_orden_color = bool(
         re.search(

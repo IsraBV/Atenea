@@ -13,13 +13,35 @@ from core import estado_orbe
 
 def control_orbe(parametros: Any, _permisos: Any) -> str:
     """Fija color, posición, tamaño o visibilidad flotante del orbe."""
-    emocion = str(getattr(parametros, "emocion", "") or "").strip().lower()
-    segundos = int(getattr(parametros, "duracion", 0) or 0)
-    posicion = str(getattr(parametros, "posicion", "") or "").strip().lower()
-    tamano = getattr(parametros, "tamano", "")
-    flotante = getattr(parametros, "flotante", None)
+    if isinstance(parametros, dict):
+        emocion = str(parametros.get("emocion") or "").strip().lower()
+        segundos = int(parametros.get("duracion") or 0)
+        posicion = str(parametros.get("posicion") or "").strip().lower()
+        tamano = parametros.get("tamano", "")
+        flotante = parametros.get("flotante", None)
+        dx = parametros.get("dx", None)
+        dy = parametros.get("dy", None)
+        resp_dir = str(parametros.get("respuesta_directa") or "")
+    else:
+        emocion = str(getattr(parametros, "emocion", "") or "").strip().lower()
+        segundos = int(getattr(parametros, "duracion", 0) or 0)
+        posicion = str(getattr(parametros, "posicion", "") or "").strip().lower()
+        tamano = getattr(parametros, "tamano", "")
+        flotante = getattr(parametros, "flotante", None)
+        dx = getattr(parametros, "dx", None)
+        dy = getattr(parametros, "dy", None)
+        resp_dir = str(getattr(parametros, "respuesta_directa", "") or "")
 
-    solo_color = (not posicion) and (tamano in ("", None, 0)) and (flotante is None)
+    if dx is not None or dy is not None:
+        dx_val = float(dx or 0.0)
+        dy_val = float(dy or 0.0)
+        if dx_val != 0.0 or dy_val != 0.0:
+            esf = estado_orbe.mover_esfera_delta(dx_val, dy_val, flotante=True)
+            if resp_dir:
+                return resp_dir
+            return "Listo, moví mi esfera."
+
+    solo_color = (not posicion) and (tamano in ("", None, 0)) and (flotante is None) and (dx is None) and (dy is None)
     if solo_color:
         if emocion in ("automatico", "auto", "normal"):
             estado_orbe.limpiar()

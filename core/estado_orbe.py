@@ -506,6 +506,267 @@ def mover_esfera(
     }
 
 
+def obtener_coords_actuales() -> tuple[float, float]:
+    """Devuelve las coordenadas relativas actuales (x_rel, y_rel) entre 0.0 y 1.0."""
+    xr = _esfera.get("x_rel")
+    yr = _esfera.get("y_rel")
+    if xr is not None and yr is not None:
+        try:
+            return float(xr), float(yr)
+        except Exception:
+            pass
+    pos = str(_esfera.get("posicion") or "abajo_derecha")
+    if pos in POSICIONES_ORBE:
+        return float(POSICIONES_ORBE[pos]["x"]), float(POSICIONES_ORBE[pos]["y"])
+    return 1.0, 1.0
+
+
+def mover_esfera_delta(
+    dx: float,
+    dy: float,
+    *,
+    flotante: bool = True,
+) -> dict[str, Any]:
+    """Desplaza la esfera en pantalla según deltas relativos (cursor autónomo).
+
+    No mueve ni afecta el cursor físico del ratón de Windows (user32.SetCursorPos).
+    """
+    cur_x, cur_y = obtener_coords_actuales()
+    nx = round(max(0.0, min(1.0, cur_x + float(dx))), 3)
+    ny = round(max(0.0, min(1.0, cur_y + float(dy))), 3)
+    return mover_esfera("", x_rel=nx, y_rel=ny, flotante=flotante)
+
+
+def parsear_comando_movimiento_esfera(
+    texto: str,
+    *,
+    aplicar: bool = True,
+) -> dict[str, Any] | None:
+    """Interpreta órdenes de movimiento de la esfera tipo cursor autónomo o posiciones fijas.
+
+    Soporta:
+    - Movimiento relativo tipo cursor: 'mueve tu esfera a la derecha', 'sube un poco',
+      'bájala más', 'muévete a la izquierda', 'desplaza tu orbe hacia arriba', etc.
+    - Acciones de visibilidad: 'saca tu esfera', 'guarda tu esfera', 'ocúltala'.
+    - Posiciones absolutas: 'muévete al centro', 'arriba a la derecha', 'a la esquina'.
+    - Tamaño: 'haz tu esfera grande', 'achica tu esfera'.
+
+    Devuelve un diccionario con el resultado de la acción y la respuesta hablada,
+    o None si el texto no corresponde a un comando de movimiento de esfera.
+    """
+    raw = str(texto or "").strip()
+    if not raw:
+        return None
+
+    t = _sin_acentos(raw)
+
+    # Exclusiones claras: volumen, música, archivos, terminal, etc.
+    if re.search(
+        r"\b(?:volumen|musica|cancion|pista|spotify|discord|microfono|mic|brillo|"
+        r"ventana|pestana|archivo|codigo|terminal|programa)\b",
+        t,
+    ):
+        return None
+
+    # Menciones directas a la presencia física de Atenea en pantalla
+    tiene_sujeto = bool(re.search(r"\b(?:esfera|orbe|esferita|cursor|bola|circulo)\b", t))
+    es_movimiento_reflexivo = bool(
+        re.search(r"\b(?:muevete|desplazate|acomodate|subete|bajate|ponte)\b", t)
+    )
+
+    # Verbos de movimiento
+    verbo_mover = bool(
+        re.search(
+            r"\b(?:mueve|mover|muevela|desplaza|desplazar|acomoda|acomodar|lleva|llevar|"
+            r"pasa|pasar|dirige|arrastra|sube|subir|subela|baja|bajar|bajala)\b",
+            t,
+        )
+    )
+
+    # Si no tiene sujeto ni verbo reflexivo ni es un comando corto imperativo de cursor, descartar
+    es_cursor_directo = bool(
+        re.search(
+            r"^(?:(?:un\s+poco\s+)?m[aá]s\s+)?(?:a\s+la\s+)?(?:derecha|izquierda|arriba|abajo)(?:\s+(?:un\s+poco|otro\s+poco|m[aá]s))?[.!]?$",
+            t,
+        )
+        or re.search(
+            r"^(?:sube|baja)(?:\s+(?:un\s+poco|otro\s+poco|m[aá]s))?[.!]?$",
+            t,
+        )
+        or re.search(
+            r"^(?:al\s+centro|en\s+medio|centra(?:la)?)[.!]?$",
+            t,
+        )
+    )
+
+    if not (tiene_sujeto or es_movimiento_reflexivo or es_cursor_directo):
+        return None
+
+    # Descarte de negaciones ("no muevas", "no la saques")
+    if re.search(r"\b(?:no|nunca|jamas)\s+(?:muevas?|muevete|saques?|guardes?|subas?|bajes?)\b", t):
+        return None
+
+    # Descarte de invitaciones abiertas o libertad conversacional (el LLM decide de forma autónoma)
+    if re.search(r"\b(?:donde\s+quieras|como\s+quieras|a\s+tu\s+gusto|puedes\s+intentar)\b", t):
+        return None
+
+    # 1. Visibilidad: sacar / guardar esfera
+    es_guardar = bool(re.search(r"\b(?:guarda|guardar|oculta|ocultar|esconde|esconder)\b", t))
+    es_sacar = bool(re.search(r"\b(?:saca|sacar|muestra|mostrar|desacopla|desacoplar)\b", t))
+    if es_guardar and not (verbo_mover and not re.search(r"\b(?:guarda|guardar)\b", t)):
+        res = mover_esfera(flotante=False) if aplicar else {"flotante": False}
+        return {
+            "ok": True,
+            "accion": "orbe_mover",
+            "tipo": "visibilidad",
+            "mensaje": "Listo, guardé mi esfera en el dock.",
+            "estado": res,
+        }
+    if es_sacar and not (verbo_mover and not re.search(r"\b(?:saca|sacar)\b", t)):
+        res = mover_esfera(flotante=True) if aplicar else {"flotante": True}
+        return {
+            "ok": True,
+            "accion": "orbe_mover",
+            "tipo": "visibilidad",
+            "mensaje": "Listo, saqué mi esfera flotante al escritorio.",
+            "estado": res,
+        }
+
+    # 2. Tamaño
+    tam_solicitado = tamano_en_texto(t)
+    if tam_solicitado > 0 and not verbo_mover and not es_cursor_directo:
+        res = mover_esfera(tamano=tam_solicitado, flotante=True) if aplicar else {"tamano": tam_solicitado, "flotante": True}
+        return {
+            "ok": True,
+            "accion": "orbe_mover",
+            "tipo": "tamano",
+            "mensaje": f"Listo, ajusté mi esfera a {res.get('tamano', tam_solicitado)} píxeles.",
+            "estado": res,
+        }
+
+    # 3. Determinación de paso (magnitud del movimiento)
+    paso = 0.15  # Paso estándar (~15% de la pantalla)
+    if re.search(r"\b(?:un\s+poco|poquito|tantito|un\s+toque|leve|ligero|ligeramente|despacio)\b", t):
+        paso = 0.07
+    elif re.search(r"\b(?:mucho|bastante|harto|todo|hasta\s+el\s+(?:tope|borde|fondo))\b", t):
+        paso = 0.30
+    elif re.search(r"\b(?:m[aá]s|otro\s+poco)\b", t):
+        paso = 0.18
+
+    # Si especificó un porcentaje explícito (ej. 25%)
+    m_pct = re.search(r"\b(\d{1,2})\s*%", t)
+    if m_pct:
+        try:
+            paso = max(0.02, min(0.8, float(m_pct.group(1)) / 100.0))
+        except Exception:
+            pass
+
+    # 4. Posiciones fijas o esquinas (ej. arriba a la derecha, al centro)
+    # Si tiene modificadores de delta ("un poco", "más"), se trata como movimiento relativo de cursor.
+    es_delta_relativo = bool(re.search(r"\b(?:un\s+poco|poquito|tantito|m[aá]s|otro\s+poco|leve|ligero)\b", t))
+    pos_nom = posicion_en_texto(t)
+    if pos_nom in POSICIONES_ORBE and not es_delta_relativo and pos_nom not in ("centro_derecha", "centro_izquierda"):
+        res = mover_esfera(pos_nom, flotante=True) if aplicar else {"posicion": pos_nom, "flotante": True}
+        etq = POSICIONES_ORBE[pos_nom]["etiqueta"]
+        return {
+            "ok": True,
+            "accion": "orbe_mover",
+            "tipo": "posicion",
+            "mensaje": f"Listo, muevo mi esfera {etq}.",
+            "estado": res,
+        }
+
+    # Centro
+    if re.search(r"\b(?:al\s+centro|en\s+medio|centrada?|al\s+medio)\b", t):
+        res = mover_esfera("centro", flotante=True) if aplicar else {"posicion": "centro", "flotante": True}
+        return {
+            "ok": True,
+            "accion": "orbe_mover",
+            "tipo": "posicion",
+            "mensaje": "Listo, muevo mi esfera al centro de la pantalla.",
+            "estado": res,
+        }
+
+    # Esquinas fijas explícitas (si menciona "esquina")
+    if "esquina" in t:
+        if "superior" in t or "arriba" in t:
+            if "derecha" in t:
+                res = mover_esfera("arriba_derecha", flotante=True) if aplicar else {"posicion": "arriba_derecha", "flotante": True}
+                return {"ok": True, "accion": "orbe_mover", "tipo": "posicion", "mensaje": "Listo, me muevo a la esquina superior derecha.", "estado": res}
+            if "izquierda" in t:
+                res = mover_esfera("arriba_izquierda", flotante=True) if aplicar else {"posicion": "arriba_izquierda", "flotante": True}
+                return {"ok": True, "accion": "orbe_mover", "tipo": "posicion", "mensaje": "Listo, me muevo a la esquina superior izquierda.", "estado": res}
+        if "inferior" in t or "abajo" in t:
+            if "derecha" in t:
+                res = mover_esfera("abajo_derecha", flotante=True) if aplicar else {"posicion": "abajo_derecha", "flotante": True}
+                return {"ok": True, "accion": "orbe_mover", "tipo": "posicion", "mensaje": "Listo, me muevo a la esquina inferior derecha.", "estado": res}
+            if "izquierda" in t:
+                res = mover_esfera("abajo_izquierda", flotante=True) if aplicar else {"posicion": "abajo_izquierda", "flotante": True}
+                return {"ok": True, "accion": "orbe_mover", "tipo": "posicion", "mensaje": "Listo, me muevo a la esquina inferior izquierda.", "estado": res}
+
+    # 5. Movimiento relativo tipo cursor (deltas dx, dy)
+    dx = 0.0
+    dy = 0.0
+    desc_dir = ""
+
+    # Detección de direcciones
+    es_arriba = bool(re.search(r"\b(?:arriba|sube|subela|hacia\s+arriba|subete)\b", t))
+    es_abajo = bool(re.search(r"\b(?:abajo|baja|bajala|hacia\s+abajo|bajate)\b", t))
+    es_derecha = bool(re.search(r"\b(?:derecha|hacia\s+la\s+derecha|a\s+la\s+derecha)\b", t))
+    es_izquierda = bool(re.search(r"\b(?:izquierda|hacia\s+la\s+izquierda|a\s+la\s+izquierda)\b", t))
+
+    if es_arriba and es_derecha:
+        dx, dy = +paso, -paso
+        desc_dir = "en diagonal hacia arriba a la derecha"
+    elif es_arriba and es_izquierda:
+        dx, dy = -paso, -paso
+        desc_dir = "en diagonal hacia arriba a la izquierda"
+    elif es_abajo and es_derecha:
+        dx, dy = +paso, +paso
+        desc_dir = "en diagonal hacia abajo a la derecha"
+    elif es_abajo and es_izquierda:
+        dx, dy = -paso, +paso
+        desc_dir = "en diagonal hacia abajo a la izquierda"
+    elif es_arriba:
+        dy = -paso
+        desc_dir = "hacia arriba"
+    elif es_abajo:
+        dy = +paso
+        desc_dir = "hacia abajo"
+    elif es_derecha:
+        dx = +paso
+        desc_dir = "a la derecha"
+    elif es_izquierda:
+        dx = -paso
+        desc_dir = "a la izquierda"
+    elif tiene_sujeto and (verbo_mover or es_movimiento_reflexivo):
+        # Mover sin dirección fija: desplazar o elegir una posición distinta
+        res = mover_esfera("aleatoria", flotante=True) if aplicar else {"posicion": "aleatoria", "flotante": True}
+        etq = POSICIONES_ORBE.get(res.get("posicion", ""), {}).get("etiqueta", "a otra posición")
+        return {
+            "ok": True,
+            "accion": "orbe_mover",
+            "tipo": "posicion",
+            "mensaje": f"Listo, muevo mi esfera {etq}.",
+            "estado": res,
+        }
+
+    if dx != 0.0 or dy != 0.0:
+        res = mover_esfera_delta(dx, dy, flotante=True) if aplicar else {"dx": dx, "dy": dy, "flotante": True}
+        magnitud_txt = " un poco " if paso < 0.10 else (" " if paso < 0.25 else " bastante ")
+        return {
+            "ok": True,
+            "accion": "orbe_mover",
+            "tipo": "delta",
+            "dx": dx,
+            "dy": dy,
+            "mensaje": f"Listo, muevo mi esfera{magnitud_txt}{desc_dir}.",
+            "estado": res,
+        }
+
+    return None
+
+
 def fijar_stream_overlay(activo: bool) -> bool:
     """Activa o desactiva la visibilidad de la esfera en el overlay de OBS (/overlay)."""
     global _version

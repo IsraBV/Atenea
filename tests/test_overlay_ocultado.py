@@ -219,6 +219,7 @@ def test_esfera_flotante_y_efecto_habla_preservan_color(monkeypatch: Any) -> Non
     import os
 
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
 
     from app.ui.overlay_dock import EsferaFlotanteQt
@@ -243,6 +244,44 @@ def test_esfera_flotante_y_efecto_habla_preservan_color(monkeypatch: Any) -> Non
     pos_der = esf.pos()
     assert pos_der.x() >= pos_izq.x()
     assert pos_der.y() >= pos_izq.y()
+
+    # Arrastre libre tipo puntero: también a la izquierda y hacia arriba.
+    from PySide6.QtCore import QEvent, QPointF
+    from PySide6.QtGui import QMouseEvent
+
+    esf.move(400, 300)
+    g0 = QPointF(450.0, 330.0)
+    esf.mousePressEvent(
+        QMouseEvent(
+            QEvent.Type.MouseButtonPress,
+            QPointF(50.0, 30.0),
+            g0,
+            Qt.MouseButton.LeftButton,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+    )
+    esf.mouseMoveEvent(
+        QMouseEvent(
+            QEvent.Type.MouseMove,
+            QPointF(30.0, 0.0),
+            QPointF(380.0, 300.0),
+            Qt.MouseButton.NoButton,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+    )
+    assert esf.x() == 330 and esf.y() == 270
+    esf.mouseReleaseEvent(
+        QMouseEvent(
+            QEvent.Type.MouseButtonRelease,
+            QPointF(30.0, 0.0),
+            QPointF(380.0, 300.0),
+            Qt.MouseButton.LeftButton,
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+    )
     esf.close()
 
     # _abrir_ventana_principal nunca debe abrir el navegador.

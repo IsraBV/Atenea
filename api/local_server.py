@@ -1933,6 +1933,70 @@ def crear_app(
                     pass
             return d_dc
 
+        # Comprobar si el mensaje es un comando directo de movimiento o control de esfera (tipo cursor libre)
+        if not peticion.es_chat_seguidores and texto:
+            try:
+                from core.estado_orbe import parsear_comando_movimiento_esfera
+                cmd_esf = parsear_comando_movimiento_esfera(texto, aplicar=True)
+                if cmd_esf is not None:
+                    msg_esf = str(cmd_esf.get("mensaje") or "Listo, muevo mi esfera.")
+                    m_a = chats.agregar_mensaje(
+                        chat_id, "assistant", msg_esf, meta={"accion": "control_orbe", "decision": "aceptada"}
+                    )
+                    msg_a_id = str(m_a.get("id") or "") if isinstance(m_a, dict) else ""
+                    try:
+                        orch._ultimo_mensaje_overlay = msg_esf[:300]
+                    except Exception:
+                        pass
+                    d_esf_sal = {
+                        "ok": True,
+                        "accion": "control_orbe",
+                        "decision": "aceptada",
+                        "nivel": 0,
+                        "mensaje": msg_esf,
+                        "datos": cmd_esf,
+                        "chat_id": chat_id,
+                        "proyecto": proyecto,
+                        "mensaje_id": msg_a_id,
+                        "user_mensaje_id": msg_u_id,
+                        "emocion": "serena",
+                        "duracion_emocion": 0,
+                    }
+                    voz = config_panel.leer_voz(base_config)
+                    debe_reproducir_local = bool(peticion.origen_voz)
+                    if pid and bool(voz.get("tts_habilitado")):
+                        _respuesta_en_segundo_plano(
+                            pid,
+                            _texto_para_hablar(msg_esf, peticion.origen_voz),
+                            reproducir_local=debe_reproducir_local,
+                            emocion="serena",
+                        )
+                    elif bool(voz.get("tts_habilitado")):
+                        try:
+                            b64_e, fmt_e = _sintetizar(
+                                _texto_para_hablar(msg_esf, peticion.origen_voz),
+                                reproducir_local=debe_reproducir_local,
+                                emocion="serena",
+                            )
+                            if b64_e:
+                                d_esf_sal["audio_b64"] = _audio_para_ui(b64_e)
+                                d_esf_sal["formato"] = fmt_e
+                        except Exception:
+                            pass
+                    try:
+                        orch._auditar(
+                            accion="control_orbe",
+                            parametros={"comando": texto, "resultado": msg_esf},
+                            nivel=0,
+                            decision="aceptada",
+                            resultado=msg_esf,
+                        )
+                    except Exception:
+                        pass
+                    return d_esf_sal
+            except Exception:
+                pass
+
         # Comprobar si el mensaje contiene una orden de acción ejecutable (abrir app/juego, multimedia, etc.)
         es_orden_accion = False
         p_cand = None

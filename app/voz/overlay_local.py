@@ -2358,11 +2358,11 @@ class OverlayLocal:
                             self._root.after(0, _aplicar_orbe_qt)
                     threading.Thread(target=_fetch, daemon=True, name="atenea-ov-orbe").start()
             try:
-                root.after(450, tick_orbe)
+                root.after(180, tick_orbe)
             except Exception:
                 pass
 
-        root.after(450, tick_orbe)
+        root.after(180, tick_orbe)
 
         def tick_onda() -> None:
             if self._stop.is_set():

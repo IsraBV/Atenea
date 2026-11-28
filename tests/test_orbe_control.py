@@ -547,3 +547,156 @@ def test_overlay_obs_unicamente_esferita_y_sincronizacion_color(tmp_path: Path):
     assert est_chat["emocion"] == "curiosa"
     assert est_chat["color"] == "#34d399"
     assert est_obs["version"] == est_chat["version"]
+
+
+def test_movimiento_cursor_deltas_y_coordenadas():
+    """La esfera se desplaza con deltas relativos dx/dy tipo cursor libre sin afectar el ratón."""
+    estado_orbe.reiniciar_esfera()
+    # Posición inicial por defecto es abajo a la derecha (1.0, 1.0)
+    assert estado_orbe.obtener_coords_actuales() == (1.0, 1.0)
+
+    # Centrar primero
+    estado_orbe.mover_esfera("centro")
+    assert estado_orbe.obtener_coords_actuales() == (0.5, 0.5)
+
+    # Derecha (+0.15), izquierda (-0.20), abajo (+0.10) y arriba (-0.10)
+    res = estado_orbe.mover_esfera_delta(0.15, 0.0)
+    assert res["x_rel"] == 0.65
+    assert res["y_rel"] == 0.5
+    assert res["posicion"] == "libre"
+    assert res["flotante"] is True
+
+    res_izq = estado_orbe.mover_esfera_delta(-0.20, 0.0)
+    assert res_izq["x_rel"] == 0.45
+    assert res_izq["y_rel"] == 0.5
+
+    res_abajo = estado_orbe.mover_esfera_delta(0.0, 0.10)
+    assert res_abajo["x_rel"] == 0.45
+    assert res_abajo["y_rel"] == 0.6
+
+    res2 = estado_orbe.mover_esfera_delta(0.0, -0.10)
+    assert res2["x_rel"] == 0.45
+    assert res2["y_rel"] == 0.5
+
+    # Diagonal tipo puntero: arriba-izquierda
+    res_diag = estado_orbe.mover_esfera_delta(-0.07, -0.07)
+    assert res_diag["x_rel"] == 0.38
+    assert res_diag["y_rel"] == 0.43
+
+    # Coordenada libre absoluta (no solo esquinas ni direcciones)
+    res_coord = estado_orbe.mover_esfera(x_rel=0.22, y_rel=0.87)
+    assert res_coord["posicion"] == "libre"
+    assert res_coord["x_rel"] == 0.22
+    assert res_coord["y_rel"] == 0.87
+
+    # Clamping a los bordes de la pantalla (0.0 a 1.0)
+    res_borde = estado_orbe.mover_esfera_delta(1.0, 1.0)
+    assert res_borde["x_rel"] == 1.0
+    assert res_borde["y_rel"] == 1.0
+
+
+def test_parsear_comando_movimiento_esfera():
+    """Interpreta lenguaje natural para movimiento de la esfera y cursor continuo."""
+    estado_orbe.reiniciar_esfera()
+    estado_orbe.mover_esfera("centro")
+
+    # Mover a la derecha
+    cmd1 = estado_orbe.parsear_comando_movimiento_esfera("mueve tu esfera a la derecha")
+    assert cmd1 is not None
+    assert cmd1["ok"] is True
+    assert cmd1["tipo"] == "delta"
+    assert cmd1["dx"] > 0
+    assert "a la derecha" in cmd1["mensaje"]
+
+    # Sube un poco
+    cmd2 = estado_orbe.parsear_comando_movimiento_esfera("sube un poco")
+    assert cmd2 is not None
+    assert cmd2["tipo"] == "delta"
+    assert cmd2["dy"] < 0
+    assert "hacia arriba" in cmd2["mensaje"]
+
+    # Izquierda, abajo y diagonales: no solo a la derecha
+    cmd_izq = estado_orbe.parsear_comando_movimiento_esfera("mueve tu esfera a la izquierda")
+    assert cmd_izq is not None
+    assert cmd_izq["tipo"] == "delta"
+    assert cmd_izq["dx"] < 0
+    cmd_abajo = estado_orbe.parsear_comando_movimiento_esfera("baja tu orbe")
+    assert cmd_abajo is not None and cmd_abajo["dy"] > 0
+    cmd_diag = estado_orbe.parsear_comando_movimiento_esfera("mueve tu esfera arriba a la izquierda un poco")
+    assert cmd_diag is not None and cmd_diag["dx"] < 0 and cmd_diag["dy"] < 0
+
+    # Al centro
+    cmd3 = estado_orbe.parsear_comando_movimiento_esfera("muévete al centro")
+    assert cmd3 is not None
+    assert cmd3["tipo"] == "posicion"
+    assert "centro" in cmd3["mensaje"]
+
+    # Visibilidad
+    cmd_saca = estado_orbe.parsear_comando_movimiento_esfera("saca tu esfera")
+    assert cmd_saca is not None
+    assert cmd_saca["tipo"] == "visibilidad"
+
+    cmd_guarda = estado_orbe.parsear_comando_movimiento_esfera("guarda tu esfera")
+    assert cmd_guarda is not None
+    assert cmd_guarda["tipo"] == "visibilidad"
+    assert cmd_guarda["estado"]["flotante"] is False
+
+    # Evita falsos positivos con audio/volumen/sistema
+    assert estado_orbe.parsear_comando_movimiento_esfera("sube el volumen") is None
+    assert estado_orbe.parsear_comando_movimiento_esfera("baja la música") is None
+
+
+def test_cerebro_y_skill_movimiento_cursor():
+    """CerebroReglas interpreta movimiento de cursor y skill/orbe lo ejecuta."""
+    cerebro = CerebroReglas()
+    prop = cerebro.interpretar("mueve tu esfera a la derecha")
+    assert prop is not None
+    assert prop.accion == "control_orbe"
+    assert "dx" in prop.parametros
+    assert prop.parametros["dx"] > 0
+
+    # Ejecución por la skill
+    estado_orbe.mover_esfera("centro")
+    msg_res = control_orbe(prop.parametros, Permisos(Config()))
+    assert "Listo" in msg_res
+    cx, cy = estado_orbe.obtener_coords_actuales()
+    assert cx > 0.5
+
+
+def test_chat_intercepta_movimiento_de_esfera_sin_clasificar(tmp_path: Path):
+    """«mueve tu esfera a la izquierda» se ejecuta antes de cualquier clasificación LLM."""
+    from typing import Any
+
+    from fastapi.testclient import TestClient
+
+    from api.local_server import crear_app
+    from core.audit_log import RegistroAuditoria
+    from core.orchestrator import Orquestador
+
+    class Cerebro:
+        def interpretar(self, _texto: str) -> Any:
+            raise AssertionError("el movimiento de la esfera no debe pasar por el clasificador")
+
+    orquestador = Orquestador(
+        permisos=Permisos(Config(modo_estricto=False, internet_habilitado=False)),
+        auditoria=RegistroAuditoria(tmp_path / "auditoria-orbe.jsonl"),
+        cerebro=Cerebro(),
+        ejecutor=lambda *_args, **_kwargs: "",
+        origen="api",
+    )
+    cliente = TestClient(crear_app(orquestador=orquestador, token="orbe-test", dir_config=tmp_path))
+    cab = {"X-Atenea-Token": "orbe-test"}
+    estado_orbe.reiniciar_esfera()
+    estado_orbe.mover_esfera("centro")
+
+    r = cliente.post(
+        "/chat",
+        json={"texto": "mueve tu esfera a la izquierda", "origen_voz": True},
+        headers=cab,
+    )
+    assert r.status_code == 200
+    datos = r.json()
+    assert datos["accion"] == "control_orbe"
+    assert datos["decision"] == "aceptada"
+    assert datos["datos"]["dx"] < 0
+    assert estado_orbe.obtener_coords_actuales()[0] < 0.5
