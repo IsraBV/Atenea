@@ -1845,11 +1845,31 @@ cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
     el LLM ni abrir la puerta a respuestas de catálogo.
   - En `mensajes_charla_rapida()` y `mensajes_conversacion_compacta()`, un
     saludo **no arrastra** historial ni `conversacion_actual`: antes las dos
-    menciones previas de TripoSRVolvían a entrar por la ventana. El saludo se
-    se responde con el system breve y el turno actual.
+    menciones previas de TripoSR volvían a entrar por la ventana. El saludo se
+    responde con el system breve y el turno actual.
   - `sistema_charla_rapida()` lleva también la regla corta «No ofrezcas skills
     si no te las preguntan» (sin romper el límite de 2000 caracteres del test).
 - `tests\test_respuesta_rapida.py`: 5 regresiones nuevas (saludos sin skills,
   pregunta explícita sí recibe resumen, prompt de la ruta rápida, aislamiento
   del historial y system prompt del orquestador sin TripoSR). Suite completa en
   verde en tres corridas seguidas; manifiesto regenerado.
+
+### 9.46 El overlay ya no se congela con voz activa
+
+- Israel reportó que el overlay se congelaba. Evidencia en vivo: PID del overlay
+  con `Responding=False`, CPU plana y título `Atenea Desktop Overlay` (ruta
+  Tkinter, no Qt); la API respondía `/salud` y había un solo `llama-server`.
+- Causa: el hilo `_bucle_polling` consulta `/voz/overlay` cada 0,8 s y, cuando
+  `voz_activa` era true, llamaba a `overlay.activar_voz(True, ...)` desde ese
+  hilo. En la ruta Tkinter esa función hacía `_status_dot.config(...)` directo;
+  Tkinter no es thread-safe y se bloqueaba. También podían llegar llamadas de
+  los hilos de TTS, PTT y transcripción.
+- Cambio en `app\voz\overlay_local.py`: `activar_voz()` detecta
+  `threading.current_thread() is not self._ui_thread` y encola la llamada con
+  `self._root.after(0, ...)`. En el hilo de la UI aplica el estado al widget Tk
+  o, si es la ruta Qt, sincroniza dock y esfera en el mismo hilo.
+- `tests\test_overlay_hilo_ui.py`: 3 regresiones (marshaling desde hilo de
+  sondeo, inmediatez en el hilo de UI y hilo real sin excepciones). Suite
+  completa en verde; manifiesto regenerado.
+- Nota operativa: el proceso ya colgado no se recupera con el parche; hay que
+  cerrar desde la bandeja → Salir y relanzar con `scripts\iniciar_atenea.ps1`.

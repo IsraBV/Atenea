@@ -26,7 +26,7 @@
     "app/voz/__init__.py": "a1c6c000dc64afa49af88f7c71191962a1279deb105557cd392645e017a8c692",
     "app/voz/discord_voz.py": "f33c6e3f81c5d9d1ed38196d6205e2bdd284a28696e1a1f238cc5294f6c46904",
     "app/voz/ocr_local.py": "88d960dc9371bf2313caa1df4ebd2db0aa50dce7bbdcdd2b803c626a9fa571ad",
-    "app/voz/overlay_local.py": "dff8f2be04fce54b158bbde192967e1ba466f9764a647a546e796a0af2509ee0",
+    "app/voz/overlay_local.py": "d4a6c00c78f20ea8851a2d811bd1b4f313baa771134d5cb13118fad9d6cba68b",
     "app/voz/stt_local.py": "258e9468d905d21d4945ee76eb21d13c27885e5ea81242d74f73b4db18792eca",
     "app/voz/tts_local.py": "9dc81d1f2a28e318b25b221ba5a09cbf1f77fb55caae782c684b4f4768609d86",
     "app/voz/vision_local.py": "3c88571f3a3309a10ca1a9f996a5c2dff113551d1c683ef00ba50b6d5c604f5a",
@@ -160,6 +160,7 @@
     "tests/test_obs_vision_chat.py": "2be9aa36d8b62f9afbe39cd830410834b28fdf95c2c602b01ab54dc2cc5015bc",
     "tests/test_orbe_control.py": "f8dc19ca4b909e66b47fefeebf5b7e300996563eb30e229166d59fc059a95d6a",
     "tests/test_orbe_emocional_y_whisper_turbo.py": "b03f67d9c647b9815dd0911fe9c7d9de00ef1b2dd4890aa0ba115bf6c02f228e",
+    "tests/test_overlay_hilo_ui.py": "08fb140155222dfba1e2b0bc43194e97a9ec3edbf65b947dc2831e7c211a9831",
     "tests/test_overlay_ocultado.py": "03229dbddfce57d6c249918d1faf1734ec5c37ce9292a293dc95cdef1523c67b",
     "tests/test_panel_config_nativo.py": "1503b88cb16d20d1f62c9da7c6f8c11e482681b94caae54ab1067daf07f11e67",
     "tests/test_panel_web.py": "1af2c53edfc6a2e52ffc0d1af6fb4d8a5c2b87a3b4d477fdfe3cf03833d82b2e",
@@ -202,6 +203,6 @@
     "tools/piloto_massive.py": "9442ccbec296740f8d689588241b61fa5bf38740829a755fa63fd502b70d8025",
     "tools/redactar_con_llm.py": "dcd40fefb0e262abd922c0ba96e88e3536e5f1b46e9fc24145d8c23924e39902"
   },
-  "generado": "2026-11-28T21:34:46.790798+00:00",
+  "generado": "2026-11-28T21:45:39.348737+00:00",
   "version": 1
 }
