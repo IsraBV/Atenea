@@ -1874,7 +1874,7 @@ class OverlayLocal:
                     "/voz/transcribir",
                     token,
                     {"audio_b64": b64, "formato": "wav", "idioma": self._cfg("stt_idioma", "auto")},
-                    timeout=20.0,
+                    timeout=35.0,
                 )
                 texto = (res.get("texto") or "").strip() if res else ""
                 if not texto:
@@ -2146,11 +2146,17 @@ class OverlayLocal:
         self._mic_liberado = bool(liberado)
         if self._mic_liberado:
             self._iniciar_grabacion_voz()
-            self.mostrar("🎙️ Micrófono desbloqueado: habla a Atenea sin pulsar la tecla", color="#35D07F")
+            self.mostrar("🎙️ Micrófono libre: habla a Atenea sin pulsar la tecla", color="#35D07F")
         else:
+            self._procesando_voz = False
             if self._grabando_voz:
-                self._detener_grabacion_voz()
-            self.mostrar("🔒 Micrófono bloqueado a tecla (PTT)", color="#00E5FF")
+                self._grabando_voz = False
+                try:
+                    self._grabador.detener()
+                except Exception:
+                    pass
+                self.activar_voz(False)
+            self.mostrar("🔒 Micrófono bloqueado (PTT)", color="#00E5FF")
 
     def _consultar_canal_discord(self, _activo: bool = False) -> None:
         """Solo consulta el estado; el botón del dock NUNCA conecta al bot."""
@@ -2593,7 +2599,7 @@ class OverlayLocal:
         """Muestra texto con efecto progresivo letra a letra tanto para el usuario como para Atenea."""
         lbl = self._status_label
         root = self._root
-        if lbl is None or root is None:
+        if (lbl is None and self._qt_dock is None) or root is None:
             return
 
         self._subtitulo_anim_id += 1
@@ -2609,7 +2615,7 @@ class OverlayLocal:
         def _aplicar_lbl(txt: str, c: str) -> None:
             if self._qt_dock is not None:
                 self._qt_dock.set_status(txt, c)
-            else:
+            elif lbl is not None:
                 lbl.config(text=txt, fg=c)
 
         def paso(i: int) -> None:
