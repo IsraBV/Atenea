@@ -1653,3 +1653,66 @@ cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
   deriva que no corta el acople y 8 incrementos concurrentes de `version_pos`.
   Suite completa en verde. Commit de código: `c362546`; el handoff y el
   manifiesto se registran aparte.
+
+### 9.40 Imágenes pegadas en el chat nativo: adjunción, límite y miniaturas
+
+- Israel reportó que al pegar una imagen en el chat «no la adjunta y Atenea no
+  se da cuenta». El contrato HTTP ya era correcto (`"imagenes"` con data URL),
+  pero el evento de pegado solo miraba `QClipboard.image()` y el arrastre solo
+  aceptaba URLs; una imagen copiada como archivo/HTML se descartaba sin aviso.
+- `app\ui\chat_view.py` (cambio **local**, archivo excluido de commits):
+  `ComposerTextEdit` ahora usa `insertFromMimeData()` (cubre Ctrl+V, pegar del
+  menú contextual y botón central) y unifica la extracción en `_mime_a_imagen()`
+  (`hasImage()` e `imageData()`, más URLs de archivos de imagen). `VistaChat`
+  instala un `eventFilter` sobre el composer para rescatar los drops de imagen
+  que el widget hijo consumía, y acepta `hasImage()` en `dragEnterEvent()`.
+- `_codificar_imagen()` reescala a 1800 px y baja la calidad JPEG hasta que la
+  data URL cabe en el límite de 6.000.000 caracteres de `/chat`. Antes una
+  captura grande se descartaba silenciosamente y el servidor devolvía 200 sin
+  imagen. `_pegar_imagen_portapapeles()` acepta la data URL ya construida.
+- La burbuja nativa ahora pinta miniaturas desde `meta["imagenes"]` (antes solo
+  lo hacía el panel web) y no salta mensajes cuyo `texto` sea `[imagen]`.
+- `api\local_server.py`: `PeticionTexto` valida **después** de filtrar, avisa con
+  422 si se descartó alguna imagen y admite alias `image`/`imagen`. Se mantiene
+  el mismo `llama-server` y el mismo `mmproj`; no hay cambio de modelo.
+- Regresiones Qt y de payload en `tests\test_chat_imagen_pegar.py` y
+  `tests\test_evidencia_visual_chat.py`: QImage pegada, data URL, deep drop y
+  burbuja con miniatura. Suite completa en verde.
+
+### 9.41 Visión solo con evidencia: nunca describir el escritorio sin captura
+
+- Israel señaló que Atenea describió su escritorio sin acceso visual. El
+  historial mostraba afirmaciones con `imagenes: 0`, todos los monitores en
+  rojo (`config\monitores_vision.json = []`) y un prompt que decía que «siempre
+  tiene ojos y visión». El marcador `[CAPTURA ANTERIOR - NO ES ESTADO ACTUAL]`
+  solo añadía un prefijo cosmético y no bloqueaba nada.
+- `core\evidencia_visual.py` (nuevo) es la **única autoridad**: distingue
+  `adjunta` (imagen pegada: sirve para describir esa imagen, nunca el estado en
+  vivo), `captura`/`stream` (requieren monitor en verde **y** TTL de 8 s) y
+  `ninguna`. Expone `fresca_y_autorizada` y `estado_actual_autorizado`.
+- `api\local_server.py`: una marca `[ESTADO VISUAL EN TIEMPO REAL]` en el texto
+  ya no basta; hace falta imagen real. La rama de pantalla solo inyecta
+  contexto multimodal si `desde_captura()` confirma monitor verde y captura
+  fresca. Sin evidencia y con pregunta visual, la respuesta es determinista y
+  honesta antes de invocar al modelo; hay además un post-guard que sustituye
+  cualquier afirmación visual tardía.
+- `core\visual_grounding.py`: instrucción de «sin captura en vivo» reforzada,
+  con excepción explícita para imagen pegada; `respuesta_sin_captura()` y
+  `es_afirmacion_visual()`. El historial se marca siempre (idempotente),
+  incluso cuando este turno sí trae imagen, y también se marcan bloques
+  visuales antiguos del usuario.
+- `core\orchestrator.py`: la ruta que antes llamaba a
+  `obtener_contexto_pantallas()` sin `b64` ahora exige la misma evidencia.
+  `app\voz\vision_local.py`: un keyframe en caché se etiqueta como
+  «NO ES ESTADO ACTUAL». `app\voz\overlay_local.py`: abrir el panel de visión
+  ya no pone `_vision_activa`; solo un monitor en verde lo hace.
+- Prompts: `core\prompt_rapido.py` usa regla condicional «visión solo con
+  evidencia» en los dos system compactos. Los textos completos de
+  `brain\qwen.py` y `brain\conversacion\llm_local.py` se ajustaron **en local**
+  (archivos excluidos de commits) para que dejen de exigir «responde SIEMPRE
+  que SÍ ves»; el test `test_obs_vision_chat.py` ahora exige la regla
+  condicional en vez de la afirmación absoluta.
+- Regresiones nuevas: imagen pegada autoriza la imagen pero no el escritorio,
+  texto/keyframe/monitor rojo no crean evidencia, captura fresca con monitor
+  verde sí, y «dime tres ideas para ordenar mi escritorio» sigue siendo una
+  pregunta normal. Suite completa en verde; manifiesto regenerado y verificado.
