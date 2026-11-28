@@ -857,6 +857,18 @@ class OverlayLocal:
             self._fin_voz_activa = time.time() + duracion
         else:
             self._fin_voz_activa = 0.0
+        # El sondeo de /voz/overlay llama desde su propio hilo. Tkinter no es
+        # thread-safe: tocar un widget desde ahí congelaba el dock en cuanto
+        # había voz activa. Todo cambio visual se encola en el hilo de la UI.
+        if (
+            self._root is not None
+            and self._ui_thread is not None
+            and threading.current_thread() is not self._ui_thread
+        ):
+            self._root.after(
+                0, lambda a=activo, d=duracion: self.activar_voz(a, d)
+            )
+            return
         if self._qt_dock is not None and self._root is not None:
             grab = bool(self._grabando_voz)
             habla = bool(activo) or bool(getattr(self, "_hablando_api", False))
@@ -868,7 +880,7 @@ class OverlayLocal:
                     self._esfera_flotante.set_escuchando(grab)
                     self._esfera_flotante.set_hablando(habla and not grab)
 
-            self._root.after(0, _sync_voz_qt)
+            _sync_voz_qt()
             return
         if self._status_dot is not None:
             try:
