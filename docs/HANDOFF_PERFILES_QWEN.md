@@ -1587,3 +1587,35 @@ cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
 - Queda pendiente únicamente el reinicio desde bandeja → Salir y lanzador
   oficial para cargarlos, y después la comprobación en vivo de `/salud`,
   `/discord/estado` y `llama_count=1` antes de cualquier prueba de voz.
+
+### 9.38 Deriva libre autónoma: «cuando esté aburrida», sin puntos fijos
+
+- Israel aclaró que ya podía moverla, pero quería que **ella la usara cuando
+  estuviera aburrida o cuantas veces quiera**, con movimiento 100 % libre y sin
+  ir a puntos fijos como el centro o la esquina inferior izquierda.
+- `core\estado_orbe.py`: nueva deriva con velocidad suave (`vel_x`/`vel_y`),
+  rebote antes de los bordes (`_DERIVA_MARGEN = 0.06`) y arranque automático
+  tras 8 s sin que el usuario toque nada. `registrar_interaccion_orbe()` pausa
+  la deriva mientras Israel manda órdenes o arrastra la esfera, y se reanuda
+  sola pasado ese tiempo.
+- `activar_deriva_orbe()` convierte cualquier posición fija en coordenada libre
+  (`posicion="libre"`) y respeta «para de moverte libremente» mediante
+  `deriva_automatica=False`, para que no se reactive sin una orden nueva.
+- `parsear_comando_movimiento_esfera()` ya no elige `aleatoria` cuando la orden
+  no trae dirección: entra en deriva libre. Acepta «muévete libremente»,
+  «como un puntero», «cuando te aburras», «cuando esté aburrida», «cuanto
+  quiera», «sin parar» y «por todo el escritorio». Las esquinas y el centro
+  siguen disponibles **solo si se piden explícitamente**.
+- `GET /orbe/estado` llama a `avanzar_deriva_orbe()` en cada sondeo; el overlay
+  baja a 90 ms el intervalo mientras hay deriva y aplica la posición sin
+  reanimar 420 ms en cada paso, para que se vea como un puntero continuo.
+  `POST /orbe/estado` acepta `deriva: true|false`.
+- `core\schemas.py` añade `deriva` y `respuesta_directa` (este último ya lo
+  emitía `brain\rules.py` y antes reventaba la validación real del orquestador).
+  `core\prompt_rapido.py` refuerza que se mueva libre sin saltar al centro ni a
+  esquinas. El prompt completo en `brain\qwen.py` sigue fuera de commits.
+- Regresiones en `tests\test_orbe_control.py`: arranque por inactividad,
+  pausa durante interacción, rebote, ausencia de puntos fijos, frases de
+  activación/detención y publicación por endpoint. Suite completa en verde.
+- Commit de código: `2d5bbf5`. El handoff y `config/integridad.json` se
+  registran aparte; los cinco archivos excluidos siguen sin commitear.
