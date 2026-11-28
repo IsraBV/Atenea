@@ -380,6 +380,13 @@ def crear_app(
     def salud() -> dict[str, str]:
         return {"estado": "ok", "servicio": "atenea"}
 
+    @app.get("/autoverificacion/estado", dependencies=dependencia)
+    def estado_autoverificacion() -> dict[str, Any]:
+        """Ultimos informes de verificacion/reparacion de acciones."""
+        from core import autoverificacion
+
+        return {"informes": autoverificacion.ultimos_informes()}
+
     @app.post("/interpretar", dependencies=dependencia)
     def interpretar(peticion: PeticionTexto) -> dict[str, Any]:
         if peticion.origen_voz:

@@ -65,4 +65,40 @@ def consumir(id_solicitud: str) -> None:
         pass
 
 
-__all__ = ["ruta_solicitud", "solicitar", "leer", "consumir"]
+def ruta_apertura() -> Path:
+    """Constancia de la ultima apertura real; la escribe la ventana nativa."""
+    return Path(
+        os.environ.get(
+            "ATENEA_VISOR_APERTURA", str(_ruta_datos() / "visor_ultimo.json")
+        )
+    ).expanduser()
+
+
+def registrar_apertura(ruta: str | Path, ok: bool = True) -> None:
+    """La GUI deja constancia de que el visor mostro (o no) el modelo."""
+    dato = {"ruta": str(Path(ruta).resolve()), "ok": bool(ok), "t": time.time()}
+    destino = ruta_apertura()
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    temporal = destino.with_name(destino.name + ".tmp")
+    temporal.write_text(json.dumps(dato, ensure_ascii=False), encoding="utf-8")
+    os.replace(temporal, destino)
+
+
+def ultima_apertura() -> dict[str, Any] | None:
+    """Devuelve la constancia de apertura mas reciente, o None."""
+    try:
+        dato = json.loads(ruta_apertura().read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    return dato if isinstance(dato, dict) else None
+
+
+__all__ = [
+    "ruta_solicitud",
+    "solicitar",
+    "leer",
+    "consumir",
+    "ruta_apertura",
+    "registrar_apertura",
+    "ultima_apertura",
+]

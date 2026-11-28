@@ -5,6 +5,7 @@ girar, hacer zoom y revisar modelos 3D (.glb, .gltf, .obj) generados por Atenea.
 """
 from __future__ import annotations
 
+import atexit
 import base64
 import json
 import logging
@@ -506,6 +507,14 @@ def mostrar_modelo_en_visor(ruta_glb: str | Path) -> bool:
     visor = obtener_visor_3d()
     ok = visor.cargar_modelo(ruta_glb)
     visor.mostrar_flotante()
+    # Constancia para la autoverificacion: la API esta en otro proceso y no
+    # puede preguntar por la ventana, asi que dejamos el resultado en disco.
+    try:
+        from core import visor_solicitud
+
+        visor_solicitud.registrar_apertura(ruta_glb, ok)
+    except Exception as exc:
+        logger.warning("No se pudo registrar la apertura del visor: %s", exc)
     return ok
 
 
@@ -544,6 +553,22 @@ def solicitar_mostrar_modelo(ruta_glb: str | Path) -> bool:
 
 _SONDEO_VISOR: Any = None
 _ULTIMO_ID_VISOR = ""
+
+
+def _detener_sondeo_al_salir() -> None:
+    """Evita que un QTimer activo sobreviva al QApplication al cerrar Python."""
+    global _SONDEO_VISOR, _PUENTE_VISOR
+    temporizador = _SONDEO_VISOR
+    _SONDEO_VISOR = None
+    _PUENTE_VISOR = None
+    if temporizador is not None:
+        try:
+            temporizador.stop()
+        except Exception:
+            pass
+
+
+atexit.register(_detener_sondeo_al_salir)
 
 
 def iniciar_sondeo_solicitudes(intervalo_ms: int = 700) -> bool:

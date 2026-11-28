@@ -19,7 +19,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from core import schemas
+from core import autoverificacion, schemas
 from core.audit_log import RegistroAuditoria
 from core.permissions import Permisos, PermissionDenied
 from core.schemas import Nivel, Propuesta
@@ -56,6 +56,7 @@ class Resultado:
     nivel: int | None = None
     datos: Any = None
     pensamiento: str = ""
+    verificacion: dict[str, Any] | None = None
 
     def __bool__(self) -> bool:
         return self.ok
@@ -71,6 +72,8 @@ class Resultado:
         }
         if self.pensamiento:
             d["pensamiento"] = self.pensamiento
+        if self.verificacion is not None:
+            d["verificacion"] = self.verificacion
         return d
 
 
@@ -890,7 +893,8 @@ class Orquestador:
             )
             return Resultado(False, "denegada", mensaje, accion, nivel_int)
         except Exception as exc:  # noqa: BLE001 - se registra y se informa
-            mensaje = f"Error al ejecutar {accion}: {exc}"
+            causa = autoverificacion.diagnosticar_error(accion, exc)
+            mensaje = f"Error al ejecutar {accion}: {exc}. {causa}"
             self._auditar(
                 accion=accion,
                 parametros=propuesta.parametros,
@@ -898,7 +902,21 @@ class Orquestador:
                 decision="error",
                 resultado=mensaje,
             )
-            return Resultado(False, "error", mensaje, accion, nivel_int)
+            return Resultado(
+                False,
+                "error",
+                mensaje,
+                accion,
+                nivel_int,
+                verificacion={
+                    "accion": accion,
+                    "ok": False,
+                    "hallazgos": [{"tipo": "excepcion", "detalle": str(exc)}],
+                    "diagnostico": causa,
+                    "reparacion": "No hay reparación automática segura para esta acción.",
+                    "reintentos": 0,
+                },
+            )
 
         if accion == "spotify_reproducir":
             opts = getattr(self.permisos, "_spotify_ultimas_opciones", None)
@@ -906,15 +924,37 @@ class Orquestador:
                 self._spotify_ultimas_opciones = list(opts)
             elif not bool(getattr(parametros, "buscar", False)):
                 self._spotify_ultimas_opciones = []
-        mensaje = datos if isinstance(datos, str) else str(datos)
+
+        # Comprobar lo que la skill dice haber hecho antes de decírselo al
+        # usuario. Si no cuadra, diagnosticar con evidencia local y reparar en
+        # ejecución solo cuando la acción es segura.
+        datos, informe = autoverificacion.procesar(
+            accion,
+            parametros,
+            datos,
+            ejecutor=self.ejecutor,
+            permisos=self.permisos,
+            revalidar=lambda a, p: schemas.validar(a, p),
+        )
+        autoverificacion.registrar(informe)
+        mensaje = autoverificacion.mensaje_para_usuario(datos, informe)
+        decision = "aceptada" if informe.ok else "error"
         self._auditar(
             accion=accion,
             parametros=propuesta.parametros,
             nivel=nivel_int,
-            decision="aceptada",
+            decision=decision,
             resultado=mensaje,
         )
-        return Resultado(True, "aceptada", mensaje, accion, nivel_int, datos)
+        return Resultado(
+            bool(informe.ok),
+            decision,
+            mensaje,
+            accion,
+            nivel_int,
+            datos,
+            verificacion=informe.a_dict(),
+        )
 
     # ------------------------------------------------------------- bitácora
     def _registrar_bitacora(
