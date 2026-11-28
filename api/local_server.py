@@ -540,6 +540,21 @@ def crear_app(
             estado_orbe.fijar_stream_overlay(bool(p.get("stream_activo")))
         return estado_orbe.estado_para_panel()
 
+    @app.post("/visor-3d/mostrar", dependencies=dependencia)
+    def mostrar_visor_3d_endpoint(p: dict[str, Any]) -> dict[str, Any]:
+        """Abre o actualiza el visor 3D interactivo en el escritorio."""
+        ruta = str(p.get("ruta") or p.get("ruta_archivo") or "").strip()
+        if not ruta:
+            ruta = str(Path(os.path.expanduser("~/Downloads/output.glb")).resolve())
+        try:
+            from app.ui.visor_3d import mostrar_modelo_en_visor
+            from PySide6.QtCore import QTimer
+            QTimer.singleShot(0, lambda: mostrar_modelo_en_visor(ruta))
+            return {"ok": True, "ruta": ruta}
+        except Exception as exc:
+            logger.warning(f"No se pudo mostrar visor 3D: {exc}")
+            return {"ok": False, "error": str(exc)}
+
     @app.get("/overlay/orbe", include_in_schema=False)
     def estado_orbe_obs() -> dict[str, Any]:
         """Estado en tiempo real del orbe para el Browser Source de OBS en loopback."""
@@ -2148,7 +2163,8 @@ def crear_app(
                 # real: no pueden tomar el atajo conversacional, aunque sean
                 # cortas o `es_claramente_conversacion` diga lo contrario.
                 if (
-                    not prompt_rapido.requiere_datos_actuales(texto)
+                    not peticion.imagenes
+                    and not prompt_rapido.requiere_datos_actuales(texto)
                     and (
                         es_claramente_conversacion(texto)
                         or prompt_rapido.es_conversacion_segura(texto)
@@ -2166,12 +2182,25 @@ def crear_app(
                             p_regla = r_rapido.interpretar(texto)
                             if getattr(p_regla, "accion", "desconocido") not in ("conversacion", "desconocido", "desambiguar"):
                                 p_cand = p_regla
+                                if getattr(p_cand, "accion", "") == "generar_modelo_3d" and peticion.imagenes:
+                                    p_cand.parametros["imagen"] = peticion.imagenes[0]
                                 es_orden_accion = True
                         except Exception:
                             pass
                     if not es_orden_accion:
                         p_cand, _, nivel_cand = orch.preparar_texto(texto)
                         if p_cand.accion not in ("conversacion", "desconocido", "desambiguar"):
+                            es_orden_accion = True
+                    if not es_orden_accion:
+                        from core.skill_router import enrutar_intencion_skill
+                        prop_skill = enrutar_intencion_skill(
+                            texto,
+                            imagenes=peticion.imagenes,
+                            archivos=getattr(peticion, "archivos", None),
+                        )
+                        if prop_skill is not None:
+                            p_cand = prop_skill
+                            nivel_cand = schemas.ACCIONES.get(p_cand.accion)
                             es_orden_accion = True
             except Exception:
                 es_orden_accion = False
@@ -2528,6 +2557,8 @@ def crear_app(
             with progreso.Etapa(f"Analyzed prompt and intent ({len(texto)} chars)"):
                 if p_cand is not None and not contexto_proyecto:
                     propuesta = p_cand
+                    if propuesta.accion == "generar_modelo_3d" and peticion.imagenes and not propuesta.parametros.get("imagen"):
+                        propuesta.parametros["imagen"] = peticion.imagenes[0]
                     if nivel_cand is not None:
                         nivel = nivel_cand
                     else:

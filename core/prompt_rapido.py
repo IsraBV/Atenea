@@ -63,7 +63,8 @@ _EXCLUIR_ACCION = re.compile(
     r"archivo|pestana|pestaña|carpeta|settings|config|permiso|token|"
     r"pantalla|monitor|imagen|imágenes|captura|foto|video|vídeo|"
     r"c[oó]digo|programa|script|guion|guión|speaking|presentaci[oó]n|"
-    r"tarea|redacta|redactar|investiga|investigar|busca|buscar|ejecutar"
+    r"tarea|redacta|redactar|investiga|investigar|busca|buscar|ejecutar|"
+    r"skill|skills|3d|tripo|triposr|modelo|figura|malla"
     r")\b",
     re.IGNORECASE,
 )

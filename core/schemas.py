@@ -72,11 +72,25 @@ ACCIONES: dict[str, Nivel] = {
     "configurar_confirmacion": Nivel.N3,
     "escanear_seguridad": Nivel.N2,
     "convertir_documentos": Nivel.N2,
+    "instalar_skill": Nivel.N2,
+    "listar_skills_instaladas": Nivel.N0,
+    "generar_modelo_3d": Nivel.N1,
+    "ejecutar_skill": Nivel.N2,
 }
 
 
 def nivel_de(accion: str) -> Nivel:
     """Devuelve el nivel de una accion. Una accion desconocida lanza KeyError (se rechaza)."""
+    if accion in ACCIONES:
+        return ACCIONES[accion]
+    try:
+        from skills.installer import _cargar_manifiesto
+        man = _cargar_manifiesto()
+        limpio = accion.removeprefix("skill_")
+        if limpio in man.get("skills", {}):
+            return Nivel.N2
+    except Exception:
+        pass
     return ACCIONES[accion]
 
 
@@ -414,6 +428,35 @@ class ParamConvertirDocumentos(_Parametros):
     extension: str = Field(default="docx")
 
 
+class ParamInstalarSkill(_Parametros):
+    repo_url: str = Field(min_length=3, max_length=500)
+    nombre: str = Field(default="", max_length=100)
+    categoria: str = Field(default="general", max_length=100)
+    descripcion: str = Field(default="", max_length=500)
+
+
+class ParamListarSkillsInstaladas(_Parametros):
+    filtro: str = Field(default="", max_length=100)
+
+
+class ParamGenerarModelo3D(_Parametros):
+    imagen: str = Field(default="")
+    nombre: str = Field(default="output", max_length=100)
+    formato: Literal["glb", "obj", "stl"] = "glb"
+    abrir_visor: bool = True
+
+
+class ParamEjecutarSkill(_Parametros):
+    skill: str = Field(min_length=1, max_length=100)
+    entrada: str = Field(default="")
+    parametros: dict[str, Any] = Field(default_factory=dict)
+    abrir_resultado: bool = True
+
+
+class ParamSkillDinamica(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+
 # Accion -> modelo de parametros. Mantener sincronizado con ACCIONES.
 MODELOS: dict[str, type[_Parametros]] = {
     "consultar_hora": SinParametros,
@@ -462,15 +505,27 @@ MODELOS: dict[str, type[_Parametros]] = {
     "configurar_confirmacion": ParamConfigurarConfirmacion,
     "escanear_seguridad": ParamSeguridadAntivirus,
     "convertir_documentos": ParamConvertirDocumentos,
+    "instalar_skill": ParamInstalarSkill,
+    "listar_skills_instaladas": ParamListarSkillsInstaladas,
+    "generar_modelo_3d": ParamGenerarModelo3D,
+    "ejecutar_skill": ParamEjecutarSkill,
     # No es una accion ejecutable: se responde "no entendi" (AT-04).
     "desconocido": SinParametros,
 }
 
 
-def validar(accion: str, parametros: dict[str, Any] | None = None) -> _Parametros:
+def validar(accion: str, parametros: dict[str, Any] | None = None) -> Any:
     """Valida los parametros de una accion. Accion desconocida -> KeyError."""
     modelo = MODELOS.get(accion)
     if modelo is None:
+        try:
+            from skills.installer import _cargar_manifiesto
+            man = _cargar_manifiesto()
+            limpio = accion.removeprefix("skill_")
+            if limpio in man.get("skills", {}):
+                return ParamSkillDinamica.model_validate(parametros or {})
+        except Exception:
+            pass
         raise KeyError(accion)
     return modelo.model_validate(parametros or {})
 

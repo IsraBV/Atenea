@@ -1116,6 +1116,106 @@ def interpretar_seguridad_antivirus(t: str, texto: str) -> Propuesta | None:
     return None
 
 
+def interpretar_instalacion_skill(t: str, texto: str) -> Propuesta | None:
+    """Detecta intenciones de instalar o aprender skills desde repositorios o listarlas."""
+    # 1. Listar skills instaladas
+    if re.search(
+        r"\b(?:qu[eé]\s+skills?\s+(?:tienes?|hay|est[aá]n)\s+instaladas?|listar?\s+skills?\s+instaladas?|skills?\s+instaladas?|ver\s+skills?\s+instaladas?)\b",
+        t,
+    ):
+        return Propuesta(
+            accion="listar_skills_instaladas",
+            parametros={"filtro": ""},
+            confianza=0.98,
+        )
+
+    # 2. Buscar URLs de repositorios (GitHub, GitLab, etc.)
+    m_url = re.search(
+        r"(https?://(?:www\.)?(?:github|gitlab)\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\.git)?(?:/[A-Za-z0-9_.-]+)*)",
+        texto,
+        re.IGNORECASE,
+    )
+    if not m_url:
+        return None
+
+    url_repo = m_url.group(1).rstrip(".,;!?'\")")
+
+    # Si el usuario pide instalar, aprender, sacar la skill o clonar el repo
+    if (
+        re.search(
+            r"\b(?:instala|instalar|instalame|instálame|instalale|instálale|instalate|instálate|aprende|aprender|saca|sacar|extrae|extraer|agrega|agregar|pon|poner|analiza|analizar)\b",
+            t,
+        )
+        and any(
+            p in t
+            for p in (
+                "skill",
+                "skills",
+                "habilidad",
+                "habilidades",
+                "repo",
+                "repositorio",
+                "herramienta",
+                "herramientas",
+            )
+        )
+    ) or re.search(r"\b(?:instala|instalar|instálate|instalate)\s+(?:esta\s+skill\s+|este\s+repo\s+)?https?://", t):
+        # Extraer nombre si se especifica
+        nombre = ""
+        m_nombre = re.search(r"(?:con el nombre|llamada|como)\s+([a-zA-Z0-9_\-]+)", texto, re.IGNORECASE)
+        if m_nombre:
+            nombre = m_nombre.group(1).strip()
+        return Propuesta(
+            accion="instalar_skill",
+            parametros={"repo_url": url_repo, "nombre": nombre, "categoria": "general"},
+            confianza=0.98,
+        )
+
+    return None
+
+
+def interpretar_modelo_3d(t: str, texto: str) -> Propuesta | None:
+    """Detecta peticiones de generar modelos 3D, probar la skill 3D con imágenes o abrir el visor 3D."""
+    # 1. Petición directa con imagen o prueba de la skill 3D / TripoSR
+    if (
+        re.search(
+            r"\b(?:pon\s+a\s+prueba|prueba|probar|testea|testear)\s+(?:esa\s+skill|la\s+skill|esta\s+skill)\s+(?:con\s+esta\s+imagen)\b",
+            t,
+        )
+        or re.search(
+            r"\b(?:pon\s+a\s+prueba|prueba|probar|testea|testear)\b.*?\b(?:tripo\s*sr|triposr|3d|modelo\s*3d)\b",
+            t,
+        )
+        or re.search(
+            r"\b(?:gener(?:a|ar)|cre(?:a|ar)|haz|hacer|conviert(?:e|ir)|sac(?:a|ar)|renderiz(?:a|ar))\s+(?:un\s+|el\s+)?(?:modelo|figura|malla|objeto)\s*3d\b",
+            t,
+        )
+        or re.search(
+            r"\b(?:conviert(?:e|ir)|pas(?:a|ar)|model(?:a|ar)|transform(?:a|ar))\s+(?:esta\s+|la\s+)?imagen\s+(?:en|a)\s*(?:un\s+)?(?:modelo\s+)?3d\b",
+            t,
+        )
+        or ("triposr" in t and any(p in t for p in ("imagen", "modelo", "prueba", "ejecuta", "corre", "genera")))
+    ):
+        return Propuesta(
+            accion="generar_modelo_3d",
+            parametros={"imagen": "", "nombre": "output", "formato": "glb", "abrir_visor": True},
+            confianza=0.98,
+        )
+
+    # 2. Abrir o mostrar el visor 3D
+    if re.search(
+        r"\b(?:abrir?|muestra|mostrar|ver|gira|girar|revisa|revisar)\s+(?:el\s+)?(?:visor\s+3d|modelo\s+3d|figura\s+3d|espacio\s+3d)\b",
+        t,
+    ):
+        return Propuesta(
+            accion="generar_modelo_3d",
+            parametros={"imagen": "", "nombre": "output", "formato": "glb", "abrir_visor": True},
+            confianza=0.95,
+        )
+
+    return None
+
+
 class CerebroReglas(Brain):
     """Cerebro por reglas de la etapa A."""
 
@@ -1137,6 +1237,25 @@ class CerebroReglas(Brain):
         prop_sec = interpretar_seguridad_antivirus(t, texto)
         if prop_sec is not None:
             return prop_sec
+
+        # --- instalación y gestión de skills dinámicas desde repositorios (N2/N0) ---
+        prop_skill = interpretar_instalacion_skill(t, texto)
+        if prop_skill is not None:
+            return prop_skill
+
+        # --- generación de modelos 3D y visor interactivo (N1) ---
+        prop_3d = interpretar_modelo_3d(t, texto)
+        if prop_3d is not None:
+            return prop_3d
+
+        # --- enrutamiento cognitivo de skills dinámicas instaladas (N2/N1) ---
+        try:
+            from core.skill_router import enrutar_intencion_skill
+            prop_dyn = enrutar_intencion_skill(texto)
+            if prop_dyn is not None:
+                return prop_dyn
+        except Exception:
+            pass
 
         # --- color de la esfera / orbe (N0, solo visual) ---
         prop_orbe = interpretar_orbe(texto)

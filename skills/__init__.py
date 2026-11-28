@@ -11,6 +11,9 @@ from typing import Any
 
 from skills.antivirus import escanear_seguridad
 from skills.converter import convertir_documentos
+from skills.installer import instalar_skill, listar_skills_instaladas
+from skills.modelo_3d import generar_modelo_3d
+from skills.dynamic_runner import ejecutar_skill
 from skills.apps import abrir_aplicacion, abrir_pestanas_skill
 from skills.configuracion import proponer_app
 from skills.files import (
@@ -54,6 +57,7 @@ REGISTRO: dict[str, Skill] = {
     "consultar_recursos": consultar_recursos,
     "leer_chat_stream": leer_chat_stream,
     "mcp_listar_herramientas": mcp_listar_herramientas,
+    "listar_skills_instaladas": listar_skills_instaladas,
     # N0 (solo propone; no escribe configuracion)
     "proponer_app": proponer_app,
     # N1
@@ -77,6 +81,7 @@ REGISTRO: dict[str, Skill] = {
     "save_note": guardar_nota,
     "abrir_pestanas": abrir_pestanas_skill,
     "open_tabs": abrir_pestanas_skill,
+    "generar_modelo_3d": generar_modelo_3d,
     # N2
     "crear_documento": crear_documento,
     "editar_archivo": editar_archivo,
@@ -88,6 +93,8 @@ REGISTRO: dict[str, Skill] = {
     "mcp_ejecutar_herramienta": mcp_ejecutar_herramienta,
     "escanear_seguridad": escanear_seguridad,
     "convertir_documentos": convertir_documentos,
+    "instalar_skill": instalar_skill,
+    "ejecutar_skill": ejecutar_skill,
     # N3
     "eliminar_archivo": eliminar_archivo,
     "sobrescribir_archivo": sobrescribir_archivo,
@@ -105,3 +112,23 @@ def ejecutar(accion: str, parametros: Any, permisos: Any) -> Any:
     if skill is None:
         raise NotImplementedError(f"skill no implementada en este hito: {accion}")
     return skill(parametros, permisos)
+
+
+def _cargar_skills_dinamicas_al_inicio() -> None:
+    """Carga en REGISTRO cualquier skill dinámica previamente instalada en manifest.json."""
+    try:
+        from skills.installer import _cargar_manifiesto
+        man = _cargar_manifiesto()
+        for nom, datos in man.get("skills", {}).items():
+            def _crear_handler(nombre_skill: str, info_skill: dict[str, Any]):
+                def _handler(params: Any = None, perms: Any = None) -> dict[str, Any]:
+                    return {"skill": nombre_skill, "info": info_skill, "status": "ok"}
+                return _handler
+            h = _crear_handler(nom, datos)
+            REGISTRO[f"skill_{nom}"] = h
+            REGISTRO[nom] = h
+    except Exception:
+        pass
+
+
+_cargar_skills_dinamicas_al_inicio()
