@@ -16,8 +16,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QBuffer, QIODevice, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QDragEnterEvent, QDropEvent, QGuiApplication, QKeyEvent
+from PySide6.QtCore import QBuffer, QIODevice, QMimeData, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QDragEnterEvent, QDropEvent, QGuiApplication, QImage, QKeyEvent, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
@@ -65,6 +65,62 @@ _EXT_TEXTO = {
     ".html", ".xml", ".yaml", ".yml", ".sql", ".toml", ".ini", ".css", ".log",
 }
 _BLOQUE_CODIGO_RE = re.compile(r"```([a-zA-Z0-9_+-]*)\n?(.*?)```", re.DOTALL)
+
+# El servidor rechaza data URLs de más de 6.000.000 de caracteres. Comprimimos
+# antes de codificar para que una captura pegada nunca llegue a descartarse.
+_MAX_DATA_URL_IMAGEN = 5_500_000
+_LADO_MAX_IMAGEN = 1800
+
+
+def _codificar_imagen(imagen: QImage, nombre: str) -> tuple[str, str]:
+    """Convierte un QImage a data URL JPEG dentro del límite aceptado por /chat."""
+    if imagen.isNull():
+        raise ValueError("La imagen está vacía")
+    ancho, alto = imagen.width(), imagen.height()
+    lado = max(ancho, alto)
+    if lado > _LADO_MAX_IMAGEN:
+        imagen = imagen.scaled(
+            _LADO_MAX_IMAGEN,
+            max(1, int(alto * _LADO_MAX_IMAGEN / lado)),
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+    if imagen.format() != QImage.Format.Format_RGB888:
+        imagen = imagen.convertToFormat(QImage.Format.Format_RGB888)
+    calidad = 88
+    while True:
+        buf = QBuffer()
+        buf.open(QIODevice.OpenModeFlag.WriteOnly)
+        if not imagen.save(buf, "JPEG", calidad):
+            raise ValueError("No pude codificar la imagen")
+        b64 = base64.b64encode(bytes(buf.data())).decode("ascii")
+        if len(b64) <= _MAX_DATA_URL_IMAGEN or calidad <= 50:
+            return f"data:image/jpeg;base64,{b64}", nombre
+        calidad -= 10
+
+
+def _mime_a_imagen(mime: QMimeData | None) -> tuple[str, str] | None:
+    """Extrae una imagen pegada/soltada, ya sea QImage o archivo local."""
+    if mime is None:
+        return None
+    if mime.hasImage():
+        imagen = mime.imageData()
+        if isinstance(imagen, QImage) and not imagen.isNull():
+            try:
+                return _codificar_imagen(imagen, "imagen_portapapeles.jpg")
+            except Exception:
+                pass
+    for url in mime.urls() or []:
+        ruta = url.toLocalFile()
+        if not ruta or not ruta.lower().endswith(_EXT_IMAGEN):
+            continue
+        try:
+            imagen = QImage(ruta)
+            if not imagen.isNull():
+                return _codificar_imagen(imagen, Path(ruta).name)
+        except Exception:
+            pass
+    return None
 
 
 def _inline_markdown_html(texto: str) -> str:
@@ -340,8 +396,41 @@ class MessageBubbleWidget(QFrame):
         if pasos:
             lay.addWidget(PasoReasoningAccordion(f"Proceso · {len(pasos)} pasos", pasos, abierto=False))
 
+        # Miniaturas de las imágenes pegadas/adjuntas guardadas en meta.
+        imagenes = meta.get("imagenes") if isinstance(meta.get("imagenes"), list) else []
+        if imagenes:
+            fila_imagenes = QHBoxLayout()
+            fila_imagenes.setSpacing(8)
+            for dato in imagenes[:4]:
+                if not isinstance(dato, str) or not dato.startswith("data:image/"):
+                    continue
+                try:
+                    pix = QPixmap()
+                    if not pix.loadFromData(base64.b64decode(dato.split(",", 1)[1])):
+                        continue
+                except Exception:
+                    continue
+                lbl_img = QLabel()
+                lbl_img.setPixmap(
+                    pix.scaled(
+                        320,
+                        200,
+                        Qt.AspectRatioMode.KeepAspectRatio,
+                        Qt.TransformationMode.SmoothTransformation,
+                    )
+                )
+                lbl_img.setStyleSheet(
+                    f"background: transparent; border: 1px solid {BORDER_SUBTLE}; border-radius: 8px;"
+                )
+                lbl_img.setToolTip("Imagen adjunta")
+                fila_imagenes.addWidget(lbl_img)
+            if fila_imagenes.count():
+                fila_imagenes.addStretch(1)
+                lay.addLayout(fila_imagenes)
+
         # Cuerpo con Markdown y bloques de código sin modificar self.texto_original
-        self._renderizar_cuerpo(lay, self.texto_original)
+        cuerpo = "" if self.texto_original == "[imagen]" and imagenes else self.texto_original
+        self._renderizar_cuerpo(lay, cuerpo)
 
         # Pie con tok/s
         if meta.get("tps"):
@@ -365,6 +454,92 @@ class MessageBubbleWidget(QFrame):
         resto = texto[pos:].strip("\n")
         if resto:
             lay.addWidget(self._crear_label_html(resto))
+
+        # Tarjeta interactiva si el mensaje menciona modelo 3D o archivo .glb
+        if any(term in texto.lower() for term in (".glb", "output.glb", "modelo 3d", "figura 3d", "visor 3d")):
+            tarjeta = self._crear_tarjeta_3d()
+            if tarjeta is not None:
+                lay.addWidget(tarjeta)
+
+    def _crear_tarjeta_3d(self) -> QWidget | None:
+        """Crea una tarjeta interactiva con botón para girar el modelo 3D en el visor."""
+        import subprocess
+        from pathlib import Path
+        ruta_glb = Path(os.path.expanduser("~/Downloads/output.glb")).resolve()
+        if not ruta_glb.is_file():
+            return None
+
+        frame = QFrame()
+        frame.setStyleSheet(
+            f"""
+            QFrame {{
+                background-color: {BG_SURFACE};
+                border: 1px solid rgba(0, 240, 255, 0.35);
+                border-radius: 10px;
+                padding: 6px;
+            }}
+            """
+        )
+        h = QHBoxLayout(frame)
+        h.setContentsMargins(10, 6, 10, 6)
+        h.setSpacing(10)
+
+        lbl = QLabel("💠 Modelo 3D Listo (output.glb)")
+        lbl.setStyleSheet("color: #00f0ff; font-weight: 700; font-size: 12px; background: transparent; border: none;")
+        h.addWidget(lbl)
+        h.addStretch(1)
+
+        btn_ver = QPushButton("🔄 Girar en Visor 3D")
+        btn_ver.setCursor(Qt.PointingHandCursor)
+        btn_ver.setStyleSheet(
+            """
+            QPushButton {
+                background: #141726;
+                color: #00f0ff;
+                border: 1px solid #00f0ff;
+                border-radius: 6px;
+                padding: 4px 12px;
+                font-size: 11px;
+                font-weight: 700;
+            }
+            QPushButton:hover {
+                background: rgba(0, 240, 255, 0.2);
+            }
+            """
+        )
+
+        def _abrir():
+            try:
+                from app.ui.visor_3d import mostrar_modelo_en_visor
+                mostrar_modelo_en_visor(ruta_glb)
+            except Exception:
+                pass
+
+        btn_ver.clicked.connect(_abrir)
+        h.addWidget(btn_ver)
+
+        btn_carp = QPushButton("📂 Abrir Carpeta")
+        btn_carp.setCursor(Qt.PointingHandCursor)
+        btn_carp.setStyleSheet(
+            """
+            QPushButton {
+                background: #1b1c2b;
+                color: #c0c6e8;
+                border: 1px solid #282a3e;
+                border-radius: 6px;
+                padding: 4px 10px;
+                font-size: 11px;
+            }
+            QPushButton:hover {
+                background: #25283f;
+                color: #fff;
+            }
+            """
+        )
+        btn_carp.clicked.connect(lambda: subprocess.Popen(f'explorer.exe /select,"{ruta_glb}"'))
+        h.addWidget(btn_carp)
+
+        return frame
 
     def _crear_label_html(self, fragmento: str) -> QLabel:
         lbl = QLabel(_fragmento_markdown_a_html(fragmento))
@@ -406,7 +581,7 @@ class ComposerTextEdit(QPlainTextEdit):
     """Caja de entrada del chat: Enter envía, Mayús+Enter salta línea, Ctrl+V pega imagen."""
 
     enviar_solicitado = Signal()
-    imagen_pegada = Signal()
+    imagen_pegada = Signal(str, str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -434,10 +609,19 @@ class ComposerTextEdit(QPlainTextEdit):
             return
         if (event.modifiers() & Qt.KeyboardModifier.ControlModifier) and event.key() == Qt.Key.Key_V:
             cb = QGuiApplication.clipboard()
-            if cb and not cb.image().isNull():
-                self.imagen_pegada.emit()
+            imagen = _mime_a_imagen(cb.mimeData() if cb else None)
+            if imagen:
+                self.imagen_pegada.emit(*imagen)
                 return
         super().keyPressEvent(event)
+
+    def insertFromMimeData(self, source: QMimeData) -> None:
+        """Cubre Ctrl+V, pegar del menú contextual y pegar con botón central."""
+        imagen = _mime_a_imagen(source)
+        if imagen:
+            self.imagen_pegada.emit(*imagen)
+            return
+        super().insertFromMimeData(source)
 
 
 class NuevoProyectoModal(QDialog):
@@ -817,6 +1001,8 @@ class VistaChat(QWidget):
         self.entrada = ComposerTextEdit()
         self.entrada.enviar_solicitado.connect(self.enviar)
         self.entrada.imagen_pegada.connect(self._pegar_imagen_portapapeles)
+        # El editor hijo consume los drops: reenviamos los de imagen al chat.
+        self.entrada.installEventFilter(self)
 
         self.btn_detener = QPushButton("Detener")
         self.btn_detener.setProperty("variant", "danger")
@@ -892,7 +1078,8 @@ class VistaChat(QWidget):
             return
         for mensaje in mensajes:
             contenido = str(mensaje.get("texto") or "")
-            if not contenido:
+            meta_m = mensaje.get("meta") if isinstance(mensaje.get("meta"), dict) else {}
+            if not contenido and not meta_m.get("imagenes"):
                 continue
             burbuja = MessageBubbleWidget(
                 mensaje,
@@ -994,7 +1181,8 @@ class VistaChat(QWidget):
             self._mensajes_cache = list(nuevos)
             for mensaje in nuevos[len(sig_actual) :]:
                 contenido = str(mensaje.get("texto") or "")
-                if not contenido:
+                meta_m = mensaje.get("meta") if isinstance(mensaje.get("meta"), dict) else {}
+                if not contenido and not meta_m.get("imagenes"):
                     continue
                 burbuja = MessageBubbleWidget(
                     mensaje,
@@ -1771,46 +1959,76 @@ class VistaChat(QWidget):
 
     def _agregar_imagen_archivo(self, ruta: str) -> None:
         try:
-            datos = Path(ruta).read_bytes()
-            tipo = mimetypes.guess_type(ruta)[0] or "image/png"
-            self._anadir_adjunto({
-                "tipo": "imagen",
-                "nombre": Path(ruta).name,
-                "dato": f"data:{tipo};base64,{base64.b64encode(datos).decode('ascii')}",
-            })
-        except Exception as exc:
-            self._avisar(f"No pude adjuntar la imagen: {exc}", "error")
+            imagen = QImage(ruta)
+            if imagen.isNull():
+                raise ValueError("formato de imagen no soportado")
+            dato, nombre = _codificar_imagen(imagen, Path(ruta).name)
+        except Exception:
+            # Si Qt no puede decodizarlo, se envía tal cual siempre que quepa.
+            try:
+                datos = Path(ruta).read_bytes()
+                tipo = mimetypes.guess_type(ruta)[0] or "image/png"
+                dato = f"data:{tipo};base64,{base64.b64encode(datos).decode('ascii')}"
+                nombre = Path(ruta).name
+                if len(dato) > _MAX_DATA_URL_IMAGEN:
+                    raise ValueError("la imagen es demasiado grande")
+            except Exception as exc:
+                self._avisar(f"No pude adjuntar la imagen: {exc}", "error")
+                return
+        self._anadir_adjunto({"tipo": "imagen", "nombre": nombre, "dato": dato})
 
     def _adjuntar_documento(self) -> None:
         rutas, _ = QFileDialog.getOpenFileNames(self, "Adjuntar documento")
         for ruta in rutas:
             self._procesar_documento(ruta)
 
-    def _pegar_imagen_portapapeles(self) -> None:
-        cb = QGuiApplication.clipboard()
-        if cb is None:
-            return
-        img = cb.image()
-        if img.isNull():
-            return
-        buf = QBuffer()
-        buf.open(QIODevice.OpenModeFlag.WriteOnly)
-        img.save(buf, "PNG")
-        b64 = base64.b64encode(bytes(buf.data())).decode("ascii")
+    def _pegar_imagen_portapapeles(
+        self, dato: str | None = None, nombre: str = "imagen_portapapeles.jpg"
+    ) -> None:
+        if dato is None:
+            cb = QGuiApplication.clipboard()
+            imagen = _mime_a_imagen(cb.mimeData() if cb else None)
+            if not imagen:
+                return
+            dato, nombre = imagen
         self._anadir_adjunto({
             "tipo": "imagen",
-            "nombre": "imagen_portapapeles.png",
-            "dato": f"data:image/png;base64,{b64}",
+            "nombre": nombre,
+            "dato": dato,
         })
         self._avisar("Imagen pegada del portapapeles", "ok")
 
+    def eventFilter(self, obj: Any, event: Any) -> bool:
+        """El composer hijo se queda los drops; aquí los rescatamos si son imagen."""
+        if obj is getattr(self, "entrada", None) and isinstance(
+            event, (QDragEnterEvent, QDropEvent)
+        ):
+            imagen = _mime_a_imagen(event.mimeData())
+            if imagen:
+                event.acceptProposedAction()
+                if isinstance(event, QDropEvent):
+                    dato, nombre = imagen
+                    self._anadir_adjunto({
+                        "tipo": "imagen", "nombre": nombre, "dato": dato
+                    })
+                    self._avisar(f"Imagen adjuntada: {nombre}", "ok")
+                return True
+        return super().eventFilter(obj, event)
+
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
-        if event.mimeData().hasUrls():
+        if event.mimeData().hasUrls() or _mime_a_imagen(event.mimeData()):
             event.acceptProposedAction()
             return
         super().dragEnterEvent(event)
 
     def dropEvent(self, event: QDropEvent) -> None:
+        imagen = _mime_a_imagen(event.mimeData())
+        if imagen:
+            dato, nombre = imagen
+            self._anadir_adjunto({"tipo": "imagen", "nombre": nombre, "dato": dato})
+            self._avisar(f"Imagen adjuntada: {nombre}", "ok")
+            event.acceptProposedAction()
+            return
         urls = event.mimeData().urls()
         if not urls:
             return
