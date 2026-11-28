@@ -547,10 +547,11 @@ def crear_app(
         if not ruta:
             ruta = str(Path(os.path.expanduser("~/Downloads/output.glb")).resolve())
         try:
-            from app.ui.visor_3d import mostrar_modelo_en_visor
-            from PySide6.QtCore import QTimer
-            QTimer.singleShot(0, lambda: mostrar_modelo_en_visor(ruta))
-            return {"ok": True, "ruta": ruta}
+            from app.ui.visor_3d import solicitar_mostrar_modelo
+
+            # El endpoint corre en un worker: nada de crear widgets aqui.
+            aceptado = solicitar_mostrar_modelo(ruta)
+            return {"ok": bool(aceptado), "ruta": ruta}
         except Exception as exc:
             logger.warning(f"No se pudo mostrar visor 3D: {exc}")
             return {"ok": False, "error": str(exc)}

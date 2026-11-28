@@ -13,7 +13,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QPoint, Qt, QUrl
+from PySide6.QtCore import QCoreApplication, QPoint, QThread, Qt, QUrl
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import (
@@ -507,3 +507,33 @@ def mostrar_modelo_en_visor(ruta_glb: str | Path) -> bool:
     ok = visor.cargar_modelo(ruta_glb)
     visor.mostrar_flotante()
     return ok
+
+
+_PUENTE_VISOR: Any = None
+
+
+def solicitar_mostrar_modelo(ruta_glb: str | Path) -> bool:
+    """Programa el visor en el hilo GUI, aunque se llame desde un worker.
+
+    Crear widgets/WebEngine desde el hilo del servidor congelaba la app. Este
+    helper usa el mismo patron de conexion encolada que el resto de la UI.
+    """
+    global _PUENTE_VISOR
+    app = QCoreApplication.instance()
+    if app is None:
+        logger.warning("Sin aplicacion Qt: no se puede abrir el visor 3D")
+        return False
+    ruta = str(Path(ruta_glb).resolve())
+    if QThread.currentThread() is app.thread():
+        return mostrar_modelo_en_visor(ruta)
+    try:
+        from app.ui.widgets import PuenteHilos
+
+        if _PUENTE_VISOR is None:
+            _PUENTE_VISOR = PuenteHilos()
+            _PUENTE_VISOR.moveToThread(app.thread())
+        _PUENTE_VISOR.publicar(mostrar_modelo_en_visor, ruta)
+        return True
+    except Exception as exc:
+        logger.warning("No se pudo programar el visor 3D en el hilo GUI: %s", exc)
+        return False

@@ -90,3 +90,84 @@ def test_reglas_cerebro_detectan_prueba_3d():
     # Caso 4: Ver o abrir el visor 3D
     p4 = cerebro.interpretar("muestra el visor 3D")
     assert p4.accion == "generar_modelo_3d"
+
+
+def test_abrir_visor_envia_token_y_no_crea_widgets_en_worker(tmp_path, monkeypatch):
+    """El aviso al visor debe autenticarse y nunca tocar Qt desde el worker."""
+    import urllib.request
+
+    from skills import modelo_3d
+
+    token_file = tmp_path / "token.txt"
+    token_file.write_text("token-de-prueba", encoding="utf-8")
+    monkeypatch.setenv("ATENEA_TOKEN_PATH", str(token_file))
+    monkeypatch.delenv("ATENEA_TOKEN", raising=False)
+
+    vistos: dict[str, object] = {}
+
+    class _Respuesta:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return None
+
+    def urlopen(req, timeout=None):
+        vistos["headers"] = dict(req.header_items())
+        vistos["timeout"] = timeout
+        return _Respuesta()
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+
+    def prohibido(*_a, **_kw):
+        raise AssertionError("no se puede crear el visor desde el hilo del servidor")
+
+    monkeypatch.setattr("app.ui.visor_3d.mostrar_modelo_en_visor", prohibido, raising=False)
+
+    assert modelo_3d.abrir_visor_3d_local(tmp_path / "modelo.glb") is True
+    headers = {k.lower(): v for k, v in dict(vistos["headers"]).items()}
+    assert headers.get("x-atenea-token") == "token-de-prueba"
+
+
+def test_visor_se_programa_en_el_hilo_gui(monkeypatch):
+    """solicitar_mostrar_modelo() encola la apertura si no estamos en la GUI."""
+    from PySide6.QtCore import QCoreApplication, QThread
+    from PySide6.QtWidgets import QApplication
+
+    from app.ui import visor_3d
+
+    app = QApplication.instance() or QApplication([])
+    app.thread()
+    llamadas: list[str] = []
+    monkeypatch.setattr(
+        visor_3d, "mostrar_modelo_en_visor", lambda ruta: llamadas.append(ruta) or True
+    )
+    visor_3d._PUENTE_VISOR = None
+
+    # Desde el hilo GUI se ejecuta directo.
+    assert visor_3d.solicitar_mostrar_modelo("modelo.glb") is True
+    assert llamadas and llamadas[0].endswith("modelo.glb")
+
+    # Desde otro hilo solo se programa: nunca se crea el widget allí.
+    resultado: list[bool] = []
+
+    def worker():
+        resultado.append(visor_3d.solicitar_mostrar_modelo("otro.glb"))
+
+    import threading
+
+    hilo = threading.Thread(target=worker)
+    hilo.start()
+    hilo.join(timeout=5)
+
+    assert resultado == [True]
+    assert visor_3d._PUENTE_VISOR.thread() is app.thread()
+    assert QThread.currentThread() is app.thread()
+    # No dejar un QObject vivo hasta el cierre del interprete: PySide6 puede
+    # fallar si se destruye despues del QApplication.
+    from PySide6.QtWidgets import QApplication as _QApplication
+
+    _QApplication.processEvents()
+    visor_3d._PUENTE_VISOR = None

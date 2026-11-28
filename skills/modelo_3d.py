@@ -82,27 +82,31 @@ def _imagen_a_malla_3d(img: Image.Image, resolucion_max: int = 48, profundidad_v
 
 
 def abrir_visor_3d_local(ruta_glb: str | Path) -> bool:
-    """Notifica a la UI local o al servidor de Atenea para desplegar el visor 3D."""
+    """Pide al servidor local que abra el visor en el hilo de la interfaz."""
     ruta_str = str(Path(ruta_glb).resolve())
 
-    # 1. Intentar llamar al endpoint del servidor local
     try:
+        from core.config_panel import leer_token_local
+
+        token = (os.environ.get("ATENEA_TOKEN", "") or "").strip() or leer_token_local()
         url = "http://127.0.0.1:8765/visor-3d/mostrar"
         payload = json.dumps({"ruta": ruta_str}).encode("utf-8")
-        req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
+        req = urllib.request.Request(
+            url,
+            data=payload,
+            headers={
+                "Content-Type": "application/json",
+                "X-Atenea-Token": token,
+            },
+        )
         with urllib.request.urlopen(req, timeout=1.5) as resp:
             if resp.status == 200:
                 return True
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("No se pudo pedir la apertura del visor 3D: %s", exc)
 
-    # 2. Si estamos dentro del mismo proceso de PySide6
-    try:
-        from app.ui.visor_3d import mostrar_modelo_en_visor
-        return mostrar_modelo_en_visor(ruta_str)
-    except Exception:
-        pass
-
+    # NUNCA crear widgets/WebEngine desde aqui: esta funcion corre en el worker
+    # del servidor y llamar a Qt fuera del hilo GUI congelaba la aplicacion.
     return False
 
 
