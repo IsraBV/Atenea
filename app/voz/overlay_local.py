@@ -665,6 +665,19 @@ class OverlayLocal:
             import sounddevice as sd
             import soundfile as sf
 
+            # Detener cualquier audio previo antes de arrancar uno nuevo
+            try:
+                sd.stop()
+            except Exception:
+                pass
+            try:
+                import pygame
+                if pygame.mixer.get_init():
+                    pygame.mixer.stop()
+                    pygame.mixer.music.stop()
+            except Exception:
+                pass
+
             data, sr = sf.read(io.BytesIO(base64.b64decode(audio_b64)))
             dur = float(len(data)) / float(sr)
             dev_out = str(self._cfg("dispositivo_salida", "") or "").strip()
@@ -2340,12 +2353,11 @@ class OverlayLocal:
         if bool(e_dict.get("flotante", False)):
             if not esf.isVisible():
                 esf.mostrar_esfera()
-            # En deriva libre no reanimamos 420 ms en cada sondeo: se vería a saltos.
             esf.mover_a_posicion(
                 str(e_dict.get("posicion") or ""),
                 e_dict.get("x_rel"),
                 e_dict.get("y_rel"),
-                animar=not bool(e_dict.get("deriva", False)),
+                animar=True,
             )
         else:
             esf.ocultar_esfera()

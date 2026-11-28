@@ -567,6 +567,14 @@ class VistaChat(QWidget):
         self._mic_meter_timer.setInterval(60)
         self._mic_meter_timer.timeout.connect(self._actualizar_medidor_mic)
 
+        # El overlay y Discord escriben en la BD desde otro proceso: sondeo local
+        # para que el historial y los chats nuevos aparezcan sin tocar la lista.
+        self._sincronizando_chat = False
+        self._timer_sync_chat = QTimer(self)
+        self._timer_sync_chat.setInterval(1600)
+        self._timer_sync_chat.timeout.connect(self.sincronizar_chat_activo)
+        self._timer_sync_chat.start()
+
     def _en_hilo(self, fn: Callable[[], None], nombre: str) -> None:
         threading.Thread(target=fn, daemon=True, name=nombre).start()
 
@@ -895,27 +903,40 @@ class VistaChat(QWidget):
             self._lay_msgs.insertWidget(max(0, self._lay_msgs.count() - 1), burbuja)
         self._bajar_scroll()
 
+    def _fin_sincronizacion_chat(self) -> None:
+        self._sincronizando_chat = False
+
     def sincronizar_chat_activo(self) -> None:
-        """Sincroniza automáticamente los mensajes nuevos (p. ej. enviados por voz desde el overlay)."""
+        """Trae mensajes y chats nuevos (voz, pruebas u otro proceso) sin parpadear."""
         if self._enviando or getattr(self, "_sincronizando_chat", False):
             return
-        cid = self._chat_actual
-        if not cid:
-            if not self._chats_cache:
-                self.cargar_chats(seleccionar_actual=True)
-            return
         self._sincronizando_chat = True
+        cid = self._chat_actual
 
         def tarea() -> None:
+            chats: list[dict[str, Any]] = []
+            nuevos: list[dict[str, Any]] = []
+            chat_obj: dict[str, Any] = {}
+            proyecto: dict[str, Any] = {}
             try:
-                datos = self.api.obtener_chat(cid)
-                mensajes = datos.get("mensajes")
-                nuevos = [m for m in mensajes if isinstance(m, dict)] if isinstance(mensajes, list) else []
-                chat_obj = datos.get("chat") or {}
-                proyecto = datos.get("proyecto") or {}
-                self._puente.publicar(self._aplicar_sincronizacion_chat, cid, nuevos, chat_obj, proyecto)
+                chats = self.api.listar_chats(self._proyecto_actual)
             except Exception:
-                self._puente.publicar(setattr, self, "_sincronizando_chat", False)
+                pass
+            if cid:
+                try:
+                    datos = self.api.obtener_chat(cid)
+                    mensajes = datos.get("mensajes")
+                    nuevos = [m for m in mensajes if isinstance(m, dict)] if isinstance(mensajes, list) else []
+                    chat_obj = datos.get("chat") or {}
+                    proyecto = datos.get("proyecto") or {}
+                except Exception:
+                    pass
+            try:
+                self._puente.publicar(
+                    self._aplicar_sincronizacion_chat, cid, nuevos, chat_obj, proyecto, chats
+                )
+            except Exception:
+                self._puente.publicar(self._fin_sincronizacion_chat)
 
         self._en_hilo(tarea, "atenea-sync-chat")
 
@@ -925,10 +946,38 @@ class VistaChat(QWidget):
         nuevos: list[dict[str, Any]],
         chat_obj: dict[str, Any],
         proyecto: dict[str, Any],
+        chats: list[dict[str, Any]],
     ) -> None:
         self._sincronizando_chat = False
-        if self._enviando or cid != self._chat_actual:
+        if self._enviando:
             return
+
+        # La lista de chats puede haber cambiado fuera de esta ventana (pruebas, voz).
+        firma_nueva = [
+            (str(c.get("id") or ""), str(c.get("titulo") or ""), str(c.get("actualizado") or ""))
+            for c in chats
+        ]
+        firma_actual = [
+            (str(c.get("id") or ""), str(c.get("titulo") or ""), str(c.get("actualizado") or ""))
+            for c in self._chats_cache
+        ]
+        if firma_nueva != firma_actual:
+            self._chats_cache = chats
+            if self._tab_lista == "chats":
+                self._filtrar_lista()
+                if cid:
+                    self.lista.blockSignals(True)
+                    try:
+                        self._seleccionar_id_en_lista(cid)
+                    finally:
+                        self.lista.blockSignals(False)
+
+        if not cid or not nuevos:
+            return
+        # Un cambio de chat mientras llegaba la respuesta no debe pintarse aquí.
+        if cid != self._chat_actual:
+            return
+
         sig_nueva = [(m.get("id"), m.get("rol"), m.get("texto")) for m in nuevos if str(m.get("texto") or "")]
         actuales = [m for m in self._mensajes_cache if str(m.get("texto") or "")]
         sig_actual = [(m.get("id"), m.get("rol"), m.get("texto")) for m in actuales]
@@ -941,7 +990,6 @@ class VistaChat(QWidget):
                 contexto = f"{proyecto['nombre']} · {contexto}"
             self.lbl_titulo_chat.setText(contexto)
 
-        # Si sólo se agregaron mensajes nuevos al final y ya había burbujas, insertarlos sin parpadeo
         if sig_actual and len(sig_nueva) > len(sig_actual) and sig_nueva[: len(sig_actual)] == sig_actual:
             self._mensajes_cache = list(nuevos)
             for mensaje in nuevos[len(sig_actual) :]:
@@ -958,9 +1006,6 @@ class VistaChat(QWidget):
             self._bajar_scroll()
         else:
             self.aplicar_mensajes(nuevos)
-
-        if not self._modo_seleccion:
-            self.cargar_chats(seleccionar_actual=True)
 
     def _copiar_texto(self, texto: str) -> None:
         cb = QGuiApplication.clipboard()
@@ -1401,6 +1446,7 @@ class VistaChat(QWidget):
 
         texto = "\n\n".join(partes)
         pid = uuid.uuid4().hex[:12]
+        self._vaciar_cola_audio()
         self._enviando = True
         self._pid_actual = pid
         self._progreso_cursor = 0
@@ -1600,9 +1646,16 @@ class VistaChat(QWidget):
             except queue.Empty:
                 break
         try:
+            from app.voz import tts_local
+
+            tts_local.detener_audio()
+        except Exception:
+            pass
+        try:
             import pygame
 
             if pygame.mixer.get_init():
+                pygame.mixer.stop()
                 pygame.mixer.music.stop()
         except Exception:
             pass
@@ -1635,6 +1688,8 @@ class VistaChat(QWidget):
         chat_id = self._chat_actual or ""
         if not mid or not chat_id:
             return
+        # Detener inmediatamente cualquier respuesta en curso o audio que siga sonando
+        self.detener()
         self.entrada.setPlainText(str(mensaje.get("texto") or ""))
         self.entrada.setFocus()
 
@@ -1653,6 +1708,7 @@ class VistaChat(QWidget):
         chat_id = self._chat_actual or ""
         if not mid or not chat_id:
             return
+        self.detener()
 
         def tarea() -> None:
             try:
