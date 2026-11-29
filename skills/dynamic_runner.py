@@ -14,12 +14,33 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from core import capabilities
 from core.schemas import ParamEjecutarSkill
 
 logger = logging.getLogger("atenea.skills.dynamic_runner")
 
 DIR_SKILLS_INSTALADAS = Path(__file__).resolve().parent / "instaladas"
 DIR_DESCARGAS = Path(os.path.expanduser("~/Downloads")).resolve()
+
+
+def _enriquecer_con_brecha_visor(res: dict[str, Any], nombre_skill: str) -> dict[str, Any]:
+    """Si la skill generó un artefacto sin visor en Atenea, deduce y propone mejorar la app."""
+    if not isinstance(res, dict):
+        return res
+    for clave in ("ruta_archivo", "archivo", "ruta_salida", "output_path", "ruta"):
+        valor = res.get(clave)
+        if isinstance(valor, str) and valor.strip():
+            brecha = capabilities.verificar_artefacto_mostrable(
+                valor, nombre_contexto=f"la skill '{nombre_skill}'"
+            )
+            if brecha is not None:
+                res["brecha_capacidad"] = brecha.a_dict()
+                res["propuesta_mejora_app"] = brecha.propuesta_usuario
+                msg = str(res.get("mensaje") or "").strip()
+                if brecha.propuesta_usuario not in msg:
+                    res["mensaje"] = f"{msg}\n\n💡 {brecha.propuesta_usuario}".strip()
+            break
+    return res
 
 
 def _cargar_manifiesto() -> dict[str, Any]:
@@ -97,15 +118,18 @@ def ejecutar_skill(
                 try:
                     res_json = json.loads(salida_raw)
                     if isinstance(res_json, dict) and "status" in res_json:
-                        return res_json
+                        return _enriquecer_con_brecha_visor(res_json, nombre_skill)
                 except Exception:
                     pass
-                return {
-                    "status": "completado",
-                    "skill": nombre_skill,
-                    "salida": salida_raw,
-                    "mensaje": f"Skill '{nombre_skill}' ejecutada con éxito mediante su adaptador.",
-                }
+                return _enriquecer_con_brecha_visor(
+                    {
+                        "status": "completado",
+                        "skill": nombre_skill,
+                        "salida": salida_raw,
+                        "mensaje": f"Skill '{nombre_skill}' ejecutada con éxito mediante su adaptador.",
+                    },
+                    nombre_skill,
+                )
             elif proc.returncode != 0:
                 err = proc.stderr.strip() or salida_raw
                 return {

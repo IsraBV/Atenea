@@ -7,6 +7,7 @@ para que Atenea sea 100% consciente y capaz de utilizarlo de inmediato.
 """
 from __future__ import annotations
 
+import ast
 import datetime
 import json
 import logging
@@ -14,11 +15,13 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import urllib.request
 from pathlib import Path
 from typing import Any
 
+from core import capabilities
 from core.schemas import ParamInstalarSkill, ParamListarSkillsInstaladas
 
 logger = logging.getLogger("atenea.skills.installer")
@@ -488,18 +491,222 @@ def _sintetizar_guia_skill(info: dict[str, Any], repo_url: str, categoria: str) 
 """
 
 
+_EXTENSIONES_ARTEFACTO = (
+    ".glb", ".gltf", ".obj", ".stl", ".ply",
+    ".pdf", ".wav", ".mp3", ".ogg", ".flac",
+    ".mp4", ".webm", ".mkv", ".html", ".svg",
+    ".csv", ".xlsx", ".png", ".jpg", ".webp",
+)
+_DIRS_IGNORADOS_COPIA = frozenset({
+    ".git", "__pycache__", ".venv", "venv", "node_modules",
+    ".mypy_cache", ".pytest_cache", ".ruff_cache",
+})
+
+
+def _copiar_paquete_skill(origen: Path, destino_scripts: Path, max_bytes: int = 20 * 1024 * 1024) -> list[str]:
+    """Copia scripts y subpaquetes completos del repo (ej. tsr/, src/, requirements.txt)."""
+    copiados: list[str] = []
+    destino_scripts.mkdir(parents=True, exist_ok=True)
+    for item in origen.rglob("*"):
+        if any(part in _DIRS_IGNORADOS_COPIA for part in item.relative_to(origen).parts):
+            continue
+        if not item.is_file():
+            continue
+        try:
+            if item.stat().st_size > max_bytes:
+                continue
+        except OSError:
+            continue
+        rel = item.relative_to(origen)
+        # Copiar código, configuración y manifiestos útiles del paquete
+        if rel.suffix.lower() not in {
+            ".py", ".txt", ".toml", ".json", ".yaml", ".yml", ".cfg", ".ini", ".md", ".js", ".ts",
+        }:
+            continue
+        destino = destino_scripts / rel
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(item, destino)
+        copiados.append(f"scripts/{rel.as_posix()}")
+    return copiados
+
+
+def _analizar_requisitos_y_salidas(ruta_inspeccion: Path, info_repo: dict[str, Any]) -> dict[str, Any]:
+    """Inspecciona README, dependencias y AST de scripts para deducir salidas, runtimes y adaptaciones."""
+    texto_fuentes: list[str] = [
+        str(info_repo.get("descripcion", "")),
+        str(info_repo.get("readme_raw", "")),
+        str(info_repo.get("skill_md_raw", "")),
+    ]
+    flags_cli: list[str] = []
+    imports_detectados: set[str] = set()
+    dependencias_detectadas: list[str] = []
+
+    req_file = ruta_inspeccion / "requirements.txt"
+    if req_file.is_file():
+        for linea in req_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+            limpia = linea.strip()
+            if limpia and not limpia.startswith("#") and not limpia.startswith("-"):
+                pkg = re.split(r"[=<>!~\[]", limpia, maxsplit=1)[0].strip()
+                if pkg:
+                    dependencias_detectadas.append(pkg)
+                texto_fuentes.append(limpia)
+
+    for py_file in list(ruta_inspeccion.rglob("*.py"))[:30]:
+        if any(part in _DIRS_IGNORADOS_COPIA for part in py_file.relative_to(ruta_inspeccion).parts):
+            continue
+        try:
+            src = py_file.read_text(encoding="utf-8", errors="ignore")
+            texto_fuentes.append(src[:4000])
+            arbol = ast.parse(src)
+            for nodo in ast.walk(arbol):
+                if isinstance(nodo, ast.Import):
+                    for alias in nodo.names:
+                        imports_detectados.add(alias.name.split(".")[0])
+                elif isinstance(nodo, ast.ImportFrom) and nodo.module:
+                    imports_detectados.add(nodo.module.split(".")[0])
+                elif isinstance(nodo, ast.Call) and getattr(nodo.func, "attr", "") == "add_argument":
+                    for arg in nodo.args:
+                        if isinstance(arg, ast.Constant) and isinstance(arg.value, str) and arg.value.startswith("--"):
+                            flags_cli.append(arg.value)
+        except Exception:
+            continue
+
+    blob = "\n".join(texto_fuentes).lower()
+
+    # Deducir extensiones de salida que genera la skill
+    extensiones_salida: list[str] = []
+    for ext in _EXTENSIONES_ARTEFACTO:
+        if re.search(rf"{re.escape(ext)}(?![a-z0-9])", blob):
+            extensiones_salida.append(ext)
+    if any(k in blob for k in ("3d model", "modelo 3d", "mesh", "triposr", "point cloud", "malla 3d")):
+        if ".glb" not in extensiones_salida:
+            extensiones_salida.insert(0, ".glb")
+
+    runtimes_requeridos: list[str] = []
+    if (ruta_inspeccion / "package.json").is_file() or "npm " in blob or "node " in blob:
+        runtimes_requeridos.append("node")
+    if "ffmpeg" in blob:
+        runtimes_requeridos.append("ffmpeg")
+    if (ruta_inspeccion / "Dockerfile").is_file() and "docker" in blob:
+        runtimes_requeridos.append("docker")
+
+    requiere_cuda = any(k in blob for k in ("cuda", "nvidia", "torch.cuda", "vram", "gpu required"))
+
+    # Adaptaciones recomendadas antes de instalar
+    adaptaciones: list[str] = []
+    subpaquetes = [
+        d.name for d in ruta_inspeccion.iterdir()
+        if d.is_dir() and d.name not in _DIRS_IGNORADOS_COPIA and (d / "__init__.py").is_file()
+    ]
+    if subpaquetes:
+        adaptaciones.append(
+            f"Preservar subpaquetes Python completos ({', '.join(subpaquetes[:4])}) y añadirlos a sys.path en adapter.py."
+        )
+    if flags_cli:
+        unicos = list(dict.fromkeys(flags_cli))[:6]
+        adaptaciones.append(f"Mapear flags CLI detectados ({', '.join(unicos)}) desde adapter.py.")
+    if requiere_cuda:
+        adaptaciones.append("Detectar ausencia de CUDA y configurar respaldo seguro en CPU o alternativa ligera.")
+    if dependencias_detectadas:
+        adaptaciones.append(
+            f"Verificar/instalar dependencias declaradas ({', '.join(dependencias_detectadas[:6])})."
+        )
+
+    return {
+        "extensiones_salida": extensiones_salida,
+        "runtimes_requeridos": runtimes_requeridos,
+        "requiere_cuda": requiere_cuda,
+        "flags_cli": list(dict.fromkeys(flags_cli))[:12],
+        "imports_detectados": sorted(imports_detectados)[:20],
+        "dependencias_detectadas": list(dict.fromkeys(dependencias_detectadas)),
+        "subpaquetes": subpaquetes,
+        "adaptaciones_recomendadas": adaptaciones,
+    }
+
+
+def inspeccionar_skill(parametros: dict[str, Any] | Any, permisos: Any = None) -> dict[str, Any]:
+    """Inspecciona una skill ANTES de instalarla: compatibilidad, adaptaciones y brechas de la app."""
+    if isinstance(parametros, dict):
+        repo_url = str(parametros.get("repo_url", "") or parametros.get("fuente", "")).strip()
+        nombre_req = str(parametros.get("nombre", "")).strip()
+    else:
+        repo_url = str(getattr(parametros, "repo_url", "") or getattr(parametros, "fuente", "")).strip()
+        nombre_req = str(getattr(parametros, "nombre", "")).strip()
+
+    if not repo_url:
+        return {"status": "error", "mensaje": "Se requiere repo_url o ruta local para inspeccionar la skill."}
+
+    nombre_slug, url_limpia = _extraer_identificador_repo(repo_url)
+    nombre_final = _sanitizar_nombre(nombre_req) if nombre_req else nombre_slug
+
+    with tempfile.TemporaryDirectory() as temp_dir_str:
+        temp_dir = Path(temp_dir_str)
+        try:
+            ruta_inspeccion = _clonar_o_inspeccionar(url_limpia, temp_dir)
+        except Exception as exc:
+            return {
+                "status": "error",
+                "mensaje": f"No se pudo inspeccionar la skill en {repo_url}: {exc}",
+                "repo_url": repo_url,
+            }
+
+        info_repo = _analizar_contenido_repo(ruta_inspeccion, nombre_final)
+        analisis = _analizar_requisitos_y_salidas(ruta_inspeccion, info_repo)
+        brechas = capabilities.analizar_brechas_capacidad(
+            extensiones_salida=analisis["extensiones_salida"],
+            runtimes_requeridos=analisis["runtimes_requeridos"],
+            requiere_cuda=analisis["requiere_cuda"],
+            nombre_contexto=f"la skill '{nombre_final}'",
+        )
+        brechas_dict = [b.a_dict() for b in brechas]
+        propuestas_app = [b.propuesta_usuario for b in brechas if b.puede_mejorar_app and b.propuesta_usuario]
+        propuesta_principal = propuestas_app[0] if propuestas_app else ""
+
+        lineas = [
+            f"🔍 **Inspección previa de la skill `{nombre_final}`**",
+            f"- **Descripción:** {info_repo['descripcion']}",
+            f"- **Salidas detectadas:** {', '.join(analisis['extensiones_salida']) or 'texto / consola'}",
+            f"- **Dependencias:** {', '.join(analisis['dependencias_detectadas'][:8]) or 'ninguna declarada'}",
+        ]
+        if analisis["adaptaciones_recomendadas"]:
+            lineas.append("- **Adaptaciones que puedo aplicar al instalar:**")
+            for a in analisis["adaptaciones_recomendadas"]:
+                lineas.append(f"  - {a}")
+        if brechas_dict:
+            lineas.append("- **Brechas detectadas en la app Atenea:**")
+            for b in brechas_dict:
+                lineas.append(f"  - {b['nombre']}: {b['motivo']}")
+        if propuesta_principal:
+            lineas.append("")
+            lineas.append(propuesta_principal)
+
+        return {
+            "status": "inspeccionada",
+            "nombre": nombre_final,
+            "repo_url": repo_url,
+            "descripcion": info_repo["descripcion"],
+            "compatible": not any(b["tipo"] == "runtime_faltante" for b in brechas_dict),
+            "analisis": analisis,
+            "brechas_capacidad": brechas_dict,
+            "propuesta_mejora_app": propuesta_principal,
+            "resumen_atenea": "\n".join(lineas),
+        }
+
+
 def instalar_skill(parametros: ParamInstalarSkill | dict[str, Any] | Any, permisos: Any = None) -> dict[str, Any]:
-    """Descarga, analiza e instala una nueva skill a partir de un enlace de repositorio."""
+    """Inspecciona, adapta e instala una nueva skill a partir de un enlace de repositorio."""
     if isinstance(parametros, dict):
         repo_url = str(parametros.get("repo_url", "")).strip()
         nombre_req = str(parametros.get("nombre", "")).strip()
         categoria = str(parametros.get("categoria", "general")).strip()
         descripcion_usuario = str(parametros.get("descripcion", "")).strip()
+        codigo_adaptador_custom = str(parametros.get("codigo_adaptador", "") or "").strip()
     else:
         repo_url = str(getattr(parametros, "repo_url", "")).strip()
         nombre_req = str(getattr(parametros, "nombre", "")).strip()
         categoria = str(getattr(parametros, "categoria", "general")).strip()
         descripcion_usuario = str(getattr(parametros, "descripcion", "")).strip()
+        codigo_adaptador_custom = str(getattr(parametros, "codigo_adaptador", "") or "").strip()
 
     if not repo_url:
         return {
@@ -525,6 +732,18 @@ def instalar_skill(parametros: ParamInstalarSkill | dict[str, Any] | Any, permis
         if descripcion_usuario:
             info_repo["descripcion"] = descripcion_usuario
 
+        # 0. Inspección previa de compatibilidad, salidas y brechas de capacidades en Atenea
+        analisis = _analizar_requisitos_y_salidas(ruta_inspeccion, info_repo)
+        brechas = capabilities.analizar_brechas_capacidad(
+            extensiones_salida=analisis["extensiones_salida"],
+            runtimes_requeridos=analisis["runtimes_requeridos"],
+            requiere_cuda=analisis["requiere_cuda"],
+            nombre_contexto=f"la skill '{nombre_final}'",
+        )
+        brechas_dict = [b.a_dict() for b in brechas]
+        propuestas_app = [b.propuesta_usuario for b in brechas if b.puede_mejorar_app and b.propuesta_usuario]
+        propuesta_mejora_app = propuestas_app[0] if propuestas_app else ""
+
         # Carpeta final de instalación: skills/instaladas/<nombre_final>
         _asegurar_directorio()
         dir_skill = DIR_SKILLS_INSTALADAS / nombre_final
@@ -535,14 +754,10 @@ def instalar_skill(parametros: ParamInstalarSkill | dict[str, Any] | Any, permis
         ruta_guia = dir_skill / "SKILL.md"
         ruta_guia.write_text(guia_md, encoding="utf-8")
 
-        # Copiar scripts si existen
+        # Copiar paquete completo (scripts + subpaquetes + manifiestos)
         archivos_copiados: list[str] = ["SKILL.md"]
         scripts_dir = dir_skill / "scripts"
-        for py_file in ruta_inspeccion.glob("*.py"):
-            if py_file.is_file():
-                scripts_dir.mkdir(exist_ok=True)
-                shutil.copy2(py_file, scripts_dir / py_file.name)
-                archivos_copiados.append(f"scripts/{py_file.name}")
+        archivos_copiados.extend(_copiar_paquete_skill(ruta_inspeccion, scripts_dir))
 
         # 1. Resolver e instalar dependencias de Python si existen
         deps_info = _instalar_dependencias_skill(ruta_inspeccion)
@@ -550,12 +765,16 @@ def instalar_skill(parametros: ParamInstalarSkill | dict[str, Any] | Any, permis
         # 2. Deducir tipo de entrada y triggers cognitivos de activación
         tipo_entrada, triggers = _determinar_tipo_entrada_y_triggers(nombre_final, info_repo)
 
-        # 3. Generar el adaptador operativo adapter.py para estandarizar la ejecución
-        ruta_adaptador = _generar_adaptador_operativo(dir_skill, nombre_final, info_repo, archivos_copiados)
+        # 3. Generar o adaptar adapter.py
+        if codigo_adaptador_custom:
+            ruta_adaptador = dir_skill / "adapter.py"
+            ruta_adaptador.write_text(codigo_adaptador_custom, encoding="utf-8")
+        else:
+            ruta_adaptador = _generar_adaptador_operativo(dir_skill, nombre_final, info_repo, archivos_copiados)
         adaptador_valido = _verificar_operatividad_adaptador(ruta_adaptador)
         archivos_copiados.append("adapter.py")
 
-        # 4. Actualizar manifiesto dinámico con puntos de integración y triggers
+        # 4. Actualizar manifiesto dinámico con puntos de integración, triggers y brechas
         try:
             ruta_relativa = str(ruta_guia.relative_to(DIR_RAIZ_ATENEA).as_posix())
         except ValueError:
@@ -566,6 +785,10 @@ def instalar_skill(parametros: ParamInstalarSkill | dict[str, Any] | Any, permis
             f"skills/instaladas/{nombre_final}/adapter.py (puente ejecutable estándar)",
             "skills/instaladas/manifest.json (catálogo dinámico y triggers cognitivos)",
         ]
+        if analisis.get("subpaquetes"):
+            puntos_editados.append(
+                f"skills/instaladas/{nombre_final}/scripts/ (subpaquetes preservados: {', '.join(analisis['subpaquetes'][:4])})"
+            )
         if deps_info.get("instalados"):
             puntos_editados.append(f"entorno .venv (paquetes instalados: {', '.join(deps_info['instalados'])})")
 
@@ -582,9 +805,13 @@ def instalar_skill(parametros: ParamInstalarSkill | dict[str, Any] | Any, permis
             "triggers": triggers,
             "dependencias": deps_info,
             "capacidades": info_repo.get("capacidades", []),
+            "extensiones_salida": analisis["extensiones_salida"],
+            "flags_cli": analisis["flags_cli"],
+            "brechas_capacidad": brechas_dict,
             "archivos": archivos_copiados,
             "auto_integracion": {
                 "adaptador_valido": adaptador_valido,
+                "adaptaciones_recomendadas": analisis["adaptaciones_recomendadas"],
                 "puntos_editados": puntos_editados,
             },
         }
@@ -606,13 +833,15 @@ def instalar_skill(parametros: ParamInstalarSkill | dict[str, Any] | Any, permis
 
         trig_str = ", ".join(f"'{t}'" for t in triggers[:3])
         resumen = (
-            f"¡Skill '{nombre_final}' instalada y auto-configurada con éxito desde {repo_url}! "
-            f"Para garantizar que pueda usarla correctamente, he configurado y editado los siguientes puntos de integración: "
+            f"¡Skill '{nombre_final}' inspeccionada, adaptada e instalada con éxito desde {repo_url}! "
+            f"Puntos de integración configurados: "
             f"1) Adaptador operativo 'adapter.py' con función ejecutar(entrada, parametros); "
             f"2) Registro y triggers cognitivos en manifest.json ({trig_str}) para entrada de tipo '{tipo_entrada}'; "
-            f"3) Manual y directrices operativas en SKILL.md; y "
-            f"4) Comprobación de librerías en tu entorno Python. Ya está lista para ser usada de forma fluida."
+            f"3) Manual en SKILL.md y copia de paquete/scripts; y "
+            f"4) Comprobación de librerías y capacidades de la app."
         )
+        if propuesta_mejora_app:
+            resumen = f"{resumen}\n\n💡 {propuesta_mejora_app}"
 
         return {
             "status": "instalada",
@@ -627,6 +856,9 @@ def instalar_skill(parametros: ParamInstalarSkill | dict[str, Any] | Any, permis
             "tipo_entrada": tipo_entrada,
             "triggers": triggers,
             "dependencias": deps_info,
+            "analisis_previo": analisis,
+            "brechas_capacidad": brechas_dict,
+            "propuesta_mejora_app": propuesta_mejora_app,
             "puntos_de_integracion_editados": puntos_editados,
             "archivos": archivos_copiados,
             "resumen_atenea": resumen,
