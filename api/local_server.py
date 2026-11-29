@@ -351,6 +351,16 @@ def crear_app(
     # trabajando con ella. Arranca "ahora" para ser conservador tras reinicio.
     ultima_interaccion_usuario: list[float] = [time.time()]
 
+    # Modo Seguro: si una autorreparación previa quedó interrumpida, revertirla al arrancar.
+    try:
+        from core import autoreparacion
+
+        recuperadas = autoreparacion.verificar_recuperacion_arranque()
+        if recuperadas:
+            logger.warning("Modo Seguro recuperó %d transacción(es) interrumpida(s).", len(recuperadas))
+    except Exception:
+        logger.debug("No se pudo verificar recuperación de autorreparación al arrancar.", exc_info=True)
+
     app = FastAPI(title="Atenea 0.1", docs_url=None, redoc_url=None)
 
     def verificar_token(x_atenea_token: str = Header(default="")) -> None:
@@ -386,6 +396,122 @@ def crear_app(
         from core import autoverificacion
 
         return {"informes": autoverificacion.ultimos_informes()}
+
+    @app.get("/capacidades", dependencies=dependencia)
+    def obtener_capacidades() -> dict[str, Any]:
+        """Devuelve los visores UI, runtimes y hardware detectados en la app Atenea."""
+        from core import capabilities
+
+        caps = capabilities.obtener_capacidades_app()
+        return {
+            "ok": True,
+            "capacidades": {k: v.a_dict() for k, v in caps.items()},
+            "resumen": capabilities.resumen_capacidades_texto(),
+        }
+
+    @app.get("/autoreparacion/planes", dependencies=dependencia)
+    def listar_planes_reparacion() -> dict[str, Any]:
+        """Lista los planes de autorreparacion en Modo Seguro."""
+        from core import autoreparacion
+
+        return {"ok": True, "planes": autoreparacion.listar_planes()}
+
+    @app.post("/autoreparacion/proponer", dependencies=dependencia)
+    def proponer_reparacion(payload: dict[str, Any]) -> dict[str, Any]:
+        """Crea un plan de autorreparacion en Modo Seguro y devuelve el informe para permiso."""
+        from core import autoreparacion
+
+        try:
+            plan = autoreparacion.proponer_plan(
+                titulo=str(payload.get("titulo", "Autorreparación de Atenea")),
+                que_fallo=str(payload.get("que_fallo", "")),
+                que_hara=str(payload.get("que_hara", "")),
+                cambios=list(payload.get("cambios", []) or []),
+                como_lo_hara=list(payload.get("como_lo_hara", []) or []),
+                pruebas_validar=list(payload.get("pruebas_validar", []) or []),
+                tipo=str(payload.get("tipo", "reparacion")),
+            )
+            return {
+                "ok": True,
+                "plan_id": plan.plan_id,
+                "estado": plan.estado,
+                "plan": plan.a_dict(),
+                "informe": autoreparacion.generar_informe_legible(plan),
+            }
+        except autoreparacion.ErrorAutorreparacion as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post("/autoreparacion/aprobar", dependencies=dependencia)
+    def aprobar_reparacion(payload: dict[str, Any]) -> dict[str, Any]:
+        """Ejecuta un plan aprobado en Modo Seguro (respaldo, validacion y rollback automatico)."""
+        from core import autoreparacion
+
+        plan_id = str(payload.get("plan_id", "")).strip()
+        confirmado = bool(payload.get("permiso_explicito", False))
+        try:
+            return autoreparacion.ejecutar_plan(plan_id, permiso_explicito=confirmado)
+        except autoreparacion.ErrorAutorreparacion as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post("/autoreparacion/rechazar", dependencies=dependencia)
+    def rechazar_reparacion(payload: dict[str, Any]) -> dict[str, Any]:
+        from core import autoreparacion
+
+        plan_id = str(payload.get("plan_id", "")).strip()
+        motivo = str(payload.get("motivo", "Rechazado por el usuario")).strip()
+        return autoreparacion.rechazar_plan(plan_id, motivo=motivo)
+
+    @app.post("/autoreparacion/revertir", dependencies=dependencia)
+    def revertir_reparacion(payload: dict[str, Any]) -> dict[str, Any]:
+        from core import autoreparacion
+
+        plan_id = str(payload.get("plan_id", "")).strip()
+        return autoreparacion.revertir_transaccion(plan_id)
+
+    @app.post("/skills/inspeccionar", dependencies=dependencia)
+    def api_inspeccionar_skill(payload: dict[str, Any]) -> dict[str, Any]:
+        """Inspecciona compatibilidad, adaptaciones y brechas de visor ANTES de instalar."""
+        from skills.installer import inspeccionar_skill
+
+        return inspeccionar_skill(payload)
+
+    @app.post("/agente/ejecutar", dependencies=dependencia)
+    def api_ejecutar_agente(payload: dict[str, Any]) -> dict[str, Any]:
+        """Ejecuta el bucle agentico ReAct (deduccion autonoma de herramientas)."""
+        texto = str(payload.get("texto", "")).strip()
+        if not texto:
+            raise HTTPException(status_code=422, detail="Se requiere el campo 'texto'.")
+        res = orch.ejecutar_agente(
+            texto,
+            historial=payload.get("historial"),
+            imagenes=payload.get("imagenes"),
+            archivos=payload.get("archivos"),
+            max_pasos=int(payload.get("max_pasos", 5) or 5),
+            origen_voz=bool(payload.get("origen_voz", False)),
+        )
+        if res.get("estado") == "pendiente_confirmacion":
+            prop = res["propuesta"]
+            nivel = res["nivel"]
+            pendiente_id = uuid.uuid4().hex
+            pendientes[pendiente_id] = {
+                "datos": {"accion": prop.accion, "parametros": dict(prop.parametros)},
+                "nivel": nivel,
+                "requeridas": max(1, orch.confirmaciones_requeridas(prop.accion, nivel)),
+                "recibidas": 0,
+            }
+            return {
+                "ok": False,
+                "estado": "pendiente_confirmacion",
+                "id": pendiente_id,
+                "accion": prop.accion,
+                "nivel": int(nivel),
+                "razonamiento": res.get("razonamiento", ""),
+                "plan": res.get("plan", []),
+                "pasos": res.get("pasos", []),
+            }
+        # Serializar resultado_ultimo si existe
+        salida = {k: v for k, v in res.items() if k != "resultado_ultimo"}
+        return salida
 
     @app.post("/interpretar", dependencies=dependencia)
     def interpretar(peticion: PeticionTexto) -> dict[str, Any]:
