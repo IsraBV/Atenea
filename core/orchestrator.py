@@ -1013,3 +1013,173 @@ class Orquestador:
             resultado = Resultado(False, "rechazada", f"Propuesta rechazada: {exc}")
         self._registrar_bitacora(texto, accion, resultado.decision, resultado.nivel)
         return resultado
+
+    # ------------------------------------------------------- bucle agéntico ReAct
+    def ejecutar_agente(
+        self,
+        texto: str,
+        *,
+        historial: list[dict[str, Any]] | None = None,
+        imagenes: list[str] | None = None,
+        archivos: list[str] | None = None,
+        max_pasos: int = 5,
+        confirmador: Confirmador | None = None,
+        origen_voz: bool = False,
+        es_chat_seguidores: bool = False,
+        en_progreso: Callable[[str], None] | None = None,
+    ) -> dict[str, Any]:
+        """Ejecuta un bucle agéntico acotado (Pensar -> Planear -> Validar -> Actuar -> Observar).
+
+        Mantiene al Orquestador como única autoridad de seguridad: cada herramienta
+        que proponga el cerebro pasa por Pydantic, Permisos, confirmaciones y auditoría.
+        """
+        cerebro = self._obtener_cerebro()
+        if not hasattr(cerebro, "decidir_paso_agente"):
+            res = self.procesar_texto(
+                texto,
+                confirmador=confirmador,
+                origen_voz=origen_voz,
+                es_chat_seguidores=es_chat_seguidores,
+            )
+            return {
+                "ok": res.ok,
+                "estado": "completado" if res.ok else res.decision,
+                "respuesta": res.mensaje,
+                "pasos": [{"accion": res.accion, "ok": res.ok, "mensaje": res.mensaje}],
+                "resultado_ultimo": res,
+            }
+
+        observaciones: list[dict[str, Any]] = []
+        pasos_traza: list[dict[str, Any]] = []
+        ultimo_resultado: Resultado | None = None
+
+        for paso in range(1, max(1, int(max_pasos)) + 1):
+            if self.parada_activa():
+                return {
+                    "ok": False,
+                    "estado": "detenido",
+                    "respuesta": "Ejecución detenida por parada de emergencia.",
+                    "pasos": pasos_traza,
+                }
+
+            if callable(en_progreso):
+                try:
+                    en_progreso(f"Analizando paso {paso}…")
+                except Exception:
+                    pass
+
+            decision = cerebro.decidir_paso_agente(
+                texto,
+                historial=historial,
+                observaciones=observaciones,
+                imagenes=imagenes,
+                archivos=archivos,
+            )
+
+            if decision.get("tipo") == "respuesta":
+                return {
+                    "ok": True,
+                    "estado": "completado",
+                    "respuesta": str(decision.get("respuesta") or "").strip(),
+                    "razonamiento": str(decision.get("razonamiento") or ""),
+                    "pasos": pasos_traza,
+                    "resultado_ultimo": ultimo_resultado,
+                }
+
+            accion = str(decision.get("accion") or "").strip()
+            params = decision.get("parametros") or {}
+            propuesta = Propuesta(accion=accion, parametros=params, confianza=0.9)
+
+            try:
+                _prop_val, _modelo, nivel = self.preparar(propuesta)
+            except (AccionInexistente, ParametrosInvalidos) as exc:
+                obs = {"paso": paso, "accion": accion, "ok": False, "error": str(exc)}
+                observaciones.append(obs)
+                pasos_traza.append(obs)
+                continue
+
+            # Si requiere confirmación y no hay confirmador síncrono, pausar para la UI
+            if confirmador is None and self.permisos.exige_confirmacion(
+                nivel, accion, origen_voz=origen_voz
+            ):
+                return {
+                    "ok": True,
+                    "estado": "pendiente_confirmacion",
+                    "propuesta": propuesta,
+                    "nivel": nivel,
+                    "razonamiento": str(decision.get("razonamiento") or ""),
+                    "plan": list(decision.get("plan") or []),
+                    "pasos": pasos_traza,
+                }
+
+            if callable(en_progreso):
+                try:
+                    en_progreso(f"Ejecutando `{accion}`…")
+                except Exception:
+                    pass
+
+            res = self.ejecutar_propuesta(
+                propuesta,
+                confirmador=confirmador,
+                origen_voz=origen_voz,
+                es_chat_seguidores=es_chat_seguidores,
+            )
+            ultimo_resultado = res
+            self._registrar_bitacora(texto, accion, res.decision, res.nivel)
+
+            resumen_datos: Any = res.datos
+            if isinstance(resumen_datos, dict):
+                resumen_datos = {
+                    k: (str(v)[:600] if isinstance(v, str) else v)
+                    for k, v in list(resumen_datos.items())[:12]
+                }
+
+            obs = {
+                "paso": paso,
+                "accion": accion,
+                "ok": res.ok,
+                "decision": res.decision,
+                "mensaje": res.mensaje[:500],
+                "datos": resumen_datos,
+            }
+            observaciones.append(obs)
+            pasos_traza.append({
+                "paso": paso,
+                "accion": accion,
+                "razonamiento": str(decision.get("razonamiento") or ""),
+                "plan": list(decision.get("plan") or []),
+                "ok": res.ok,
+                "mensaje": res.mensaje,
+            })
+
+            # Si se propuso una autorreparación, detenerse para mostrar el informe y pedir permiso
+            if accion == "proponer_autorreparacion" and isinstance(res.datos, dict) and res.datos.get("plan_id"):
+                return {
+                    "ok": True,
+                    "estado": "pendiente_permiso_reparacion",
+                    "plan_id": res.datos["plan_id"],
+                    "informe": res.datos.get("informe", res.mensaje),
+                    "respuesta": res.datos.get("informe", res.mensaje),
+                    "pasos": pasos_traza,
+                    "resultado_ultimo": res,
+                }
+
+            # Si el usuario canceló o hubo denegación de permisos, terminar el bucle limpiamente
+            if res.decision in {"cancelada", "denegada"}:
+                return {
+                    "ok": False,
+                    "estado": res.decision,
+                    "respuesta": res.mensaje,
+                    "pasos": pasos_traza,
+                    "resultado_ultimo": res,
+                }
+
+        # Límite de pasos alcanzado: resumir el último resultado
+        resp_final = ultimo_resultado.mensaje if ultimo_resultado is not None else "Completé los pasos posibles."
+        return {
+            "ok": bool(ultimo_resultado.ok) if ultimo_resultado is not None else True,
+            "estado": "limite_pasos",
+            "respuesta": resp_final,
+            "pasos": pasos_traza,
+            "resultado_ultimo": ultimo_resultado,
+        }

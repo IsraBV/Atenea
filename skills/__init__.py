@@ -10,8 +10,14 @@ from collections.abc import Callable
 from typing import Any
 
 from skills.antivirus import escanear_seguridad
+from skills.autoreparacion_skill import (
+    consultar_capacidades_app,
+    ejecutar_autorreparacion,
+    leer_codigo_app,
+    proponer_autorreparacion,
+)
 from skills.converter import convertir_documentos
-from skills.installer import instalar_skill, listar_skills_instaladas
+from skills.installer import inspeccionar_skill, instalar_skill, listar_skills_instaladas
 from skills.modelo_3d import generar_modelo_3d
 from skills.dynamic_runner import ejecutar_skill
 from skills.apps import abrir_aplicacion, abrir_pestanas_skill
@@ -58,6 +64,10 @@ REGISTRO: dict[str, Skill] = {
     "leer_chat_stream": leer_chat_stream,
     "mcp_listar_herramientas": mcp_listar_herramientas,
     "listar_skills_instaladas": listar_skills_instaladas,
+    "inspeccionar_skill": inspeccionar_skill,
+    "consultar_capacidades_app": consultar_capacidades_app,
+    "leer_codigo_app": leer_codigo_app,
+    "proponer_autorreparacion": proponer_autorreparacion,
     # N0 (solo propone; no escribe configuracion)
     "proponer_app": proponer_app,
     # N1
@@ -104,6 +114,7 @@ REGISTRO: dict[str, Skill] = {
     "ejecutar_terminal": ejecutar_terminal,
     "instalar_paquete": instalar_paquete,
     "configurar_confirmacion": configurar_confirmacion,
+    "ejecutar_autorreparacion": ejecutar_autorreparacion,
 }
 
 

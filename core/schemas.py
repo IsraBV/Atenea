@@ -73,7 +73,12 @@ ACCIONES: dict[str, Nivel] = {
     "escanear_seguridad": Nivel.N2,
     "convertir_documentos": Nivel.N2,
     "instalar_skill": Nivel.N2,
+    "inspeccionar_skill": Nivel.N0,
     "listar_skills_instaladas": Nivel.N0,
+    "consultar_capacidades_app": Nivel.N0,
+    "leer_codigo_app": Nivel.N0,
+    "proponer_autorreparacion": Nivel.N0,
+    "ejecutar_autorreparacion": Nivel.N3,
     "generar_modelo_3d": Nivel.N1,
     "ejecutar_skill": Nivel.N2,
 }
@@ -433,6 +438,33 @@ class ParamInstalarSkill(_Parametros):
     nombre: str = Field(default="", max_length=100)
     categoria: str = Field(default="general", max_length=100)
     descripcion: str = Field(default="", max_length=500)
+    codigo_adaptador: str = Field(default="")
+
+
+class ParamInspeccionarSkill(_Parametros):
+    repo_url: str = Field(min_length=3, max_length=500)
+    nombre: str = Field(default="", max_length=100)
+
+
+class ParamLeerCodigoApp(_Parametros):
+    ruta_relativa: str = Field(min_length=1, max_length=300)
+    inicio: int = Field(default=1, ge=1)
+    fin: int = Field(default=200, ge=1, le=2000)
+
+
+class ParamProponerAutorreparacion(_Parametros):
+    titulo: str = Field(min_length=3, max_length=200)
+    que_fallo: str = Field(min_length=3, max_length=4000)
+    que_hara: str = Field(min_length=3, max_length=4000)
+    cambios: list[dict[str, Any]] = Field(min_length=1)
+    como_lo_hara: list[str] = Field(default_factory=list)
+    pruebas_validar: list[str] = Field(default_factory=list)
+    tipo: Literal["reparacion", "mejora_app"] = "reparacion"
+
+
+class ParamEjecutarAutorreparacion(_Parametros):
+    plan_id: str = Field(min_length=4, max_length=100)
+    permiso_explicito: bool = False
 
 
 class ParamListarSkillsInstaladas(_Parametros):
@@ -506,7 +538,12 @@ MODELOS: dict[str, type[_Parametros]] = {
     "escanear_seguridad": ParamSeguridadAntivirus,
     "convertir_documentos": ParamConvertirDocumentos,
     "instalar_skill": ParamInstalarSkill,
+    "inspeccionar_skill": ParamInspeccionarSkill,
     "listar_skills_instaladas": ParamListarSkillsInstaladas,
+    "consultar_capacidades_app": SinParametros,
+    "leer_codigo_app": ParamLeerCodigoApp,
+    "proponer_autorreparacion": ParamProponerAutorreparacion,
+    "ejecutar_autorreparacion": ParamEjecutarAutorreparacion,
     "generar_modelo_3d": ParamGenerarModelo3D,
     "ejecutar_skill": ParamEjecutarSkill,
     # No es una accion ejecutable: se responde "no entendi" (AT-04).

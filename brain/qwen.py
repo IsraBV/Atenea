@@ -403,14 +403,27 @@ def _es_saludo_breve(texto: str) -> bool:
     )
 
 
+_PATRON_INTENCION_HERRAMIENTA = re.compile(
+    r"\b(?:"
+    r"instala(?:r|me)?|inspecciona(?:r)?|skill|github\.com|gitlab\.com|repositorio|"
+    r"autorepara(?:r|ci[oó]n)?|autorrepara(?:r|ci[oó]n)?|repara(?:r|te)?|arregla(?:r|te)?|"
+    r"mejora(?:r)?\s+(?:la\s+)?app|visor\s*3d|modelo\s*3d|\.glb|\.pdf|\.docx|\.py|"
+    r"convierte|convertir|escanea(?:r)?|antivirus|captura\s+de\s+pantalla|"
+    r"recuerda\s+que|guarda\s+(?:una\s+)?nota|lee\s+el\s+archivo|edita\s+el\s+archivo|"
+    r"busca\s+en\s+internet|investiga|spotify|obs|terminal|ejecuta(?:r)?"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
 def es_claramente_conversacion(texto: str) -> bool:
     """Detecta de forma instantánea si el mensaje es una charla, narración o pedido de redacción."""
     t = (texto or "").strip().lower()
     if not t:
         return True
-    # Un pedido explícito de investigación manda aunque sea largo o diga "por
-    # qué": antes se cortaba aquí y nunca se abrían las fuentes (caso Seiren).
-    if es_pedido_investigacion(texto):
+    # Un pedido explícito de investigación o de uso de herramientas/skills/autorreparación
+    # jamás debe cortarse como charla pura.
+    if es_pedido_investigacion(texto) or _PATRON_INTENCION_HERRAMIENTA.search(texto):
         return False
     if _PATRONES_CHARLA_COTIDIANA.search(t):
         if not re.match(r"^(?:abre|abrir|pausa|pausar|play|reanudar|sube|subir|baja|bajar|apaga|apagar|silencia|silenciar)\b", t):
@@ -1122,6 +1135,160 @@ class CerebroQwen(Brain):
             pass
 
         return Propuesta(accion="conversacion", parametros={"texto": texto}, confianza=0.5)
+
+    def decidir_paso_agente(
+        self,
+        texto: str,
+        *,
+        historial: list[dict[str, Any]] | None = None,
+        observaciones: list[dict[str, Any]] | None = None,
+        imagenes: list[str] | None = None,
+        archivos: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Paso cognitivo ReAct (Pensar -> Planear -> Actuar o Responder).
+
+        A diferencia de `interpretar()` (un solo turno sin contexto), este método:
+        1. Recibe historial reciente, adjuntos y observaciones de herramientas ya ejecutadas.
+        2. Recibe el catálogo dinámico vivo (`core.tool_registry.generar_catalogo_texto`).
+        3. Deduce autónomamente qué herramienta(s) hacen falta, detecta brechas de UI/visores
+           y puede inspeccionar código propio (`leer_codigo_app`) para proponer una
+           autorreparación en Modo Seguro (`proponer_autorreparacion`) pidiendo permiso.
+
+        Devuelve un dict estructurado:
+          - `{"tipo": "accion", "razonamiento": ..., "plan": [...], "accion": ..., "parametros": {...}}`
+          - `{"tipo": "respuesta", "razonamiento": ..., "respuesta": ...}`
+        """
+        from core import tool_registry
+
+        cliente = self._cliente_activo()
+        if cliente is None:
+            # Respaldo offline determinista
+            prop = self.interpretar(texto)
+            if prop.accion not in {"conversacion", "desconocido"}:
+                return {
+                    "tipo": "accion",
+                    "razonamiento": "Respaldo determinista local (LLM no disponible).",
+                    "plan": [f"Ejecutar {prop.accion}"],
+                    "accion": prop.accion,
+                    "parametros": dict(prop.parametros),
+                }
+            return {
+                "tipo": "respuesta",
+                "razonamiento": "Sin acción ejecutable en modo offline.",
+                "respuesta": "",
+            }
+
+        catalogo = tool_registry.generar_catalogo_texto(incluir_capacidades=True)
+        sistema_agente = (
+            "Eres el núcleo de razonamiento agéntico de Atenea, la asistente local de Israel.\n"
+            "Tu trabajo en cada paso es ANALIZAR la intención real del usuario, DEDUCCIÓN AUTÓNOMA "
+            "de qué herramienta(s) hacen falta (sin que te digan el nombre exacto), y decidir:\n"
+            "  A) Invocar UNA herramienta concreta ahora, O\n"
+            "  B) Dar la respuesta final si ya tienes toda la información o es pura conversación.\n\n"
+            "REGLAS DE RAZONAMIENTO Y CAPACIDADES:\n"
+            "1. Antes de instalar una skill desconocida, usa `inspeccionar_skill` para revisar "
+            "compatibilidad, adaptaciones y si falta algún visor en la app de Atenea.\n"
+            "2. Si una skill o resultado genera un archivo/modelo que Atenea NO tiene cómo mostrar "
+            "(revisa ESTADO DE LA APP ATENEA o `consultar_capacidades_app`), NO te quedes callada: "
+            "dile claramente al usuario qué no puedes mostrar y pregúntale si quiere que mejores "
+            "la app de Atenea en Modo Seguro para implementar ese visor.\n"
+            "3. Si algo falla dentro de la app Atenea o el usuario pide arreglar/mejorar la app:\n"
+            "   - Primero diagnostica leyendo el código relevante con `leer_codigo_app`.\n"
+            "   - Después llama a `proponer_autorreparacion` con el diagnóstico completo (qué falló, "
+            "qué harás, cambios exactos y cómo lo validarás en Modo Seguro) para pedir permiso.\n"
+            "   - NUNCA ejecutes `ejecutar_autorreparacion` sin permiso explícito del usuario.\n"
+            "4. Si el usuario hace referencia a algo previo ('conviértelo', 'hazlo', 'ábrelo'), "
+            "usa el historial y observaciones para deducir parámetros.\n\n"
+            f"{catalogo}\n\n"
+            "RESPONDE ÚNICAMENTE CON UN OBJETO JSON VÁLIDO (sin texto fuera del JSON):\n"
+            '- Para usar una herramienta:\n'
+            '  {"tipo": "accion", "razonamiento": "por qué elegiste esta herramienta", '
+            '"plan": ["paso 1", "paso 2"], "accion": "nombre_exacto", "parametros": {...}}\n'
+            '- Para responder al usuario (cuando ya terminaste o es charla):\n'
+            '  {"tipo": "respuesta", "razonamiento": "breve análisis", "respuesta": "texto natural para Israel"}'
+        )
+
+        mensajes: list[dict[str, Any]] = [{"role": "system", "content": sistema_agente}]
+        for turno in (historial or [])[-6:]:
+            rol = turno.get("role")
+            cont = str(turno.get("content") or "").strip()
+            if rol in {"user", "assistant"} and cont:
+                mensajes.append({"role": rol, "content": cont[:600]})
+
+        contexto_extra: list[str] = []
+        if imagenes:
+            contexto_extra.append(f"[Adjuntos de imagen: {len(imagenes)} disponible(s)]")
+        if archivos:
+            contexto_extra.append(f"[Archivos adjuntos: {', '.join(archivos[:5])}]")
+        if observaciones:
+            resumen_obs = json.dumps(observaciones[-4:], ensure_ascii=False)[:2400]
+            contexto_extra.append(f"[Resultados de herramientas ejecutadas en este turno]:\n{resumen_obs}")
+
+        cuerpo_usuario = texto if not contexto_extra else f"{texto}\n\n" + "\n".join(contexto_extra)
+        mensajes.append({"role": "user", "content": cuerpo_usuario})
+
+        try:
+            bruto = cliente.responder(
+                mensajes,
+                temperature=0.15,
+                max_tokens=700,
+                activar_thinking=False,
+            )
+        except Exception as exc:
+            logger.warning("Fallo decidir_paso_agente en LLM: %s", exc)
+            bruto = ""
+
+        # Extraer JSON del output
+        datos: dict[str, Any] | None = None
+        if bruto:
+            limpio = re.sub(r"<think>.*?</think>", "", bruto, flags=re.DOTALL).strip()
+            match = re.search(r"\{.*\}", limpio, flags=re.DOTALL)
+            if match:
+                try:
+                    parsed = json.loads(match.group(0))
+                    if isinstance(parsed, dict):
+                        datos = parsed
+                except Exception:
+                    datos = None
+
+        if datos and datos.get("tipo") == "accion" and datos.get("accion"):
+            accion = str(datos["accion"]).strip()
+            params = datos.get("parametros")
+            if not isinstance(params, dict):
+                params = {}
+            # Inyectar imagen adjunta si el modelo omitió el campo al pedir 3D
+            if accion == "generar_modelo_3d" and not params.get("imagen") and imagenes:
+                params["imagen"] = imagenes[0]
+            return {
+                "tipo": "accion",
+                "razonamiento": str(datos.get("razonamiento") or "").strip(),
+                "plan": list(datos.get("plan") or []),
+                "accion": accion,
+                "parametros": params,
+            }
+
+        if datos and datos.get("tipo") == "respuesta":
+            return {
+                "tipo": "respuesta",
+                "razonamiento": str(datos.get("razonamiento") or "").strip(),
+                "respuesta": str(datos.get("respuesta") or "").strip(),
+            }
+
+        # Respaldo seguro si el LLM no emitió JSON estructurado
+        prop = self.interpretar(texto)
+        if prop.accion not in {"conversacion", "desconocido"}:
+            return {
+                "tipo": "accion",
+                "razonamiento": "Respaldo de clasificación estándar.",
+                "plan": [f"Ejecutar {prop.accion}"],
+                "accion": prop.accion,
+                "parametros": dict(prop.parametros),
+            }
+        return {
+            "tipo": "respuesta",
+            "razonamiento": "Sin herramienta requerida.",
+            "respuesta": str(bruto or "").strip(),
+        }
 
 
 def crear_cerebro_qwen(*, en_gaming: Callable[[], bool] | None = None) -> CerebroQwen:
