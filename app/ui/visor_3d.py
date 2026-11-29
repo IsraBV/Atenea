@@ -7,15 +7,19 @@ from __future__ import annotations
 
 import atexit
 import base64
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import logging
 import os
 import subprocess
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QCoreApplication, QPoint, QThread, Qt, QUrl
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath
+from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import (
     QFrame,
@@ -44,25 +48,42 @@ DIR_ACTUAL = Path(__file__).resolve().parent
 RUTA_MODEL_VIEWER_JS = DIR_ACTUAL / "assets" / "model-viewer.min.js"
 
 
-def _generar_html_visor(ruta_glb: str | Path, auto_rotar: bool = True) -> str:
-    """Genera el HTML5/WebGL embebido con model-viewer para renderizado 3D interactivo."""
+def _generar_html_visor(
+    ruta_glb: str | Path,
+    auto_rotar: bool = True,
+    *,
+    url_modelo: str | None = None,
+    url_script: str | None = None,
+) -> str:
+    """Genera el HTML5/WebGL con model-viewer (ES module) para renderizado 3D interactivo."""
     ruta = Path(ruta_glb).resolve()
     if not ruta.is_file():
-        return f"<html><body style='background:#0c0d14;color:#ff4466;font-family:sans-serif;padding:30px;'><h3>Archivo no encontrado</h3><p>{ruta}</p></body></html>"
+        return (
+            "<html><body style='background:#0c0d14;color:#ff4466;font-family:sans-serif;padding:30px;'>"
+            f"<h3>Archivo no encontrado</h3><p>{ruta}</p></body></html>"
+        )
 
     tamano_kb = round(ruta.stat().st_size / 1024, 1)
     nombre_archivo = ruta.name
 
-    # Codificar GLB en base64 para evitar bloqueos CORS en esquemas locales
-    with ruta.open("rb") as f:
-        glb_b64 = base64.b64encode(f.read()).decode("ascii")
+    # Si se pasa url_modelo (servidor local del visor), evitamos el límite de 2 MB
+    # de QWebEngineView.setHtml() y la sobrecarga de base64.
+    if url_modelo:
+        modelo_src = url_modelo
+    else:
+        with ruta.open("rb") as f:
+            glb_b64 = base64.b64encode(f.read()).decode("ascii")
+        modelo_src = f"data:model/gltf-binary;base64,{glb_b64}"
 
-    # Cargar script local si existe, o usar CDN como respaldo
+    # model-viewer.min.js es un módulo ES (termina en `export{...}`): SIEMPRE
+    # requiere type="module"; sin ello Chromium lanza SyntaxError y queda en blanco.
     script_src = ""
-    if RUTA_MODEL_VIEWER_JS.is_file():
+    if url_script:
+        script_src = f'<script type="module" src="{url_script}"></script>'
+    elif RUTA_MODEL_VIEWER_JS.is_file():
         try:
             contenido_js = RUTA_MODEL_VIEWER_JS.read_text(encoding="utf-8")
-            script_src = f"<script>{contenido_js}</script>"
+            script_src = f'<script type="module">{contenido_js}</script>'
         except Exception as exc:
             logger.warning(f"No se pudo leer model-viewer.min.js local: {exc}")
 
@@ -160,14 +181,18 @@ def _generar_html_visor(ruta_glb: str | Path, auto_rotar: bool = True) -> str:
         🖱️ Clic y arrastra para girar 360° &nbsp;•&nbsp; 🔍 Rueda para zoom &nbsp;•&nbsp; ↔️ Clic derecho para mover
     </div>
 
+    <div id="status-overlay" style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);color:#a8b2d1;font-size:13px;background:rgba(12,14,22,0.82);padding:10px 18px;border-radius:10px;border:1px solid rgba(0,240,255,0.25);z-index:12;">
+        Cargando modelo 3D…
+    </div>
+
     <model-viewer
         id="mv"
-        src="data:model/gltf-binary;base64,{glb_b64}"
+        src="{modelo_src}"
         alt="{nombre_archivo}"
         camera-controls
         {auto_rotate_attr}
         rotation-per-second="25deg"
-        shadow-intensity="1.4"
+        shadow-intensity="1.2"
         shadow-softness="0.8"
         exposure="1.15"
         camera-orbit="0deg 75deg 105%"
@@ -176,6 +201,26 @@ def _generar_html_visor(ruta_glb: str | Path, auto_rotar: bool = True) -> str:
     </model-viewer>
 
     <script>
+        (function() {{
+            const mv = document.getElementById('mv');
+            const overlay = document.getElementById('status-overlay');
+            if (mv) {{
+                mv.addEventListener('load', function() {{
+                    if (overlay) overlay.style.display = 'none';
+                    console.info('ATENEA_3D_LOADED');
+                }});
+                mv.addEventListener('error', function(ev) {{
+                    const detalle = (ev && ev.detail && ev.detail.type) ? ev.detail.type : 'error_desconocido';
+                    if (overlay) {{
+                        overlay.style.color = '#ff6b81';
+                        overlay.style.borderColor = 'rgba(255,107,129,0.45)';
+                        overlay.textContent = 'Error al renderizar modelo 3D: ' + detalle;
+                    }}
+                    console.error('ATENEA_3D_ERROR:' + detalle);
+                }});
+            }}
+        }})();
+
         window.toggleAutoGirar = function() {{
             const mv = document.getElementById('mv');
             if (mv.hasAttribute('auto-rotate')) {{
@@ -196,6 +241,132 @@ def _generar_html_visor(ruta_glb: str | Path, auto_rotar: bool = True) -> str:
 </body>
 </html>
 """
+
+
+class _ServidorAssets3D:
+    """Servidor HTTP local mínimo (127.0.0.1:0) para servir HTML, JS ES-module y GLB.
+
+    Evita por completo:
+    - el límite de 2 MB de `QWebEngineView.setHtml()`
+    - los bloqueos CORS de `file://` con `<script type="module">`
+    - la sobrecarga de codificar mallas grandes en base64.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._html: bytes = b""
+        self._ruta_modelo: Path | None = None
+        self._server: ThreadingHTTPServer | None = None
+        self._thread: threading.Thread | None = None
+        self._puerto: int = 0
+
+    def asegurar_iniciado(self) -> int:
+        with self._lock:
+            if self._server is not None and self._puerto:
+                return self._puerto
+            propietario = self
+
+            class _Handler(BaseHTTPRequestHandler):
+                def log_message(self, fmt: str, *args: Any) -> None:  # noqa: D401
+                    return
+
+                def do_GET(self) -> None:  # noqa: N802
+                    path = self.path.split("?", 1)[0]
+                    if path in ("/", "/viewer.html"):
+                        with propietario._lock:
+                            cuerpo = propietario._html
+                        self._enviar(200, "text/html; charset=utf-8", cuerpo)
+                        return
+                    if path == "/assets/model-viewer.min.js" and RUTA_MODEL_VIEWER_JS.is_file():
+                        self._enviar(
+                            200,
+                            "application/javascript; charset=utf-8",
+                            RUTA_MODEL_VIEWER_JS.read_bytes(),
+                        )
+                        return
+                    if path.startswith("/model."):
+                        with propietario._lock:
+                            ruta = propietario._ruta_modelo
+                        if ruta is not None and ruta.is_file():
+                            ext = ruta.suffix.lower()
+                            ctype = (
+                                "model/gltf+json"
+                                if ext == ".gltf"
+                                else "model/gltf-binary"
+                            )
+                            self._enviar(200, ctype, ruta.read_bytes())
+                            return
+                    self._enviar(404, "text/plain; charset=utf-8", b"Not Found")
+
+                def _enviar(self, code: int, ctype: str, data: bytes) -> None:
+                    self.send_response(code)
+                    self.send_header("Content-Type", ctype)
+                    self.send_header("Content-Length", str(len(data)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    self.wfile.write(data)
+
+            self._server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+            self._puerto = int(self._server.server_address[1])
+            self._thread = threading.Thread(
+                target=self._server.serve_forever,
+                name="atenea-visor-3d-http",
+                daemon=True,
+            )
+            self._thread.start()
+            atexit.register(self.detener)
+            return self._puerto
+
+    def preparar_modelo(self, ruta_glb: Path, auto_rotar: bool = True) -> str:
+        puerto = self.asegurar_iniciado()
+        token = int(time.time() * 1000)
+        ext = ruta_glb.suffix.lower() or ".glb"
+        url_modelo = f"/model{ext}?t={token}"
+        url_script = "/assets/model-viewer.min.js" if RUTA_MODEL_VIEWER_JS.is_file() else None
+        html = _generar_html_visor(
+            ruta_glb,
+            auto_rotar=auto_rotar,
+            url_modelo=url_modelo,
+            url_script=url_script,
+        )
+        with self._lock:
+            self._ruta_modelo = ruta_glb
+            self._html = html.encode("utf-8")
+        return f"http://127.0.0.1:{puerto}/viewer.html?t={token}"
+
+    def detener(self) -> None:
+        srv = self._server
+        self._server = None
+        if srv is not None:
+            try:
+                srv.shutdown()
+                srv.server_close()
+            except Exception:
+                pass
+
+
+_SERVIDOR_ASSETS = _ServidorAssets3D()
+
+
+class _PaginaVisor3D(QWebEnginePage):
+    """Captura eventos de consola JS para verificar renderizado real del modelo 3D."""
+
+    def __init__(self, parent: QWidget | None = None, on_estado: Any = None) -> None:
+        super().__init__(parent)
+        self._on_estado = on_estado
+
+    def javaScriptConsoleMessage(self, level: Any, message: str, line_number: int, source_id: str) -> None:  # noqa: N802
+        if message == "ATENEA_3D_LOADED":
+            logger.info("Visor 3D renderizó el modelo correctamente.")
+            if callable(self._on_estado):
+                self._on_estado(True, "")
+        elif message.startswith("ATENEA_3D_ERROR:"):
+            detalle = message.split(":", 1)[1]
+            logger.error("Error de renderizado en visor 3D: %s", detalle)
+            if callable(self._on_estado):
+                self._on_estado(False, detalle)
+        elif level == QWebEnginePage.JavaScriptConsoleMessageLevel.ErrorMessageLevel:
+            logger.warning("JS Visor 3D [%s:%s]: %s", source_id, line_number, message)
 
 
 class Visor3DFlotante(QWidget):
@@ -331,7 +502,14 @@ class Visor3DFlotante(QWidget):
 
         # 2. Viewport 3D WebGL (QWebEngineView)
         self._webview = QWebEngineView(self._frame)
-        self._webview.setStyleSheet("background: transparent; border: none;")
+        pagina = _PaginaVisor3D(self._webview, on_estado=self._on_render_estado)
+        pagina.setBackgroundColor(QColor("#0b0c14"))
+        self._webview.setPage(pagina)
+        ajustes = self._webview.settings()
+        ajustes.setAttribute(QWebEngineSettings.WebAttribute.WebGLEnabled, True)
+        ajustes.setAttribute(QWebEngineSettings.WebAttribute.Accelerated2dCanvasEnabled, True)
+        ajustes.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, True)
+        self._webview.setStyleSheet("background: #0b0c14; border: none;")
         layout_frame.addWidget(self._webview, 1)
 
         # 3. Barra de Controles Inferior (Footer)
@@ -446,16 +624,34 @@ class Visor3DFlotante(QWidget):
         super().mouseReleaseEvent(event)
 
     # ------------------ Acciones 3D ------------------
+    def _on_render_estado(self, ok: bool, detalle: str) -> None:
+        """Registra el resultado real del renderizado WebGL en visor_solicitud."""
+        if not self._ruta_actual:
+            return
+        try:
+            from core import visor_solicitud
+
+            visor_solicitud.registrar_apertura(self._ruta_actual, ok)
+        except Exception as exc:
+            logger.debug("No se pudo actualizar estado de renderizado 3D: %s", exc)
+        if not ok and detalle:
+            logger.warning("Fallo al renderizar modelo 3D (%s): %s", self._ruta_actual, detalle)
+
     def cargar_modelo(self, ruta_glb: str | Path) -> bool:
-        """Carga e interactúa con un modelo 3D en el viewport."""
+        """Carga e interactúa con un modelo 3D en el viewport vía servidor HTTP local."""
         p = Path(ruta_glb).resolve()
         if not p.is_file():
             logger.warning(f"No existe el archivo 3D: {p}")
             return False
 
         self._ruta_actual = str(p)
-        html = _generar_html_visor(p, auto_rotar=self._auto_girar)
-        self._webview.setHtml(html)
+        try:
+            url = _SERVIDOR_ASSETS.preparar_modelo(p, auto_rotar=self._auto_girar)
+            self._webview.setUrl(QUrl(url))
+        except Exception as exc:
+            logger.warning("Fallo servidor local del visor 3D, usando respaldo HTML: %s", exc)
+            html = _generar_html_visor(p, auto_rotar=self._auto_girar)
+            self._webview.setHtml(html)
         return True
 
     def _toggle_auto_girar(self) -> None:

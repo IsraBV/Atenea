@@ -103,7 +103,7 @@ def abrir_visor_3d_local(ruta_glb: str | Path) -> bool:
             if resp.status == 200:
                 return True
     except Exception as exc:
-        logger.warning("No se pudo pedir la apertura del visor 3D: %s", exc)
+        logger.warning("No se pudo pedir la apertura del visor 3D vía HTTP: %s", exc)
 
     # NUNCA crear widgets/WebEngine desde aqui: esta funcion corre en el worker
     # del servidor y llamar a Qt fuera del hilo GUI congelaba la aplicacion.
