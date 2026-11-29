@@ -666,6 +666,10 @@ class Permisos:
         permitiendo ejecución fluida e inmediata sin interrupciones.
         N3 (destructivo como borrar archivos) siempre exige confirmación explícita.
         """
+        # La autorreparación interna SIEMPRE exige permiso explícito del usuario:
+        # ni Modo Desarrollador ni comandos por voz pueden saltarse este control.
+        if accion == "ejecutar_autorreparacion":
+            return True
         # Modo desarrollador (N3, con caducidad): no pide confirmación, pero
         # permisos, cuotas, rutas protegidas y auditoría siguen igual.
         if _modo_desarrollador_activo():
