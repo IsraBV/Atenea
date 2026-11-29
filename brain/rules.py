@@ -1224,7 +1224,11 @@ def interpretar_modelo_3d(t: str, texto: str) -> Propuesta | None:
             t,
         )
         or re.search(
-            r"\b(?:pon\s+a\s+prueba|prueba|testea|ejecuta|usa|utiliza)\s+(?:esa|la|esta|tu)?\s*skill\b.*?\b(?:imagen|foto|captura)\b",
+            r"\b(?:pon\s+a\s+prueba|prueba|testea|ejecuta|usa|utiliza)\s+(?:esa|la|esta|tu)?\s*skill\b.*?\b(?:imagen|foto|captura|3d|triposr|tripo|modelo)\b",
+            t,
+        )
+        or re.search(
+            r"\b(?:usa|utiliza|ejecuta|prueba)\s+(?:esa|la|esta|tu)?\s*skill\s+de\s+(?:3d|triposr|tripo|modelado)\b",
             t,
         )
         or ("triposr" in t and any(p in t for p in ("imagen", "modelo", "prueba", "ejecuta", "corre", "genera")))

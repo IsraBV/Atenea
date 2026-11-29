@@ -417,7 +417,8 @@ _RE_INTENCION_3D = re.compile(
 _RE_ACCION_SKILL = re.compile(
     r"\b(?:transform\w*|convierte|convertir|conviertes|haz|hacer|"
     r"genera(?:r|s)?|crea(?:r|s)?|pone(?:r|s)?|pon|"
-    r"prueba|probar|testea|renderiza(?:r)?)\b",
+    r"prueba|probar|testea|testear|usa|usar|utiliza|utilizar|ejecuta|ejecutar|"
+    r"corre|correr|aplica|aplicar|renderiza(?:r)?|modela(?:r)?)\b",
     re.IGNORECASE,
 )
 _RE_SOLO_PREGUNTA = re.compile(
@@ -425,14 +426,19 @@ _RE_SOLO_PREGUNTA = re.compile(
     r"cu[aá]l|cual|cu[aá]ndo|cuando|d[oó]nde|donde)\b",
     re.IGNORECASE,
 )
+_RE_SOLO_EXPLICACION = re.compile(
+    r"\b(?:explicar\w*|descr\w+|analiz\w+)\b",
+    re.IGNORECASE,
+)
 _RE_IMAGEN_MENCIONADA = re.compile(
     r"\b(?:imagen|im[aá]genes|foto|adjunta|esta|este|esa|ese)\b", re.IGNORECASE
 )
 # El usuario puede anunciar la intención en un turno y pasar la imagen en el
-# siguiente («Mira esta es la imagen»); el contexto reciente trae esa intención.
+# siguiente («Mira esta es la imagen», «Va esta es la imagen», «Ahora con esta»);
+# el contexto reciente trae esa intención.
 _RE_CONTINUACION_IMAGEN = re.compile(
-    r"^\s*(?:mira|mire|aqu[ií]|aki|esta\s+es|este\s+es|esa\s+es|ese\s+es|"
-    r"te\s+la\s+(?:paso|mando)|ya\s+est[aá]|listo)\b",
+    r"^\s*(?:va|dale|ok|okay|bueno|ahora|mira|mire|aqu[ií]|aki|esta\s+es|este\s+es|esa\s+es|ese\s+es|"
+    r"con\s+esta|con\s+este|te\s+la\s+(?:paso|mando|dejo)|ya\s+est[aá]|listo|aquí\s+va|aqui\s+va)\b",
     re.IGNORECASE,
 )
 
@@ -453,6 +459,12 @@ def reparar_intencion_sin_accion(
     if not limpio or len(limpio) > 400:
         return None
     if _RE_SOLO_PREGUNTA.match(limpio):
+        return None
+    if _RE_SOLO_EXPLICACION.search(limpio) and not re.search(
+        r"\b(?:transform\w*|convierte|convertir|genera\w*|crea\w*|haz\b|hacer\b|renderiza\w*)\b",
+        limpio,
+        re.IGNORECASE,
+    ):
         return None
     ctx = str(contexto or "")[:800]
     intencion = bool(_RE_INTENCION_3D.search(limpio) or _RE_INTENCION_3D.search(ctx))

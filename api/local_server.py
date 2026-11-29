@@ -1798,14 +1798,13 @@ def crear_app(
             for m in mensajes_previos
             if m.get("texto") and m.get("rol") in ("user", "assistant")
         ]
-        # Solo este turno + los dos ultimos mensajes: es contexto de conversacion,
-        # nunca se convierte en memoria permanente.
+        # Contexto de conversación reciente (usuario y asistente) para resolver
+        # intenciones multiturno (ej: "Ahora con esta", "Va esta es la imagen").
         conversacion_actual = " | ".join(
             [f"Israel: {texto[:300]}"]
             + [
-                f"Israel: {str(m['content'])[:160]}"
-                for m in reversed(historial[-2:])
-                if m["role"] == "user"
+                f"{'Israel' if m['role'] == 'user' else 'Atenea'}: {str(m['content'])[:160]}"
+                for m in reversed(historial[-4:])
             ]
         )[:800]
 

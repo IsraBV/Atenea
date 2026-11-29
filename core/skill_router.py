@@ -66,12 +66,12 @@ def enrutar_intencion_skill(
             )
 
         hubo_peticion_3d_reciente = bool(
-            re.search(r"\b(?:modelo\s*3d|figura\s*3d|triposr|tripo\s*sr|3d|reconstrucci[oó]n\s*3d)\b", hist_reciente)
+            re.search(r"\b(?:modelo\s*3d|figura\s*3d|triposr|tripo\s*sr|3d|reconstrucci[oó]n\s*3d|espacio\s+3d|visor\s+3d)\b", hist_reciente)
             or re.search(r"\b(?:hacer\s+de\s+una\s+imagen\s+a\s+un\s+modelo|convertir\s+(?:im[aá]genes|imagen)\s+en\s+modelos\s+3d)\b", hist_reciente)
             or re.search(r"\b(?:pegar\s+una\s+captura\s+de\s+pantalla|subir\s+(?:la\s+)?imagen)\b", hist_reciente)
         )
         es_entrega_material = bool(
-            re.search(r"\b(?:mira\s+(?:esta\s+es\s+)?(?:la\s+)?imagen|aqu[ií]\s+(?:est[aá]|tienes)|esta\s+es|mira|con\s+esta|esta|hazlo|procede|dale)\b", t_limpio)
+            re.search(r"\b(?:va\s+(?:esta\s+es\s+)?(?:la\s+)?imagen|mira\s+(?:esta\s+es\s+)?(?:la\s+)?imagen|aqu[ií]\s+(?:est[aá]|tienes|va)|esta\s+es|mira|ahora\s+con\s+esta|con\s+esta|esta|hazlo|procede|dale|usa\s+la\s+skill)\b", t_limpio)
             or len(t_limpio) < 35
         )
         if hubo_peticion_3d_reciente and (es_entrega_material or not t_limpio):
@@ -90,10 +90,11 @@ def enrutar_intencion_skill(
     # (o pide probar "esa skill" / "la skill recién instalada")
     pide_probar_skill = bool(
         re.search(
-            r"\b(?:pon\s+a\s+prueba|prueba|probar|testea|testear)\s+(?:esa\s+skill|la\s+skill|esta\s+skill)\b",
+            r"\b(?:pon\s+a\s+prueba|prueba|probar|testea|testear|usa|usar|utiliza|utilizar|ejecuta|ejecutar|corre|correr|aplica|aplicar)\s+(?:esa\s+skill|la\s+skill|esta\s+skill|tu\s+skill)\b",
             t_limpio,
         )
-        or re.search(r"\b(?:pon\s+a\s+prueba\s+esa\s+skill|prueba\s+esa\s+skill)\b", t_limpio)
+        or re.search(r"\b(?:usa|utiliza|prueba|ejecuta)\s+(?:la\s+skill|esa\s+skill|esta\s+skill)\b", t_limpio)
+        or re.search(r"\b(?:skill\s+3d|skill\s+de\s+triposr|skill\s+triposr)\b", t_limpio)
     )
 
     # 2. Buscar coincidencias con los nombres o capacidades de skills instaladas
