@@ -954,6 +954,15 @@ def main() -> int:
         return 1
     print(f"[Atenea] API lista en http://{HOST}:{PUERTO}", flush=True)
 
+    # Marca de sesión viva: si el proceso muere sin pasar por salir_app(), el
+    # próximo arranque podrá avisar. No toca ningún aviso ya detectado por el API.
+    try:
+        from core import cierre_estado
+
+        cierre_estado.marcar_inicio(os.getpid())
+    except Exception:
+        pass
+
     # Solo el modelo de texto se asegura aquí. La voz (Whisper + XTTS) la
     # precarga la API, que es el único proceso que transcribe y sintetiza; la
     # GUI no atiende peticiones de voz y cargar una segunda copia solo duplicaba
@@ -1019,6 +1028,15 @@ def main() -> int:
         if cerrando["valor"]:
             return
         cerrando["valor"] = True
+
+        # Antes de ocultar o lanzar hilos: `os._exit(0)` más abajo no ejecuta
+        # atexit, así que la marca de cierre limpio debe escribirse ya.
+        try:
+            from core import cierre_estado
+
+            cierre_estado.marcar_limpio("salir_app")
+        except Exception:
+            pass
 
         # 1. Ocultar inmediatamente la ventana nativa (feedback instantáneo al usuario)
         ocultar_ventana()
@@ -1133,6 +1151,12 @@ def main() -> int:
     atexit.register(matar_procesos_servidor)
     ventana.mainloop()
     cerrando["valor"] = True
+    try:
+        from core import cierre_estado
+
+        cierre_estado.marcar_limpio("mainloop")
+    except Exception:
+        pass
     try:
         _api_post_local("/servidor/salir", token)
     except Exception:
