@@ -176,11 +176,11 @@ def test_overlay_muestra_el_perfil_que_informa_la_api() -> None:
 
     overlay = overlay_local.OverlayLocal()
     overlay.registrar_perfil(pq.TRABAJO)
-    assert overlay._texto_perfil() == "⚙️ Trabajo"
+    assert overlay._texto_perfil() == "Trabajo"
     overlay.registrar_perfil(pq.JUEGO)
-    assert overlay._texto_perfil() == "🎮 Juego"
+    assert overlay._texto_perfil() == "Juego"
     overlay.registrar_perfil("desconocido")
-    assert overlay._texto_perfil() == "🎮 Juego"
+    assert overlay._texto_perfil() == "Juego"
 
 
 def test_detener_mata_duplicados_pero_no_toca_otros_llama_server(monkeypatch: pytest.MonkeyPatch) -> None:

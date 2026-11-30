@@ -630,10 +630,9 @@ class DockOverlayQt(QWidget):
         self._lbl_vol.setText(f"{self._volumen}%")
 
     def set_perfil(self, texto: str, en_juego: bool) -> None:
-        limpio = texto.replace("🎮 ", "").replace("⚙️ ", "")
+        # La etiqueta llega ya limpia del overlay: aquí NO se reinsertan adornos.
         self._modo_juego = en_juego
-        txt_pill = f"🎮 {limpio}" if en_juego else f"⚙️ {limpio}"
-        self.lbl_perfil.set_estado(txt_pill, SUCCESS if en_juego else ACCENT_BRIGHT)
+        self.lbl_perfil.set_estado(texto, SUCCESS if en_juego else ACCENT_BRIGHT)
         self.orbe.set_modo_juego(en_juego)
         self.onda.set_modo_juego(en_juego)
         if en_juego:

@@ -488,6 +488,7 @@ class OverlayLocal:
         self._status_dot: Any = None
         self._lbl_perfil: Any = None
         self._perfil_solicitado = perfiles_qwen.nombre_activo()
+        self._perfil_nombre = ""
         self._onda_canvas: Any = None
         self._stop = threading.Event()
         self._dock_visible = False
@@ -567,19 +568,31 @@ class OverlayLocal:
         return self.config.get(clave, defecto)
 
     def _texto_perfil(self, perfil: str | None = None) -> str:
-        """Etiqueta corta del perfil Qwen vigente para el dock."""
+        """Solo el nombre del perfil, sin emojis ni adornos."""
+        visible = str(getattr(self, "_perfil_nombre", "") or "").strip()
+        if visible:
+            return visible
         activo = perfil or self._perfil_solicitado
-        return "🎮 Juego" if activo == perfiles_qwen.JUEGO else "⚙️ Trabajo"
+        if activo in perfiles_qwen.PERFILES_VISIBLES:
+            return activo
+        return "Juego" if activo == perfiles_qwen.JUEGO else "Trabajo"
 
-    def registrar_perfil(self, perfil: str | None) -> None:
+    def registrar_perfil(self, perfil: str | None, nombre: str | None = None) -> None:
         """Recibe el perfil que informa la API; el overlay corre en otro proceso."""
-        if perfil in (perfiles_qwen.TRABAJO, perfiles_qwen.JUEGO):
+        visible = str(nombre or "").strip()
+        if visible in perfiles_qwen.PERFILES_VISIBLES:
+            self._perfil_nombre = visible
+            self._perfil_solicitado = perfiles_qwen.PERFILES_VISIBLES[visible]
+        elif perfil in (perfiles_qwen.TRABAJO, perfiles_qwen.JUEGO):
             self._perfil_solicitado = perfil
-            if self._root is not None:
-                try:
-                    self._root.after(0, self._aplicar_perfil_ui)
-                except Exception:
-                    pass
+            self._perfil_nombre = ""
+        else:
+            return
+        if self._root is not None:
+            try:
+                self._root.after(0, self._aplicar_perfil_ui)
+            except Exception:
+                pass
 
     def _aplicar_perfil_ui(self) -> None:
         """Aplica inmediatamente el cambio de perfil y estilo visual al dock y esfera."""
@@ -1973,7 +1986,7 @@ class OverlayLocal:
                 if isinstance(chat_res, dict):
                     perf_res = chat_res.get("perfil") or chat_res.get("perfil_qwen")
                     if perf_res:
-                        self.registrar_perfil(perf_res)
+                        self.registrar_perfil(perf_res, chat_res.get("perfil_nombre"))
                     emo_res = str(chat_res.get("emocion") or "").strip().lower()
                     dur_res = int(chat_res.get("duracion_emocion") or 0)
                     if emo_res and self._root is not None:
@@ -3073,7 +3086,9 @@ def main() -> int:
             est_ini = _api_get(base, "/voz/overlay", token)
             if isinstance(est_ini, dict):
                 overlay.config = est_ini.get("voz") or {}
-                overlay.registrar_perfil(est_ini.get("perfil"))
+                overlay.registrar_perfil(
+                    est_ini.get("perfil"), est_ini.get("perfil_nombre")
+                )
                 overlay._habilitado_api = bool(overlay.config.get("overlay_habilitado", True))
         except Exception:
             pass
@@ -3143,7 +3158,9 @@ def main() -> int:
                 time.sleep(1.2)
                 continue
 
-            overlay.registrar_perfil(estado.get("perfil"))
+            overlay.registrar_perfil(
+                estado.get("perfil"), estado.get("perfil_nombre")
+            )
             overlay._base = base
             overlay._token = token
             overlay._aplicar_config(voz)

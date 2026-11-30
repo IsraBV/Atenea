@@ -7100,7 +7100,9 @@
     };
   }
 
-  function aplicarPresetCerebro(cfg) {
+  var perfilCerebroSeleccionado = "";
+  function aplicarPresetCerebro(cfg, nombre) {
+    if (nombre) perfilCerebroSeleccionado = nombre;
     var setV = function(id, v) { var el = $(id); if (el && v !== undefined) el.value = v; };
     var setC = function(id, b) { var el = $(id); if (el && b !== undefined) el.checked = !!b; };
     var setT = function(id, t) { var el = $(id); if (el) el.textContent = t; };
@@ -7135,7 +7137,7 @@
         ctx_size: 8192, batch_size: 512, ubatch_size: 128,
         cache_type_k: "q8_0", cache_type_v: "q8_0", flash_attn: true,
         thinking_habilitado: false, reasoning_budget: 0, max_tokens: 3500
-      });
+      }, "RAM 64GB + Juegos");
     };
   }
   if ($("preset-qwen-ultra-q4")) {
@@ -7147,7 +7149,7 @@
         ctx_size: 8192, batch_size: 512, ubatch_size: 128,
         cache_type_k: "q4_0", cache_type_v: "q4_0", flash_attn: true,
         thinking_habilitado: false, reasoning_budget: 0, max_tokens: 3500
-      });
+      }, "Ultra Mínima VRAM");
     };
   }
   if ($("preset-qwen-max-razonamiento")) {
@@ -7159,7 +7161,7 @@
         ctx_size: 16384, batch_size: 1024, ubatch_size: 256,
         cache_type_k: "q8_0", cache_type_v: "q8_0", flash_attn: true,
         thinking_habilitado: true, reasoning_budget: 4096, max_tokens: 6000
-      });
+      }, "Razonamiento Máximo");
     };
   }
 
@@ -7187,6 +7189,7 @@
       try {
         var payload = {
           confirmar: true,
+          perfil: perfilCerebroSeleccionado || undefined,
           temperatura: valNum("cerebro-temperatura", 0.70, parseFloat),
           top_p: valNum("cerebro-top-p", 0.80, parseFloat),
           top_k: valNum("cerebro-top-k", 20, function(x){ return parseInt(x, 10); }),

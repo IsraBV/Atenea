@@ -577,6 +577,9 @@ _LLM_DEFAULTS: dict[str, Any] = {
     "habilitado": True,
     "url": "http://127.0.0.1:1234/v1",
     "modelo": "qwen3.6-35b-a3b",
+    # Nombre del perfil elegido en el panel. Se persiste para que el overlay
+    # muestre el mismo nombre y el arranque respete la elección del usuario.
+    "perfil": "Trabajo",
     # GGUF del cerebro. Los perfiles solo cambian el Tamano de la cache MoE.
     "ruta_modelo": r"C:\Users\ifgom\Atenea\models\Qwen\Qwen3.6-35B-A3B-Q4_K_M-oficial.gguf",
     # Muestreo y personalidad en tiempo real
@@ -669,6 +672,14 @@ def _normalizar_valor_llm(clave: str, valor: Any, defecto: Any) -> Any:
         lo_f, hi_f = rangos_float.get(clave, (0.0, 10_000.0))
         return round(max(lo_f, min(hi_f, x)), 4)
     texto = str(valor).strip()
+    if clave == "perfil":
+        try:
+            from core import perfiles_qwen
+
+            permitidos = tuple(perfiles_qwen.PERFILES_VISIBLES)
+        except Exception:  # noqa: BLE001 - defensa ante importes circulares
+            permitidos = ()
+        return texto if texto in permitidos else str(defecto)
     if clave == "ruta_modelo":
         candidato = Path(texto).expanduser()
         if candidato.is_absolute() and candidato.suffix.lower() == ".gguf" and len(texto) <= 256:

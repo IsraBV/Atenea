@@ -130,12 +130,12 @@ def test_overlay_actualiza_dock_al_registrar_perfil_juego():
     overlay._aplicar_perfil_ui()
 
     assert overlay._perfil_solicitado == "juego"
-    mock_dock.set_perfil.assert_called_with("🎮 Juego", True)
+    mock_dock.set_perfil.assert_called_with("Juego", True)
     mock_esfera.set_modo_juego.assert_called_with(True)
 
     overlay.registrar_perfil("trabajo")
     overlay._aplicar_perfil_ui()
     assert overlay._perfil_solicitado == "trabajo"
-    mock_dock.set_perfil.assert_called_with("⚙️ Trabajo", False)
+    mock_dock.set_perfil.assert_called_with("Trabajo", False)
     mock_esfera.set_modo_juego.assert_called_with(False)
 

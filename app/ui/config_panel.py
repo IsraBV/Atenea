@@ -758,7 +758,9 @@ class PanelConfiguracion(QWidget):
         for nombre, valores in PERFILES_CEREBRO.items():
             b = QPushButton(nombre)
             b.setIcon(svg_icon("sparkles", ACCENT_BRIGHT, 14))
-            b.clicked.connect(lambda _=False, v=valores: self._aplicar_perfil(v))
+            b.clicked.connect(
+                lambda _=False, v=valores, n=nombre: self._aplicar_perfil(v, n)
+            )
             fila_p.addWidget(b)
         fila_p.addStretch(1)
         cp_lay.addLayout(fila_p)
@@ -821,10 +823,15 @@ class PanelConfiguracion(QWidget):
         lay.addWidget(card_f)
         lay.addStretch(1)
 
-    def _aplicar_perfil(self, valores: dict[str, Any]) -> None:
+    def _aplicar_perfil(self, valores: dict[str, Any], nombre: str | None = None) -> None:
         for k, v in valores.items():
             self._asignar_cerebro(k, v)
-        self._avisar("Perfil cargado. Pulsa Guardar y aplicar al motor.")
+        if nombre:
+            self._perfil_cerebro = nombre
+        self._avisar(
+            f"Perfil {nombre or 'personalizado'} cargado. "
+            "Pulsa Guardar y aplicar al motor."
+        )
 
     def _asignar_cerebro(self, clave: str, valor: Any) -> None:
         ctrl = self._cerebro_controles.get(clave)
@@ -858,11 +865,15 @@ class PanelConfiguracion(QWidget):
             elif isinstance(ctrl, QLineEdit):
                 datos[clave] = ctrl.text()
         datos["confirmar"] = True
+        perfil = str(getattr(self, "_perfil_cerebro", "") or "").strip()
+        if perfil:
+            datos["perfil"] = perfil
 
         def tarea() -> None:
             try:
                 resp = self.api.guardar_configuracion("cerebro", datos)
-                msg = "Cerebro guardado"
+                nombre = str(resp.get("perfil_nombre") or perfil or "").strip()
+                msg = f"Cerebro guardado: {nombre}" if nombre else "Cerebro guardado"
                 if resp.get("servidor_reiniciado") or resp.get("servidor_listo"):
                     msg += " y motor reiniciado"
                 self._puente.publicar(self._avisar, msg)

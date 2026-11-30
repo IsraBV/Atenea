@@ -24,6 +24,16 @@ TRABAJO = "trabajo"
 JUEGO = "juego"
 _PERFILES_VALIDOS = frozenset({TRABAJO, JUEGO})
 
+# Nombres que muestra el panel de configuración -> perfil del motor. El nombre
+# visible se persiste en settings.toml y es lo que muestra el overlay. Los
+# números los aplica el propio panel, así que sincronizar aquí NUNCA reinicia
+# el motor ni sobrescribe lo que eligió el usuario con los defaults del perfil.
+PERFILES_VISIBLES: dict[str, str] = {
+    "RAM 64GB + Juegos": JUEGO,
+    "Ultra Mínima VRAM": JUEGO,
+    "Razonamiento Máximo": TRABAJO,
+}
+
 # Medidos en este equipo con el GGUF oficial y reasoning off:
 #   trabajo: 37.4 t/s, prefill 466 t/s, ~4.7 GB VRAM de Atenea
 #   juego:   30.2 t/s, prefill 168 t/s, ~2.6 GB VRAM de Atenea (techo de 4 GB)
@@ -44,6 +54,7 @@ _MINIMO_ENTRE_CAMBIOS_SEGUNDOS = 45.0
 _log = logging.getLogger(__name__)
 _bloqueo = threading.RLock()
 _perfil = TRABAJO
+_perfil_visible = "Trabajo"
 _en_juego = False
 _iniciado = False
 _servidor_listo = False
@@ -89,10 +100,42 @@ def nombre_activo() -> str:
         return _perfil
 
 
+def nombre_visible() -> str:
+    """Nombre legible del perfil vigente: es lo que debe mostrar el overlay."""
+    with _bloqueo:
+        return _perfil_visible
+
+
+def sincronizar(nombre: str, *, motivo: str = "panel") -> bool:
+    """Actualiza el perfil vigente SIN reiniciar el motor.
+
+    El panel ya guardó los números en settings.toml y ya reinició llama-server
+    con ellos. Llamar a `aplicar()` aquí volvería a reiniciar con los overrides
+    fijos del perfil y descartaría los valores que eligió el usuario.
+    """
+    global _perfil, _perfil_visible, _en_juego, _iniciado
+    texto = str(nombre or "").strip()
+    motor = PERFILES_VISIBLES.get(texto)
+    if motor is None and texto in _PERFILES_VALIDOS:
+        motor = texto
+        texto = "Juego" if motor == JUEGO else "Trabajo"
+    if motor is None:
+        return False
+    visible = texto or motor
+    with _bloqueo:
+        _perfil = motor
+        _perfil_visible = visible
+        _en_juego = motor == JUEGO
+        _iniciado = True
+    _auditar(motor, f"{motivo}: nombre visible {visible}", True)
+    return True
+
+
 def estado() -> dict[str, Any]:
     with _bloqueo:
         return {
             "perfil": _perfil,
+            "perfil_nombre": _perfil_visible,
             "en_juego": _en_juego,
             "iniciado": _iniciado,
             "servidor_listo": _servidor_listo,
@@ -261,10 +304,21 @@ def iniciar() -> None:
     if "PYTEST_CURRENT_TEST" in os.environ:
         return
 
-    # Iniciar siempre en perfil TRABAJO (MoE rápido). Solo la voz conmuta a JUEGO.
+    # Respetar lo que el usuario eligió en configuraciones. Si no hay nada
+    # guardado se mantiene el comportamiento anterior: TRABAJO al arrancar y
+    # solo la voz conmuta a JUEGO.
+    guardado = ""
+    try:
+        from core import config_panel
+
+        guardado = str(config_panel.leer_llm().get("perfil") or "").strip()
+    except Exception:  # noqa: BLE001 - configuración opcional en pruebas
+        pass
+    motor = PERFILES_VISIBLES.get(guardado, TRABAJO)
     with _bloqueo:
-        _en_juego = False
-    aplicar(TRABAJO, forzar=True, motivo="arranque")
+        _perfil_visible = guardado or "Trabajo"
+        _en_juego = motor == JUEGO
+    aplicar(motor, forzar=True, motivo="arranque")
 
     try:
         from monitoring.resource_guard import ResourceGuard
@@ -285,10 +339,11 @@ def detener() -> None:
 
 def _reset() -> None:
     """Reinicia el estado del modulo. Uso exclusivo de pruebas."""
-    global _perfil, _en_juego, _iniciado, _servidor_listo, _muestras, _ultimo_cambio, _hilo
+    global _perfil, _perfil_visible, _en_juego, _iniciado, _servidor_listo, _muestras, _ultimo_cambio, _hilo
     detener()
     with _bloqueo:
         _perfil = TRABAJO
+        _perfil_visible = "Trabajo"
         _en_juego = False
         _iniciado = False
         _servidor_listo = False
