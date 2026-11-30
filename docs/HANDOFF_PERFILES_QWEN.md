@@ -1974,3 +1974,57 @@ cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
   clasificaciones extra. Suite completa en verde; manifiesto regenerado.
 - Sin reinicio, sin cambios en voz/Discord. `config\settings.toml` sigue fuera
   de los commits por ser cambio local de Israel.
+
+### 9.51 El perfil elegido en Configuraciones se aplica y se ve en el overlay
+
+- Israel pidió que un cambio de perfil desde configuraciones se aplique de verdad
+  y que el overlay muestre solo el nombre, sin emojis. Causa raíz: los presets
+  del panel (`RAM 64GB + Juegos`, `Ultra Mínima VRAM`, `Razonamiento Máximo`)
+  solo rellenaban números; `core.perfiles_qwen` nunca se enteraba y la etiqueta
+  seguía con el perfil anterior. Además los emojis se insertaban en dos capas.
+- `core\perfiles_qwen.py`: registro canónico `PERFILES_VISIBLES` (nombre visible
+  -> motor trabajo/juego), `nombre_visible()` y `sincronizar()`. Este último
+  **no reinicia** el motor: los números ya los guardó el panel y él mismo
+  reinició con `settings.toml`; llamar a `aplicar()` habría sobrescrito la
+  elección del usuario con los overrides fijos. `iniciar()` respeta el perfil
+  persistido en vez de forzar `TRABAJO`.
+- `core\config_panel.py`: nueva clave `perfil` validada contra ese registro.
+- `api\local_server.py`: `/configuracion/cerebro` persiste y sincroniza el
+  nombre y lo devuelve en `perfil` / `perfil_nombre`; `/voz/overlay`,
+  `/estado/modelo` y `/chat` exponen `perfil_nombre`. No hay reinicio doble:
+  `perfil` no está en `_CLAVES_SERVIDOR_LLAMA`.
+- Panel Qt y panel web: el nombre del preset viaja en el POST. Overlay y dock
+  muestran únicamente el nombre (`RAM 64GB + Juegos`, etc.); se eliminaron los
+  emojis de `overlay_local._texto_perfil()` y de `overlay_dock.set_perfil()`.
+- Tests nuevos: `tests\test_perfil_configuracion_aplicado.py` (4). Actualizados
+  `test_perfiles_qwen.py` y `test_modo_juego.py` a etiquetas sin adornos.
+
+### 9.52 Registro de cierre e aviso de cierre inesperado al reiniciar
+
+- Israel pidió que cada cierre deje registro de lo que falló y que al volver a
+  iniciar Atenea diga que notó un cierre inesperado y puede proponer reparación.
+  No existía ningún flag persistente: `salir_app()` termina con `os._exit(0)`
+  (sin `atexit`) y la autoverificación solo vivía en memoria.
+- `core\cierre_estado.py` (nuevo, 100 % local): `cierre_estado.json` guarda
+  `running`/`clean` con PID y `cierre_aviso.json` guarda el mensaje pendiente.
+  Dos archivos separados para que el arranque del API no borre un aviso antes de
+  que la GUI termine de iniciar. Escrituras atómicas, fallos redactados con
+  `memory.bitacora.redactar`, máximo 6 entradas y lectura de las últimas líneas
+  con error de `atenea-debug.log` / `servidor.err.log`. Si el PID sigue vivo no
+  hay aviso: cerrar con X minimiza a bandeja y no cuenta como cierre.
+- `app\desktop_app.py`: `marcar_inicio()` justo tras tener API, y
+  `marcar_limpio()` al entrar en `salir_app()` y al terminar el `mainloop`, antes
+  de cualquier `os._exit(0)`.
+- `api\local_server.py`: el `startup` convierte la marca `running` huérfana en
+  aviso; `GET /cierre/estado` lo consulta sin consumir; el primer `/chat` lo
+  publica **una sola vez** como mensaje assistant (`meta.cierre`) con el texto
+  «Noté un cierre inesperado… ¿Quieres que lo revise?». Un «sí, revísalo»
+  inmediato entra al agente, que propone un plan en Modo Seguro; **nunca** se
+  ejecuta `ejecutar_autorreparacion` sin permiso explícito, no se edita código
+  en caliente, no se reinicia nada y el aviso no se habla por TTS ni se envía a
+  Discord.
+- Tests nuevos: `tests\test_cierre_inesperado.py` (7): cierre limpio, PID vivo,
+  fallos redactados, aviso consumido una vez, anuncio en chat, confirmación
+  agéntica y endpoint tras consumir. Suite completa en verde.
+- Sin reinicio en esta sesión, sin tocar voz/Discord en vivo y sin push/merge/tag.
+  `config\settings.toml` continúa fuera de los commits.
