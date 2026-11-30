@@ -325,6 +325,23 @@ def sistema_conversacion_compacta(
             "Un saludo o una charla se responden sin promocionar nada."
         )
 
+    # Solo se paga en pedidos de diagnóstico: el chat normal y el perfil juego
+    # se quedan con el prompt compacto original.
+    if pregunta_usuario:
+        try:
+            from core import intencion_agente
+
+            if intencion_agente.requiere_agente(pregunta_usuario):
+                partes.append(
+                    "DIAGNÓSTICO DE ATENEA: si Israel te pide analizar tu código, skills o "
+                    "por qué falla Atenea, no le pidas que te pegue el código ni digas que "
+                    "no tienes acceso; el sistema abre las herramientas locales y propone "
+                    "el arreglo en Modo Seguro. Di que lo revisarás sin afirmar que ya lo "
+                    "arreglaste."
+                )
+        except Exception:
+            pass
+
     return "\n\n".join(partes)
 
 
