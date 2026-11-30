@@ -19,7 +19,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from core import autoverificacion, schemas
+from core import autoverificacion, intencion_agente, schemas
 from core.audit_log import RegistroAuditoria
 from core.permissions import Permisos, PermissionDenied
 from core.schemas import Nivel, Propuesta
@@ -1076,11 +1076,63 @@ class Orquestador:
                 archivos=archivos,
             )
 
+            # Red de seguridad: si el usuario pidio analizar/codigo/skills y el
+            # modelo contesto en prosa en vez de JSON, NO convertimos esa prosa
+            # en la respuesta final. Se fuerza UN paso de lectura local para que
+            # el siguiente ciclo tenga evidencia real sobre la que razonar.
+            if (
+                decision.get("tipo") == "respuesta"
+                and not observaciones
+                and paso == 1
+                and intencion_agente.requiere_agente(texto)
+            ):
+                decision = {
+                    "tipo": "accion",
+                    "razonamiento": (
+                        "El modelo respondio en texto sin herramientas; se abre el "
+                        "diagnostico local con leer_codigo_app."
+                    ),
+                    "plan": [
+                        "Leer el codigo relevante de Atenea",
+                        "Proponer autorreparacion en Modo Seguro si aplica",
+                    ],
+                    "accion": "leer_codigo_app",
+                    "parametros": {
+                        "ruta_relativa": intencion_agente.ruta_sugerida(texto),
+                        "inicio": 1,
+                        "fin": 160,
+                    },
+                }
+
             if decision.get("tipo") == "respuesta":
+                respuesta_final = str(decision.get("respuesta") or "").strip()
+                # Si ya leimos codigo local y el modelo vuelve a la evasiva, no
+                # devolvemos esa evasiva como si fuera un analisis: resumimos la
+                # evidencia real obtenida en el paso anterior.
+                if (
+                    observaciones
+                    and intencion_agente.requiere_agente(texto)
+                    and intencion_agente.es_evasiva(respuesta_final)
+                ):
+                    ultima = observaciones[-1]
+                    datos_ultima = ultima.get("datos") if isinstance(ultima, dict) else None
+                    ruta_leida = ""
+                    if isinstance(datos_ultima, dict):
+                        ruta_leida = str(
+                            datos_ultima.get("ruta_relativa")
+                            or datos_ultima.get("ruta")
+                            or ""
+                        )
+                    tramo = f" ({ruta_leida})" if ruta_leida else ""
+                    respuesta_final = (
+                        f"Ya leí el código relevante de Atenea{tramo}. "
+                        "Con esa evidencia puedo proponer el arreglo en Modo Seguro "
+                        "si me confirmas; todavía no modifiqué nada."
+                    )
                 return {
                     "ok": True,
                     "estado": "completado",
-                    "respuesta": str(decision.get("respuesta") or "").strip(),
+                    "respuesta": respuesta_final,
                     "razonamiento": str(decision.get("razonamiento") or ""),
                     "pasos": pasos_traza,
                     "resultado_ultimo": ultimo_resultado,

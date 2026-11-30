@@ -2045,6 +2045,20 @@ def crear_app(
             texto, ultimo_asistente
         )
 
+        # Desbloqueo de Qwen: pedir analisis de codigo, skills o autorreparacion
+        # debe entrar al bucle agente (que si recibe el catalogo dinamico) en vez
+        # de caer en la respuesta conversacional sin herramientas.
+        from core import intencion_agente
+
+        usar_agente = intencion_agente.requiere_agente(
+            texto,
+            imagenes=bool(imagenes),
+            es_chat_seguidores=bool(peticion.es_chat_seguidores),
+            correccion_visual=bool(correccion_visual),
+            seguimiento_visual=bool(seguimiento_visual),
+            es_consulta_pantalla=bool(es_consulta_pantalla),
+        )
+
         # guarda mensaje usuario
         meta_u: dict[str, Any] = {}
         if imagenes:
@@ -2438,6 +2452,7 @@ def crear_app(
             respuesta = ""
             pensamiento = ""
             tokens_por_segundo = None
+            datos_agente: dict[str, Any] | None = None
             if correccion_visual:
                 # El usuario acaba de negar una afirmación visual anterior: no
                 # se le pide al modelo que la vuelva a evaluar ni a repetir.
@@ -2482,6 +2497,47 @@ def crear_app(
                     except Exception:
                         logger.warning("No se pudo comprobar el modelo local antes de responder", exc_info=True)
                 respuesta, pensamiento = "", ""
+                if usar_agente and not es_orden_accion:
+                    try:
+                        if pid:
+                            progreso.registrar_paso(
+                                pid,
+                                "Agente: abriendo herramientas locales de Atenea",
+                                "think",
+                            )
+                        res_ag = orch.ejecutar_agente(
+                            texto,
+                            historial=hist_filtrado,
+                            imagenes=imagenes,
+                            archivos=[
+                                str(f.get("nombre", ""))
+                                for f in peticion.archivos_info
+                                if isinstance(f, dict) and f.get("nombre")
+                            ],
+                            max_pasos=4,
+                            origen_voz=bool(peticion.origen_voz),
+                        )
+                        datos_agente = res_ag
+                        for paso_ag in (res_ag.get("pasos") or []):
+                            if pid and isinstance(paso_ag, dict):
+                                progreso.registrar_paso(
+                                    pid,
+                                    f"Agente: {paso_ag.get('accion', 'paso')}",
+                                    "think",
+                                )
+                        if res_ag.get("estado") == "pendiente_confirmacion":
+                            prop_ag = res_ag.get("propuesta")
+                            nombre_ag = getattr(prop_ag, "accion", "") or "esa acción"
+                            respuesta = (
+                                "Tengo una propuesta que necesita tu permiso explícito "
+                                f"({nombre_ag}). No ejecuté nada todavía: dime 'sí' para autorizarla."
+                            )
+                        else:
+                            respuesta = str(res_ag.get("respuesta") or "").strip()
+                        pensamiento = str(res_ag.get("razonamiento") or "")
+                    except Exception:
+                        logger.warning("Fallo el bucle agente en /chat", exc_info=True)
+                        respuesta = ""
                 from core import prompt_rapido
                 es_charla = bool(
                     prompt_rapido.es_charla_rapida(texto)
@@ -2492,7 +2548,11 @@ def crear_app(
                 )
                 # Válido para toda la conversación (preguntas, explicaciones,
                 # investigación, stream), no solo para frases sociales.
-                usar_compacta = not correccion_visual and not seguimiento_visual
+                usar_compacta = (
+                    not respuesta
+                    and not correccion_visual
+                    and not seguimiento_visual
+                )
                 if usar_compacta:
                     if pid:
                         progreso.registrar_paso(pid, "Compact conversational reply", "think")
@@ -2588,6 +2648,15 @@ def crear_app(
             orch.registrar_texto(texto or "[imagen]", "conversacion", "aceptada", 0)
             pasos_hist = progreso.obtener_pasos(pid)
             meta_respuesta: dict[str, Any] = {"imagenes": len(imagenes), "pasos": pasos_hist}
+            if datos_agente is not None:
+                meta_respuesta["agente"] = {
+                    "estado": str(datos_agente.get("estado") or ""),
+                    "pasos": [
+                        str(p.get("accion", ""))
+                        for p in (datos_agente.get("pasos") or [])
+                        if isinstance(p, dict)
+                    ],
+                }
             if tokens_por_segundo is not None:
                 meta_respuesta["tokens_por_segundo"] = tokens_por_segundo
             m_a = chats.agregar_mensaje(chat_id, "assistant", respuesta, pensamiento=pensamiento, meta=meta_respuesta)
@@ -2612,6 +2681,8 @@ def crear_app(
                 r["pensamiento"] = pensamiento
             if tokens_por_segundo is not None:
                 r["tokens_por_segundo"] = tokens_por_segundo
+            if datos_agente is not None:
+                r["agente"] = meta_respuesta["agente"]
             try:
                 from core import perfiles_qwen
                 r["perfil"] = perfiles_qwen.nombre_activo()

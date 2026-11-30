@@ -1914,3 +1914,32 @@ cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
   decisión, así que la burbuja aparece sin tocar la UI ni la voz.
 - `tests\test_panel_web.py`: regresión que comprueba que la confirmación
   hablada queda en `/chats/{id}` con el mismo texto devuelto al cliente.
+
+### 9.49 Desbloqueo agéntico: `/chat` ya puede usar herramientas locales
+
+- Israel preguntó qué limitaba a Qwen 3.6. Conclusión: **no son los pesos**.
+  `/chat` (overlay y chat nativo) pasaba por `interpretar()` → conversación con
+  un catálogo escrito a mano que no incluye `leer_codigo_app`,
+  `proponer_autorreparacion` ni `ejecutar_skill`. Esas herramientas solo vivían
+  en `core\tool_registry.py`, que únicamente consumía `/agente/ejecutar` — y
+  ninguna UI llama ese endpoint. Por eso contestaba «pégame el código».
+- `core\intencion_agente.py` (nuevo): detector determinista, sin LLM ni efectos
+  secundarios, de pedidos de análisis de código / autorreparación / skills.
+  Excluye saludos, multimedia, chat de seguidores, correcciones y consultas de
+  pantalla. Aporta `ruta_sugerida()` como pista de lectura y `es_evasiva()`.
+- `core\orchestrator.py`: en `ejecutar_agente()`, si el modelo contesta prosa en
+  vez de JSON ante un pedido de diagnóstico, se fuerza **un** paso
+  `leer_codigo_app` en vez de devolver la evasiva como respuesta final. Si tras
+  leer código vuelve a evadir, se sustituye por un resumen de la evidencia leída.
+  Nunca se ejecuta autorreparación sin el permiso explícito de siempre.
+- `api\local_server.py`: antes de la rama conversacional, `/chat` desvía esas
+  intenciones a `orch.ejecutar_agente()` con `max_pasos=4` y **sin confirmador**,
+  de modo que una acción N3 queda en `pendiente_confirmacion` y no se ejecuta.
+  La respuesta lleva meta `agente` con estado y pasos para la UI/bitácora.
+- `tests\test_desbloqueo_agente_chat.py` (nuevo): 3 regresiones (detector vs.
+  charla/multimedia, fuerza de lectura ante prosa, desvío real desde `/chat`
+  con falso agente). Suite completa en verde; manifiesto regenerado.
+- **Pendiente de Israel**: reiniciar desde bandeja (`Salir` +
+  `scripts\iniciar_atenea.ps1`) para cargar este cambio. No se reinició ni se
+  tocó voz/Discord. El fix de volumen en vivo y el de latencia XTTS siguen sin
+  aplicar, a la espera de decisión.
