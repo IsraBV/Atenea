@@ -2298,7 +2298,11 @@ def crear_app(
         es_orden_accion = False
         p_cand = None
         nivel_cand = None
-        if peticion.es_chat_seguidores:
+        if usar_agente:
+            # El bucle agéntico ya recibe el catálogo vivo. Clasificar aquí
+            # sería una llamada LLM extra (~790 tokens de prefill) para nada.
+            es_orden_accion = False
+        elif peticion.es_chat_seguidores:
             es_orden_accion = False
         elif correccion_visual or seguimiento_visual:
             es_orden_accion = False

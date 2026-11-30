@@ -94,6 +94,35 @@ def test_orquestador_fuerza_lectura_si_modelo_respondio_prosa(tmp_path: Path):
     assert "Pásame el código" not in str(res.get("respuesta") or "")
 
 
+def test_chat_no_paga_clasificacion_extra_en_diagnostico(cliente_agente, monkeypatch):
+    """El agente ya trae el catálogo vivo: no se clasifica dos veces."""
+    client, _tmp, orch = cliente_agente
+    vistos: dict[str, int] = {"clasificaciones": 0}
+
+    def falsa_clasificacion(texto: str):
+        vistos["clasificaciones"] += 1
+        return Propuesta(accion="conversacion", parametros={}), None, 0
+
+    monkeypatch.setattr(orch, "preparar_texto", falsa_clasificacion)
+    monkeypatch.setattr(
+        orch,
+        "ejecutar_agente",
+        lambda texto, **kw: {
+            "ok": True,
+            "estado": "completado",
+            "respuesta": "Listo, ya leí el código.",
+            "pasos": [],
+        },
+    )
+    r = client.post(
+        "/chat",
+        json={"texto": TEXTO_DIAGNOSTICO},
+        headers={"X-Atenea-Token": "tok-123"},
+    )
+    assert r.status_code == 200
+    assert vistos["clasificaciones"] == 0
+
+
 def test_chat_desvia_diagnostico_al_agente(cliente_agente, monkeypatch):
     client, _tmp, orch = cliente_agente
     vistos: dict[str, Any] = {}
