@@ -1943,3 +1943,34 @@ cubiertas y están cableadas en la GUI; 🔄 queda el drag & drop condicionado a
   `scripts\iniciar_atenea.ps1`) para cargar este cambio. No se reinició ni se
   tocó voz/Discord. El fix de volumen en vivo y el de latencia XTTS siguen sin
   aplicar, a la espera de decisión.
+
+### 9.50 Catálogo vivo condicional y coste de prefill por perfiles
+
+- Israel preguntó si esto iba a alentar los perfiles juego/trabajo/máxima
+  capacidad. Se midió antes de commitear: el catálogo dinámico completo son
+  2.603 caracteres (~650 tokens); en el perfil juego (prefill ~168 t/s) habrían
+  sido ~3,9 s por clasificación. **No se paga en el chat normal.**
+- `brain\qwen.py`: se descubrió que `_CATALOGO` era código muerto — `_SISTEMA`
+  no tenía el placeholder `{catalogo}` y `.format()` no lo insertaba. Nueva
+  `catalogo_adicional(texto)`: genera el delta desde `core.tool_registry` solo
+  si `core.intencion_agente.requiere_agente(texto)` es verdadero, y lo cachea
+  60 s para no releer el manifest de skills en cada petición. `_pedir()` se lo
+  añade al system ya formateado. Clasificación normal: 10.570 chars (sin
+  cambios); diagnóstico: 13.714 chars, y ese caso ya no pasa por clasificación
+  en `/chat`.
+- `brain\conversacion\llm_local.py`: la REGLA DE ORO seguía acompañada de «No
+  toques archivos internos…», contradicción directa. Se sustituye por la ruta
+  real: inspección solo en lectura con `leer_codigo_app`, propuesta con
+  `proponer_autorreparacion`, ejecución solo con permiso explícito; se conserva
+  la prohibición de leer tokens/configuración sensible.
+- `core\prompt_rapido.py`: el aviso de diagnóstico entra en el prompt compacto
+  solo si el mensaje tiene intención de diagnóstico. Compacto normal: 2.168
+  chars; con diagnóstico: 2.459 (límite del test: 3.000).
+- `api\local_server.py`: cuando `usar_agente` es verdadero se omite
+  `orch.preparar_texto()`; antes el diagnóstico pagaba una clasificación LLM y
+  luego el bucle agéntico. Ahora hay una sola pasada con herramientas.
+- `tests\test_catalogo_y_prompts_desbloqueo.py` (nuevo, 5 regresiones) y una
+  regresión adicional en `tests\test_desbloqueo_agente_chat.py` que exige cero
+  clasificaciones extra. Suite completa en verde; manifiesto regenerado.
+- Sin reinicio, sin cambios en voz/Discord. `config\settings.toml` sigue fuera
+  de los commits por ser cambio local de Israel.
