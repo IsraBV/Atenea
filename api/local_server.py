@@ -350,6 +350,8 @@ def crear_app(
     # overlay la lee para no lanzar iniciativa mientras se está hablando o
     # trabajando con ella. Arranca "ahora" para ser conservador tras reinicio.
     ultima_interaccion_usuario: list[float] = [time.time()]
+    # Aviso de cierre inesperado detectado en el arranque (fuera del repositorio).
+    aviso_cierre_previo: list[dict[str, Any] | None] = [None]
 
     # Modo Seguro: si una autorreparación previa quedó interrumpida, revertirla al arrancar.
     try:
@@ -396,6 +398,23 @@ def crear_app(
         from core import autoverificacion
 
         return {"informes": autoverificacion.ultimos_informes()}
+
+    @app.get("/cierre/estado", dependencies=dependencia)
+    def estado_cierre() -> dict[str, Any]:
+        """Aviso pendiente de cierre inesperado (no lo consume)."""
+        aviso = aviso_cierre_previo[0]
+        try:
+            from core import cierre_estado
+
+            aviso = cierre_estado.leer_aviso() or aviso
+        except Exception:  # noqa: BLE001 - el estado es informativo
+            pass
+        return {
+            "ok": True,
+            "hubo_cierre_inesperado": bool(aviso),
+            "momento": str(aviso.get("momento") or "") if aviso else "",
+            "fallos": list(aviso.get("fallos") or []) if aviso else [],
+        }
 
     @app.get("/capacidades", dependencies=dependencia)
     def obtener_capacidades() -> dict[str, Any]:
@@ -727,10 +746,12 @@ def crear_app(
             else:
                 activo = cargados[0]
 
+        perfil_nombre = "Trabajo"
         try:
             from core import perfiles_qwen
 
             perfil_qwen = perfiles_qwen.nombre_activo()
+            perfil_nombre = perfiles_qwen.nombre_visible()
             modo_juego = bool(perfiles_qwen.estado()["en_juego"])
         except Exception:
             perfil_qwen, modo_juego = "trabajo", False
@@ -743,6 +764,7 @@ def crear_app(
             "activo": activo,
             "servidor": getattr(cfg, "servidor", ""),
             "perfil": perfil_qwen,
+            "perfil_nombre": perfil_nombre,
             "modo_juego": modo_juego,
         }
 
@@ -1913,6 +1935,27 @@ def crear_app(
         proyecto = chats.obtener_proyecto(chat_obj["proyecto_id"]) if chat_obj.get("proyecto_id") else None
         contexto_proyecto = chats.contexto_proyecto(chat_obj["proyecto_id"]) if chat_obj.get("proyecto_id") else ""
 
+        # Cierre inesperado: aviso propio de Atenea, una sola vez, solo en este
+        # chat. Nunca se sintetiza por TTS ni se envía a Discord. No ejecuta
+        # nada: si Israel quiere, la revisión pasa por el agente y propone un
+        # plan en Modo Seguro con permiso explícito.
+        try:
+            from core import cierre_estado
+
+            aviso = cierre_estado.consumir_aviso()
+            if aviso:
+                aviso_cierre_previo[0] = None
+                chats.agregar_mensaje(
+                    chat_id,
+                    "assistant",
+                    "Noté un cierre inesperado la última vez. Puedo revisar los "
+                    "registros locales y proponerte una reparación si hay algo "
+                    "inestable. ¿Quieres que lo revise?",
+                    meta={"proactivo": True, "cierre": True, "fallos": aviso.get("fallos", [])},
+                )
+        except Exception:  # noqa: BLE001 - el aviso nunca tumba el chat
+            pass
+
         # Recuperar historial previo del chat para mantener el hilo conversacional
         try:
             limite_hist = max(1, min(32, int(config_panel.leer_llm(base_config).get("max_historial", 12))))
@@ -1936,9 +1979,22 @@ def crear_app(
 
         # Detectar si Atenea le propuso o preguntó en el turno previo ver su pantalla o monitor
         ultimo_asistente = ""
+        ofrecio_revisar_cierre = False
+        turnos_usuario_vistos = 0
         for m in reversed(mensajes_previos):
-            if m.get("rol") == "assistant" and m.get("texto"):
+            rol = m.get("rol")
+            if rol == "user":
+                turnos_usuario_vistos += 1
+                # Solo vale la confirmación inmediata; no se reabre después.
+                if turnos_usuario_vistos >= 2:
+                    break
+                continue
+            if rol != "assistant":
+                continue
+            if not ultimo_asistente and m.get("texto"):
                 ultimo_asistente = str(m["texto"])
+            if (m.get("meta") or {}).get("cierre"):
+                ofrecio_revisar_cierre = True
                 break
 
         atenea_pregunto_pantalla = bool(
@@ -2058,6 +2114,15 @@ def crear_app(
             seguimiento_visual=bool(seguimiento_visual),
             es_consulta_pantalla=bool(es_consulta_pantalla),
         )
+        # «Sí, revísalo» después del aviso de cierre debe abrir el agente aunque
+        # el mensaje no nombre código: la oferta está en el turno anterior.
+        if ofrecio_revisar_cierre and re.match(
+            r"^\s*(?:s[ií]|si|dale|hazlo|claro|vale|ok|ya|afirmativo|"
+            r"rev[ií]salo|revisalo|checa(?:lo)?)",
+            texto,
+            re.IGNORECASE,
+        ):
+            usar_agente = True
 
         # guarda mensaje usuario
         meta_u: dict[str, Any] = {}
@@ -3040,6 +3105,7 @@ def crear_app(
         try:
             from core import perfiles_qwen
             d["perfil"] = perfiles_qwen.nombre_activo()
+            d["perfil_nombre"] = perfiles_qwen.nombre_visible()
             d["en_juego"] = bool(perfiles_qwen.estado().get("en_juego", False))
         except Exception:
             pass
@@ -3207,6 +3273,18 @@ def crear_app(
         valores = {k: v for k, v in p.items() if k != "confirmar"}
         nuevo = config_panel.guardar_llm(valores, base_config)
 
+        # El perfil elegido en el panel debe verse y aplicarse ya. Solo se
+        # sincroniza el estado: los números los aplicó el reinicio de abajo con
+        # settings.toml, sin sobrescribirlos con los defaults del motor.
+        try:
+            from core import perfiles_qwen
+
+            if str(nuevo.get("perfil") or "").strip():
+                perfiles_qwen.sincronizar(str(nuevo["perfil"]).strip(), motivo="panel")
+            perfil_nombre = perfiles_qwen.nombre_visible()
+        except Exception:  # noqa: BLE001 - el resto de la configuración sigue
+            perfil_nombre = str(nuevo.get("perfil") or "")
+
         # Sincronizar ConfigLLM (dataclass frozen) en todos los cerebros/clientes vivos
         import dataclasses
         candidatos_cliente: list[Any] = []
@@ -3261,6 +3339,8 @@ def crear_app(
         return {
             "ok": True,
             "cerebro": nuevo,
+            "perfil": str(nuevo.get("perfil") or ""),
+            "perfil_nombre": perfil_nombre,
             "servidor_reiniciado": servidor_reiniciado,
             "servidor_listo": servidor_listo,
         }
@@ -3457,10 +3537,12 @@ def crear_app(
             hablando = bool(tts_local.esta_reproduciendo())
         except Exception:  # noqa: BLE001  # nosec B110 - TTS opcional
             hablando = False
+        perfil_visible = ""
         try:
             from core import perfiles_qwen
 
             perfil_actual = perfiles_qwen.nombre_activo()
+            perfil_visible = perfiles_qwen.nombre_visible()
             en_juego_actual = bool(perfiles_qwen.estado().get("en_juego", False))
         except Exception:  # noqa: BLE001 - el overlay conserva la ultima etiqueta
             perfil_actual = ""
@@ -3471,6 +3553,7 @@ def crear_app(
             "voz_activa": voz_activa,
             "proceso_activo": proceso_activo,
             "perfil": perfil_actual,
+            "perfil_nombre": perfil_visible,
             "en_juego": en_juego_actual,
             # El overlay usa estos dos campos para callarse si el usuario está
             # hablando con Atenea o hay trabajo en curso.
@@ -3481,6 +3564,15 @@ def crear_app(
 
     @app.on_event("startup")
     def al_iniciar() -> None:
+        # Convertir la marca `running` de la sesión anterior en aviso pendiente.
+        # Se hace aquí y no en la GUI porque el API puede arrancar antes.
+        try:
+            from core import cierre_estado
+
+            aviso_cierre_previo[0] = cierre_estado.detectar_al_arranque()
+        except Exception:  # noqa: BLE001 - el arranque no depende del aviso
+            aviso_cierre_previo[0] = None
+
         def _gestionar_perfiles_qwen() -> None:
             try:
                 from core import perfiles_qwen
