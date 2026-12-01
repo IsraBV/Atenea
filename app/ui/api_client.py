@@ -1,7 +1,7 @@
 """Cliente HTTP de la API local de Atenea (127.0.0.1:8765).
 
-Cubre las 40 rutas del panel web con la cabecera ``X-Atenea-Token`` y soporta
-inyección de ``urlopen`` desde ``app.native_ui`` para pruebas unitarias.
+Cubre las rutas usadas por la app nativa con la cabecera ``X-Atenea-Token`` y
+soporta inyección de ``urlopen`` desde ``app.native_ui`` para pruebas unitarias.
 """
 from __future__ import annotations
 
@@ -97,6 +97,7 @@ class ApiLocal:
         archivos_info: list[dict[str, Any]] | None = None,
         origen_voz: bool = False,
         progreso_id: str | None = None,
+        texto_usuario: str | None = None,
     ) -> dict[str, Any]:
         enviar: dict[str, Any] = {
             "texto": texto,
@@ -109,6 +110,8 @@ class ApiLocal:
             enviar["chat_id"] = chat_id
         if proyecto_id:
             enviar["proyecto_id"] = proyecto_id
+        if texto_usuario is not None:
+            enviar["texto_usuario"] = texto_usuario
         return self.peticion("POST", "/chat", enviar, timeout=300.0)
 
     def orbe_estado(self) -> dict[str, Any]:
@@ -155,9 +158,35 @@ class ApiLocal:
             timeout=60.0,
         )
 
-    def confirmar(self, confirm_id: str, respuesta: str = "s") -> dict[str, Any]:
+    def confirmar(
+        self,
+        confirm_id: str,
+        respuesta: str = "si",
+        progreso_id: str | None = None,
+    ) -> dict[str, Any]:
+        datos: dict[str, Any] = {"id": confirm_id, "respuesta": respuesta}
+        if progreso_id:
+            datos["progreso_id"] = progreso_id
         return self.peticion(
-            "POST", "/confirmar", {"id": confirm_id, "respuesta": respuesta}, timeout=300.0
+            "POST", "/confirmar", datos, timeout=300.0
+        )
+
+    def aprobar_reparacion(
+        self, plan_id: str, chat_id: str | None = None
+    ) -> dict[str, Any]:
+        datos: dict[str, Any] = {"plan_id": plan_id, "permiso_explicito": True}
+        if chat_id:
+            datos["chat_id"] = chat_id
+        return self.peticion(
+            "POST", "/autoreparacion/aprobar", datos, timeout=300.0
+        )
+
+    def rechazar_reparacion(self, plan_id: str, motivo: str = "") -> dict[str, Any]:
+        return self.peticion(
+            "POST",
+            "/autoreparacion/rechazar",
+            {"plan_id": plan_id, "motivo": motivo or "Rechazado por el usuario"},
+            timeout=30.0,
         )
 
     def progreso(self, pid: str, desde: int = 0) -> dict[str, Any]:

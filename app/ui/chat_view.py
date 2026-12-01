@@ -17,8 +17,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QBuffer, QIODevice, QMimeData, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QDragEnterEvent, QDropEvent, QGuiApplication, QImage, QKeyEvent, QPixmap
+from PySide6.QtCore import QBuffer, QEvent, QIODevice, QMimeData, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QDragEnterEvent, QDropEvent, QGuiApplication, QImage, QKeyEvent, QPixmap, QShowEvent
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
@@ -180,6 +180,8 @@ class CodeBlockCard(QFrame):
         codigo: str,
         lenguaje: str,
         al_copiar: Callable[[str], None],
+        *,
+        no_ejecutado: bool = False,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -200,12 +202,23 @@ class CodeBlockCard(QFrame):
         h_lay.setContentsMargins(12, 5, 8, 5)
         lbl_lang = QLabel((lenguaje or "código").lower())
         lbl_lang.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11.5px; font-family: Consolas, monospace; background: transparent;")
+        lbl_estado: QLabel | None = None
+        if no_ejecutado:
+            lbl_estado = QLabel("No ejecutado")
+            lbl_estado.setToolTip(
+                "Este bloque se mostró como texto; no hay evidencia de que se ejecutara."
+            )
+            lbl_estado.setStyleSheet(
+                f"color: {WARNING}; font-size: 10.5px; background: transparent;"
+            )
         self._btn_copy = QPushButton("Copiar código")
         self._btn_copy.setProperty("variant", "ghost")
         self._btn_copy.setIcon(svg_icon("copy", TEXT_SECONDARY, 14))
         self._btn_copy.setStyleSheet("padding: 3px 8px; font-size: 11.5px;")
         self._btn_copy.clicked.connect(self._copiar)
         h_lay.addWidget(lbl_lang)
+        if lbl_estado is not None:
+            h_lay.addWidget(lbl_estado)
         h_lay.addStretch(1)
         h_lay.addWidget(self._btn_copy)
         lay.addWidget(head)
@@ -231,6 +244,83 @@ class CodeBlockCard(QFrame):
             self._btn_copy.setIcon(svg_icon("copy", TEXT_SECONDARY, 14))
         except Exception:
             pass
+
+
+def _paso_interno(texto: Any) -> bool:
+    nombre = str(texto or "").strip().casefold()
+    return (
+        nombre.startswith("analyzed user prompt")
+        or nombre == "thinking conversational response"
+        or nombre == "compact conversational reply"
+    )
+
+
+def _pasos_visibles(pasos: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    visibles: list[dict[str, Any]] = []
+    indices: dict[tuple[str, ...], int] = {}
+    for paso in pasos:
+        if not isinstance(paso, dict) or _paso_interno(paso.get("texto")):
+            continue
+        tipo = str(paso.get("tipo") or "etapa")
+        if tipo == "actividad":
+            clave = (
+                tipo,
+                str(paso.get("categoria") or ""),
+                str(paso.get("texto") or ""),
+                str(paso.get("recurso") or ""),
+            )
+        else:
+            clave = (tipo, str(paso.get("texto") or paso.get("etapa") or ""))
+        existente = indices.get(clave)
+        if existente is None:
+            indices[clave] = len(visibles)
+            visibles.append(dict(paso))
+        else:
+            visibles[existente].update(paso)
+    return visibles
+
+
+def _titulo_proceso(pasos: list[dict[str, Any]], *, en_vivo: bool) -> str:
+    estados_activos = {"en_curso", "search", "reading", "think"}
+    activos = [
+        p for p in pasos if str(p.get("estado") or "") in estados_activos
+    ]
+    if activos:
+        acciones_en_curso = any(
+            p.get("tipo") == "actividad"
+            or str(p.get("texto") or "").casefold().startswith(
+                (
+                    "ejecutando",
+                    "leyendo",
+                    "editando",
+                    "buscando",
+                    "creando",
+                    "escribiendo",
+                    "compilando",
+                    "running",
+                    "reading",
+                    "editing",
+                    "searching",
+                    "creating",
+                    "installing",
+                )
+            )
+            for p in activos
+        )
+        if acciones_en_curso:
+            return "En proceso"
+        return "Analizando"
+    if any(
+        p.get("estado") == "ack"
+        and p.get("categoria") == "terminal_propuesta"
+        for p in pasos
+    ):
+        return "Esperando confirmación"
+    acciones = sum(1 for p in pasos if p.get("tipo") == "actividad")
+    if acciones:
+        sustantivo = "acción" if acciones == 1 else "acciones"
+        return f"{'Actividad en vivo' if en_vivo else 'Proceso'} · {acciones} {sustantivo}"
+    return f"{'Analizando' if en_vivo else 'Proceso'} · {len(pasos)} pasos"
 
 
 class PasoReasoningAccordion(QFrame):
@@ -288,30 +378,82 @@ class PasoReasoningAccordion(QFrame):
             if not isinstance(paso, dict):
                 continue
             estado = str(paso.get("estado") or "listo")
+            activo = estado in {"en_curso", "search", "reading", "think"}
             texto = str(paso.get("texto") or paso.get("etapa") or "Paso")
             detalle = str(paso.get("detalle") or "")
+            recurso = str(paso.get("recurso") or "")
             ms = paso.get("ms")
-            color = {
-                "en_curso": CYAN,
-                "error": DANGER,
-                "ack": ACCENT_BRIGHT,
-            }.get(estado, SUCCESS)
+            color = (
+                CYAN
+                if activo
+                else DANGER
+                if estado == "error"
+                else ACCENT_BRIGHT
+                if estado == "ack"
+                else SUCCESS
+            )
             fila = QHBoxLayout()
             fila.setSpacing(6)
             dot = QLabel("●")
             dot.setStyleSheet(f"color: {color}; font-size: 9px; background: transparent;")
-            txt_str = f"{texto}" + (f" — {detalle[:120]}" if detalle else "")
-            if isinstance(ms, (int, float)) and ms > 0 and estado != "en_curso":
+            if paso.get("tipo") == "actividad":
+                partes = [texto]
+                if recurso:
+                    partes.append(recurso)
+                if detalle:
+                    partes.append(detalle)
+                txt_str = "\n".join(partes)
+            else:
+                txt_str = f"{texto}" + (f" — {detalle[:120]}" if detalle else "")
+            if isinstance(ms, (int, float)) and ms > 0 and not activo:
                 txt_str += f" ({int(ms)} ms)"
             lbl = QLabel(txt_str)
             lbl.setWordWrap(True)
+            lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             lbl.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11.5px; background: transparent;")
             w = QWidget()
             w.setStyleSheet("background: transparent;")
             fila.addWidget(dot, 0, Qt.AlignmentFlag.AlignTop)
             fila.addWidget(lbl, 1)
+            texto_estado = (
+                "En curso"
+                if activo
+                else "Error"
+                if estado == "error"
+                else "Esperando permiso"
+                if estado == "ack" and paso.get("categoria") == "terminal_propuesta"
+                else "Aviso"
+                if estado == "ack"
+                else "Completado"
+            )
+            lbl_estado = QLabel(texto_estado)
+            lbl_estado.setStyleSheet(
+                f"color: {color}; font-size: 10px; background: transparent;"
+            )
+            fila.addWidget(lbl_estado, 0, Qt.AlignmentFlag.AlignTop)
             w.setLayout(fila)
             self._cuerpo_lay.addWidget(w)
+
+
+def _texto_visible_usuario(mensaje: dict[str, Any]) -> str:
+    texto = str(mensaje.get("texto") or "")
+    meta = mensaje.get("meta") if isinstance(mensaje.get("meta"), dict) else {}
+    texto_meta = meta.get("texto_usuario")
+    if isinstance(texto_meta, str):
+        texto = texto_meta
+
+    archivos = meta.get("archivos_info")
+    if isinstance(archivos, list):
+        for indice, archivo in enumerate(archivos, 1):
+            if not isinstance(archivo, dict):
+                continue
+            nombre = str(archivo.get("nombre") or "")
+            marca = f"### Archivo {indice}: {nombre}"
+            posicion = texto.find(marca) if nombre else -1
+            if posicion >= 0:
+                texto = texto[:posicion].rstrip()
+                break
+    return texto
 
 
 class MessageBubbleWidget(QFrame):
@@ -329,8 +471,12 @@ class MessageBubbleWidget(QFrame):
     ) -> None:
         super().__init__(parent)
         self.mensaje = mensaje
-        self.texto_original = str(mensaje.get("texto") or "")
         self.rol = str(mensaje.get("rol") or mensaje.get("role") or "assistant")
+        self.texto_original = (
+            _texto_visible_usuario(mensaje)
+            if self.rol == "user"
+            else str(mensaje.get("texto") or "")
+        )
         self._al_copiar = al_copiar
         self._al_editar = al_editar
         self._al_borrar = al_borrar
@@ -395,6 +541,7 @@ class MessageBubbleWidget(QFrame):
 
         # Miniaturas de las imágenes pegadas/adjuntas guardadas en meta.
         meta = mensaje.get("meta") if isinstance(mensaje.get("meta"), dict) else {}
+        self._pasos = meta.get("pasos") if isinstance(meta.get("pasos"), list) else []
         imagenes = meta.get("imagenes") if isinstance(meta.get("imagenes"), list) else []
         if imagenes:
             fila_imagenes = QHBoxLayout()
@@ -430,6 +577,33 @@ class MessageBubbleWidget(QFrame):
                 fila_imagenes.addStretch(1)
                 lay.addLayout(fila_imagenes)
 
+        archivos = meta.get("archivos_info")
+        if self.rol == "user" and isinstance(archivos, list):
+            for archivo in archivos:
+                if not isinstance(archivo, dict):
+                    continue
+                nombre_archivo = str(archivo.get("nombre") or "").strip()
+                if not nombre_archivo:
+                    continue
+                chip_archivo = QFrame()
+                chip_archivo.setStyleSheet(
+                    f"QFrame {{ background-color: {BG_ELEVATED}; border: 1px solid "
+                    f"{BORDER_SUBTLE}; border-radius: 8px; }}"
+                )
+                fila_archivo = QHBoxLayout(chip_archivo)
+                fila_archivo.setContentsMargins(8, 5, 10, 5)
+                fila_archivo.setSpacing(7)
+                icono_archivo = QLabel()
+                icono_archivo.setPixmap(svg_pixmap("document", CYAN, 15))
+                icono_archivo.setStyleSheet("background: transparent; border: none;")
+                nombre_label = QLabel(nombre_archivo)
+                nombre_label.setStyleSheet(
+                    f"color: {TEXT_PRIMARY}; font-size: 12px; background: transparent; border: none;"
+                )
+                fila_archivo.addWidget(icono_archivo)
+                fila_archivo.addWidget(nombre_label)
+                lay.addWidget(chip_archivo, 0, Qt.AlignmentFlag.AlignLeft)
+
         # Cuerpo con Markdown y bloques de código sin modificar self.texto_original
         cuerpo = "" if self.texto_original == "[imagen]" and imagenes else self.texto_original
         self._renderizar_cuerpo(lay, cuerpo)
@@ -451,7 +625,28 @@ class MessageBubbleWidget(QFrame):
                 lay.addWidget(self._crear_label_html(previo))
             lang = m.group(1) or ""
             cod = m.group(2) or ""
-            lay.addWidget(CodeBlockCard(cod, lang, self._al_copiar))
+            lenguaje_shell = lang.strip().lower() in {
+                "bash", "sh", "shell", "zsh", "powershell", "pwsh", "ps1", "cmd", "bat",
+            }
+            comando_ejecutado = any(
+                paso.get("categoria") == "terminal"
+                and str(cod).strip()
+                and str(cod).strip() in str(paso.get("detalle") or "")
+                for paso in self._pasos
+                if isinstance(paso, dict)
+            )
+            lay.addWidget(
+                CodeBlockCard(
+                    cod,
+                    lang,
+                    self._al_copiar,
+                    no_ejecutado=(
+                        self.rol == "assistant"
+                        and lenguaje_shell
+                        and not comando_ejecutado
+                    ),
+                )
+            )
             pos = m.end()
         resto = texto[pos:].strip("\n")
         if resto:
@@ -857,6 +1052,7 @@ class VistaChat(QWidget):
         self._proyecto_nombre = ""
         self._chats_cache: list[dict[str, Any]] = []
         self._proyectos_cache: list[dict[str, Any]] = []
+        self._proyectos_abiertos: set[str] = set()
         self._mensajes_cache: list[dict[str, Any]] = []
         self._adjuntos: list[dict[str, Any]] = []
         self._seleccionados: set[str] = set()
@@ -879,7 +1075,20 @@ class VistaChat(QWidget):
         self._detener_audio_evento = threading.Event()
 
         self.setAcceptDrops(True)
+        self._scroll_final_pendiente = False
+        self._scroll_final_reintentos = 0
+        self._scroll_final_max_observado: int | None = None
+        self._scroll_final_rango_estable = 0
         self._construir()
+
+        self._timer_scroll_final = QTimer(self)
+        self._timer_scroll_final.setSingleShot(True)
+        self._timer_scroll_final.setInterval(120)
+        self._timer_scroll_final.timeout.connect(self._finalizar_scroll_al_final)
+        barra_scroll = self.scroll.verticalScrollBar()
+        barra_scroll.rangeChanged.connect(self._al_cambiar_rango_scroll)
+        barra_scroll.actionTriggered.connect(self._cancelar_scroll_al_final)
+        barra_scroll.sliderPressed.connect(self._cancelar_scroll_al_final)
 
         self._mic_meter_timer = QTimer(self)
         self._mic_meter_timer.setInterval(60)
@@ -966,6 +1175,7 @@ class VistaChat(QWidget):
 
         # Barra de selección múltiple (2 filas compactas para caber sin recortes)
         self._modo_seleccion = False
+        self._seleccion_es_proyecto = False
         self.barra_seleccion = QFrame()
         self.barra_seleccion.setObjectName("BarraSeleccionChats")
         self.barra_seleccion.setStyleSheet(
@@ -1053,6 +1263,8 @@ class VistaChat(QWidget):
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll.installEventFilter(self)
+        self.scroll.viewport().installEventFilter(self)
         self._cont_msgs = QWidget()
         self._cont_msgs.setStyleSheet("background: transparent;")
         self._lay_msgs = QVBoxLayout(self._cont_msgs)
@@ -1167,6 +1379,7 @@ class VistaChat(QWidget):
         while self._lay_msgs.count() > 1:
             item = self._lay_msgs.takeAt(0)
             if item and item.widget():
+                item.widget().hide()
                 item.widget().deleteLater()
 
     def _mostrar_estado_vacio(self, texto: str) -> None:
@@ -1212,11 +1425,15 @@ class VistaChat(QWidget):
 
         es_usuario = str(mensaje.get("rol") or mensaje.get("role") or "") == "user"
         meta = mensaje.get("meta") if isinstance(mensaje.get("meta"), dict) else {}
-        pasos = meta.get("pasos") if isinstance(meta.get("pasos"), list) else []
+        pasos_meta = meta.get("pasos") if isinstance(meta.get("pasos"), list) else []
+        pasos = _pasos_visibles(pasos_meta)
 
-        # El thinking/razonamiento queda FUERA de la burbuja de Atenea, situado justo encima
         if not es_usuario and pasos:
-            acordeon = PasoReasoningAccordion(f"Proceso · {len(pasos)} pasos", pasos, abierto=False)
+            acordeon = PasoReasoningAccordion(
+                _titulo_proceso(pasos, en_vivo=False),
+                pasos,
+                abierto=False,
+            )
             acordeon.setMaximumWidth(min(720, ancho))
             fila_ac = QHBoxLayout()
             fila_ac.setContentsMargins(0, 0, 0, 0)
@@ -1250,12 +1467,51 @@ class VistaChat(QWidget):
             pass
 
     def _bajar_scroll(self) -> None:
-        QTimer.singleShot(
-            30,
-            lambda: self.scroll.verticalScrollBar().setValue(
-                self.scroll.verticalScrollBar().maximum()
-            ),
-        )
+        self._scroll_final_pendiente = True
+        self._scroll_final_reintentos = 0
+        self._scroll_final_max_observado = None
+        self._scroll_final_rango_estable = 0
+        self._reprogramar_scroll_al_final()
+
+    def _reprogramar_scroll_al_final(self, *_rango: int) -> None:
+        if self._scroll_final_pendiente:
+            self._timer_scroll_final.start()
+
+    def _al_cambiar_rango_scroll(self, *_rango: int) -> None:
+        if not self._scroll_final_pendiente:
+            return
+        self._scroll_final_reintentos = 0
+        self._scroll_final_max_observado = None
+        self._scroll_final_rango_estable = 0
+        self._reprogramar_scroll_al_final()
+
+    def _cancelar_scroll_al_final(self, *_args: Any) -> None:
+        self._scroll_final_pendiente = False
+        self._timer_scroll_final.stop()
+
+    def _finalizar_scroll_al_final(self) -> None:
+        if not self._scroll_final_pendiente or not self.scroll.isVisible():
+            return
+        barra = self.scroll.verticalScrollBar()
+        maximo = barra.maximum()
+        barra.setValue(maximo)
+        self._scroll_final_reintentos += 1
+        if maximo == self._scroll_final_max_observado:
+            self._scroll_final_rango_estable += 1
+        else:
+            self._scroll_final_max_observado = maximo
+            self._scroll_final_rango_estable = 0
+        if (
+            self._scroll_final_reintentos < 8
+            or self._scroll_final_rango_estable < 3
+        ):
+            self._timer_scroll_final.start()
+        else:
+            self._scroll_final_pendiente = False
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        self._reprogramar_scroll_al_final()
 
     def aplicar_mensajes(self, mensajes: list[dict[str, Any]]) -> None:
         self._mensajes_cache = list(mensajes)
@@ -1287,7 +1543,7 @@ class VistaChat(QWidget):
             chat_obj: dict[str, Any] = {}
             proyecto: dict[str, Any] = {}
             try:
-                chats = self.api.listar_chats(self._proyecto_actual)
+                chats = self.api.listar_chats()
             except Exception:
                 pass
             if cid:
@@ -1319,6 +1575,13 @@ class VistaChat(QWidget):
         self._sincronizando_chat = False
         if self._enviando:
             return
+
+        # Si el chat abierto cambió de proyecto fuera de la ventana, conserva su
+        # contexto para los siguientes mensajes.
+        if isinstance(proyecto, dict) and proyecto.get("id"):
+            pid_sync = str(proyecto["id"])
+            if pid_sync != (self._proyecto_actual or ""):
+                self._aplicar_proyecto_del_chat(pid_sync, str(proyecto.get("nombre") or ""))
 
         # La lista de chats puede haber cambiado fuera de esta ventana (pruebas, voz).
         firma_nueva = [
@@ -1400,11 +1663,9 @@ class VistaChat(QWidget):
         self.cargar_chats()
 
     def cargar_chats(self, seleccionar_actual: bool = True) -> None:
-        pid = self._proyecto_actual
-
         def tarea() -> None:
             try:
-                chats = self.api.listar_chats(pid)
+                chats = self.api.listar_chats()
             except Exception:
                 chats = []
             self._puente.publicar(self._aplicar_chats, chats, seleccionar_actual)
@@ -1446,8 +1707,15 @@ class VistaChat(QWidget):
         subtitulo: str,
         icono: str,
         color_icono: str,
+        *,
+        indent: int = 0,
+        permitir_eliminar: bool = True,
+        mostrar_checkbox: bool | None = None,
+        es_proyecto: bool = False,
     ) -> QFrame:
         seleccionado = oid in self._seleccionados
+        if mostrar_checkbox is None:
+            mostrar_checkbox = self._modo_seleccion
         card = QFrame()
         card.setObjectName("ChatListRow")
         borde = ACCENT if (self._modo_seleccion and seleccionado) else "transparent"
@@ -1457,16 +1725,17 @@ class VistaChat(QWidget):
             f"QFrame#ChatListRow:hover {{ background-color: rgba(124, 92, 255, 0.10); border-color: {BORDER_HOVER}; }}"
         )
         lay = QHBoxLayout(card)
-        lay.setContentsMargins(6, 5, 4, 5)
+        lay.setContentsMargins(6 + indent, 5, 4, 5)
         lay.setSpacing(7)
 
-        if self._modo_seleccion:
+        if mostrar_checkbox:
             chk = QCheckBox()
             chk.setChecked(seleccionado)
             chk.setToolTip("Seleccionar para eliminar")
             chk.clicked.connect(lambda _=False, i=oid: self._toggle_seleccion_id(i))
             lay.addWidget(chk)
-            self._filas_sel[oid] = (chk, card)
+            if oid:
+                self._filas_sel[oid] = (chk, card)
         else:
             lbl_ico = QLabel()
             lbl_ico.setPixmap(svg_pixmap(icono, color_icono, 15))
@@ -1489,13 +1758,17 @@ class VistaChat(QWidget):
             col.addWidget(lbl_s)
         lay.addLayout(col, 1)
 
-        if not self._modo_seleccion and oid:
+        if not self._modo_seleccion and oid and permitir_eliminar:
             btn_trash = QPushButton()
             btn_trash.setProperty("variant", "ghost")
             btn_trash.setIcon(svg_icon("trash", TEXT_MUTED, 14))
             btn_trash.setToolTip("Seleccionar para eliminar")
             btn_trash.setFixedSize(26, 26)
-            btn_trash.clicked.connect(lambda _=False, i=oid: self._iniciar_seleccion_con(i))
+            btn_trash.clicked.connect(
+                lambda _=False, i=oid, p=es_proyecto: self._iniciar_seleccion_con(
+                    i, es_proyecto=p
+                )
+            )
             lay.addWidget(btn_trash)
 
         return card
@@ -1507,6 +1780,8 @@ class VistaChat(QWidget):
         self._filas_sel.clear()
         if self._tab_lista == "chats":
             for chat in self._chats_cache:
+                if chat.get("proyecto_id"):
+                    continue
                 titulo = str(chat.get("titulo") or "Sin título")
                 if filtro and filtro not in titulo.lower():
                     continue
@@ -1517,6 +1792,7 @@ class VistaChat(QWidget):
                 item.setForeground(Qt.GlobalColor.transparent)
                 item.setSizeHint(QSize(0, 48))
                 item.setData(Qt.ItemDataRole.UserRole, oid)
+                item.setData(Qt.ItemDataRole.UserRole + 2, "chat_libre")
                 self.lista.addItem(item)
                 self.lista.setItemWidget(
                     item,
@@ -1524,22 +1800,84 @@ class VistaChat(QWidget):
                 )
         else:
             for proy in self._proyectos_cache:
+                oid_proyecto = str(proy.get("id") or "")
                 nombre = str(proy.get("nombre") or "Proyecto")
                 carpeta = str(proy.get("carpeta") or "")
-                if filtro and filtro not in nombre.lower() and filtro not in carpeta.lower():
+                chats_proyecto = proy.get("chats") or []
+                abierto = oid_proyecto in self._proyectos_abiertos
+                n_chats = len(chats_proyecto)
+                subtitulo = carpeta + (f" · {n_chats} chat(es)" if n_chats else "")
+                if filtro and filtro not in nombre.lower() and filtro not in subtitulo.lower():
                     continue
-                texto = f"{nombre[:42]}" + (f"\n{carpeta[:40]}" if carpeta else "")
-                oid = str(proy.get("id") or "")
+                texto = f"{'▾' if abierto else '▸'} {nombre[:38]}"
                 item = QListWidgetItem(texto)
                 item.setForeground(Qt.GlobalColor.transparent)
                 item.setSizeHint(QSize(0, 48))
-                item.setData(Qt.ItemDataRole.UserRole, oid)
+                item.setData(Qt.ItemDataRole.UserRole, oid_proyecto)
                 item.setData(Qt.ItemDataRole.UserRole + 1, nombre)
+                item.setData(Qt.ItemDataRole.UserRole + 2, "proyecto")
                 self.lista.addItem(item)
                 self.lista.setItemWidget(
                     item,
-                    self._crear_fila_lista(oid, nombre[:26], carpeta[:28], "folder", CYAN),
+                    self._crear_fila_lista(
+                        oid_proyecto,
+                        nombre[:26],
+                        subtitulo[:28],
+                        "folder",
+                        CYAN,
+                        mostrar_checkbox=(
+                            self._modo_seleccion and self._seleccion_es_proyecto
+                        ),
+                        es_proyecto=True,
+                    ),
                 )
+
+                if not abierto:
+                    continue
+
+                if not self._modo_seleccion:
+                    item_nuevo = QListWidgetItem("＋ Nuevo chat")
+                    item_nuevo.setForeground(Qt.GlobalColor.transparent)
+                    item_nuevo.setSizeHint(QSize(0, 42))
+                    item_nuevo.setData(Qt.ItemDataRole.UserRole, oid_proyecto)
+                    item_nuevo.setData(Qt.ItemDataRole.UserRole + 2, "nuevo_chat_proyecto")
+                    self.lista.addItem(item_nuevo)
+                    self.lista.setItemWidget(
+                        item_nuevo,
+                        self._crear_fila_lista(
+                            "", "＋ Nuevo chat", "", "plus", ACCENT_BRIGHT,
+                            indent=18, permitir_eliminar=False,
+                        ),
+                    )
+
+                if self._modo_seleccion and self._seleccion_es_proyecto:
+                    continue
+
+                for chat in chats_proyecto:
+                    chat_id = str(chat.get("id") or "")
+                    titulo_chat = str(chat.get("titulo") or "Sin título")
+                    if filtro and filtro not in titulo_chat.lower() and filtro not in nombre.lower():
+                        continue
+                    item_chat = QListWidgetItem(titulo_chat[:42])
+                    item_chat.setForeground(Qt.GlobalColor.transparent)
+                    item_chat.setSizeHint(QSize(0, 44))
+                    item_chat.setData(Qt.ItemDataRole.UserRole, chat_id)
+                    item_chat.setData(Qt.ItemDataRole.UserRole + 1, titulo_chat)
+                    item_chat.setData(Qt.ItemDataRole.UserRole + 2, "chat_proyecto")
+                    self.lista.addItem(item_chat)
+                    self.lista.setItemWidget(
+                        item_chat,
+                        self._crear_fila_lista(
+                            chat_id,
+                            titulo_chat[:28],
+                            "",
+                            "chat",
+                            ACCENT_BRIGHT,
+                            indent=18,
+                            permitir_eliminar=True,
+                            es_proyecto=False,
+                        ),
+                    )
         self.lista.blockSignals(False)
         if self._modo_seleccion:
             self._actualizar_barra_seleccion()
@@ -1556,28 +1894,52 @@ class VistaChat(QWidget):
         if not oid:
             return
         if self._modo_seleccion:
+            tipo = item.data(Qt.ItemDataRole.UserRole + 2)
+            if self._tab_lista == "proyectos":
+                if self._seleccion_es_proyecto and tipo != "proyecto":
+                    return
+                if not self._seleccion_es_proyecto and tipo != "chat_proyecto":
+                    return
+            elif tipo != "chat_libre":
+                return
             self._toggle_seleccion_id(oid)
             return
         if self._tab_lista == "proyectos":
-            nombre = str(item.data(Qt.ItemDataRole.UserRole + 1) or "Proyecto")
-            self._proyecto_actual = oid
-            self._proyecto_nombre = nombre
-            self._chat_actual = None
-            self.lbl_chip_proy.setText(f"Proyecto: {nombre[:22]}")
-            self.chip_proyecto.setVisible(True)
-            self._cambiar_tab_lista("chats")
+            tipo = item.data(Qt.ItemDataRole.UserRole + 2)
+            if tipo == "chat_proyecto":
+                self.abrir_chat(oid)
+            elif tipo == "nuevo_chat_proyecto":
+                self._nuevo_chat(oid)
+            else:
+                if oid in self._proyectos_abiertos:
+                    self._proyectos_abiertos.remove(oid)
+                else:
+                    self._proyectos_abiertos.add(oid)
+                self._filtrar_lista()
             return
         self.abrir_chat(oid)
 
     def _ids_visibles(self) -> list[str]:
-        return [
-            oid
-            for i in range(self.lista.count())
-            if (oid := str(self.lista.item(i).data(Qt.ItemDataRole.UserRole) or ""))
-        ]
+        visibles = []
+        for i in range(self.lista.count()):
+            item = self.lista.item(i)
+            tipo = item.data(Qt.ItemDataRole.UserRole + 2)
+            if self._tab_lista == "proyectos":
+                es_seleccionable = (
+                    tipo == "proyecto"
+                    if self._seleccion_es_proyecto
+                    else tipo == "chat_proyecto"
+                )
+            else:
+                es_seleccionable = tipo == "chat_libre"
+            oid = str(item.data(Qt.ItemDataRole.UserRole) or "")
+            if es_seleccionable and oid:
+                visibles.append(oid)
+        return visibles
 
-    def _iniciar_seleccion_con(self, oid: str) -> None:
+    def _iniciar_seleccion_con(self, oid: str, *, es_proyecto: bool = False) -> None:
         self._modo_seleccion = True
+        self._seleccion_es_proyecto = es_proyecto
         self._seleccionados = {oid} if oid else set()
         self.barra_seleccion.setVisible(True)
         self.lista.setSelectionMode(QListWidget.SelectionMode.NoSelection)
@@ -1611,6 +1973,7 @@ class VistaChat(QWidget):
 
     def _cambiar_modo_seleccion(self, activo: bool, recargar: bool = True) -> None:
         self._modo_seleccion = activo
+        self._seleccion_es_proyecto = activo and self._tab_lista == "proyectos"
         self.barra_seleccion.setVisible(activo)
         self.lista.setSelectionMode(
             QListWidget.SelectionMode.NoSelection if activo else QListWidget.SelectionMode.SingleSelection
@@ -1654,23 +2017,29 @@ class VistaChat(QWidget):
         item = self.lista.itemAt(punto)
         if item is None:
             return
+        tipo = item.data(Qt.ItemDataRole.UserRole + 2)
+        if self._tab_lista == "proyectos" and tipo != "proyecto":
+            if tipo != "chat_proyecto":
+                return
         oid = str(item.data(Qt.ItemDataRole.UserRole) or "")
         menu = QMenu(self)
         act_sel = menu.addAction(svg_icon("select_multi", CYAN, 14), "Seleccionar para eliminar")
         act_del = menu.addAction(svg_icon("trash", DANGER, 14), "Eliminar")
         elegida = menu.exec(self.lista.mapToGlobal(punto))
         if elegida is act_sel and oid:
-            self._iniciar_seleccion_con(oid)
+            self._iniciar_seleccion_con(oid, es_proyecto=tipo == "proyecto")
         elif elegida is act_del and oid:
-            self._borrar_items([oid])
+            self._borrar_items([oid], es_proyecto=tipo == "proyecto")
 
     def _eliminar_seleccion(self) -> None:
         ids = [i for i in self._seleccionados if i]
         if ids:
-            self._borrar_items(ids)
+            self._borrar_items(ids, es_proyecto=self._seleccion_es_proyecto)
 
-    def _borrar_items(self, ids: list[str]) -> None:
-        es_proy = self._tab_lista == "proyectos"
+    def _borrar_items(self, ids: list[str], *, es_proyecto: bool | None = None) -> None:
+        es_proy = (
+            self._seleccion_es_proyecto if es_proyecto is None else es_proyecto
+        )
         sust = "proyecto" if es_proy else "chat"
         et = sust if len(ids) == 1 else f"{sust}s"
         if not ConfirmModal.preguntar(
@@ -1699,14 +2068,20 @@ class VistaChat(QWidget):
     def _fin_borrar_items(self, ids: list[str], es_proy: bool) -> None:
         self._cambiar_modo_seleccion(False, recargar=False)
         if es_proy:
+            self._proyectos_abiertos.difference_update(ids)
             if self._proyecto_actual in ids:
                 self._limpiar_filtro_proyecto()
             self.cargar_proyectos()
         else:
             if self._chat_actual in ids:
                 self._chat_actual = None
+                self._proyecto_actual = None
+                self._proyecto_nombre = ""
                 self._mostrar_estado_vacio("Chat eliminado. Crea o abre otra conversación.")
-            self.cargar_chats()
+            if self._tab_lista == "proyectos":
+                self.cargar_proyectos()
+            else:
+                self.cargar_chats()
 
     def _aplicar_mensajes_si_actual(
         self, gen: int, mensajes: list[dict[str, Any]]
@@ -1715,6 +2090,12 @@ class VistaChat(QWidget):
         if gen != self._gen_recarga or not self._chat_actual:
             return
         self.aplicar_mensajes(mensajes)
+
+    def _aplicar_proyecto_del_chat(self, pid: str, nombre: str) -> None:
+        """Conserva el proyecto asociado al chat para los siguientes mensajes."""
+        self._proyecto_actual = pid or None
+        self._proyecto_nombre = nombre
+        self.chip_proyecto.setVisible(False)
 
     def abrir_chat(self, chat_id: str) -> None:
         self._chat_actual = chat_id
@@ -1735,8 +2116,11 @@ class VistaChat(QWidget):
             proyecto = datos.get("proyecto") or {}
             chat_obj = datos.get("chat") or {}
             contexto = str(chat_obj.get("titulo") or "Chat")
-            if isinstance(proyecto, dict) and proyecto.get("nombre"):
-                contexto = f"{proyecto['nombre']} · {contexto}"
+            pid_proy = str(proyecto.get("id") or "") if isinstance(proyecto, dict) else ""
+            nom_proy = str(proyecto.get("nombre") or "") if isinstance(proyecto, dict) else ""
+            if nom_proy:
+                contexto = f"{nom_proy} · {contexto}"
+            self._puente.publicar(self._aplicar_proyecto_del_chat, pid_proy, nom_proy)
             self._puente.publicar(self.lbl_titulo_chat.setText, contexto)
             self._puente.publicar(
                 self._aplicar_mensajes_si_actual,
@@ -1746,8 +2130,8 @@ class VistaChat(QWidget):
 
         self._en_hilo(tarea, "atenea-abrir-chat")
 
-    def _nuevo_chat(self) -> None:
-        pid = self._proyecto_actual if self._tab_lista == "chats" else None
+    def _nuevo_chat(self, proyecto_id: str | None = None) -> None:
+        pid = proyecto_id
 
         def tarea() -> None:
             try:
@@ -1759,6 +2143,8 @@ class VistaChat(QWidget):
                 cid = str(chat.get("id") or "")
                 self._puente.publicar(self.abrir_chat, cid)
             self._puente.publicar(self.cargar_chats, True)
+            if pid:
+                self._puente.publicar(self.cargar_proyectos)
 
         self._en_hilo(tarea, "atenea-nuevo-chat")
 
@@ -1788,6 +2174,21 @@ class VistaChat(QWidget):
         self.entrada.setPlainText(texto)
         self.enviar()
 
+    def _iniciar_progreso_visible(self, pid: str, mensaje: str) -> None:
+        self._vaciar_cola_audio()
+        self._enviando = True
+        self._pid_actual = pid
+        self._progreso_cursor = 0
+        self._pasos_vivos = []
+        self._sondeando_progreso = False
+        self._audio_streaming_visto = False
+        self._detener_audio_evento.clear()
+        self.estado_generando.emit(True)
+        self.btn_enviar.setEnabled(False)
+        self.btn_detener.setVisible(True)
+        self.marco_progreso.setVisible(True)
+        self._acordeon_vivo.actualizar_pasos([], mensaje)
+
     def enviar(self, origen_voz: bool = False) -> None:
         if self._enviando:
             return
@@ -1805,7 +2206,12 @@ class VistaChat(QWidget):
             else:
                 nombre = str(adj.get("nombre") or "archivo")
                 contenido = str(adj.get("texto") or "")[:120_000]
-                partes.append(f"### Archivo {idx}: {nombre}\n{contenido}")
+                if contenido:
+                    partes.append(f"### Archivo {idx}: {nombre}\n{contenido}")
+                else:
+                    partes.append(
+                        f"### Archivo adjunto: {nombre} (contenido no extraído)"
+                    )
                 archivos.append({
                     "nombre": nombre,
                     "formato": str(adj.get("formato") or ""),
@@ -1815,34 +2221,40 @@ class VistaChat(QWidget):
 
         texto = "\n\n".join(partes)
         pid = uuid.uuid4().hex[:12]
-        self._vaciar_cola_audio()
-        self._enviando = True
-        self._pid_actual = pid
-        self._progreso_cursor = 0
-        self._pasos_vivos = []
-        self._audio_streaming_visto = False
-        self._detener_audio_evento.clear()
-        self.estado_generando.emit(True)
-
-        self.btn_enviar.setEnabled(False)
-        self.btn_detener.setVisible(True)
+        self._iniciar_progreso_visible(
+            pid, "Analizando la solicitud…"
+        )
         self.entrada.clear()
         self._limpiar_adjuntos()
-        self.marco_progreso.setVisible(True)
-        self._acordeon_vivo.actualizar_pasos([], "Atenea está procesando…")
 
         mid_edicion = getattr(self, "_mensaje_en_edicion_id", None)
         self._mensaje_en_edicion_id = None
         self._mensaje_en_edicion_chat_id = None
+        if mid_edicion:
+            indice_edicion = next(
+                (
+                    indice
+                    for indice, mensaje in enumerate(self._mensajes_cache)
+                    if str(mensaje.get("id") or "") == str(mid_edicion)
+                ),
+                -1,
+            )
+            if indice_edicion >= 0:
+                self.aplicar_mensajes(self._mensajes_cache[:indice_edicion])
 
         # Burbuja optimista para que el usuario vea su mensaje de inmediato sin desaparecer
         msg_optimista = {
             "id": f"temp_{pid}",
             "rol": "user",
             "texto": texto_usuario or ("Imagen adjunta" if imagenes else "Archivo"),
-            "meta": {"imagenes": imagenes, "archivos": archivos},
+            "meta": {
+                "texto_usuario": texto_usuario,
+                "imagenes": imagenes,
+                "archivos_info": archivos,
+            },
         }
         self._insertar_burbuja(msg_optimista)
+        self._mensajes_cache.append(msg_optimista)
         self._bajar_scroll()
 
         chat_id = self._chat_actual
@@ -1852,15 +2264,42 @@ class VistaChat(QWidget):
             try:
                 if mid_edicion and chat_id:
                     try:
-                        self.api.retroceder(chat_id, mid_edicion)
-                    except Exception:
-                        pass
+                        resultado_retroceso = self.api.retroceder(
+                            chat_id, mid_edicion
+                        )
+                        eliminados = (
+                            resultado_retroceso.get("eliminados", [])
+                            if isinstance(resultado_retroceso, dict)
+                            else []
+                        )
+                        if (
+                            not isinstance(resultado_retroceso, dict)
+                            or not resultado_retroceso.get("ok")
+                            or mid_edicion not in eliminados
+                        ):
+                            raise RuntimeError(
+                                "el servidor no confirmó el retroceso del mensaje"
+                            )
+                    except Exception as exc:
+                        self._puente.publicar(
+                            self._respuesta_error,
+                            f"No se pudo editar el mensaje: {exc}",
+                            pid,
+                        )
+                        return
                 resp = self.api.enviar(
-                    texto, chat_id, proyecto_id, imagenes, archivos, origen_voz, pid
+                    texto,
+                    chat_id,
+                    proyecto_id,
+                    imagenes,
+                    archivos,
+                    origen_voz,
+                    pid,
+                    texto_usuario,
                 )
-                self._puente.publicar(self._respuesta_lista, resp)
+                self._puente.publicar(self._respuesta_lista, resp, pid)
             except Exception as exc:
-                self._puente.publicar(self._respuesta_error, str(exc))
+                self._puente.publicar(self._respuesta_error, str(exc), pid)
 
         self._en_hilo(tarea, "atenea-enviar")
         self._sondear_progreso(pid)
@@ -1900,8 +2339,11 @@ class VistaChat(QWidget):
                 tipo = str(ev.get("tipo") or "")
                 if tipo == "etapa":
                     self._integrar_etapa(ev)
+                elif tipo == "actividad":
+                    self._integrar_actividad(ev)
                 elif tipo == "ack" and ev.get("texto"):
                     self._pasos_vivos.append({
+                        "tipo": "etapa",
                         "texto": str(ev.get("texto")),
                         "estado": "ack",
                         "detalle": "",
@@ -1915,6 +2357,7 @@ class VistaChat(QWidget):
         if isinstance(pasos_compat, list) and not eventos:
             self._pasos_vivos = [
                 {
+                    "tipo": "etapa",
                     "texto": str(p.get("etapa") or p.get("tipo") or p.get("texto") or "Paso"),
                     "estado": str(p.get("estado") or "listo"),
                     "detalle": str(p.get("detalle") or ""),
@@ -1923,15 +2366,23 @@ class VistaChat(QWidget):
                 if isinstance(p, dict)
             ]
 
-        if self._pasos_vivos:
+        pasos_visibles = _pasos_visibles(self._pasos_vivos)
+        if pasos_visibles:
             self._acordeon_vivo.actualizar_pasos(
-                self._pasos_vivos, f"Razonamiento en vivo ({len(self._pasos_vivos)})"
+                pasos_visibles,
+                _titulo_proceso(pasos_visibles, en_vivo=True),
             )
-        if self._enviando and not bool(datos.get("fin")):
+        else:
+            self._acordeon_vivo.actualizar_pasos([], "Analizando la solicitud…")
+        # A poll can beat POST /chat and see an unknown (therefore finished)
+        # progress channel. Keep polling until the chat response actually ends.
+        if self._enviando:
             QTimer.singleShot(220, lambda: self._sondear_progreso(pid))
 
     def _integrar_etapa(self, ev: dict[str, Any]) -> None:
         nombre = str(ev.get("texto") or "Paso").strip()
+        if _paso_interno(nombre):
+            return
         estado = str(ev.get("estado") or "en_curso")
         detalle = str(ev.get("detalle") or "")
         ms = ev.get("ms")
@@ -1946,6 +2397,34 @@ class VistaChat(QWidget):
         self._pasos_vivos.append({
             "texto": nombre, "estado": estado, "detalle": detalle, "ms": ms or 0
         })
+
+    def _integrar_actividad(self, ev: dict[str, Any]) -> None:
+        actividad = {
+            "tipo": "actividad",
+            "categoria": str(ev.get("categoria") or ""),
+            "texto": str(ev.get("texto") or "Actividad"),
+            "estado": str(ev.get("estado") or "listo"),
+            "detalle": str(ev.get("detalle") or ""),
+            "recurso": str(ev.get("recurso") or ""),
+            "ms": ev.get("ms", 0),
+        }
+        clave = (
+            actividad["categoria"],
+            actividad["texto"],
+            actividad["recurso"],
+        )
+        for paso in self._pasos_vivos:
+            if (
+                paso.get("tipo") == "actividad"
+                and (
+                    str(paso.get("categoria") or ""),
+                    str(paso.get("texto") or ""),
+                    str(paso.get("recurso") or ""),
+                ) == clave
+            ):
+                paso.update(actividad)
+                return
+        self._pasos_vivos.append(actividad)
 
     def detener(self) -> None:
         self._pid_actual = ""
@@ -1969,7 +2448,11 @@ class VistaChat(QWidget):
 
         self._en_hilo(tarea, "atenea-detener")
 
-    def _respuesta_lista(self, respuesta: dict[str, Any]) -> None:
+    def _respuesta_lista(
+        self, respuesta: dict[str, Any], pid: str | None = None
+    ) -> None:
+        if pid is not None and pid != self._pid_actual:
+            return
         self._pid_actual = ""
         self._enviando = False
         self._sondeando_progreso = False
@@ -1984,6 +2467,49 @@ class VistaChat(QWidget):
         # el mensaje del usuario ya se guardo en la BD antes de pedirla.
         if chat_id:
             self.abrir_chat(chat_id)
+        if respuesta.get("historial_guardado") is False:
+            self._mensaje_aviso(
+                "La acción terminó, pero no se pudo guardar el resultado en el chat."
+            )
+
+        reparacion = respuesta.get("reparacion")
+        if (
+            isinstance(reparacion, dict)
+            and reparacion.get("plan_id")
+            and reparacion.get("estado") == "pendiente_permiso"
+        ):
+            archivos = [str(a) for a in (reparacion.get("archivos") or [])]
+            objetivo = ", ".join(archivos[:3]) or "la app Atenea"
+            aplicar = ConfirmModal.preguntar(
+                self,
+                "Plan de Modo Seguro",
+                (
+                    f"Atenea preparó un plan para modificar {objetivo}. El informe "
+                    "completo está en el chat. ¿Quieres que lo aplique ahora? Si algo "
+                    "falla, se revierte automáticamente."
+                ),
+                "Sí, aplicar",
+                icono="shield",
+            )
+
+            def _resolver_reparacion() -> None:
+                try:
+                    r = (
+                        self.api.aprobar_reparacion(str(reparacion["plan_id"]), chat_id)
+                        if aplicar
+                        else self.api.rechazar_reparacion(str(reparacion["plan_id"]))
+                    )
+                    if chat_id:
+                        self._puente.publicar(self.abrir_chat, chat_id)
+                    if isinstance(r, dict) and r.get("audio_b64"):
+                        self._puente.publicar(self._encolar_audio, str(r["audio_b64"]))
+                except Exception as exc:
+                    self._puente.publicar(
+                        self._mensaje_aviso, f"No pude resolver el plan: {exc}"
+                    )
+
+            self._en_hilo(_resolver_reparacion, "atenea-reparacion")
+            return
 
         if str(respuesta.get("decision") or "") == "pendiente_confirmacion":
             pendiente = str(respuesta.get("id") or "")
@@ -1993,24 +2519,37 @@ class VistaChat(QWidget):
             if pendiente and ConfirmModal.preguntar(
                 self, f"Confirmación requerida (N{nivel})", mensaje, "Sí, confirmar", icono="shield"
             ):
+                progreso_id = uuid.uuid4().hex[:12]
+                self._iniciar_progreso_visible(
+                    progreso_id, "Iniciando la acción autorizada…"
+                )
+
                 def confirmar() -> None:
                     try:
-                        r = self.api.confirmar(pendiente, "s")
-                        if chat_id:
-                            self._puente.publicar(self.abrir_chat, chat_id)
+                        r = self.api.confirmar(pendiente, "si", progreso_id)
+                        self._puente.publicar(
+                            self._respuesta_lista, r, progreso_id
+                        )
                         if isinstance(r, dict) and r.get("audio_b64"):
                             self._puente.publicar(self._encolar_audio, str(r["audio_b64"]))
                     except Exception as exc:
-                        self._puente.publicar(self._mensaje_aviso, f"No pude confirmar: {exc}")
+                        self._puente.publicar(
+                            self._respuesta_error,
+                            f"No pude confirmar: {exc}",
+                            progreso_id,
+                        )
 
                 self._en_hilo(confirmar, "atenea-confirmar")
+                self._sondear_progreso(progreso_id)
             return
 
         self.cargar_chats(seleccionar_actual=True)
         if respuesta.get("audio_b64") and not self._audio_streaming_visto:
             self._encolar_audio(str(respuesta["audio_b64"]))
 
-    def _respuesta_error(self, error: str) -> None:
+    def _respuesta_error(self, error: str, pid: str | None = None) -> None:
+        if pid is not None and pid != self._pid_actual:
+            return
         self._pid_actual = ""
         self._enviando = False
         self._sondeando_progreso = False
@@ -2085,7 +2624,7 @@ class VistaChat(QWidget):
         self.detener()
         self._mensaje_en_edicion_id = mid
         self._mensaje_en_edicion_chat_id = chat_id
-        self.entrada.setPlainText(str(mensaje.get("texto") or ""))
+        self.entrada.setPlainText(_texto_visible_usuario(mensaje))
         self.entrada.setFocus()
 
     def _borrar_mensaje(self, mensaje: dict[str, Any]) -> None:
@@ -2224,6 +2763,22 @@ class VistaChat(QWidget):
 
     def eventFilter(self, obj: Any, event: Any) -> bool:
         """El composer hijo se queda los drops; aquí los rescatamos si son imagen."""
+        if (
+            obj is getattr(self, "scroll", None)
+            and event.type() == QEvent.Type.Show
+            and self._scroll_final_pendiente
+        ):
+            self._reprogramar_scroll_al_final()
+        if (
+            (
+                obj is getattr(self, "scroll", None)
+                or obj is getattr(
+                    getattr(self, "scroll", None), "viewport", lambda: None
+                )()
+            )
+            and event.type() == QEvent.Type.Wheel
+        ):
+            self._cancelar_scroll_al_final()
         if obj is getattr(self, "entrada", None) and isinstance(
             event, (QDragEnterEvent, QDropEvent)
         ):
@@ -2270,23 +2825,26 @@ class VistaChat(QWidget):
         def tarea() -> None:
             try:
                 p = Path(ruta)
-                datos = p.read_bytes()
-                if len(datos) < 10_000_000 and p.suffix.lower() in _EXT_TEXTO:
+                extension = p.suffix.lower()
+                tamano = p.stat().st_size
+                if extension in _EXT_TEXTO and tamano < 10_000_000:
+                    datos = p.read_bytes()
                     adj = {
                         "tipo": "documento",
                         "nombre": p.name,
                         "formato": p.suffix.lstrip("."),
-                        "tamano": len(datos),
+                        "tamano": tamano,
                         "paginas": None,
                         "texto": datos.decode("utf-8", errors="replace"),
                     }
                 else:
+                    datos = p.read_bytes()
                     extraido = self.api.extraer_archivo(p.name, datos)
                     adj = {
                         "tipo": "documento",
                         "nombre": str(extraido.get("nombre") or p.name),
                         "formato": str(extraido.get("formato") or ""),
-                        "tamano": int(extraido.get("tamano") or len(datos)),
+                        "tamano": int(extraido.get("tamano") or tamano),
                         "paginas": extraido.get("paginas"),
                         "texto": str(extraido.get("texto") or ""),
                     }

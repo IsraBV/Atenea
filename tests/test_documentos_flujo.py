@@ -82,3 +82,17 @@ def test_endpoint_chat_archivos_extraer_sin_limites(tmp_path: Path) -> None:
     assert r2.status_code == 200
     assert r2.json()["tamano"] == len(grande)
 
+    # El análisis recibe el contenido; la UI debe mantenerlo fuera de la burbuja.
+    r3 = client.post(
+        "/chat/archivos/extraer",
+        files={
+            "archivo": (
+                "game_scarlett_master.exe",
+                b"MZ\x90\x00This program cannot run in DOS mode.",
+                "application/octet-stream",
+            )
+        },
+        headers={"X-Atenea-Token": token},
+    )
+    assert r3.status_code == 200
+    assert r3.json()["texto"].startswith("MZ")

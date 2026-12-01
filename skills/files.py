@@ -43,11 +43,23 @@ def _bloquear_codigo(destino: Path, accion: str = "escribir dentro de") -> None:
 
 
 def escribir_texto(ruta: str | Path, contenido: str, permisos: Any) -> str:
+    from core import progreso
+
     destino = permisos.validar_ruta(ruta, escritura=True)
     _bloquear_codigo(Path(destino))
-    guardar_snapshot_archivo(destino)
-    Path(destino).parent.mkdir(parents=True, exist_ok=True)
-    Path(destino).write_text(contenido, encoding="utf-8")
+    existia = Path(destino).is_file()
+    with progreso.Etapa(
+        "Editando archivo" if existia else "Creando archivo",
+        detalle=str(destino),
+    ):
+        guardar_snapshot_archivo(destino)
+        Path(destino).parent.mkdir(parents=True, exist_ok=True)
+        Path(destino).write_text(contenido, encoding="utf-8")
+    progreso.registrar_actividad(
+        "archivo_editado" if existia else "archivo_creado",
+        "Editó archivo" if existia else "Creó archivo",
+        recurso=str(destino),
+    )
     return f"Escrito: {destino}"
 
 
@@ -67,6 +79,13 @@ def listar_archivos(parametros: Any, permisos: Any) -> str:
         if not carpeta.is_dir():
             return f"No es una carpeta: {carpeta}"
         nombres = sorted(p.name for p in carpeta.iterdir())
+        progreso.registrar_actividad(
+            "directorio_listado",
+            f"Listó {len(nombres)} elemento(s)",
+            recurso=str(carpeta),
+            detalle=", ".join(nombres[:30])
+            + (f", y {len(nombres) - 30} más" if len(nombres) > 30 else ""),
+        )
         if not nombres:
             return f"{carpeta} esta vacia"
         return f"Contenido de {carpeta}:\n" + "\n".join(nombres)
@@ -86,10 +105,19 @@ def leer_archivo(parametros: Any, permisos: Any) -> str:
             # R4/C10: el texto extraído se devuelve como dato al usuario; nunca se
             # reenvía al cerebro para que decida acciones.
             try:
-                return extraer_texto(ruta).texto
+                texto = extraer_texto(ruta).texto
             except (OSError, ValueError, RuntimeError) as exc:
+                progreso.registrar_actividad(
+                    "archivo_leido", "No pudo leer archivo", recurso=str(ruta),
+                    estado="error", detalle=str(exc),
+                )
                 return f"No se pudo extraer texto del documento: {exc}"
-        return ruta.read_text(encoding="utf-8", errors="replace")
+        else:
+            texto = ruta.read_text(encoding="utf-8", errors="replace")
+        progreso.registrar_actividad(
+            "archivo_leido", "Leyó archivo", recurso=str(ruta)
+        )
+        return texto
 
 
 def crear_documento(parametros: Any, permisos: Any) -> str:
@@ -135,13 +163,19 @@ def crear_documento(parametros: Any, permisos: Any) -> str:
 
 
 def _crear_word(titulo: str, contenido: str, salida: Path) -> str:
+    from core import progreso
+
     destino = salida / _nombre_seguro(titulo, "docx")
-    guardar_snapshot_archivo(destino)
-    documento = Document()
-    documento.add_heading(titulo, level=1)
-    for linea in contenido.splitlines():
-        documento.add_paragraph(linea)
-    documento.save(str(destino))
+    with progreso.Etapa("Creando documento Word", detalle=str(destino)):
+        guardar_snapshot_archivo(destino)
+        documento = Document()
+        documento.add_heading(titulo, level=1)
+        for linea in contenido.splitlines():
+            documento.add_paragraph(linea)
+        documento.save(str(destino))
+    progreso.registrar_actividad(
+        "archivo_creado", "Creó documento Word", recurso=str(destino)
+    )
     return f"Documento Word creado: {destino}"
 
 
@@ -162,6 +196,8 @@ def _escapar_latex(texto: str) -> str:
 
 
 def _crear_latex(titulo: str, contenido: str, salida: Path, permisos: Any) -> str:
+    from core import progreso
+
     compilador = shutil.which("pdflatex")
     if compilador is None:
         raise FileNotFoundError("pdflatex no esta instalado; instala MiKTeX o TeX Live")
@@ -177,28 +213,33 @@ def _crear_latex(titulo: str, contenido: str, salida: Path, permisos: Any) -> st
         f"{cuerpo}\n"
         "\\end{document}\n"
     )
-    destino_tex.write_text(fuente, encoding="utf-8")
+    with progreso.Etapa("Creando archivo LaTeX", detalle=str(destino_tex)):
+        destino_tex.write_text(fuente, encoding="utf-8")
+    progreso.registrar_actividad(
+        "archivo_creado", "Creó archivo LaTeX", recurso=str(destino_tex)
+    )
 
     with tempfile.TemporaryDirectory(prefix="atenea-latex-") as temporal:
         carpeta_temporal = Path(temporal)
         archivo_temporal = carpeta_temporal / nombre
         archivo_temporal.write_text(fuente, encoding="utf-8")
-        resultado = subprocess.run(
-            [
-                compilador,
-                "-no-shell-escape",
-                "-interaction=nonstopmode",
-                "-halt-on-error",
-                f"-output-directory={temporal}",
-                str(archivo_temporal),
-            ],
-            cwd=temporal,
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-            shell=False,
-        )  # nosec B603
+        with progreso.Etapa("Compilando documento LaTeX", detalle=nombre):
+            resultado = subprocess.run(
+                [
+                    compilador,
+                    "-no-shell-escape",
+                    "-interaction=nonstopmode",
+                    "-halt-on-error",
+                    f"-output-directory={temporal}",
+                    str(archivo_temporal),
+                ],
+                cwd=temporal,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+                shell=False,
+            )  # nosec B603
         if resultado.returncode != 0:
             detalle = (resultado.stderr or resultado.stdout)[-2000:]
             raise RuntimeError(f"pdflatex fallo ({resultado.returncode}): {detalle}")
@@ -207,6 +248,9 @@ def _crear_latex(titulo: str, contenido: str, salida: Path, permisos: Any) -> st
             raise RuntimeError("pdflatex termino sin generar el PDF esperado")
         destino_pdf = salida / pdf_temporal.name
         shutil.copyfile(pdf_temporal, destino_pdf)
+    progreso.registrar_actividad(
+        "archivo_creado", "Creó PDF", recurso=str(destino_pdf)
+    )
     return f"Documento LaTeX y PDF creados: {destino_tex}, {destino_pdf}"
 
 
@@ -238,6 +282,9 @@ def editar_archivo(parametros: Any, permisos: Any) -> str:
         guardar_snapshot_archivo(ruta)
         with progreso.Etapa("Editando archivo", detalle=str(ruta.name or ruta)):
             ruta.write_text(nuevo, encoding="utf-8")
+        progreso.registrar_actividad(
+            "archivo_editado", "Editó archivo", recurso=str(ruta)
+        )
         return f"Editado (bloque reemplazado): {ruta}"
 
     guardar_snapshot_archivo(ruta)
@@ -246,6 +293,9 @@ def editar_archivo(parametros: Any, permisos: Any) -> str:
         ruta.open("a", encoding="utf-8") as fh,
     ):
         fh.write(parametros.cambios)
+    progreso.registrar_actividad(
+        "archivo_editado", "Editó archivo", recurso=str(ruta)
+    )
     return f"Editado: {ruta}"
 
 
@@ -258,6 +308,9 @@ def eliminar_archivo(parametros: Any, permisos: Any) -> str:
     guardar_snapshot_archivo(ruta)
     with progreso.Etapa("Eliminando archivo", detalle=str(ruta.name or ruta)):
         ruta.unlink()
+    progreso.registrar_actividad(
+        "archivo_eliminado", "Eliminó archivo", recurso=str(ruta)
+    )
     return f"Eliminado: {ruta}"
 
 

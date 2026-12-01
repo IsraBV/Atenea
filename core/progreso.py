@@ -7,6 +7,7 @@ No guarda texto del usuario: solo etiquetas de etapa cortas.
 """
 from __future__ import annotations
 
+import re
 import threading
 import time
 from contextvars import ContextVar
@@ -17,6 +18,16 @@ _LOCK = threading.Lock()
 _CANALES: dict[str, dict[str, Any]] = {}
 _MAX_CANALES = 40
 _TTL_SEGUNDOS = 300
+_CREDENCIAL = re.compile(
+    r"""(?i)(\b(?:api[_-]?key|access[_-]?token|auth(?:orization)?|"""
+    r"""client[_-]?secret|password|passwd|secret|token)\b\s*[:=]\s*)"""
+    r"""(?:"[^"]*"|'[^']*'|[^\s,;]+)"""
+)
+_OPCION_CREDENCIAL = re.compile(
+    r"""(?i)(--?(?:api[_-]?key|access[_-]?token|password|passwd|secret|token)\s+)"""
+    r"""(?:"[^"]*"|'[^']*'|[^\s,;]+)"""
+)
+_BEARER = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+")
 
 
 def _limpiar() -> None:
@@ -98,6 +109,36 @@ def registrar_paso(pid: str | None, texto: str, estado: str = "listo", detalle: 
     return emitir("etapa", texto, estado=estado, detalle=detalle, pid=pid)
 
 
+def registrar_actividad(
+    categoria: str,
+    texto: str,
+    *,
+    recurso: str = "",
+    detalle: str = "",
+    estado: str = "listo",
+    pid: str | None = None,
+) -> int:
+    """Publica una acción observada sin guardar contenido de archivos ni secretos."""
+    return emitir(
+        "actividad",
+        redactar_detalle(texto)[:160],
+        estado=estado,
+        detalle=redactar_detalle(detalle),
+        categoria=str(categoria or "")[:48],
+        recurso=redactar_detalle(recurso)[:500],
+        pid=pid,
+    )
+
+
+def redactar_detalle(texto: Any) -> str:
+    """Redacta credenciales comunes antes de conservar texto en el historial."""
+    detalle = str(texto or "")
+    detalle = _BEARER.sub("Bearer [REDACTADO]", detalle)
+    detalle = _CREDENCIAL.sub(r"\1[REDACTADO]", detalle)
+    detalle = _OPCION_CREDENCIAL.sub(r"\1[REDACTADO]", detalle)
+    return detalle[:4000]
+
+
 def marcar_respondida(pid: str | None = None) -> None:
     pid = pid or _ACTUAL.get()
     with _LOCK:
@@ -173,20 +214,34 @@ def obtener_pasos(pid: str | None = None) -> list[dict[str, Any]]:
         canal = _CANALES.get(pid)
         if canal is None:
             return []
+        pasos: list[dict[str, Any]] = []
         pasos_map: dict[str, dict[str, Any]] = {}
         for ev in canal["eventos"]:
-            if ev.get("tipo") == "etapa":
+            if ev.get("tipo") == "actividad":
+                pasos.append({
+                    "tipo": "actividad",
+                    "categoria": str(ev.get("categoria") or ""),
+                    "texto": str(ev.get("texto") or ""),
+                    "estado": str(ev.get("estado") or "listo"),
+                    "detalle": str(ev.get("detalle") or ""),
+                    "recurso": str(ev.get("recurso") or ""),
+                    "ms": ev.get("ms", 0),
+                })
+            elif ev.get("tipo") == "etapa":
                 k = str(ev.get("texto", "")).strip()
                 if not k:
                     continue
                 if k not in pasos_map:
-                    pasos_map[k] = {
+                    paso = {
+                        "tipo": "etapa",
                         "texto": k,
                         "estado": ev.get("estado", "en_curso"),
                         "detalle": ev.get("detalle", ""),
                         "t0_ms": ev.get("ms", 0),
                         "ms": ev.get("ms", 0),
                     }
+                    pasos_map[k] = paso
+                    pasos.append(paso)
                 else:
                     pasos_map[k]["estado"] = ev.get("estado", "listo")
                     if ev.get("detalle"):
@@ -198,7 +253,7 @@ def obtener_pasos(pid: str | None = None) -> list[dict[str, Any]]:
             p.pop("t0_ms", None)
             if p.get("estado") != "error":
                 p["estado"] = "listo"
-        return list(pasos_map.values())
+        return [paso.copy() for paso in pasos]
 
 
 def leer(pid: str, desde: int = 0) -> dict[str, Any]:

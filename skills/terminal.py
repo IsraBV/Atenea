@@ -38,7 +38,11 @@ def _paso_comando(comando: str) -> str:
 def _detalle_comando(comando: str, cwd: Path, resultado: str = "") -> str:
     texto = comando if len(comando) <= _LIMITE_DETALLE else comando[:_LIMITE_DETALLE] + "...[recortado]"
     detalle = f"$ {texto}\ncwd: {cwd}"
-    return f"{detalle}\n{resultado}" if resultado else detalle
+    if resultado:
+        detalle = f"{detalle}\n{resultado}"
+    from core import progreso
+
+    return progreso.redactar_detalle(detalle)
 
 
 def _ejecutar(comando: str, permisos: Any, timeout: int) -> str:
@@ -51,9 +55,19 @@ def _ejecutar(comando: str, permisos: Any, timeout: int) -> str:
 
     comando = permisos.validar_comando_terminal(comando)
     cwd = permisos.validar_cwd_terminal("")
-    paso = _paso_comando(comando)
+    comando_visible = progreso.redactar_detalle(comando)
+    paso = _paso_comando(comando_visible)
     pid = progreso.actual()
-    progreso.registrar_paso(pid, paso, "en_curso", _detalle_comando(comando, cwd))
+    detalle = _detalle_comando(comando_visible, cwd)
+    progreso.registrar_paso(pid, paso, "en_curso", detalle)
+    progreso.registrar_actividad(
+        "terminal",
+        "Ejecutando comando en terminal",
+        recurso=str(cwd),
+        detalle=detalle,
+        estado="en_curso",
+        pid=pid,
+    )
 
     try:
         resultado = subprocess.run(
@@ -71,6 +85,14 @@ def _ejecutar(comando: str, permisos: Any, timeout: int) -> str:
         progreso.registrar_paso(
             pid, paso, "error", _detalle_comando(comando, cwd, f"timeout de {timeout}s")
         )
+        progreso.registrar_actividad(
+            "terminal",
+            "Falló comando de terminal por tiempo de espera",
+            recurso=str(cwd),
+            detalle=_detalle_comando(comando, cwd, f"timeout de {timeout}s"),
+            estado="error",
+            pid=pid,
+        )
         raise PermissionDenied(
             f"el comando supero el limite de {timeout} segundos"
         ) from None
@@ -78,10 +100,27 @@ def _ejecutar(comando: str, permisos: Any, timeout: int) -> str:
         progreso.registrar_paso(
             pid, paso, "error", _detalle_comando(comando, cwd, f"error: {exc}"[:200])
         )
+        progreso.registrar_actividad(
+            "terminal",
+            "Falló comando de terminal",
+            recurso=str(cwd),
+            detalle=_detalle_comando(comando, cwd, f"error: {exc}"[:200]),
+            estado="error",
+            pid=pid,
+        )
         raise
 
+    resultado_texto = f"codigo {resultado.returncode}"
     progreso.registrar_paso(
-        pid, paso, "listo", _detalle_comando(comando, cwd, f"codigo {resultado.returncode}")
+        pid, paso, "listo", _detalle_comando(comando, cwd, resultado_texto)
+    )
+    progreso.registrar_actividad(
+        "terminal",
+        "Ejecutó comando de terminal",
+        recurso=str(cwd),
+        detalle=_detalle_comando(comando, cwd, resultado_texto),
+        estado="listo" if resultado.returncode == 0 else "error",
+        pid=pid,
     )
 
     partes = [f"Comando ejecutado en {cwd} (codigo {resultado.returncode})."]

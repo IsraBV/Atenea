@@ -68,6 +68,31 @@ def test_progreso_leer_canal_inexistente():
     assert progreso.leer("no-existe")["fin"] is True
 
 
+def test_actividad_verificable_se_conserva_en_pasos():
+    pid = progreso.iniciar("p-actividad")
+    try:
+        progreso.registrar_actividad(
+            "archivo_leido",
+            "Leyó archivo",
+            recurso="src/main.py",
+            detalle="solo ruta, sin contenido",
+        )
+
+        paso = progreso.obtener_pasos(pid)[0]
+
+        assert paso == {
+            "tipo": "actividad",
+            "categoria": "archivo_leido",
+            "texto": "Leyó archivo",
+            "estado": "listo",
+            "detalle": "solo ruta, sin contenido",
+            "recurso": "src/main.py",
+            "ms": paso["ms"],
+        }
+    finally:
+        progreso.finalizar(pid)
+
+
 def test_fuentes_solo_si_se_piden(monkeypatch):
     from skills import web_research as w
 
@@ -106,6 +131,72 @@ def test_obtener_pasos_y_chat_retorna_pasos(tmp_path):
     # Todos deben haber finalizado como listo
     for p in pasos:
         assert p["estado"] == "listo"
+
+
+def test_agente_publica_inicio_y_fin_del_analisis(tmp_path):
+    class CerebroAgente:
+        def decidir_paso_agente(self, _texto, **_kwargs):
+            return {"tipo": "respuesta", "respuesta": "Terminé el análisis."}
+
+    orq = Orquestador(
+        permisos=Permisos(Config(modo_estricto=False)),
+        auditoria=RegistroAuditoria(tmp_path / "agente.jsonl"),
+        cerebro=CerebroAgente(),
+        ejecutor=lambda *_args: "simulado",
+        origen="api",
+    )
+    pid = progreso.iniciar("p-agente-progreso")
+    try:
+        orq.ejecutar_agente(
+            "Hola",
+            max_pasos=1,
+            en_progreso=lambda etapa, estado, detalle: progreso.registrar_paso(
+                pid, etapa, estado, detalle
+            ),
+        )
+
+        etapas = [
+            evento
+            for evento in progreso.leer(pid)["eventos"]
+            if evento.get("texto") == "Analizando paso 1…"
+        ]
+        assert [evento["estado"] for evento in etapas] == [
+            "en_curso",
+            "listo",
+        ]
+    finally:
+        progreso.finalizar(pid)
+
+
+def test_escritura_de_archivo_publica_actividad_en_curso(tmp_path):
+    from core.permissions import Config, Permisos
+    from skills.files import escribir_texto
+
+    destino = tmp_path / "nuevo.txt"
+    pid = progreso.iniciar("p-escritura-progreso")
+    try:
+        escribir_texto(
+            destino,
+            "contenido",
+            Permisos(Config(modo_estricto=False, carpetas=[tmp_path])),
+        )
+
+        eventos = progreso.leer(pid)["eventos"]
+        etapas = [
+            evento
+            for evento in eventos
+            if evento.get("texto") == "Creando archivo"
+        ]
+        assert [evento["estado"] for evento in etapas] == ["en_curso", "listo"]
+        actividad = [
+            evento
+            for evento in eventos
+            if evento.get("tipo") == "actividad"
+            and evento.get("categoria") == "archivo_creado"
+        ]
+        assert actividad[-1]["recurso"] == str(destino)
+    finally:
+        progreso.finalizar(pid)
 
 
 def test_acuses_frases_amables():
