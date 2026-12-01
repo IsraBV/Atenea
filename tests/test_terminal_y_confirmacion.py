@@ -108,7 +108,13 @@ def test_comando_fallido_sigue_visible_en_el_thought(tmp_path, monkeypatch):
         progreso.finalizar(pid)
 
 
-def test_chat_guarda_comando_confirmado_en_el_historial(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "confirmacion",
+    ["si", "Vas hazlo", "Deberías poder hacerlo tú"],
+)
+def test_chat_guarda_comando_confirmado_en_el_historial(
+    tmp_path, monkeypatch, confirmacion
+):
     from fastapi.testclient import TestClient
 
     from api.local_server import crear_app
@@ -187,7 +193,7 @@ def test_chat_guarda_comando_confirmado_en_el_historial(tmp_path, monkeypatch):
 
     respuesta = cliente.post(
         "/chat",
-        json={"chat_id": chat_id, "texto": "si"},
+        json={"chat_id": chat_id, "texto": confirmacion},
         headers=headers,
     ).json()
 

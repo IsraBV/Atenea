@@ -18,7 +18,15 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QBuffer, QEvent, QIODevice, QMimeData, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QDragEnterEvent, QDropEvent, QGuiApplication, QImage, QKeyEvent, QPixmap, QShowEvent
+from PySide6.QtGui import (
+    QDragEnterEvent,
+    QDropEvent,
+    QGuiApplication,
+    QImage,
+    QKeyEvent,
+    QPixmap,
+    QShowEvent,
+)
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
@@ -59,6 +67,7 @@ from app.ui.theme import (
     WARNING,
 )
 from app.ui.widgets import ConfirmModal, PuenteHilos
+from core.adjuntos_chat import MAX_ADJUNTO_CHAT_BYTES
 
 _EXT_IMAGEN = (".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp")
 _EXT_TEXTO = {
@@ -2207,7 +2216,14 @@ class VistaChat(QWidget):
                 nombre = str(adj.get("nombre") or "archivo")
                 contenido = str(adj.get("texto") or "")[:120_000]
                 if contenido:
-                    partes.append(f"### Archivo {idx}: {nombre}\n{contenido}")
+                    tipo_informe = (
+                        " · análisis estático"
+                        if adj.get("analisis_estatico")
+                        else ""
+                    )
+                    partes.append(
+                        f"### Archivo {idx}: {nombre}{tipo_informe}\n{contenido}"
+                    )
                 else:
                     partes.append(
                         f"### Archivo adjunto: {nombre} (contenido no extraído)"
@@ -2217,6 +2233,7 @@ class VistaChat(QWidget):
                     "formato": str(adj.get("formato") or ""),
                     "tamano": int(adj.get("tamano") or 0),
                     "paginas": adj.get("paginas"),
+                    "analisis_estatico": bool(adj.get("analisis_estatico")),
                 })
 
         texto = "\n\n".join(partes)
@@ -2827,6 +2844,11 @@ class VistaChat(QWidget):
                 p = Path(ruta)
                 extension = p.suffix.lower()
                 tamano = p.stat().st_size
+                if tamano > MAX_ADJUNTO_CHAT_BYTES:
+                    limite_mib = MAX_ADJUNTO_CHAT_BYTES // (1024 * 1024)
+                    raise ValueError(
+                        f"el adjunto supera el límite de {limite_mib} MiB"
+                    )
                 if extension in _EXT_TEXTO and tamano < 10_000_000:
                     datos = p.read_bytes()
                     adj = {
@@ -2847,6 +2869,9 @@ class VistaChat(QWidget):
                         "tamano": int(extraido.get("tamano") or tamano),
                         "paginas": extraido.get("paginas"),
                         "texto": str(extraido.get("texto") or ""),
+                        "analisis_estatico": bool(
+                            extraido.get("analisis_estatico")
+                        ),
                     }
                 self._puente.publicar(self._anadir_adjunto, adj)
             except Exception as exc:

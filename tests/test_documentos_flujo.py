@@ -54,9 +54,13 @@ def test_crear_multiples_documentos_fisicos(tmp_path: Path) -> None:
     assert (tmp_path / "Doc2.docx").is_file()
 
 
-def test_endpoint_chat_archivos_extraer_sin_limites(tmp_path: Path) -> None:
+def test_endpoint_chat_archivos_extraer_y_analizar_binario(
+    monkeypatch,
+) -> None:
     from fastapi.testclient import TestClient
+
     from api.local_server import crear_app
+    from skills import ingenieria_inversa
 
     token = "token-test"
     app = crear_app(token=token)
@@ -72,7 +76,8 @@ def test_endpoint_chat_archivos_extraer_sin_limites(tmp_path: Path) -> None:
     assert r1.json()["nombre"] == "script.py"
     assert "def suma" in r1.json()["texto"]
 
-    # Archivo de gran tamaño (> 2 MB) sin rechazo por 413
+    # Archivos de texto mayores que el límite del extractor de documentos
+    # siguen permitidos mientras no excedan el límite del chat.
     grande = b"Texto largo de prueba..." * 100000
     r2 = client.post(
         "/chat/archivos/extraer",
@@ -82,17 +87,95 @@ def test_endpoint_chat_archivos_extraer_sin_limites(tmp_path: Path) -> None:
     assert r2.status_code == 200
     assert r2.json()["tamano"] == len(grande)
 
-    # El análisis recibe el contenido; la UI debe mantenerlo fuera de la burbuja.
+    muestra = b"MZ\x90\x00This program cannot run in DOS mode."
+    observaciones: dict[str, object] = {}
+
+    def analizar(ruta, *, escanear_defender):
+        archivo = Path(ruta)
+        observaciones["contenido"] = archivo.read_bytes()
+        observaciones["escanear_defender"] = escanear_defender
+        return {
+            "exito": True,
+            "nombre": archivo.name,
+            "resumen": "Atenea · análisis estático: muestra.exe",
+            "pe": {
+                "es_pe": True,
+                "arquitectura": "x64",
+                "plataforma": "Windows",
+                "entrypoint_rva": 4096,
+                "secciones": [{"nombre": ".text"}],
+                "imports": {"kernel32.dll": ["CreateFileW"]},
+                "imports_sensibles": {},
+                "firmado": False,
+                "tls_callbacks_presentes": False,
+                "debug": {"pdb": ""},
+            },
+            "indicadores": {},
+        }
+
+    def desensamblar(ruta, *, max_instrucciones):
+        observaciones["limite_instrucciones"] = max_instrucciones
+        return {
+            "exito": True,
+            "rva_inicio": 4096,
+            "cantidad_instrucciones": 1,
+            "instrucciones": [{
+                "direccion": "0x140001000",
+                "bytes": "90",
+                "mnemonico": "nop",
+                "operandos": "",
+            }],
+        }
+
+    monkeypatch.setattr(ingenieria_inversa, "analizar_binario", analizar)
+    monkeypatch.setattr(ingenieria_inversa, "desensamblar_pe", desensamblar)
     r3 = client.post(
         "/chat/archivos/extraer",
         files={
             "archivo": (
                 "game_scarlett_master.exe",
-                b"MZ\x90\x00This program cannot run in DOS mode.",
+                muestra,
                 "application/octet-stream",
             )
         },
         headers={"X-Atenea-Token": token},
     )
     assert r3.status_code == 200
-    assert r3.json()["texto"].startswith("MZ")
+    resultado = r3.json()
+    assert resultado["analisis_estatico"] is True
+    assert "game_scarlett_master.exe" in resultado["texto"]
+    assert "Desensamblado estático" in resultado["texto"]
+    assert "nop" in resultado["texto"]
+    assert "no se ejecutó" in resultado["texto"].lower()
+    assert "MZ\x90" not in resultado["texto"]
+    assert "This program cannot run in DOS mode" not in resultado["texto"]
+    assert observaciones == {
+        "contenido": muestra,
+        "escanear_defender": False,
+        "limite_instrucciones": 32,
+    }
+
+
+def test_endpoint_chat_archivo_rechaza_tamano_sobre_limite(monkeypatch) -> None:
+    from fastapi.testclient import TestClient
+
+    from api import local_server
+
+    limite_prueba = 1024 * 1024
+    monkeypatch.setattr(local_server, "MAX_ADJUNTO_CHAT_BYTES", limite_prueba)
+    cliente = TestClient(local_server.crear_app(token="token-limite"))
+
+    respuesta = cliente.post(
+        "/chat/archivos/extraer",
+        files={
+            "archivo": (
+                "muestra.exe",
+                b"0" * (limite_prueba + 1),
+                "application/octet-stream",
+            )
+        },
+        headers={"X-Atenea-Token": "token-limite"},
+    )
+
+    assert respuesta.status_code == 413
+    assert "supera el límite" in respuesta.json()["detail"]

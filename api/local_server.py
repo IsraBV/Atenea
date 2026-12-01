@@ -40,6 +40,7 @@ except Exception:
 from brain.documentos import EXTENSIONES, LIMITE_ARCHIVO_BYTES, extraer_texto
 from core import config_panel, evidencia_visual, progreso, visual_grounding
 from core.ack import acuse_para
+from core.adjuntos_chat import MAX_ADJUNTO_CHAT_BYTES, generar_informe_estatico
 from core.orchestrator import AccionInexistente, Orquestador, ParametrosInvalidos
 from core.permissions import DIR_CONFIG, PermissionDenied, cargar_config
 from skills import spotify as spotify_skill
@@ -166,6 +167,26 @@ def _formatear_propuesta_terminal(
         "No ejecutado; permiso pendiente."
     )
     return mensaje, cwd, detalle
+
+
+def _es_confirmacion_pendiente(texto: str) -> bool:
+    frase = re.sub(r"[^\w\s]+", " ", str(texto or ""), flags=re.UNICODE)
+    frase = re.sub(r"\s+", " ", frase).strip()
+    return frase in {
+        "si",
+        "confirmo",
+        "adelante",
+        "hazlo",
+        "dale",
+        "claro",
+        "ok",
+        "vale",
+        "va hazlo",
+        "vas hazlo",
+        "si hazlo",
+        "hazlo tu",
+        "deberias poder hacerlo tu",
+    }
 
 
 class PeticionSpotify(BaseModel):
@@ -1000,18 +1021,25 @@ def crear_app(
         archivo: UploadFile | None = None,
         file: UploadFile | None = None,
     ) -> dict[str, Any]:
-        """Extracción universal para el chat: sin límite de tipo ni tamaño."""
+        """Extrae texto o genera un informe estático para adjuntos binarios."""
         subido = archivo or file
         if not subido:
             raise HTTPException(status_code=400, detail="archivo no proporcionado")
         nombre = str(subido.filename or "archivo.txt")
         extension = Path(nombre).suffix.lower()
 
-        contenido_bytes = await subido.read()
+        contenido_bytes = await subido.read(MAX_ADJUNTO_CHAT_BYTES + 1)
         tamano = len(contenido_bytes)
+        if tamano > MAX_ADJUNTO_CHAT_BYTES:
+            limite_mib = MAX_ADJUNTO_CHAT_BYTES // (1024 * 1024)
+            raise HTTPException(
+                status_code=413,
+                detail=f"El adjunto supera el límite de {limite_mib} MiB.",
+            )
         texto_extraido = ""
         paginas = None
         formato = extension.lstrip(".") or "txt"
+        analisis_estatico = False
 
         if extension == ".pdf":
             try:
@@ -1055,9 +1083,13 @@ def crear_app(
                     texto_extraido = f"[Archivo binario {nombre} ({tamano} bytes)]"
         else:
             try:
-                texto_extraido = contenido_bytes.decode("utf-8")
-            except UnicodeDecodeError:
-                texto_extraido = contenido_bytes.decode("latin-1", errors="replace")
+                texto_extraido = generar_informe_estatico(nombre, contenido_bytes)
+            except (OSError, RuntimeError, ValueError) as exc:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"No se pudo analizar estáticamente {nombre}: {exc}",
+                ) from exc
+            analisis_estatico = True
 
         return {
             "ok": True,
@@ -1065,6 +1097,7 @@ def crear_app(
             "formato": formato,
             "tamano": tamano,
             "paginas": paginas,
+            "analisis_estatico": analisis_estatico,
             "texto": texto_extraido,
         }
 
@@ -2335,9 +2368,7 @@ def crear_app(
             ),
             None,
         )
-        confirma_pendiente = texto_normalizado.strip(".!¡¿ ") in {
-            "si", "confirmo", "adelante", "hazlo", "dale", "claro", "ok", "vale",
-        }
+        confirma_pendiente = _es_confirmacion_pendiente(texto_normalizado)
         cancela_pendiente = bool(
             re.match(r"^\s*(?:no|cancela(?:lo)?|mejor\s+no|dejalo|detenlo)\b", texto_normalizado)
         )
@@ -2443,10 +2474,13 @@ def crear_app(
             and reparacion_anterior.get("chat_id") == chat_id
             else ""
         )
-        es_afirmacion = texto_normalizado.strip(".!¡¿ ") in {
-            "si", "confirmo", "adelante", "hazlo", "dale", "claro", "ok", "vale",
-            "s", "yes", "y",
-        }
+        frase_afirmativa = re.sub(
+            r"[^\w\s]+", " ", texto_normalizado, flags=re.UNICODE
+        )
+        frase_afirmativa = re.sub(r"\s+", " ", frase_afirmativa).strip()
+        es_afirmacion = _es_confirmacion_pendiente(
+            texto_normalizado
+        ) or frase_afirmativa in {"s", "yes", "y"}
         if (
             plan_id_anterior
             and (es_afirmacion or cancela_pendiente)

@@ -43,7 +43,10 @@ _DESCRIPCIONES: dict[str, str] = {
     "guardar_aprendizaje_programacion": "Guarda un resumen técnico con al menos dos fuentes HTTPS como borrador persistente. No instala ni ejecuta código; requiere permiso y queda sin verificar hasta pasar pruebas en el proyecto vinculado.",
     "verificar_aprendizaje_programacion": "Promueve un aprendizaje a reutilizable únicamente si tiene dos fuentes y un run_id exitoso de pruebas del mismo proyecto; requiere confirmación estricta.",
     "investigar_programacion": "Busca documentación y referencias técnicas en la web (requiere internet habilitado); devuelve URLs HTTPS y fragmentos, no ejecuta código ni trata los resultados como verificados.",
-    "listar_archivos": "Lista archivos y carpetas en un directorio permitido del usuario.",
+    "listar_archivos": (
+        "Lista archivos y carpetas en un directorio permitido del usuario. "
+        "Úsala en vez de pedir la salida de ls/dir o abrir la terminal para listar."
+    ),
     "leer_archivo": "Lee el contenido de un archivo de texto permitido del usuario.",
     "crear_documento": "Crea un documento o archivo nuevo con texto/contenido.",
     "editar_archivo": "Edita o agrega contenido en un archivo permitido del usuario.",
@@ -80,13 +83,20 @@ _DESCRIPCIONES: dict[str, str] = {
         "desensamblar un PE, usa accion='desensamblar_binario', objetivo con su ruta, "
         "rva_inicio opcional y max_instrucciones opcional. También audita la portabilidad "
         "de un proyecto fuente propio/autorizado con accion='auditar_proyecto_portabilidad' "
-        "y autorizacion_confirmada=true. No extrae ni descifra recursos."
+        "y autorizacion_confirmada=true. No extrae ni descifra recursos. Si el usuario "
+        "adjuntó un binario al chat, usa el informe estático que acompaña el adjunto; "
+        "no solicites que pegue bytes ni la salida de un comando."
     ),
     "convertir_documentos": "Convierte documentos entre formatos (PDF, DOCX, TXT, MD, etc.).",
     "mcp_listar_herramientas": "Lista herramientas disponibles en servidores MCP configurados.",
     "mcp_ejecutar_herramienta": "Ejecuta una herramienta específica de un servidor MCP.",
     "instalar_software": "Instala un programa permitido con winget (N3).",
-    "ejecutar_terminal": "Ejecuta un comando permitido en terminal (N3).",
+    "ejecutar_terminal": (
+        "Ejecuta un comando permitido en terminal (N3, con confirmación). No la uses "
+        "para listar carpetas o leer archivos si existe una skill de solo lectura; "
+        "nunca afirmes que un comando terminó sin recibir su salida. En Windows, "
+        "el shell predeterminado es cmd.exe: usa `dir /a`, no `ls -la`."
+    ),
     "instalar_paquete": "Instala un paquete Python permitido (N3).",
     "configurar_confirmacion": "Cambia el modo de confirmación temporal (N3).",
     "inspeccionar_skill": "Inspecciona un repositorio/URL de skill ANTES de instalarla: revisa dependencias, compatibilidad, adaptaciones necesarias y si falta algún visor/capacidad en la app de Atenea.",

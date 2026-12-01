@@ -9,6 +9,12 @@ Directorio de trabajo: `C:\Users\ifgom\Desktop\Atenea\Atenea`
   panel permite cambiar se guardan en `config/qwen.local.toml`, ignorado por Git.
   `config/settings.toml` conserva la configuración base; el override local se
   aplica al arrancar y al guardar cambios del perfil.
+- **Adjuntos binarios y terminal (2026-12-01):** el chat genera un informe
+  estático para archivos no textuales, incluidos PE, y no envía bytes binarios
+  como texto al modelo. El análisis tiene un límite de 128 MiB, incluye un
+  desensamblado PE acotado y nunca ejecuta el objetivo. Para listar carpetas se
+  debe usar `listar_archivos`; las confirmaciones de comandos aceptan frases
+  naturales como «va, hazlo».
 - **Chats por proyecto (2026-11-30):** en la app nativa, la pestaña **Chats**
   lista únicamente conversaciones sin proyecto. La pestaña **Proyectos**
   muestra cada proyecto como carpeta desplegable con sus chats anidados; permite

@@ -202,6 +202,20 @@ def test_analizar_pe_minimo(tmp_path: Path):
     assert pe["apto_windows"] is True
 
 
+def test_informe_adjunto_analiza_pe_sin_ejecutarlo():
+    from core.adjuntos_chat import generar_informe_estatico
+
+    datos = bytearray(_pe_minimo())
+    datos[0x200:0x202] = b"\x90\xc3"
+
+    informe = generar_informe_estatico("muestra.exe", bytes(datos))
+
+    assert "Archivo: muestra.exe" in informe
+    assert "Detalles PE acotados" in informe
+    assert "no se ejecutó ni se cargó como código" in informe.lower()
+    assert "MZ\x00" not in informe
+
+
 def test_analizar_pe_basura_no_revienta(tmp_path: Path):
     ruta = tmp_path / "basura.exe"
     ruta.write_bytes(b"MZ" + b"\x00" * 10)

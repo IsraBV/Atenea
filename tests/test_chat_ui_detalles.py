@@ -199,7 +199,11 @@ def test_adjuntar_exe_pasa_contenido_al_analisis_sin_mostrarlo(app_qt, tmp_path)
 
         def extraer_archivo(self, nombre, datos):
             self.extraidos.append((nombre, datos))
-            return {"nombre": nombre, "texto": datos.decode("latin-1")}
+            return {
+                "nombre": nombre,
+                "texto": "Informe de análisis estático: PE x64",
+                "analisis_estatico": True,
+            }
 
     vista = _vista_prueba()
     api = _Api()
@@ -212,7 +216,8 @@ def test_adjuntar_exe_pasa_contenido_al_analisis_sin_mostrarlo(app_qt, tmp_path)
 
         assert api.extraidos == [(archivo.name, archivo.read_bytes())]
         assert vista._adjuntos[0]["nombre"] == archivo.name
-        assert vista._adjuntos[0]["texto"].startswith("MZ")
+        assert vista._adjuntos[0]["texto"].startswith("Informe de análisis estático")
+        assert vista._adjuntos[0]["analisis_estatico"] is True
     finally:
         _cerrar(vista)
 
