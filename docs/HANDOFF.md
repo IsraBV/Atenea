@@ -46,16 +46,13 @@ Directorio de trabajo: `C:\Users\ifgom\Desktop\Atenea\Atenea`
   aprender del uso real sin tocar el benchmark. Aún **no hay datos curados**,
   por lo que v3.3 no se ha entrenado ni promovido; H4 v3.2 sigue operativo. Ver
   la sección específica más abajo.
-- **Arranque y panel (2026-11-19, D22):** `scripts/configurar_atenea.ps1` se
+- **Arranque nativo (2026-11-19, D22; ajustado 2026-11-30):** `scripts/configurar_atenea.ps1` se
   ejecuta una vez, crea la clave en `%LOCALAPPDATA%\Atenea\token.txt` con ACL
   del usuario y deja `Atenea.lnk` en el escritorio. Ese icono ejecuta
   `scripts/iniciar_atenea.ps1`, que levanta la FastAPI oculta si el puerto 8765
-  no responde y abre Edge/Chrome con `--app=` (ventana propia, sin pestañas ni
-  barra de direcciones). La clave y la preferencia de cierre se recuerdan en
-  `localStorage`. Por defecto la X deja la API en segundo plano; «Cerrar Atenea
-  definitivamente» llama a `POST /servidor/salir`. El panel ya no dice «panel
-  local» y la configuración está dividida en vistas: Permisos, Apps, Spotify y
-  Arranque y cierre.
+  no responde y abre la interfaz nativa. La clave se guarda localmente y la
+  app la usa automáticamente. Por defecto la X deja la API en segundo plano;
+  «Cerrar Atenea definitivamente» llama a `POST /servidor/salir`.
 - **Barra de tareas y rótulos claros (2026-11-19, D23):** el icono fijado
   apuntaba a `powershell.exe` y la ventana la abría `msedge.exe`; Windows los
   agrupaba por separado y dibujaba la rayita azul en un botón distinto al que

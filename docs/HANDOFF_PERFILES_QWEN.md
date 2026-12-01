@@ -967,9 +967,10 @@ Causas corregidas, todas locales y sin tocar pesos ni `mmproj`:
 
 ### 9.21 Ventana principal nativa (sin Edge WebView2)
 - Israel pidió una ventana nativa "super bien optimizada" y, después, recuperar
-  **todas** las funciones del panel web. Se crea `app\native_ui.py` con Tkinter:
-  el panel web se conserva como respaldo en `http://127.0.0.1:8765/panel`, pero
-  Atenea abre la ventana nativa y ya no arranca `msedgewebview2.exe`.
+  **todas** las funciones del panel web. Se creó `app\native_ui.py` con Tkinter;
+  en esa etapa el panel web se conservó como respaldo. El panel web fue retirado
+  el 30/11/2026 por decisión del usuario; Atenea utiliza ahora solo la interfaz
+  nativa y ya no arranca `msedgewebview2.exe`.
 - `app\desktop_app.py` ya no importa pywebview: usa `VentanaAtenea(token, ...)`
   y mantiene bandeja, single-instance, mutex, overlay y apagado limpio. La X
   respeta `minimizar_al_cerrar`; el botón «Salir» sale de verdad.
@@ -980,8 +981,9 @@ Causas corregidas, todas locales y sin tocar pesos ni `mmproj`:
   correctas, y texto del chat mostrado sin reescribir (El backend ya normaliza
   copias para TTS).
 
-### 9.22 Inventario de paridad del panel web → ventana nativa
-Fuente: `api\panel\index.html` (7597 líneas) y `sw.js`. Leyenda: ✅ recuperada ·
+### 9.22 Inventario histórico de paridad del panel web → ventana nativa
+El panel web fue retirado el 30/11/2026; este inventario conserva su estado histórico.
+Fuente histórica: `api\panel\index.html` (7597 líneas) y `sw.js`. Leyenda: ✅ recuperada ·
 🔄 en curso · ⬜ pendiente · ⚠️ visible en el panel pero sin cablear en el original.
 
 **Arranque y acceso**

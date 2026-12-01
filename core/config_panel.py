@@ -693,54 +693,95 @@ def _normalizar_valor_llm(clave: str, valor: Any, defecto: Any) -> Any:
 
 
 def leer_llm(dir_config: Path | None = None) -> dict[str, Any]:
-    """Lee la configuración de [llm_local] de settings.toml."""
+    """Lee [llm_local] y aplica los ajustes privados de qwen.local.toml."""
     base = Path(dir_config) if dir_config is not None else DIR_CONFIG
     ruta = base / "settings.toml"
     resultado = dict(_LLM_DEFAULTS)
-    if not ruta.exists():
-        return resultado
-    try:
-        with ruta.open("rb") as fh:
-            datos = tomllib.load(fh)
-        llm = datos.get("llm_local", {})
-        if isinstance(llm, dict):
-            for k, defecto in _LLM_DEFAULTS.items():
-                if k in llm:
-                    val = llm[k]
-                    if isinstance(defecto, bool):
-                        resultado[k] = bool(val)
-                    elif isinstance(defecto, int) and not isinstance(defecto, bool):
-                        resultado[k] = int(val)
-                    elif isinstance(defecto, float):
-                        resultado[k] = float(val)
-                    elif isinstance(defecto, str):
-                        resultado[k] = str(val)
-    except Exception:
-        pass
+    if ruta.exists():
+        try:
+            with ruta.open("rb") as fh:
+                datos = tomllib.load(fh)
+            llm = datos.get("llm_local", {})
+            if isinstance(llm, dict):
+                for k, defecto in _LLM_DEFAULTS.items():
+                    if k in llm:
+                        val = llm[k]
+                        if isinstance(defecto, bool):
+                            resultado[k] = bool(val)
+                        elif isinstance(defecto, int) and not isinstance(defecto, bool):
+                            resultado[k] = int(val)
+                        elif isinstance(defecto, float):
+                            resultado[k] = float(val)
+                        elif isinstance(defecto, str):
+                            resultado[k] = str(val)
+        except (OSError, tomllib.TOMLDecodeError, TypeError, ValueError):
+            pass
+    resultado.update(leer_overrides_llm(base))
     return resultado
 
 
-def guardar_llm(valores: dict[str, Any], dir_config: Path | None = None) -> dict[str, Any]:
-    """Guarda valores en [llm_local] de settings.toml."""
+def leer_overrides_llm(dir_config: Path | None = None) -> dict[str, Any]:
+    """Lee y valida los ajustes locales de Qwen, separados del TOML versionado."""
     base = Path(dir_config) if dir_config is not None else DIR_CONFIG
-    actual = leer_llm(base)
+    ruta = base / "qwen.local.toml"
+    if not ruta.exists():
+        return {}
+    try:
+        with ruta.open("rb") as fh:
+            datos = tomllib.load(fh)
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise ConfigInvalida(
+            f"no se pudo leer la configuración local de Qwen: {exc}"
+        ) from exc
+
+    llm = datos.get("llm_local", {})
+    if not isinstance(llm, dict):
+        raise ConfigInvalida(
+            "la configuración local de Qwen debe tener una tabla [llm_local]"
+        )
+
+    valores: dict[str, Any] = {}
+    for clave, valor in llm.items():
+        defecto = _LLM_DEFAULTS.get(clave)
+        if defecto is None:
+            continue
+        try:
+            valores[clave] = _normalizar_valor_llm(clave, valor, defecto)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ConfigInvalida(
+                f"valor inválido para llm_local.{clave} en qwen.local.toml"
+            ) from exc
+    return valores
+
+
+def _literal_toml_llm(valor: Any) -> str:
+    if isinstance(valor, bool):
+        return str(valor).lower()
+    if isinstance(valor, (int, float)):
+        return str(valor)
+    return json.dumps(str(valor), ensure_ascii=False)
+
+
+def guardar_llm(valores: dict[str, Any], dir_config: Path | None = None) -> dict[str, Any]:
+    """Guarda los ajustes editables de Qwen en qwen.local.toml, ignorado por Git."""
+    base = Path(dir_config) if dir_config is not None else DIR_CONFIG
+    local = leer_overrides_llm(base)
     for k, defecto in _LLM_DEFAULTS.items():
         if k not in valores:
             continue
         try:
-            norm = _normalizar_valor_llm(k, valores[k], defecto)
-            if isinstance(defecto, bool):
-                actual[k] = bool(norm)
-                actualizar_bool("llm_local", k, actual[k], base)
-            elif isinstance(defecto, int) and not isinstance(defecto, bool):
-                actual[k] = int(norm)
-                actualizar_int("llm_local", k, actual[k], base)
-            elif isinstance(defecto, float):
-                actual[k] = float(norm)
-                actualizar_float("llm_local", k, actual[k], base)
-            elif isinstance(defecto, str):
-                actual[k] = str(norm)
-                actualizar_str("llm_local", k, actual[k], base)
-        except Exception:
-            pass
+            local[k] = _normalizar_valor_llm(k, valores[k], defecto)
+        except (TypeError, ValueError, OverflowError):
+            continue
+    if local:
+        base.mkdir(parents=True, exist_ok=True)
+        lineas = ["[llm_local]"]
+        lineas.extend(
+            f"{clave} = {_literal_toml_llm(local[clave])}"
+            for clave in _LLM_DEFAULTS
+            if clave in local
+        )
+        contenido = "\n".join(lineas) + "\n"
+        tomllib.loads(contenido)
+        _escribir_atomico(base / "qwen.local.toml", contenido)
     return leer_llm(base)

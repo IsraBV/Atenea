@@ -7,6 +7,7 @@ orquestador ni los permisos.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from typing import Any
 
 from core.schemas import Propuesta
 
@@ -17,8 +18,11 @@ class Brain(ABC):
     nombre: str = "base"
 
     @abstractmethod
-    def interpretar(self, texto: str) -> Propuesta:
+    def interpretar(self, texto: str, contexto: dict[str, Any] | None = None) -> Propuesta:
         """Convierte texto libre en una propuesta de accion.
+
+        ``contexto`` puede traer la carpeta del proyecto activo para resolver
+        rutas relativas. Los cerebros que no lo usan pueden ignorarlo.
 
         Debe devolver siempre una Propuesta valida. Si no entiende el texto,
         devuelve ``Propuesta(accion="desconocido")`` en lugar de inventar.

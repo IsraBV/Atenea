@@ -7,12 +7,14 @@ import time
 from typing import Any, Callable
 
 from PySide6.QtCore import (
+    QCoreApplication,
     QEasingCurve,
     QPoint,
     QPointF,
     QPropertyAnimation,
     QRectF,
     Qt,
+    QThread,
     QTimer,
 )
 from PySide6.QtGui import (
@@ -75,20 +77,32 @@ class OndaVozQt(QWidget):
         self._timer.timeout.connect(self.update)
 
     def set_estado(self, activa: bool, grabando: bool = False) -> None:
-        self._activa = bool(activa)
-        self._grabando = bool(grabando)
+        a, g = bool(activa), bool(grabando)
+        if a == self._activa and g == self._grabando:
+            return
+        self._activa = a
+        self._grabando = g
         self._evaluar_timer()
         self.update()
 
     def set_modo_juego(self, activo: bool) -> None:
-        self._modo_juego = bool(activo)
+        m = bool(activo)
+        if m == self._modo_juego:
+            return
+        self._modo_juego = m
         self._evaluar_timer()
 
     def _evaluar_timer(self) -> None:
         correr = self.isVisible() and not self._modo_juego
-        if correr and not self._timer.isActive():
-            self._timer.start()
-        elif not correr and self._timer.isActive():
+        if correr:
+            # En reposo bajar a ~8 FPS para no saturar UpdateLayeredWindow en Windows;
+            # al hablar/grabar subir a ~30 FPS fluidos.
+            intervalo = 33 if (self._activa or self._grabando) else 125
+            if self._timer.interval() != intervalo:
+                self._timer.setInterval(intervalo)
+            if not self._timer.isActive():
+                self._timer.start()
+        elif self._timer.isActive():
             self._timer.stop()
 
     def showEvent(self, event) -> None:
@@ -140,6 +154,14 @@ class RootQtAdapter:
         self._puente = PuenteHilos()
 
     def after(self, ms: int, fn: Callable[[], None]) -> None:
+        app = QCoreApplication.instance()
+        if app is not None and QThread.currentThread() == app.thread():
+            if ms <= 0:
+                QTimer.singleShot(0, fn)
+            else:
+                QTimer.singleShot(int(ms), fn)
+            return
+
         def programar() -> None:
             if ms <= 0:
                 try:
@@ -241,8 +263,8 @@ class DockOverlayQt(QWidget):
         main_row.setContentsMargins(8, 3, 8, 3)
         main_row.setSpacing(8)
 
-        # Brand Pill interactiva: clic en orbe saca/oculta esfera flotante;
-        # clic en ATENEA trae al frente la ventana nativa principal o acopla el orbe.
+        # Brand Pill interactiva: texto ATENEA + esfera. Clic en el texto abre
+        # la app; clic en el orbe saca/oculta la esfera flotante.
         self.brand_btn = QFrame()
         self.brand_btn.setObjectName("DockBrandPill")
         self.brand_btn.setStyleSheet(
@@ -250,22 +272,15 @@ class DockOverlayQt(QWidget):
             f"QFrame#DockBrandPill:hover {{ border-color: {CYAN}; }}"
         )
         bp_lay = QHBoxLayout(self.brand_btn)
-        bp_lay.setContentsMargins(6, 3, 10, 3)
-        bp_lay.setSpacing(6)
+        bp_lay.setContentsMargins(6, 3, 6, 3)
+        bp_lay.setSpacing(0)
+
         self.orbe = AteneaOrbWidget(26, interactivo=True, mostrar_particulas=False)
         self.orbe.set_emocion("serena")
         self.orbe.setToolTip("Click: sacar esfera flotante · Clic derecho: cambiar color")
         self.orbe.clicked.connect(self._al_clic_orbe_dock)
         self.orbe.color_cambiado.connect(self._al_cambiar_color_orbe_dock)
-        self.lbl_brand = QLabel("ATENEA")
-        self.lbl_brand.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.lbl_brand.setToolTip("Click: abrir ventana principal de Atenea")
-        self.lbl_brand.setStyleSheet(
-            f"color: {TEXT_PRIMARY}; font-size: 10.5px; font-weight: 800; letter-spacing: 1.6px; border: none; background: transparent;"
-        )
-        self.lbl_brand.mouseReleaseEvent = self._al_clic_brand_label
         bp_lay.addWidget(self.orbe)
-        bp_lay.addWidget(self.lbl_brand)
         main_row.addWidget(self.brand_btn)
 
         # Pill de perfil
@@ -522,18 +537,22 @@ class DockOverlayQt(QWidget):
                 f"QFrame#DockBrandPill {{ background-color: {BG_ELEVATED}; border: 1px solid {BORDER_HOVER}; border-radius: 13px; }}"
                 f"QFrame#DockBrandPill:hover {{ border-color: {CYAN}; }}"
             )
-            self.lbl_brand.setToolTip("Click: abrir ventana principal de Atenea")
+            self.brand_btn.setToolTip("Click: sacar esfera flotante · Clic derecho: cambiar color")
         else:
             self.brand_btn.setStyleSheet(
                 f"QFrame#DockBrandPill {{ background-color: rgba(18, 14, 32, 160); border: 1.5px dashed {CYAN}; border-radius: 13px; }}"
                 f"QFrame#DockBrandPill:hover {{ background-color: rgba(26, 20, 48, 200); border-color: {ACCENT_BRIGHT}; }}"
             )
-            self.lbl_brand.setToolTip("Click: acoplar esfera de vuelta al dock")
+            self.brand_btn.setToolTip("Click: acoplar esfera de vuelta al dock")
 
     def resaltar_socket_magnetico(self, resaltar: bool) -> None:
         if self._orbe_acoplado:
             return
-        if resaltar:
+        res = bool(resaltar)
+        if getattr(self, "_socket_resaltado", None) == res:
+            return
+        self._socket_resaltado = res
+        if res:
             self.brand_btn.setStyleSheet(
                 f"QFrame#DockBrandPill {{ background-color: rgba(34, 211, 238, 0.25); border: 2px solid {CYAN}; border-radius: 13px; }}"
             )
@@ -546,6 +565,10 @@ class DockOverlayQt(QWidget):
         if self._esfera_flotante_ref is not None:
             self._esfera_flotante_ref.animar_desacople_desde_dock(self.posicion_socket_global())
 
+    def _al_clic_brand_label(self, _evento: Any = None) -> None:
+        if self._al_abrir_app is not None:
+            self._al_abrir_app()
+
     def _al_clic_orbe_dock(self) -> None:
         if self._esfera_flotante_ref is not None and self._esfera_flotante_ref.isVisible():
             self._esfera_flotante_ref.animar_acople_a_dock()
@@ -553,14 +576,6 @@ class DockOverlayQt(QWidget):
             self._al_toggle_esfera()
         else:
             self.animar_desacople_esfera()
-
-    def _al_clic_brand_label(self, event: Any) -> None:
-        if event.button() != Qt.MouseButton.LeftButton:
-            return
-        if not self._orbe_acoplado and self._esfera_flotante_ref is not None:
-            self._esfera_flotante_ref.animar_acople_a_dock()
-        elif self._al_abrir_app is not None:
-            self._al_abrir_app()
 
     def set_mic_usuario_liberado(self, liberado: bool) -> None:
         self._mic_liberado = bool(liberado)
@@ -585,7 +600,16 @@ class DockOverlayQt(QWidget):
 
     def set_canal_discord_activo(self, activo: bool, detalle: str = "") -> None:
         """Refleja el estado real del bot; el clic del dock nunca lo conecta."""
-        self._canal_discord_activo = bool(activo)
+        app = QCoreApplication.instance()
+        if app is not None and QThread.currentThread() != app.thread():
+            self._puente.publicar(lambda: self.set_canal_discord_activo(activo, detalle))
+            return
+        nuevo = bool(activo)
+        estado_clave = (nuevo, str(detalle or ""))
+        if getattr(self, "_ultimo_estado_discord", None) == estado_clave:
+            return
+        self._ultimo_estado_discord = estado_clave
+        self._canal_discord_activo = nuevo
         if self._canal_discord_activo:
             self.btn_mic_canal.setText("Discord: ON")
             self.btn_mic_canal.setIcon(svg_icon("discord", "#A78BFA", 13))
@@ -631,7 +655,11 @@ class DockOverlayQt(QWidget):
 
     def set_perfil(self, texto: str, en_juego: bool) -> None:
         # La etiqueta llega ya limpia del overlay: aquí NO se reinsertan adornos.
-        self._modo_juego = en_juego
+        clave = (str(texto), bool(en_juego))
+        if getattr(self, "_ultimo_perfil_clave", None) == clave:
+            return
+        self._ultimo_perfil_clave = clave
+        self._modo_juego = bool(en_juego)
         self.lbl_perfil.set_estado(texto, SUCCESS if en_juego else ACCENT_BRIGHT)
         self.orbe.set_modo_juego(en_juego)
         self.onda.set_modo_juego(en_juego)
@@ -672,18 +700,23 @@ class DockOverlayQt(QWidget):
             self._al_cambiar_color(emo)
 
     def set_voz_activa(self, activa: bool, grabando: bool = False) -> None:
-        self.onda.set_estado(activa, grabando)
-        self._grabando_actual = bool(grabando)
-        self.orbe.set_escuchando(bool(grabando))
-        self.orbe.set_hablando(bool(activa) and not bool(grabando))
-        if grabando:
+        a, g = bool(activa), bool(grabando)
+        if getattr(self, "_ultima_voz_clave", None) == (a, g):
+            return
+        self._ultima_voz_clave = (a, g)
+        self.onda.set_estado(a, g)
+        self._grabando_actual = g
+        self.orbe.set_escuchando(g)
+        self.orbe.set_hablando(a and not g)
+        if g:
             self._acento_borde = QColor(DANGER)
         else:
             self._acento_borde = QColor(self._color_emocion_actual)
         self.update()
 
     def set_status(self, texto: str, color: str = TEXT_SECONDARY) -> None:
-        self.status_label.setText(texto)
+        if self.status_label.text() != texto:
+            self.status_label.setText(texto)
         bg = "transparent"
         border = "none"
         c = color or TEXT_SECONDARY
@@ -695,9 +728,12 @@ class DockOverlayQt(QWidget):
             bg = "rgba(163, 139, 255, 0.14)"
             border = "1px solid rgba(163, 139, 255, 0.40)"
             c = "#C4B5FD"
-        self.status_label.setStyleSheet(
-            f"color: {c}; font-size: 12px; font-weight: 500; border: {border}; background: {bg}; border-radius: 9px; padding: 2px 8px;"
-        )
+        estilo_clave = (c, border, bg)
+        if getattr(self, "_ultimo_status_estilo", None) != estilo_clave:
+            self._ultimo_status_estilo = estilo_clave
+            self.status_label.setStyleSheet(
+                f"color: {c}; font-size: 12px; font-weight: 500; border: {border}; background: {bg}; border-radius: 9px; padding: 2px 8px;"
+            )
 
     def actualizar_boton_vision(self, visibles_count: int, total: int, expandido: bool) -> None:
         if visibles_count > 0:
@@ -817,9 +853,10 @@ class DockOverlayQt(QWidget):
         m = _GEOM_RE.match(str(spec).strip())
         if m:
             w, h, x, y = int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4))
-            self.setFixedSize(w, h)
-            self.move(x, y)
-            self.update()
+            if self.width() != w or self.height() != h:
+                self.setFixedSize(w, h)
+            if self.x() != x or self.y() != y:
+                self.move(x, y)
         return None
 
     def attributes(self, nombre: str, valor: Any = None) -> Any:
@@ -842,6 +879,14 @@ class DockOverlayQt(QWidget):
         return None
 
     def after(self, ms: int, fn: Callable[[], None]) -> None:
+        app = QCoreApplication.instance()
+        if app is not None and QThread.currentThread() == app.thread():
+            if ms <= 0:
+                QTimer.singleShot(0, fn)
+            else:
+                QTimer.singleShot(int(ms), fn)
+            return
+
         def programar() -> None:
             if ms <= 0:
                 try:
@@ -1212,6 +1257,7 @@ class EsferaFlotanteQt(QWidget):
             if self._anim_pos is not None:
                 self._anim_pos.stop()
                 self._anim_pos = None
+                self._anim_kind = ""
             self.move(g - self._drag_offset)
             if self._dock_ref is not None and self._dock_ref.isVisible():
                 centro = self.geometry().center()

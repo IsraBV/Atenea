@@ -168,17 +168,23 @@ def _obtener_cursor() -> tuple[int, int]:
         return -1, -1
 
 
+_DPI_AWARE_SET = False
+
+
 def _obtener_dimensiones_pantalla(root: Any = None) -> tuple[int, int]:
     """Obtiene el ancho y alto real de la pantalla primaria."""
+    global _DPI_AWARE_SET
     if sys.platform == "win32":
         try:
             import ctypes
 
             user32 = ctypes.windll.user32
-            try:
-                user32.SetProcessDPIAware()
-            except Exception:
-                pass
+            if not _DPI_AWARE_SET:
+                _DPI_AWARE_SET = True
+                try:
+                    user32.SetProcessDPIAware()
+                except Exception:
+                    pass
             sw = user32.GetSystemMetrics(0)
             sh = user32.GetSystemMetrics(1)
             if sw > 0 and sh > 0:
@@ -312,49 +318,55 @@ class GrabadorVozOverlay:
             if not self.grabando:
                 return None
             self.grabando = False
-            try:
-                if self.stream is not None:
-                    self.stream.stop()
-                    self.stream.close()
-                    self.stream = None
-            except Exception:
-                pass
-            if not self.frames:
-                return None
-            try:
-                import io
+            stream_local = self.stream
+            self.stream = None
+            frames_copia = list(self.frames)
+            self.frames = []
 
-                import numpy as np
-                import soundfile as sf
+        # Cerrar PortAudio y codificar WAV FUERA del lock para evitar bloqueos con STT en vivo.
+        try:
+            if stream_local is not None:
+                stream_local.stop()
+                stream_local.close()
+        except Exception:
+            pass
+        if not frames_copia:
+            return None
+        try:
+            import io
 
-                audio_np = np.concatenate(self.frames, axis=0)
-                if len(audio_np) < int(0.25 * self.sr):
-                    return None
-                buf = io.BytesIO()
-                sf.write(buf, audio_np, self.sr, format="WAV")
-                return buf.getvalue()
-            except Exception:
+            import numpy as np
+            import soundfile as sf
+
+            audio_np = np.concatenate(frames_copia, axis=0)
+            if len(audio_np) < int(0.25 * self.sr):
                 return None
+            buf = io.BytesIO()
+            sf.write(buf, audio_np, self.sr, format="WAV")
+            return buf.getvalue()
+        except Exception:
+            return None
 
     def obtener_parcial_wav(self) -> bytes | None:
         with self.lock:
             if not self.grabando or len(self.frames) < 6:
                 return None
-            try:
-                import io
+            copia = list(self.frames)
+        # Codificar fuera del lock para no bloquear nunca a detener()
+        try:
+            import io
 
-                import numpy as np
-                import soundfile as sf
+            import numpy as np
+            import soundfile as sf
 
-                copia = list(self.frames)
-                audio_np = np.concatenate(copia, axis=0)
-                if len(audio_np) < int(0.4 * self.sr):
-                    return None
-                buf = io.BytesIO()
-                sf.write(buf, audio_np, self.sr, format="WAV")
-                return buf.getvalue()
-            except Exception:
+            audio_np = np.concatenate(copia, axis=0)
+            if len(audio_np) < int(0.4 * self.sr):
                 return None
+            buf = io.BytesIO()
+            sf.write(buf, audio_np, self.sr, format="WAV")
+            return buf.getvalue()
+        except Exception:
+            return None
 
 
 class CanalDiscordListener:
@@ -1437,21 +1449,19 @@ class OverlayLocal:
         main_row = tk.Frame(shell, bg=BG_PANEL)
         main_row.pack(fill="x")
 
-        # Brand pill Atenea
+        # Brand pill: nombre ATENEA + esfera/indicador
         brand_frame = tk.Frame(main_row, bg=BG_CARD, padx=8, pady=4, cursor="hand2")
         brand_frame.pack(side="left", padx=(0, 6))
-        dot = tk.Label(brand_frame, text="●", bg=BG_CARD, fg=PURPLE, font=("Segoe UI", 9))
-        dot.pack(side="left", padx=(0, 4))
-        self._status_dot = dot
-        title = tk.Label(
+        tk.Label(
             brand_frame,
-            text="ATENEA",
+
             bg=BG_CARD,
-            fg=TEXT,
+            fg="#E8E8F0",
             font=("Segoe UI", 9, "bold"),
-            cursor="hand2",
-        )
-        title.pack(side="left")
+        ).pack(side="left", padx=(0, 6))
+        dot = tk.Label(brand_frame, text="●", bg=BG_CARD, fg=PURPLE, font=("Segoe UI", 9))
+        dot.pack(side="left")
+        self._status_dot = dot
 
         # Perfil activo del cerebro (trabajo / juego)
         perfil_lbl = tk.Label(
@@ -1475,7 +1485,6 @@ class OverlayLocal:
             self._abrir_ventana_principal()
 
         brand_frame.bind("<Button-1>", abrir_dashboard)
-        title.bind("<Button-1>", abrir_dashboard)
 
         # Contenedor de botones en el lateral derecho (GARANTIZA visibilidad permanente)
         btn_box = tk.Frame(main_row, bg=BG_PANEL)
@@ -1798,17 +1807,21 @@ class OverlayLocal:
         return dock
 
     def _interrumpir_atenea(self) -> None:
-        """Detiene inmediatamente el audio de Atenea y cualquier acción en curso."""
-        try:
-            from app.voz import tts_local
-            tts_local.detener_audio()
-        except Exception:
-            pass
+        """Detiene inmediatamente el audio de Atenea y cualquier acción en curso sin bloquear UI."""
         token = self._token or _leer_token()
-        try:
-            _api_post(self._base, "/voz/detener", token, {}, timeout=1.0)
-        except Exception:
-            pass
+
+        def _detener_bg() -> None:
+            try:
+                from app.voz import tts_local
+                tts_local.detener_audio()
+            except Exception:
+                pass
+            try:
+                _api_post(self._base, "/voz/detener", token, {}, timeout=1.0)
+            except Exception:
+                pass
+
+        threading.Thread(target=_detener_bg, daemon=True, name="atenea-overlay-stop").start()
         self._procesando_voz = False
         self.mostrar("⏹️ Interrumpida", color="#EF4444")
         if self._btn_mic is not None:
@@ -1896,14 +1909,15 @@ class OverlayLocal:
         self._procesando_voz = True
         self._mostrar_dock()
         self.mostrar("🎙️ Procesando voz...", color="#A78BFA")
-        wav_bytes = self._grabador.detener()
-        if not wav_bytes:
-            self._procesando_voz = False
-            self.activar_voz(False)
-            self.mostrar("Atenea lista", color=TEXT_MUTED)
-            return
 
         def _enviar() -> None:
+            # Cerrar PortAudio y codificar WAV SIEMPRE fuera del hilo GUI para evitar congelamientos.
+            wav_bytes = self._grabador.detener()
+            if not wav_bytes:
+                self._procesando_voz = False
+                self.activar_voz(False)
+                self.mostrar("Atenea lista", color=TEXT_MUTED)
+                return
             self._procesando_voz = True
             token = self._token or _leer_token()
             try:
@@ -1960,10 +1974,16 @@ class OverlayLocal:
                 ))
                 if pide_vision:
                     if not self._vision_activa and not self._vision_expandido:
-                        self._toggle_vision(auto=True)
+                        if self._root is not None:
+                            self._root.after(0, lambda: self._toggle_vision(auto=True))
+                        else:
+                            self._toggle_vision(auto=True)
                     # Monitores ya activos: tampoco se queda arriba tapando la
                     # pantalla que Atenea acaba de pedir ver.
-                    self._activar_lectura_pantalla()
+                    if self._root is not None:
+                        self._root.after(0, self._activar_lectura_pantalla)
+                    else:
+                        self._activar_lectura_pantalla()
 
                 payload_chat: dict[str, Any] = {"texto": texto, "origen_voz": True, "progreso_id": pid_overlay}
                 if pide_vision and self._vision_activa:
@@ -2245,10 +2265,20 @@ class OverlayLocal:
 
     def _al_audio_discord_rms(self, rms: float) -> None:
         if self._qt_dock is not None and rms > 0.015 and not self._grabando_voz:
-            try:
-                self._qt_dock.onda.set_estado(activa=True, grabando=True)
-            except Exception:
-                pass
+            ahora = time.monotonic()
+            if ahora - getattr(self, "_ultimo_rms_ui", 0.0) < 0.15:
+                return
+            self._ultimo_rms_ui = ahora
+            if self._root is not None:
+                try:
+                    self._root.after(
+                        0,
+                        lambda: self._qt_dock.onda.set_estado(activa=True, grabando=True)
+                        if self._qt_dock is not None
+                        else None,
+                    )
+                except Exception:
+                    pass
 
     def _al_transcribir_discord(self, wav_bytes: bytes) -> None:
         token = self._token or _leer_token()
@@ -2470,7 +2500,9 @@ class OverlayLocal:
                     pass
 
             try:
-                root.after(30, tick_onda)
+                # En modo Qt la onda se dibuja en OndaVozQt; solo hace falta vigilar
+                # el vencimiento de _fin_voz_activa cada 250 ms (no 33 veces/seg).
+                root.after(30 if can is not None else 250, tick_onda)
             except Exception:
                 pass
 

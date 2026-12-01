@@ -27,3 +27,4 @@ data/notas/*.md
 test_llama.log
 
 scratch/
+config/qwen.local.toml

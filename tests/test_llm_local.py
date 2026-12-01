@@ -93,6 +93,24 @@ def test_config_por_defecto_esta_apagada(tmp_path: Path) -> None:
     assert config.max_historial == 8
 
 
+def test_config_aplica_override_local_de_qwen(tmp_path: Path) -> None:
+    ruta = tmp_path / "settings.toml"
+    ruta.write_text(
+        "[llm_local]\nhabilitado = true\nmax_tokens = 3500\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "qwen.local.toml").write_text(
+        "[llm_local]\nmax_tokens = 6000\nthinking_habilitado = true\n",
+        encoding="utf-8",
+    )
+
+    config = config_desde_entorno(ruta)
+
+    assert config.habilitado is True
+    assert config.max_tokens == 6000
+    assert config.thinking_habilitado is True
+
+
 def test_flag_de_entorno_activa_sin_tocar_settings(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

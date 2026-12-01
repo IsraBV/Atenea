@@ -25,7 +25,7 @@ JUEGO = "juego"
 _PERFILES_VALIDOS = frozenset({TRABAJO, JUEGO})
 
 # Nombres que muestra el panel de configuración -> perfil del motor. El nombre
-# visible se persiste en settings.toml y es lo que muestra el overlay. Los
+# visible se persiste en qwen.local.toml y es lo que muestra el overlay. Los
 # números los aplica el propio panel, así que sincronizar aquí NUNCA reinicia
 # el motor ni sobrescribe lo que eligió el usuario con los defaults del perfil.
 PERFILES_VISIBLES: dict[str, str] = {
@@ -184,7 +184,7 @@ def _programar_reinicio_diferido(perfil: str) -> None:
 
 def aplicar(perfil: str, *, forzar: bool = False, motivo: str = "manual") -> bool:
     """Aplica un perfil reiniciando el motor. Devuelve True si quedo activo."""
-    global _perfil, _en_juego, _iniciado, _servidor_listo, _muestras, _ultimo_cambio
+    global _perfil, _perfil_visible, _en_juego, _iniciado, _servidor_listo, _muestras, _ultimo_cambio
     if perfil not in _PERFILES_VALIDOS:
         raise ValueError(f"perfil Qwen desconocido: {perfil}")
     with _bloqueo:
@@ -203,6 +203,7 @@ def aplicar(perfil: str, *, forzar: bool = False, motivo: str = "manual") -> boo
         if es_orden_explicita:
             with _bloqueo:
                 _perfil = perfil
+                _perfil_visible = "Juego" if perfil == JUEGO else "Trabajo"
                 _en_juego = perfil == JUEGO
                 _iniciado = True
                 _servidor_listo = True  # el motor sigue sirviendo con el perfil anterior
@@ -226,6 +227,7 @@ def aplicar(perfil: str, *, forzar: bool = False, motivo: str = "manual") -> boo
     with _bloqueo:
         if exito or es_orden_explicita:
             _perfil = perfil
+            _perfil_visible = "Juego" if perfil == JUEGO else "Trabajo"
             _en_juego = perfil == JUEGO
             _iniciado = True
             # El overlay conserva el modo pedido, pero el audit no miente: el

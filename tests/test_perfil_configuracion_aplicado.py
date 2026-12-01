@@ -78,6 +78,27 @@ def test_perfil_invalido_no_se_guarda(tmp_path):
     assert config_panel.leer_llm(tmp_path)["perfil"] == "Trabajo"
 
 
+def test_guardar_parametros_qwen_no_modifica_settings_versionado(tmp_path):
+    settings = tmp_path / "settings.toml"
+    settings.write_text(
+        "[llm_local]\nmax_tokens = 3500\nbatch_size = 512\n",
+        encoding="utf-8",
+    )
+
+    guardado = config_panel.guardar_llm(
+        {"perfil": "Razonamiento Máximo", "max_tokens": 6000, "batch_size": 1024},
+        tmp_path,
+    )
+
+    assert settings.read_text(encoding="utf-8") == (
+        "[llm_local]\nmax_tokens = 3500\nbatch_size = 512\n"
+    )
+    assert guardado["perfil"] == "Razonamiento Máximo"
+    assert guardado["max_tokens"] == 6000
+    assert guardado["batch_size"] == 1024
+    assert (tmp_path / "qwen.local.toml").is_file()
+
+
 def test_sincronizar_no_reinicia_el_motor(monkeypatch: pytest.MonkeyPatch) -> None:
     llamadas: list[object] = []
 

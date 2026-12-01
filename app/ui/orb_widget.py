@@ -182,9 +182,16 @@ class AteneaOrbWidget(QWidget):
             self._animaciones_activas
             and self.isVisible()
         )
-        if debe_correr and not self._timer.isActive():
-            self._timer.start()
-        elif not debe_correr and self._timer.isActive():
+        if debe_correr:
+            if self._modo_juego:
+                intervalo = 66  # ~15 FPS en modo juego para no competir por CPU/DWM
+            else:
+                intervalo = 24 if self._base_size >= 72 else 33
+            if self._timer.interval() != intervalo:
+                self._timer.setInterval(intervalo)
+            if not self._timer.isActive():
+                self._timer.start()
+        elif self._timer.isActive():
             self._timer.stop()
 
     def showEvent(self, event) -> None:

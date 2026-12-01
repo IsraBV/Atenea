@@ -72,6 +72,22 @@ def test_orden_explicita_no_miente_si_falla_el_motor(monkeypatch: pytest.MonkeyP
     assert auditados == [("modo_juego_activar", False)]
 
 
+def test_voz_desde_razonamiento_maximo_actualiza_la_etiqueta(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regresión: «Razonamiento Máximo» + «modo juego» por voz debe decir «Juego»."""
+    monkeypatch.setattr("app.desktop_app.reiniciar_llama_server", lambda **kwargs: False)
+    assert pq.sincronizar("Razonamiento Máximo", motivo="panel") is True
+    assert pq.nombre_visible() == "Razonamiento Máximo"
+    assert pq.nombre_activo() == pq.TRABAJO
+
+    pq.aplicar(pq.JUEGO, forzar=True, motivo="voz")
+
+    assert pq.nombre_activo() == pq.JUEGO
+    assert pq.estado()["en_juego"] is True
+    assert pq.nombre_visible() == "Juego"
+
+
 def test_perfil_desconocido_se_rechaza() -> None:
     with pytest.raises(ValueError):
         pq.aplicar("otro")
