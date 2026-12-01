@@ -630,7 +630,12 @@ class Permisos:
                 raise PermissionDenied("internet esta deshabilitado en la configuracion")
             if not self.config.spotify_client_id:
                 raise PermissionDenied("falta el client_id de Spotify en la configuracion")
-        elif accion == "buscar_internet" and not self.config.internet_habilitado:
+        elif accion in {
+            "buscar_internet",
+            "investigar_programacion",
+            "investigar_y_abrir",
+            "research_and_open",
+        } and not self.config.internet_habilitado:
             raise PermissionDenied("internet esta deshabilitado en la configuracion")
         elif accion == "instalar_software" and not self.config.instalar_software_habilitado:
             raise PermissionDenied("instalar software esta deshabilitado en la configuracion")
@@ -666,9 +671,19 @@ class Permisos:
         permitiendo ejecución fluida e inmediata sin interrupciones.
         N3 (destructivo como borrar archivos) siempre exige confirmación explícita.
         """
-        # La autorreparación interna SIEMPRE exige permiso explícito del usuario:
-        # ni Modo Desarrollador ni comandos por voz pueden saltarse este control.
-        if accion == "ejecutar_autorreparacion":
+        # La autorreparación y las acciones que instalan o ejecutan código
+        # externo siempre requieren permiso, incluso por voz o en modo desarrollador.
+        if accion in {
+            "ejecutar_autorreparacion",
+            "instalar_skill",
+            "ejecutar_skill",
+            "instalar_paquete",
+            "aplicar_cambios_proyecto",
+            "ejecutar_pruebas_proyecto",
+            "revertir_cambios_proyecto",
+            "guardar_aprendizaje_programacion",
+            "verificar_aprendizaje_programacion",
+        }:
             return True
         # Modo desarrollador (N3, con caducidad): no pide confirmación, pero
         # permisos, cuotas, rutas protegidas y auditoría siguen igual.

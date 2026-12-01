@@ -34,6 +34,36 @@ def bitacora_aislada(tmp_path, monkeypatch):
     monkeypatch.delenv("ATENEA_SPOTIFY_CLIENT_ID", raising=False)
 
 
+@pytest.fixture(autouse=True)
+def datos_locales_aislados(tmp_path, monkeypatch):
+    """Aísla chats y memoria aunque los módulos ya calcularon sus rutas al importarse.
+
+    ``ChatStore.RUTA_POR_DEFECTO`` se resuelve en tiempo de importación, así que
+    cambiar ``LOCALAPPDATA`` en una prueba no basta: sin este parche los tests de
+    la API escriben en ``chats.db`` real y contaminan las conversaciones.
+    """
+    from memory import chat_store, sqlite_store
+
+    base = tmp_path / "localappdata" / "Atenea"
+    base.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(chat_store, "DIR_DATOS", base)
+    monkeypatch.setattr(chat_store, "RUTA_POR_DEFECTO", base / "chats.db")
+    monkeypatch.setattr(sqlite_store, "RUTA_POR_DEFECTO", base / "memoria.db")
+
+
+@pytest.fixture(autouse=True)
+def propuestas_panel_aisladas(monkeypatch):
+    """El chat solo propone apps en RAM; esa RAM no debe filtrarse entre pruebas.
+
+    ``registrar_propuesta`` guarda en un dict de modulo. Sin este parche, el
+    banco de skills deja ``calculadora`` pendiente y el test del panel que
+    espera un panel limpio falla aunque se ejecute solo.
+    """
+    from core import config_panel
+
+    monkeypatch.setattr(config_panel, "_propuestas", {})
+
+
 @pytest.fixture
 def carpeta_autorizada(tmp_path):
     carpeta = tmp_path / "autorizada"

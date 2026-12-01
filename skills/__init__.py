@@ -11,6 +11,7 @@ from typing import Any
 
 from skills.antivirus import escanear_seguridad
 from skills.autoreparacion_skill import (
+    buscar_en_codigo_app,
     consultar_capacidades_app,
     ejecutar_autorreparacion,
     leer_codigo_app,
@@ -19,8 +20,27 @@ from skills.autoreparacion_skill import (
 from skills.converter import convertir_documentos
 from skills.installer import inspeccionar_skill, instalar_skill, listar_skills_instaladas
 from skills.modelo_3d import generar_modelo_3d
+from skills.proyectos import buscar_en_proyecto
+from skills.project_workbench import (
+    analizar_proyecto,
+    aplicar_cambios_proyecto,
+    ejecutar_pruebas_proyecto,
+    revertir_cambios_proyecto,
+)
+from skills.programming_learning import (
+    consultar_aprendizaje_programacion,
+    guardar_aprendizaje_programacion,
+    investigar_programacion,
+    verificar_aprendizaje_programacion,
+)
 from skills.dynamic_runner import ejecutar_skill
 from skills.apps import abrir_aplicacion, abrir_pestanas_skill
+from skills.browser_control import (
+    interactuar_pagina_navegador,
+    leer_pagina_navegador,
+    navegar_navegador,
+)
+from skills.discord_desktop import controlar_discord_escritorio
 from skills.configuracion import proponer_app
 from skills.files import (
     crear_documento,
@@ -32,6 +52,7 @@ from skills.files import (
 )
 from skills.game_mode import modo_juego
 from skills.hardware import apagar, control_luz, esp32_comando, suspender, wol
+from skills.ingenieria_inversa import analizar_ingenieria_inversa
 from skills.mcp_bridge import mcp_ejecutar_herramienta, mcp_listar_herramientas
 from skills.memory import consultar_memoria_usuario, olvidar, recordar
 from skills.multimedia import control_multimedia
@@ -53,6 +74,7 @@ from skills.stream_mode import modo_stream
 from skills.system_info import consultar_hora, consultar_ram, consultar_recursos
 from skills.terminal import ejecutar_terminal, instalar_paquete
 from skills.web_research import buscar_internet
+from skills.youtube import control_youtube
 
 Skill = Callable[[Any, Any], Any]
 
@@ -66,6 +88,7 @@ REGISTRO: dict[str, Skill] = {
     "listar_skills_instaladas": listar_skills_instaladas,
     "inspeccionar_skill": inspeccionar_skill,
     "consultar_capacidades_app": consultar_capacidades_app,
+    "buscar_en_codigo_app": buscar_en_codigo_app,
     "leer_codigo_app": leer_codigo_app,
     "proponer_autorreparacion": proponer_autorreparacion,
     # N0 (solo propone; no escribe configuracion)
@@ -73,9 +96,19 @@ REGISTRO: dict[str, Skill] = {
     # N1
     "abrir_aplicacion": abrir_aplicacion,
     "control_multimedia": control_multimedia,
+    "control_youtube": control_youtube,
     "control_orbe": control_orbe,
     "listar_archivos": listar_archivos,
     "leer_archivo": leer_archivo,
+    "buscar_en_proyecto": buscar_en_proyecto,
+    "analizar_proyecto": analizar_proyecto,
+    "aplicar_cambios_proyecto": aplicar_cambios_proyecto,
+    "ejecutar_pruebas_proyecto": ejecutar_pruebas_proyecto,
+    "revertir_cambios_proyecto": revertir_cambios_proyecto,
+    "guardar_aprendizaje_programacion": guardar_aprendizaje_programacion,
+    "consultar_aprendizaje_programacion": consultar_aprendizaje_programacion,
+    "verificar_aprendizaje_programacion": verificar_aprendizaje_programacion,
+    "investigar_programacion": investigar_programacion,
     "recordar": recordar,
     "consultar_memoria_usuario": consultar_memoria_usuario,
     "olvidar": olvidar,
@@ -91,6 +124,10 @@ REGISTRO: dict[str, Skill] = {
     "save_note": guardar_nota,
     "abrir_pestanas": abrir_pestanas_skill,
     "open_tabs": abrir_pestanas_skill,
+    "navegar_navegador": navegar_navegador,
+    "leer_pagina_navegador": leer_pagina_navegador,
+    "interactuar_pagina_navegador": interactuar_pagina_navegador,
+    "control_discord_escritorio": controlar_discord_escritorio,
     "generar_modelo_3d": generar_modelo_3d,
     # N2
     "crear_documento": crear_documento,
@@ -102,6 +139,7 @@ REGISTRO: dict[str, Skill] = {
     "buscar_internet": buscar_internet,
     "mcp_ejecutar_herramienta": mcp_ejecutar_herramienta,
     "escanear_seguridad": escanear_seguridad,
+    "analizar_ingenieria_inversa": analizar_ingenieria_inversa,
     "convertir_documentos": convertir_documentos,
     "instalar_skill": instalar_skill,
     "ejecutar_skill": ejecutar_skill,

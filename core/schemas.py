@@ -10,6 +10,7 @@ import re
 import unicodedata
 from enum import IntEnum
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -31,11 +32,16 @@ ACCIONES: dict[str, Nivel] = {
     "conversacion": Nivel.N0,
     "abrir_aplicacion": Nivel.N1,
     "control_multimedia": Nivel.N1,
+    "control_youtube": Nivel.N1,
+    "control_discord_escritorio": Nivel.N2,
     # Cambiar el color de tu propia esfera es solo visual: no toca la PC.
     "control_orbe": Nivel.N0,
     "proponer_app": Nivel.N0,
     "listar_archivos": Nivel.N1,
     "leer_archivo": Nivel.N1,
+    "buscar_en_proyecto": Nivel.N1,
+    "analizar_proyecto": Nivel.N1,
+    "consultar_aprendizaje_programacion": Nivel.N0,
     "control_luz": Nivel.N1,
     "captura_pantalla": Nivel.N1,
     "recordar": Nivel.N1,
@@ -46,6 +52,7 @@ ACCIONES: dict[str, Nivel] = {
     "esp32_comando": Nivel.N2,
     "wol": Nivel.N2,
     "buscar_internet": Nivel.N2,
+    "investigar_programacion": Nivel.N2,
     "grabar_pantalla": Nivel.N2,
     "spotify_reproducir": Nivel.N2,
     "obs_cambiar_escena": Nivel.N1,
@@ -59,6 +66,9 @@ ACCIONES: dict[str, Nivel] = {
     "save_note": Nivel.N1,
     "abrir_pestanas": Nivel.N1,
     "open_tabs": Nivel.N1,
+    "navegar_navegador": Nivel.N1,
+    "leer_pagina_navegador": Nivel.N1,
+    "interactuar_pagina_navegador": Nivel.N2,
     "desambiguar": Nivel.N0,
     "mcp_listar_herramientas": Nivel.N0,
     "mcp_ejecutar_herramienta": Nivel.N2,
@@ -69,13 +79,21 @@ ACCIONES: dict[str, Nivel] = {
     "instalar_software": Nivel.N3,
     "ejecutar_terminal": Nivel.N3,
     "instalar_paquete": Nivel.N3,
+    "aplicar_cambios_proyecto": Nivel.N3,
+    "ejecutar_pruebas_proyecto": Nivel.N3,
+    "revertir_cambios_proyecto": Nivel.N3,
+    "guardar_aprendizaje_programacion": Nivel.N2,
+    "verificar_aprendizaje_programacion": Nivel.N3,
     "configurar_confirmacion": Nivel.N3,
     "escanear_seguridad": Nivel.N2,
+    # Ingenieria inversa defensiva: solo lectura, nunca ejecuta el objetivo.
+    "analizar_ingenieria_inversa": Nivel.N2,
     "convertir_documentos": Nivel.N2,
     "instalar_skill": Nivel.N2,
     "inspeccionar_skill": Nivel.N0,
     "listar_skills_instaladas": Nivel.N0,
     "consultar_capacidades_app": Nivel.N0,
+    "buscar_en_codigo_app": Nivel.N0,
     "leer_codigo_app": Nivel.N0,
     "proponer_autorreparacion": Nivel.N0,
     "ejecutar_autorreparacion": Nivel.N3,
@@ -159,6 +177,29 @@ class ParamControlMultimedia(_Parametros):
         ):
             return "video"
         return ""
+
+
+class ParamControlYouTube(_Parametros):
+    accion: Literal["buscar", "reproducir"]
+    consulta: str = Field(min_length=1, max_length=200)
+    navegador: Literal["edge", "brave"] = "edge"
+
+    @field_validator("navegador", mode="before")
+    @classmethod
+    def _normalizar_navegador_youtube(cls, valor: Any) -> str:
+        return str(valor or "edge").strip().lower()
+
+    @field_validator("consulta", mode="before")
+    @classmethod
+    def _limpiar_consulta_youtube(cls, valor: Any) -> str:
+        consulta = str(valor or "").strip()
+        if not consulta or any(ord(caracter) < 32 for caracter in consulta):
+            raise ValueError("Indica una búsqueda de YouTube válida.")
+        return consulta
+
+
+class ParamControlDiscordEscritorio(_Parametros):
+    accion: Literal["alternar_microfono", "alternar_sordera"]
 
 
 class ParamControlOrbe(_Parametros):
@@ -322,6 +363,11 @@ class ParamBuscarInternet(_Parametros):
     consulta: str = Field(min_length=1)
 
 
+class ParamInvestigarProgramacion(_Parametros):
+    consulta: str = Field(min_length=3, max_length=300)
+    max_resultados: int = Field(default=5, ge=2, le=8)
+
+
 class ParamCapturaPantalla(_Parametros):
     guardar_en: str = Field(min_length=1)
 
@@ -397,6 +443,75 @@ class ParamAbrirPestanas(_Parametros):
     urls: list[str] = Field(min_length=1)
 
 
+def _validar_url_http(valor: str) -> str:
+    url = str(valor or "").strip()
+    try:
+        partes = urlsplit(url)
+        _ = partes.port
+    except ValueError as exc:
+        raise ValueError("La URL no es válida.") from exc
+    if (
+        partes.scheme.lower() not in {"http", "https"}
+        or not partes.hostname
+        or partes.username is not None
+        or partes.password is not None
+        or any(c in url for c in "\r\n")
+    ):
+        raise ValueError("La URL debe usar HTTP o HTTPS y no incluir credenciales.")
+    return url
+
+
+class ParamNavegarNavegador(_Parametros):
+    navegador: Literal["edge", "brave"] = "edge"
+    url: str = Field(min_length=1, max_length=2048)
+
+    @field_validator("navegador", mode="before")
+    @classmethod
+    def _normalizar_navegador(cls, valor: Any) -> str:
+        return str(valor or "edge").strip().lower()
+
+    @field_validator("url")
+    @classmethod
+    def _validar_url(cls, valor: str) -> str:
+        return _validar_url_http(valor)
+
+
+class ParamLeerPaginaNavegador(_Parametros):
+    navegador: Literal["edge", "brave"] = "edge"
+
+    @field_validator("navegador", mode="before")
+    @classmethod
+    def _normalizar_navegador(cls, valor: Any) -> str:
+        return str(valor or "edge").strip().lower()
+
+
+class ParamInteractuarPaginaNavegador(_Parametros):
+    navegador: Literal["edge", "brave"] = "edge"
+    accion: Literal["clic_boton", "clic_enlace", "escribir"]
+    objetivo: str = Field(min_length=1, max_length=160)
+    texto: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("navegador", mode="before")
+    @classmethod
+    def _normalizar_navegador(cls, valor: Any) -> str:
+        return str(valor or "edge").strip().lower()
+
+    @field_validator("objetivo")
+    @classmethod
+    def _normalizar_objetivo(cls, valor: str) -> str:
+        return valor.strip()
+
+    @model_validator(mode="after")
+    def _validar_texto_accion(self) -> ParamInteractuarPaginaNavegador:
+        if self.accion == "escribir" and self.texto is None:
+            raise ValueError("La acción escribir requiere el campo texto.")
+        if self.accion != "escribir" and self.texto is not None:
+            raise ValueError("El campo texto solo aplica a la acción escribir.")
+        if not self.objetivo:
+            raise ValueError("Indica el nombre accesible del elemento web.")
+        return self
+
+
 class ParamDesambiguar(_Parametros):
     texto: str = ""
     pregunta: str = Field(default="¿Es un comando para la PC o solo me estás platicando?")
@@ -426,6 +541,38 @@ class ParamSeguridadAntivirus(_Parametros):
     opciones: dict[str, Any] = Field(default_factory=dict)
 
 
+class ParamAnalizarIngenieriaInversa(_Parametros):
+    """Analisis estatico defensivo: identifica y describe, nunca ejecuta."""
+
+    accion: Literal[
+        "analizar_binario",
+        "desensamblar_binario",
+        "indicadores",
+        "inventariar_torrent",
+        "inventariar_zip",
+        "cuarentena",
+        "auditar_proyecto_portabilidad",
+        "estado_motor",
+        "rea_cli",
+    ] = "analizar_binario"
+    objetivo: str = Field(default="", max_length=1000)
+    rva_inicio: int | None = Field(default=None, ge=0, le=0xFFFFFFFF)
+    max_instrucciones: int = Field(default=100, ge=1, le=500)
+    destino: str = Field(default="", max_length=1000)
+    comando_rea: str = Field(default="", max_length=120)
+    escanear_defender: bool = True
+    autorizacion_confirmada: bool = Field(
+        default=False,
+        description="Confirma que tienes permiso para auditar el proyecto fuente indicado.",
+    )
+
+    @model_validator(mode="after")
+    def _objetivo_obligatorio(self) -> ParamAnalizarIngenieriaInversa:
+        if self.accion != "estado_motor" and not self.objetivo.strip():
+            raise ValueError(f"La accion '{self.accion}' necesita una ruta en 'objetivo'.")
+        return self
+
+
 class ParamConvertirDocumentos(_Parametros):
     accion: Literal["archivo", "lote"] = "archivo"
     origen: str = Field(min_length=1)
@@ -446,10 +593,100 @@ class ParamInspeccionarSkill(_Parametros):
     nombre: str = Field(default="", max_length=100)
 
 
+class ParamBuscarEnProyecto(_Parametros):
+    consulta: str = Field(min_length=1, max_length=200)
+    carpeta: str = Field(default="", max_length=500)
+    max_resultados: int = Field(default=20, ge=1, le=100)
+
+
+class ParamAnalizarProyecto(_Parametros):
+    carpeta: str = Field(default="", max_length=500)
+    forzar_reindexado: bool = False
+
+
+class ParamCambioProyecto(_Parametros):
+    ruta_relativa: str = Field(min_length=1, max_length=500)
+    contenido: str = Field(max_length=1_000_000)
+    existe_esperado: bool | None = None
+    sha256_esperado: str = Field(default="", pattern=r"^[a-fA-F0-9]{0,64}$")
+
+    @field_validator("ruta_relativa")
+    @classmethod
+    def _ruta_relativa_sin_travesia(cls, valor: str) -> str:
+        ruta = valor.replace("\\", "/")
+        if ruta.startswith("/") or re.match(r"^[A-Za-z]:", ruta) or ".." in ruta.split("/"):
+            raise ValueError("la ruta del cambio debe ser relativa al proyecto")
+        return valor
+
+
+class ParamAplicarCambiosProyecto(_Parametros):
+    carpeta: str = Field(default="", max_length=500)
+    cambios: list[ParamCambioProyecto] = Field(min_length=1, max_length=10)
+
+
+class ParamEjecutarPruebasProyecto(_Parametros):
+    carpeta: str = Field(default="", max_length=500)
+    runner: Literal["pytest", "npm_test", "cargo_test", "go_test", "dotnet_test"]
+    timeout: int = Field(default=600, ge=1, le=600)
+
+
+class ParamRevertirCambiosProyecto(_Parametros):
+    carpeta: str = Field(default="", max_length=500)
+    transaction_id: str = Field(min_length=32, max_length=64)
+
+
+class ParamGuardarAprendizajeProgramacion(_Parametros):
+    tema: str = Field(min_length=3, max_length=200)
+    conocimiento: str = Field(min_length=20, max_length=6000)
+    fuentes: list[str] = Field(min_length=2, max_length=5)
+    proyecto: str = Field(default="", max_length=500)
+
+    @field_validator("fuentes")
+    @classmethod
+    def _fuentes_https(cls, valores: list[str]) -> list[str]:
+        normalizadas: list[str] = []
+        for valor in valores:
+            url = str(valor).strip()
+            try:
+                partes = urlsplit(url)
+                _ = partes.port
+            except ValueError as exc:
+                raise ValueError("una fuente no contiene una URL válida") from exc
+            if (
+                partes.scheme.lower() != "https"
+                or not partes.hostname
+                or partes.username is not None
+                or partes.password is not None
+                or any(c in url for c in "\r\n")
+            ):
+                raise ValueError("las fuentes deben ser URL HTTPS sin credenciales")
+            if url not in normalizadas:
+                normalizadas.append(url)
+        if len(normalizadas) < 2:
+            raise ValueError("se requieren al menos dos fuentes distintas")
+        return normalizadas
+
+
+class ParamConsultarAprendizajeProgramacion(_Parametros):
+    consulta: str = Field(min_length=2, max_length=200)
+    incluir_borradores: bool = False
+
+
+class ParamVerificarAprendizajeProgramacion(_Parametros):
+    aprendizaje_id: str = Field(min_length=12, max_length=64)
+    run_id: str = Field(min_length=32, max_length=64)
+
+
+class ParamBuscarEnCodigoApp(_Parametros):
+    consulta: str = Field(min_length=1, max_length=200)
+    max_resultados: int = Field(default=20, ge=1, le=100)
+
+
 class ParamLeerCodigoApp(_Parametros):
     ruta_relativa: str = Field(min_length=1, max_length=300)
     inicio: int = Field(default=1, ge=1)
     fin: int = Field(default=200, ge=1, le=2000)
+    buscar: str = Field(default="", max_length=200)
 
 
 class ParamProponerAutorreparacion(_Parametros):
@@ -498,10 +735,20 @@ MODELOS: dict[str, type[_Parametros]] = {
     "desambiguar": ParamDesambiguar,
     "abrir_aplicacion": ParamAbrirAplicacion,
     "control_multimedia": ParamControlMultimedia,
+    "control_youtube": ParamControlYouTube,
+    "control_discord_escritorio": ParamControlDiscordEscritorio,
     "control_orbe": ParamControlOrbe,
     "proponer_app": ParamProponerApp,
     "listar_archivos": ParamCarpeta,
     "leer_archivo": ParamRuta,
+    "buscar_en_proyecto": ParamBuscarEnProyecto,
+    "analizar_proyecto": ParamAnalizarProyecto,
+    "aplicar_cambios_proyecto": ParamAplicarCambiosProyecto,
+    "ejecutar_pruebas_proyecto": ParamEjecutarPruebasProyecto,
+    "revertir_cambios_proyecto": ParamRevertirCambiosProyecto,
+    "guardar_aprendizaje_programacion": ParamGuardarAprendizajeProgramacion,
+    "consultar_aprendizaje_programacion": ParamConsultarAprendizajeProgramacion,
+    "verificar_aprendizaje_programacion": ParamVerificarAprendizajeProgramacion,
     "control_luz": ParamControlLuz,
     "captura_pantalla": ParamCapturaPantalla,
     "recordar": ParamMemoria,
@@ -512,6 +759,7 @@ MODELOS: dict[str, type[_Parametros]] = {
     "esp32_comando": ParamEsp32,
     "wol": SinParametros,
     "buscar_internet": ParamBuscarInternet,
+    "investigar_programacion": ParamInvestigarProgramacion,
     "grabar_pantalla": ParamGrabarPantalla,
     "spotify_reproducir": ParamSpotifyReproducir,
     "obs_cambiar_escena": ParamObsCambiarEscena,
@@ -525,6 +773,9 @@ MODELOS: dict[str, type[_Parametros]] = {
     "save_note": ParamGuardarNota,
     "abrir_pestanas": ParamAbrirPestanas,
     "open_tabs": ParamAbrirPestanas,
+    "navegar_navegador": ParamNavegarNavegador,
+    "leer_pagina_navegador": ParamLeerPaginaNavegador,
+    "interactuar_pagina_navegador": ParamInteractuarPaginaNavegador,
     "mcp_listar_herramientas": ParamMcpListarHerramientas,
     "mcp_ejecutar_herramienta": ParamMcpEjecutarHerramienta,
     "eliminar_archivo": ParamRuta,
@@ -536,11 +787,13 @@ MODELOS: dict[str, type[_Parametros]] = {
     "instalar_paquete": ParamInstalarPaquete,
     "configurar_confirmacion": ParamConfigurarConfirmacion,
     "escanear_seguridad": ParamSeguridadAntivirus,
+    "analizar_ingenieria_inversa": ParamAnalizarIngenieriaInversa,
     "convertir_documentos": ParamConvertirDocumentos,
     "instalar_skill": ParamInstalarSkill,
     "inspeccionar_skill": ParamInspeccionarSkill,
     "listar_skills_instaladas": ParamListarSkillsInstaladas,
     "consultar_capacidades_app": SinParametros,
+    "buscar_en_codigo_app": ParamBuscarEnCodigoApp,
     "leer_codigo_app": ParamLeerCodigoApp,
     "proponer_autorreparacion": ParamProponerAutorreparacion,
     "ejecutar_autorreparacion": ParamEjecutarAutorreparacion,

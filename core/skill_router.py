@@ -22,6 +22,10 @@ def _obtener_skills_instaladas() -> dict[str, Any]:
         man = _cargar_manifiesto()
         return man.get("skills", {})
     except Exception:
+        logger.warning(
+            "No se pudo cargar el manifiesto de skills para el enrutamiento.",
+            exc_info=True,
+        )
         return {}
 
 

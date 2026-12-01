@@ -8,6 +8,7 @@ El cerebro nunca ejecuta. La confianza de la propuesta nunca autoriza nada.
 """
 from __future__ import annotations
 
+import logging
 import re
 import threading
 import time
@@ -27,6 +28,8 @@ from memory.bitacora import redactar
 
 DETENIDA = "Parada de emergencia activa; la accion no se ejecuto."
 DOBLE_CONFIRMACION = {"eliminar_archivo", "sobrescribir_archivo"}
+
+logger = logging.getLogger("atenea.orchestrator")
 
 # Metricas del ultimo intento de respuesta en este contexto (por peticion).
 # ContextVar evita que dos chats concurrentes mezclen sus tok/s.
@@ -550,15 +553,21 @@ class Orquestador:
 
         return propuesta, parametros, schemas.ACCIONES[accion]
 
-    def preparar_texto(self, texto: str) -> tuple[Propuesta, Any, Nivel]:
+    def preparar_texto(
+        self, texto: str, contexto: dict[str, Any] | None = None
+    ) -> tuple[Propuesta, Any, Nivel]:
         """Interpreta texto y valida la propuesta sin ejecutarla ni confirmarla.
 
         Lo usa el panel de chat para poder mostrar una confirmacion pendiente
         con un id, igual que ``/ejecutar``. El cerebro sigue proponiendo y el
-        orquestador sigue decidiendo (D5).
+        orquestador sigue decidiendo (D5). ``contexto`` aporta la carpeta del
+        proyecto activo para resolver rutas relativas.
         """
         cerebro = self._obtener_cerebro()
-        cruda = cerebro.interpretar(texto)
+        try:
+            cruda = cerebro.interpretar(texto, contexto=contexto) if contexto else cerebro.interpretar(texto)
+        except TypeError:
+            cruda = cerebro.interpretar(texto)
         if not isinstance(cruda, Propuesta):
             try:
                 cruda = Propuesta.model_validate(cruda)
@@ -839,7 +848,23 @@ class Orquestador:
                 else None
             )
             if not self.permisos.confirmar(nivel, respuesta):
-                mensaje = "Confirmacion requerida; la accion no se ejecuto."
+                if accion == "instalar_skill":
+                    mensaje = (
+                        "Confirmacion obligatoria para instalar la skill; no se copio "
+                        "ni ejecuto codigo y no se instalaron dependencias."
+                    )
+                elif accion == "ejecutar_skill":
+                    mensaje = (
+                        "Confirmacion obligatoria para ejecutar codigo de una skill; "
+                        "la accion no se ejecuto."
+                    )
+                elif accion == "instalar_paquete":
+                    mensaje = (
+                        "Confirmacion obligatoria para instalar el paquete; "
+                        "la accion no se ejecuto."
+                    )
+                else:
+                    mensaje = "Confirmacion requerida; la accion no se ejecuto."
                 self._auditar(
                     accion=accion,
                     parametros=propuesta.parametros,
@@ -895,6 +920,19 @@ class Orquestador:
         except Exception as exc:  # noqa: BLE001 - se registra y se informa
             causa = autoverificacion.diagnosticar_error(accion, exc)
             mensaje = f"Error al ejecutar {accion}: {exc}. {causa}"
+            sugerencia = autoverificacion.sugerencia_reparacion(
+                accion, {"error": str(exc)}
+            )
+            if sugerencia:
+                mensaje = f"{mensaje} {sugerencia}"
+            if accion in {"instalar_skill", "ejecutar_skill"}:
+                mensaje += self._diagnostico_fallo_skill(
+                    accion,
+                    parametros,
+                    {"status": "error", "error": str(exc), "mensaje": mensaje},
+                    historial=historial,
+                    origen_voz=origen_voz,
+                )
             self._auditar(
                 accion=accion,
                 parametros=propuesta.parametros,
@@ -938,6 +976,14 @@ class Orquestador:
         )
         autoverificacion.registrar(informe)
         mensaje = autoverificacion.mensaje_para_usuario(datos, informe)
+        if not informe.ok and accion in {"instalar_skill", "ejecutar_skill"}:
+            mensaje += self._diagnostico_fallo_skill(
+                accion,
+                parametros,
+                datos,
+                historial=historial,
+                origen_voz=origen_voz,
+            )
         decision = "aceptada" if informe.ok else "error"
         self._auditar(
             accion=accion,
@@ -954,6 +1000,87 @@ class Orquestador:
             nivel_int,
             datos,
             verificacion=informe.a_dict(),
+        )
+
+    def _diagnostico_fallo_skill(
+        self,
+        accion: str,
+        parametros: Any,
+        datos: Any,
+        *,
+        historial: list[dict[str, str]] | None,
+        origen_voz: bool,
+    ) -> str:
+        """Pide al agente solo lectura que diagnostique una skill fallida."""
+        if (
+            isinstance(datos, dict)
+            and str(datos.get("status") or "").strip().lower()
+            == "dependencia_faltante"
+        ):
+            return ""
+        try:
+            parametros_dict = (
+                parametros.model_dump()
+                if hasattr(parametros, "model_dump")
+                else dict(parametros) if isinstance(parametros, dict) else {}
+            )
+            nombre = str(
+                (datos.get("skill") if isinstance(datos, dict) else "")
+                or parametros_dict.get("skill")
+                or parametros_dict.get("nombre")
+                or parametros_dict.get("repo_url")
+                or "desconocida"
+            )
+            observacion = {
+                "paso": 0,
+                "accion": accion,
+                "ok": False,
+                "decision": "error",
+                "mensaje": str(
+                    datos.get("mensaje") or datos.get("error") or "La skill no se completó."
+                )[:600]
+                if isinstance(datos, dict)
+                else str(datos)[:600],
+                "datos": datos,
+            }
+            resultado = self.ejecutar_agente(
+                (
+                    f"Diagnostica el fallo de la skill '{nombre}' usando la observación. "
+                    "No vuelvas a instalarla ni a ejecutarla. Si el código de Atenea o su "
+                    "adaptador requiere cambios, prepara un plan exacto en Modo Seguro; "
+                    "no apliques cambios."
+                ),
+                historial=historial,
+                observaciones_iniciales=[observacion],
+                max_pasos=3,
+                origen_voz=origen_voz,
+                solo_diagnostico=True,
+            )
+        except Exception as exc:
+            logger.warning(
+                "No se pudo completar el diagnóstico seguro de la skill %s: %s",
+                accion,
+                exc,
+                exc_info=True,
+            )
+            return (
+                "\nNo pude completar el diagnóstico automático; no repetí la acción ni "
+                "modifiqué archivos."
+            )
+
+        if resultado.get("estado") == "pendiente_permiso_reparacion":
+            informe = str(resultado.get("informe") or resultado.get("respuesta") or "").strip()
+            return (
+                "\n\nPreparé un plan de reparación en Modo Seguro; todavía no modifiqué "
+                "nada y requiere tu permiso explícito.\n\n"
+                + informe
+            )
+        diagnostico = str(resultado.get("respuesta") or "").strip()
+        if diagnostico:
+            return "\n\nDiagnóstico automático: " + diagnostico
+        return (
+            "\nNo encontré evidencia suficiente para preparar un arreglo; no repetí la "
+            "acción ni modifiqué archivos."
         )
 
     # ------------------------------------------------------------- bitácora
@@ -1014,6 +1141,323 @@ class Orquestador:
         self._registrar_bitacora(texto, accion, resultado.decision, resultado.nivel)
         return resultado
 
+    @staticmethod
+    def _coincide_contexto(ruta: str, texto: str) -> bool:
+        """Respeta las palabras que desambiguan el componente pedido."""
+        t = intencion_agente._normalizar(texto)
+        r = intencion_agente._normalizar(ruta)
+        if any(k in t for k in ("tkinter", "overlay local", "voz local", "overlay de voz")):
+            return any(k in r for k in ("voz", "local", "tkinter"))
+        if "dock" in t or "pyside" in t:
+            return "dock" in r or "pyside" in r
+        return True
+
+    @staticmethod
+    def _consulta_descubrimiento(texto: str) -> str:
+        """Palabras útiles del pedido cuando no hay literales entre comillas."""
+        irrelevantes = {
+            "analiza", "analizar", "revisa", "revisar", "checa", "busca",
+            "proyecto", "repositorio", "carpeta", "directorio", "codigo",
+            "archivo", "función", "funcion", "clase", "para", "como", "porque",
+            "aatenea", "atenea", "super", "profundidad", "conviértelo",
+        }
+        palabras = [
+            p for p in re.findall(r"[A-Za-zÁÉÍÓÚÑáéíóúñ]{4,}", str(texto or ""))
+            if intencion_agente._normalizar(p) not in irrelevantes
+        ]
+        return "|".join(dict.fromkeys(palabras))[:200]
+
+    @staticmethod
+    def _rutas_descubiertas(texto: str, limite: int = 4) -> list[str]:
+        """Descubre en el propio código dónde vive lo que el usuario menciona.
+
+        Combina tres señales, en este orden: (1) literales encontrados por
+        ``buscar_en_codigo_app``, (2) palabras del mapa AST de componentes y
+        (3) la pista antigua como último recurso. Es solo lectura: la autoridad
+        de ejecución sigue siendo el Orquestador.
+        """
+        from core import autoreparacion, mapa_app
+
+        rutas: list[str] = []
+
+        def anadir(candidatas: list[str]) -> None:
+            for candidata in candidatas:
+                candidata = str(candidata or "")
+                if candidata and candidata not in rutas:
+                    rutas.append(candidata)
+
+        terminos = intencion_agente.terminos_busqueda(texto)
+        if terminos:
+            try:
+                anadir(autoreparacion.buscar_en_codigo_app(
+                    "|".join(terminos), max_resultados=limite
+                ).get("rutas_sugeridas") or [])
+            except Exception:
+                pass
+
+        try:
+            base = autoreparacion.RAIZ_APP.resolve()
+            mapa = mapa_app.obtener_mapa(
+                base=base, destino=base / "config" / "mapa_app.json"
+            )
+            indice = mapa.get("indice") or {}
+            palabras = set(re.findall(
+                r"[a-z]{4,}", intencion_agente._normalizar(texto)
+            ))
+            for palabra in sorted(palabras):
+                anadir(list(indice.get(palabra) or [])[:2])
+        except Exception:
+            pass
+
+        anadir([intencion_agente.ruta_sugerida(texto)])
+        # Re-ranking por evidencia visual real. Si el pedido es cambiar algo de
+        # la app, primero van los archivos donde el literal aparece en un
+        # control visible (QLabel, tk.Label, text=...). No hay rutas ni nombres
+        # de componentes escritos a mano: lo decide el propio código.
+        if intencion_agente.es_modificacion_app(texto) and terminos:
+            visibles: list[str] = []
+            otros: list[str] = []
+            marcadores = ("qlabel(", "tk.label(", "text=", "settext(")
+            for candidata in rutas:
+                lineas_candidatas: list[str] = []
+                for termino in terminos:
+                    try:
+                        leido = autoreparacion.leer_codigo_app(
+                            candidata, buscar=termino
+                        )
+                    except Exception:
+                        continue
+                    lineas_candidatas.extend(
+                        str(leido.get("contenido") or "").splitlines()
+                    )
+                es_visible = any(
+                    any(t.lower() in linea.lower() for t in terminos)
+                    and any(m in linea.lower() for m in marcadores)
+                    for linea in lineas_candidatas
+                )
+                (visibles if es_visible else otros).append(candidata)
+            rutas = visibles + otros
+        ordenadas = sorted(
+            enumerate(rutas),
+            key=lambda par: (
+                0 if Orquestador._coincide_contexto(par[1], texto) else 1,
+                par[0],
+            ),
+        )
+        return [ruta for _, ruta in ordenadas][:limite]
+
+    @staticmethod
+    def _bloque_visible(ruta: str, terminos: list[str]) -> tuple[str, str] | None:
+        """Localiza el bloque de código visible real (nunca un comentario)."""
+        from core import autoreparacion
+
+        for termino in terminos:
+            for patron in (f'QLabel("{termino}")', f'text="{termino}"', termino):
+                try:
+                    leido = autoreparacion.leer_codigo_app(ruta, buscar=patron)
+                except Exception:
+                    continue
+                if not leido.get("coincidencias"):
+                    continue
+                lineas = str(leido.get("contenido") or "").splitlines()
+                # El literal puede aparecer antes en un import o en un
+                # comentario. Se recorren TODAS las coincidencias y se elige
+                # la primera línea realmente visible, no solo la primera.
+                indice = -1
+                for i, linea in enumerate(lineas):
+                    if patron.lower() not in linea.lower():
+                        continue
+                    candidata = linea.strip()
+                    if candidata.startswith(("#", '"""', "'''", "*")):
+                        continue
+                    if autoreparacion._puntaje_coincidencia(linea, patron, ruta) < 5:
+                        continue
+                    indice = i
+                    break
+                if indice < 0:
+                    continue
+                # Quitar solo la asignación deja las llamadas siguientes al
+                # mismo nombre huérfanas (AttributeError en un atributo,
+                # NameError en una variable local). Vale para cualquier
+                # componente, no solo para el dock: se toma el bloque
+                # consecutivo completo que usa ese mismo nombre.
+                # Un `text="ATENEA",` dentro de una llamada multilinea no es
+                # una asignación: termina en coma. Solo agrupamos bloques
+                # cuando hay una asignación real de variable/atributo.
+                asignacion = None
+                if not lineas[indice].strip().endswith(","):
+                    asignacion = re.search(
+                        r"^\s*(?:(self)\.)?([A-Za-z_]\w*)\s*=", lineas[indice]
+                    )
+                bloque_lineas = [lineas[indice]]
+                if asignacion:
+                    nombre = re.escape(asignacion.group(2))
+                    uso = (
+                        rf"self\.{nombre}"
+                        if asignacion.group(1)
+                        else rf"\b{nombre}\b"
+                    )
+                    ultimo = indice
+                    j = indice + 1
+                    while j < len(lineas) and lineas[j].strip():
+                        # Otra asignación a un nombre distinto cierra el bloque;
+                        # las llamadas al nombre original sí se conservan.
+                        if (
+                            not re.search(uso, lineas[j])
+                            and not lineas[j].strip().endswith(",")
+                            and re.match(
+                                r"^\s*(?:self\.)?[A-Za-z_]\w*\s*=",
+                                lineas[j],
+                            )
+                        ):
+                            break
+                        if re.search(uso, lineas[j]):
+                            ultimo = j
+                        j += 1
+                    bloque_lineas = lineas[indice:ultimo + 1]
+                bloque = "\n".join(bloque_lineas).strip("\n")
+                if bloque.strip():
+                    return bloque, termino
+        return None
+
+    @staticmethod
+    def _propuesta_desde_lectura(
+        texto: str, observaciones: list[dict[str, Any]]
+    ) -> dict[str, Any] | None:
+        """Convierte la lectura real del código en un plan pendiente de permiso.
+
+        El modelo local a veces lee bien el archivo y luego responde en prosa sin
+        proponer nada. Para cambios visibles de la propia app no podemos cerrar
+        ahí: se construye el plan con el bloque exacto leído (y con todos los
+        archivos plausibles que el descubrimiento encontró). Solo se PROPONE;
+        la ejecución sigue exigiendo permiso explícito.
+        """
+        lectura = next(
+            (
+                o for o in observaciones
+                if o.get("accion") == "leer_codigo_app" and o.get("ok")
+            ),
+            None,
+        )
+        if not lectura:
+            return None
+        datos = lectura.get("datos")
+        if not isinstance(datos, dict):
+            return None
+        ruta = str(datos.get("ruta_relativa") or "")
+        if not ruta:
+            return None
+
+        terminos = intencion_agente.terminos_busqueda(texto)
+        if intencion_agente.es_modificacion_app(texto):
+            plausibles = [
+                candidata
+                for candidata in Orquestador._rutas_descubiertas(texto, limite=4)
+                if Orquestador._coincide_contexto(candidata, texto)
+            ]
+            if plausibles:
+                ruta = plausibles[0]
+        encontrado = Orquestador._bloque_visible(ruta, terminos)
+        if not encontrado:
+            return None
+        bloque, termino_usado = encontrado
+
+        cambios: list[dict[str, Any]] = [{
+            "ruta_relativa": ruta,
+            "operacion": "editar",
+            "descripcion": f"Eliminar la etiqueta {termino_usado}",
+            "buscar": bloque,
+            "reemplazo": "",
+        }]
+        # Si el mismo componente existe en varias implementaciones (dock
+        # PySide6 y fallback Tkinter), se propone un único plan multi-archivo
+        # para que el usuario apruebe TODO de una vez.
+        if intencion_agente.es_modificacion_app(texto):
+            for candidata in Orquestador._rutas_descubiertas(texto, limite=4):
+                if candidata == ruta or len(cambios) >= 3:
+                    continue
+                if not Orquestador._coincide_contexto(candidata, texto):
+                    continue
+                otro = Orquestador._bloque_visible(candidata, terminos)
+                if not otro:
+                    continue
+                cambios.append({
+                    "ruta_relativa": candidata,
+                    "operacion": "editar",
+                    "descripcion": f"Eliminar la etiqueta {otro[1]} en {candidata}",
+                    "buscar": otro[0],
+                    "reemplazo": "",
+                })
+
+        return {
+            "tipo": "accion",
+            "razonamiento": (
+                "El modelo no propuso action despues de leer el codigo; se usa el "
+                "bloque exacto leido para preparar un plan en Modo Seguro."
+            ),
+            "plan": [
+                f"Leer {ruta}",
+                f"Quitar el bloque visible que contiene {termino_usado}",
+                "Pedir permiso explicito antes de aplicar",
+            ],
+            "accion": "proponer_autorreparacion",
+            "parametros": {
+                "titulo": f"Quitar {termino_usado} de la app Atenea",
+                "que_fallo": (
+                    f"La app de Atenea muestra {termino_usado} y el usuario pidió "
+                    "que desaparezca."
+                ),
+                "que_hara": (
+                    f"Quitar solo el bloque visible de {termino_usado}, conservar "
+                    "el resto de la interfaz y pedir permiso antes de aplicar."
+                ),
+                "cambios": cambios,
+                "pruebas_validar": [
+                    "tests/test_overlay_prueba_atenea.py",
+                ],
+            },
+        }
+
+    @classmethod
+    def _plan_desde_evidencia(
+        cls,
+        texto: str,
+        observaciones: list[dict[str, Any]],
+    ) -> dict[str, Any] | None:
+        """Obtiene un plan en Modo Seguro de la lectura hecha o de una lectura de respaldo.
+
+        El modelo local puede empeñarse en repetir ``leer_codigo_app`` con una ruta
+        equivocada. En cuanto tenemos una lectura (correcta o no), usamos la ruta
+        que la intención del usuario indica y el literal visible para construir
+        el plan. Nunca ejecuta nada: solo devuelve la propuesta a confirmar.
+        """
+        plan = cls._propuesta_desde_lectura(texto, observaciones)
+        if plan is not None:
+            return plan
+        if not intencion_agente.es_modificacion_app(texto):
+            return None
+
+        from core import autoreparacion
+
+        terminos = intencion_agente.terminos_busqueda(texto)
+        # La ruta ya no se adivina: la descubre el propio código (literal +
+        # mapa AST) y solo al final se usa la pista histórica como respaldo.
+        for ruta in cls._rutas_descubiertas(texto, limite=4):
+            for termino in terminos:
+                try:
+                    leido = autoreparacion.leer_codigo_app(ruta, buscar=termino)
+                except Exception:
+                    continue
+                if leido.get("coincidencias"):
+                    propuesta = cls._propuesta_desde_lectura(texto, [{
+                        "accion": "leer_codigo_app",
+                        "ok": True,
+                        "datos": {"ruta_relativa": ruta, **leido},
+                    }])
+                    if propuesta is not None:
+                        return propuesta
+        return None
+
     # ------------------------------------------------------- bucle agéntico ReAct
     def ejecutar_agente(
         self,
@@ -1022,19 +1466,45 @@ class Orquestador:
         historial: list[dict[str, Any]] | None = None,
         imagenes: list[str] | None = None,
         archivos: list[str] | None = None,
+        observaciones_iniciales: list[dict[str, Any]] | None = None,
         max_pasos: int = 5,
         confirmador: Confirmador | None = None,
         origen_voz: bool = False,
         es_chat_seguidores: bool = False,
-        en_progreso: Callable[[str], None] | None = None,
+        en_progreso: Callable[[str, str, str], Any] | None = None,
+        seguimiento_agente: bool = False,
+        solo_diagnostico: bool = False,
     ) -> dict[str, Any]:
         """Ejecuta un bucle agéntico acotado (Pensar -> Planear -> Validar -> Actuar -> Observar).
 
         Mantiene al Orquestador como única autoridad de seguridad: cada herramienta
         que proponga el cerebro pasa por Pydantic, Permisos, confirmaciones y auditoría.
         """
+        from core import progreso
+
+        def reportar_progreso(etapa: str, estado: str, detalle: str = "") -> None:
+            if callable(en_progreso):
+                try:
+                    en_progreso(etapa, estado, detalle)
+                    return
+                except Exception:
+                    pass
+            progreso.registrar_paso(
+                progreso.actual(), etapa, estado, detalle
+            )
+
         cerebro = self._obtener_cerebro()
         if not hasattr(cerebro, "decidir_paso_agente"):
+            if solo_diagnostico:
+                return {
+                    "ok": False,
+                    "estado": "diagnostico_incompleto",
+                    "respuesta": (
+                        "No hay un agente de diagnóstico disponible; no ejecuté ninguna "
+                        "herramienta adicional."
+                    ),
+                    "pasos": [],
+                }
             res = self.procesar_texto(
                 texto,
                 confirmador=confirmador,
@@ -1049,9 +1519,20 @@ class Orquestador:
                 "resultado_ultimo": res,
             }
 
-        observaciones: list[dict[str, Any]] = []
+        observaciones = [
+            dict(observacion)
+            for observacion in (observaciones_iniciales or [])[-4:]
+            if isinstance(observacion, dict)
+        ]
         pasos_traza: list[dict[str, Any]] = []
         ultimo_resultado: Resultado | None = None
+        forzar_plan = False
+        acciones_diagnostico = {
+            "buscar_en_codigo_app",
+            "leer_codigo_app",
+            "consultar_capacidades_app",
+            "proponer_autorreparacion",
+        }
 
         for paso in range(1, max(1, int(max_pasos)) + 1):
             if self.parada_activa():
@@ -1062,19 +1543,54 @@ class Orquestador:
                     "pasos": pasos_traza,
                 }
 
-            if callable(en_progreso):
-                try:
-                    en_progreso(f"Analizando paso {paso}…")
-                except Exception:
-                    pass
+            etapa_analisis = f"Analizando paso {paso}…"
+            reportar_progreso(etapa_analisis, "en_curso")
 
-            decision = cerebro.decidir_paso_agente(
-                texto,
-                historial=historial,
-                observaciones=observaciones,
-                imagenes=imagenes,
-                archivos=archivos,
-            )
+            try:
+                if forzar_plan:
+                    # El modelo ya intentó leer (con éxito o no). No le damos otra
+                    # oportunidad de repetir la misma herramienta: el plan se deriva
+                    # de la evidencia local y sigue pendiente de permiso explícito.
+                    forzar_plan = False
+                    decision = self._plan_desde_evidencia(texto, observaciones)
+                    if decision is None:
+                        decision = {
+                            "tipo": "respuesta",
+                            "razonamiento": "Sin bloque local util para preparar un plan.",
+                            "respuesta": (
+                                "Leí el código relevante de Atenea pero no encontré el bloque "
+                                "exacto para proponer el cambio. No modifiqué nada."
+                            ),
+                        }
+                else:
+                    decision = cerebro.decidir_paso_agente(
+                        texto,
+                        historial=historial,
+                        observaciones=observaciones,
+                        imagenes=imagenes,
+                        archivos=archivos,
+                    )
+            except Exception as exc:
+                reportar_progreso(
+                    etapa_analisis, "error", str(exc)[:160]
+                )
+                raise
+            reportar_progreso(etapa_analisis, "listo")
+
+            if (
+                solo_diagnostico
+                and decision.get("tipo") == "accion"
+                and str(decision.get("accion") or "").strip() not in acciones_diagnostico
+            ):
+                return {
+                    "ok": False,
+                    "estado": "diagnostico_incompleto",
+                    "respuesta": (
+                        "El diagnóstico sugirió una acción fuera del alcance de solo lectura "
+                        "y planificación; la bloqueé y no ejecuté nada."
+                    ),
+                    "pasos": pasos_traza,
+                }
 
             # Red de seguridad: si el usuario pidio analizar/codigo/skills y el
             # modelo contesto en prosa en vez de JSON, NO convertimos esa prosa
@@ -1084,25 +1600,195 @@ class Orquestador:
                 decision.get("tipo") == "respuesta"
                 and not observaciones
                 and paso == 1
-                and intencion_agente.requiere_agente(texto)
+                and (
+                    intencion_agente.requiere_agente(texto)
+                    or seguimiento_agente
+                )
+            ):
+                terminos = intencion_agente.terminos_busqueda(texto)
+                if intencion_agente.es_tarea_proyecto(texto):
+                    decision = {
+                        "tipo": "accion",
+                        "razonamiento": (
+                            "El modelo respondio en prosa; se indexa el proyecto "
+                            "autorizado antes de buscar código."
+                        ),
+                        "plan": [
+                            "Indexar estructura y detectar lenguajes y pruebas",
+                            "Buscar el bloque relacionado dentro del proyecto",
+                            "Leer el bloque exacto y responder con evidencia",
+                        ],
+                        "accion": "analizar_proyecto",
+                        "parametros": {
+                            "carpeta": intencion_agente.ruta_proyecto(texto),
+                        },
+                    }
+                elif intencion_agente.es_consulta_programacion(texto):
+                    decision = {
+                        "tipo": "accion",
+                        "razonamiento": (
+                            "Se consulta primero el conocimiento de programación "
+                            "verificado antes de responder o investigar."
+                        ),
+                        "plan": [
+                            "Buscar aprendizaje técnico verificado",
+                            "Si falta, investigar documentación fiable antes de concluir",
+                        ],
+                        "accion": "consultar_aprendizaje_programacion",
+                        "parametros": {"consulta": texto[:200]},
+                    }
+                else:
+                    rutas = self._rutas_descubiertas(texto)
+                    parametros_lectura: dict[str, Any] = {
+                        "ruta_relativa": (
+                            rutas[0] if rutas else intencion_agente.ruta_sugerida(texto)
+                        ),
+                        "inicio": 1,
+                        "fin": 400,
+                    }
+                    if terminos:
+                        parametros_lectura["buscar"] = terminos[0]
+                    decision = {
+                        "tipo": "accion",
+                        "razonamiento": (
+                            "El modelo respondio en texto sin herramientas; se abre el "
+                            "diagnostico local con leer_codigo_app sobre la ruta "
+                            "descubierta en el propio código."
+                        ),
+                        "plan": [
+                            "Descubrir dónde vive el código mencionado",
+                            "Leer el código relevante de Atenea",
+                            "Proponer autorreparacion en Modo Seguro si aplica",
+                        ],
+                        "accion": "leer_codigo_app",
+                        "parametros": parametros_lectura,
+                    }
+
+            if (
+                decision.get("tipo") == "respuesta"
+                and intencion_agente.es_consulta_programacion(texto)
+                and bool(getattr(self.permisos.config, "internet_habilitado", False))
+                and any(
+                    o.get("accion") == "consultar_aprendizaje_programacion"
+                    and o.get("ok")
+                    and not (o.get("datos") or {}).get("aprendizajes")
+                    for o in observaciones
+                )
+                and not any(
+                    o.get("accion") == "investigar_programacion"
+                    for o in observaciones
+                )
             ):
                 decision = {
                     "tipo": "accion",
                     "razonamiento": (
-                        "El modelo respondio en texto sin herramientas; se abre el "
-                        "diagnostico local con leer_codigo_app."
+                        "No hay aprendizaje verificado; se buscan fuentes HTTPS "
+                        "para investigar antes de responder."
                     ),
                     "plan": [
-                        "Leer el codigo relevante de Atenea",
-                        "Proponer autorreparacion en Modo Seguro si aplica",
+                        "Buscar referencias técnicas actuales",
+                        "Leer y contrastar las fuentes antes de guardar un borrador",
                     ],
-                    "accion": "leer_codigo_app",
+                    "accion": "investigar_programacion",
+                    "parametros": {"consulta": texto[:300], "max_resultados": 5},
+                }
+
+            # Si el agente no continúa tras el indexado, fuerza una búsqueda
+            # acotada por símbolos/rutas antes de leer el archivo candidato.
+            if (
+                decision.get("tipo") == "respuesta"
+                and intencion_agente.es_tarea_proyecto(texto)
+                and any(
+                    o.get("accion") == "analizar_proyecto" and o.get("ok")
+                    for o in observaciones
+                )
+                and not any(
+                    o.get("accion") == "buscar_en_proyecto" and o.get("ok")
+                    for o in observaciones
+                )
+            ):
+                terminos = intencion_agente.terminos_busqueda(texto)
+                consulta = "|".join(terminos) or self._consulta_descubrimiento(texto)
+                decision = {
+                    "tipo": "accion",
+                    "razonamiento": "El índice está listo; busco el símbolo o texto solicitado.",
+                    "plan": ["Buscar en los archivos candidatos del índice", "Leer el resultado"],
+                    "accion": "buscar_en_proyecto",
                     "parametros": {
-                        "ruta_relativa": intencion_agente.ruta_sugerida(texto),
-                        "inicio": 1,
-                        "fin": 160,
+                        "consulta": consulta[:200],
+                        "carpeta": intencion_agente.ruta_proyecto(texto),
+                        "max_resultados": 10,
                     },
                 }
+
+            # Red 1b: en proyectos del usuario, tras descubrir rutas el modelo
+            # no puede quedarse en prosa: se abre el archivo más probable para
+            # que la respuesta final se apoye en código real.
+            if (
+                decision.get("tipo") == "respuesta"
+                and observaciones
+                and intencion_agente.es_tarea_proyecto(texto)
+                and any(
+                    o.get("accion") == "buscar_en_proyecto" and o.get("ok")
+                    for o in observaciones
+                )
+            ):
+                descubrimiento = next(
+                    o for o in observaciones
+                    if o.get("accion") == "buscar_en_proyecto" and o.get("ok")
+                )
+                datos_desc = descubrimiento.get("datos") or {}
+                rutas_proyecto = list(datos_desc.get("rutas_sugeridas") or [])
+                if rutas_proyecto:
+                    from pathlib import Path
+
+                    raiz_proyecto = Path(str(datos_desc.get("raiz") or "."))
+                    decision = {
+                        "tipo": "accion",
+                        "razonamiento": (
+                            "El modelo no leyó el proyecto tras descubrirlo; se abre "
+                            "el archivo más probable para responder con evidencia."
+                        ),
+                        "plan": ["Leer el archivo del proyecto con más coincidencias"],
+                        "accion": "leer_archivo",
+                        "parametros": {
+                            "ruta": str(raiz_proyecto / rutas_proyecto[0]),
+                        },
+                    }
+
+            # Red de seguridad 2: si ya leímos el código y el pedido era cambiar
+            # algo visible de Atenea, el modelo no puede cerrar en prosa sin más.
+            # Se convierte esa lectura en una propuesta (nunca en una ejecución).
+            if (
+                decision.get("tipo") == "respuesta"
+                and observaciones
+                and (
+                    intencion_agente.es_modificacion_app(texto)
+                    or seguimiento_agente
+                )
+            ):
+                propuesta_determinista = self._plan_desde_evidencia(
+                    texto, observaciones
+                )
+                if propuesta_determinista is not None:
+                    decision = propuesta_determinista
+
+            # El modelo insiste en leer otra vez aunque ya hayamos leído (o
+            # intentado leer). Cortamos el bucle y pasamos directamente al plan.
+            if (
+                decision.get("tipo") == "accion"
+                and str(decision.get("accion") or "").strip() == "leer_codigo_app"
+                and observaciones
+                and (
+                    intencion_agente.es_modificacion_app(texto)
+                    or seguimiento_agente
+                )
+            ):
+                propuesta_determinista = self._plan_desde_evidencia(
+                    texto, observaciones
+                )
+                if propuesta_determinista is not None:
+                    decision = propuesta_determinista
 
             if decision.get("tipo") == "respuesta":
                 respuesta_final = str(decision.get("respuesta") or "").strip()
@@ -1111,8 +1797,15 @@ class Orquestador:
                 # evidencia real obtenida en el paso anterior.
                 if (
                     observaciones
-                    and intencion_agente.requiere_agente(texto)
-                    and intencion_agente.es_evasiva(respuesta_final)
+                    and not solo_diagnostico
+                    and (
+                        intencion_agente.requiere_agente(texto)
+                        or seguimiento_agente
+                    )
+                    and (
+                        intencion_agente.es_evasiva(respuesta_final)
+                        or not respuesta_final
+                    )
                 ):
                     ultima = observaciones[-1]
                     datos_ultima = ultima.get("datos") if isinstance(ultima, dict) else None
@@ -1164,17 +1857,36 @@ class Orquestador:
                     "pasos": pasos_traza,
                 }
 
-            if callable(en_progreso):
-                try:
-                    en_progreso(f"Ejecutando `{accion}`…")
-                except Exception:
-                    pass
-
-            res = self.ejecutar_propuesta(
-                propuesta,
-                confirmador=confirmador,
-                origen_voz=origen_voz,
-                es_chat_seguidores=es_chat_seguidores,
+            etapa_accion = f"Ejecutando `{accion}`…"
+            detalle_accion = ""
+            if isinstance(params, dict):
+                detalle_accion = str(
+                    params.get("comando")
+                    or params.get("ruta")
+                    or params.get("ruta_relativa")
+                    or params.get("carpeta")
+                    or ""
+                )
+            detalle_accion = progreso.redactar_detalle(detalle_accion)
+            reportar_progreso(
+                etapa_accion, "en_curso", detalle_accion
+            )
+            try:
+                res = self.ejecutar_propuesta(
+                    propuesta,
+                    confirmador=confirmador,
+                    origen_voz=origen_voz,
+                    es_chat_seguidores=es_chat_seguidores,
+                )
+            except Exception as exc:
+                reportar_progreso(
+                    etapa_accion, "error", str(exc)[:160]
+                )
+                raise
+            reportar_progreso(
+                etapa_accion,
+                "listo" if res.ok else "error",
+                detalle_accion or res.mensaje[:160],
             )
             ultimo_resultado = res
             self._registrar_bitacora(texto, accion, res.decision, res.nivel)
@@ -1203,6 +1915,23 @@ class Orquestador:
                 "ok": res.ok,
                 "mensaje": res.mensaje,
             })
+            if not res.ok:
+                logger.warning(
+                    "Paso agéntico fallido: accion=%s parametros=%s decision=%s mensaje=%s",
+                    accion, str(params)[:300], res.decision, res.mensaje[:300],
+                )
+
+            # Después de leer (incluso si la lectura del modelo falló), la
+            # siguiente decisión debe derivarse de la evidencia local, no de
+            # otra llamada ciega a leer_codigo_app.
+            if (
+                accion == "leer_codigo_app"
+                and (
+                    intencion_agente.es_modificacion_app(texto)
+                    or seguimiento_agente
+                )
+            ):
+                forzar_plan = True
 
             # Si se propuso una autorreparación, detenerse para mostrar el informe y pedir permiso
             if accion == "proponer_autorreparacion" and isinstance(res.datos, dict) and res.datos.get("plan_id"):

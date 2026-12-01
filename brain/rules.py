@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from pathlib import Path
 from typing import Any
 
 from brain.base import Brain
@@ -81,6 +82,10 @@ _VOL_PORCENTAJE = re.compile(
 _COLA_SPOTIFY = re.compile(
     r"\b(?:agrega|agregar|anade|anadir|pon|poner|mete|meter)\s+(?:la\s+cancion\s+(?:de\s+)?)?(.+?)\s+(?:a|en)\s+la\s+cola\b"
 )
+_COLA_SPOTIFY_INVERTIDA = re.compile(
+    r"\b(?:agrega|agregar|anade|anadir|pon|poner|mete|meter)\s+(?:a|en)\s+la\s+cola\s+"
+    r"(?:(?:la\s+)?(?:cancion|tema)\s+(?:de\s+)?)?(.+?)\s*$"
+)
 _COLA_ELIPTICA = re.compile(
     r"\b(?:agregala|agrega esa|ponla|pon esa|metela|mete esa)\s+(?:a|en)\s+la\s+cola\b"
 )
@@ -129,6 +134,125 @@ def _params_medios(accion: str, texto: str) -> dict[str, str]:
     """Parámetros de una orden multimedia con el objetivo ya resuelto."""
     objetivo = _app_objetivo_medios(texto)
     return {"accion": accion, **({"app": objetivo} if objetivo else {})}
+
+
+def interpretar_control_navegador(texto: str) -> Propuesta | None:
+    """Reconoce órdenes explícitas para navegar, leer o hacer clic en Edge/Brave."""
+    t = normalizar(texto)
+    m_lectura = re.search(
+        r"\b(?:lee|leer|resume|resumeme|revisa)\s+(?:la\s+)?pagina\s+"
+        r"(?:actual|abierta)(?:\s+en\s+(edge|brave))?\b",
+        t,
+    )
+    if m_lectura:
+        return Propuesta(
+            accion="leer_pagina_navegador",
+            parametros={"navegador": m_lectura.group(1) or "edge"},
+            confianza=0.96,
+        )
+
+    url = re.search(r"https?://[^\s<>\"']+", texto, re.IGNORECASE)
+    if url and re.search(r"\b(?:abre|abrir|navega|navegar|ve)\b", t):
+        navegador = re.search(r"\b(edge|brave)\b", t)
+        if navegador:
+            return Propuesta(
+                accion="navegar_navegador",
+                parametros={
+                    "navegador": navegador.group(1),
+                    "url": url.group(0).rstrip(".,;:!?"),
+                },
+                confianza=0.97,
+            )
+
+    m_click = re.search(
+        r"\b(?:haz|da|pulsa|pica|presiona)\s+(?:clic|click)\s+"
+        r"(?:en\s+)?(?:el\s+)?bot[oó]n\s+(.+?)\s+en\s+(edge|brave)\b",
+        texto,
+        re.IGNORECASE,
+    )
+    if m_click:
+        objetivo = m_click.group(1).strip(" \"'")
+        if objetivo:
+            return Propuesta(
+                accion="interactuar_pagina_navegador",
+                parametros={
+                    "navegador": m_click.group(2).lower(),
+                    "accion": "clic_boton",
+                    "objetivo": objetivo,
+                },
+                confianza=0.95,
+            )
+    return None
+
+
+def interpretar_control_discord(texto: str) -> Propuesta | None:
+    """Reconoce alternancias explícitas de micrófono o audio en Discord."""
+    t = normalizar(texto)
+    if not re.search(r"\bdiscord\b", t):
+        return None
+
+    microfono = bool(re.search(r"\b(?:microfono|micro|mic)\b", t))
+    audio = bool(re.search(r"\b(?:audio|audifonos|sordera|deafen)\b", t))
+    alternar = bool(re.search(r"\b(?:alterna|alternar|toggle|cambia|cambiar)\b", t))
+    if alternar and microfono:
+        accion = "alternar_microfono"
+    elif alternar and audio:
+        accion = "alternar_sordera"
+    else:
+        return None
+
+    return Propuesta(
+        accion="control_discord_escritorio",
+        parametros={"accion": accion},
+        confianza=0.96,
+    )
+
+
+def interpretar_control_youtube(texto: str) -> Propuesta | None:
+    """Envía búsquedas y órdenes de reproducción explícitas a YouTube."""
+    patrones = (
+        (
+            "buscar",
+            (
+                r"\b(?:busca|buscar|búscame|buscame|encuentra|encuéntrame|encuentrame)"
+                r"\s+en\s+(?:youtube|yt)\b\s*[:\-]?\s*(.+)$",
+                r"\b(?:busca|buscar|búscame|buscame|encuentra|encuéntrame|encuentrame)"
+                r"\s+(.+?)\s+(?:en|para)\s+(?:youtube|yt)\b",
+            ),
+        ),
+        (
+            "reproducir",
+            (
+                r"\b(?:reproduce|reproducir|pon|poner|toca|ver)\s+"
+                r"(?:(?:el|un)\s+)?(?:video\s+)?(?:de\s+)?"
+                r"(.+?)\s+(?:en|de)\s+(?:youtube|yt)\b",
+            ),
+        ),
+    )
+    encontrado: tuple[str, str] | None = None
+    for accion, expresiones in patrones:
+        for expresion in expresiones:
+            coincidencia = re.search(expresion, texto, re.IGNORECASE)
+            if coincidencia:
+                consulta = coincidencia.group(1).strip(" .,!?:;\"'")
+                if consulta:
+                    encontrado = accion, consulta
+                    break
+        if encontrado:
+            break
+    if not encontrado:
+        return None
+
+    navegador = re.search(r"\b(edge|brave)\b", texto, re.IGNORECASE)
+    return Propuesta(
+        accion="control_youtube",
+        parametros={
+            "accion": encontrado[0],
+            "consulta": encontrado[1],
+            "navegador": navegador.group(1).lower() if navegador else "edge",
+        },
+        confianza=0.96,
+    )
 
 
 def limpiar_termino_spotify(raw: str) -> str:
@@ -771,7 +895,7 @@ def interpretar_medios(texto: str) -> Propuesta | None:
             parametros={"cola": True},
             confianza=0.95,
         )
-    m_cola = _COLA_SPOTIFY.search(t)
+    m_cola = _COLA_SPOTIFY.search(t) or _COLA_SPOTIFY_INVERTIDA.search(t)
     if m_cola:
         raw = m_cola.group(1).strip(" .!?")
         cancion, artista = "", ""
@@ -977,18 +1101,99 @@ def interpretar_medios(texto: str) -> Propuesta | None:
     return None
 
 
-def _extraer_ruta_seguridad(texto: str) -> str:
-    """Extrae rutas de archivos o carpetas delimitadas o por contexto."""
-    m_comillas = re.search(r"['\"]([^'\"]+)['\"]", texto)
-    if m_comillas:
-        return m_comillas.group(1).strip()
-    m_win = re.search(r"([a-zA-Z]:\\[^\s,]+)", texto)
-    if m_win:
-        return m_win.group(1).strip()
-    m_rel = re.search(r"(?:en|de|archivo|carpeta|fichero)\s+([a-zA-Z0-9_\-\.\/\\]+)", texto)
+_EXT_ANALIZABLE = re.compile(
+    r"\.(?:exe|dll|sys|bin|so|dylib|scr|com|zip|7z|rar|tar|gz|torrent|rpf|xvd|ttpf|json|md|txt|py|js|ts|pdf|docx?)\b",
+    re.IGNORECASE,
+)
+_CONECTORES_RUTA = re.compile(
+    r"\s+(?:y|e|con|para|por|de|del|la|el|las|los|que|en|segun|según)\b", re.IGNORECASE
+)
+
+
+def _limpiar_ruta(valor: str) -> str:
+    return (valor or "").strip().rstrip(".,;:!?)]}\"' ")
+
+
+def _extraer_ruta_seguridad(texto: str, carpeta_base: str = "") -> str:
+    """Extrae rutas de archivos o carpetas, incluso con espacios.
+
+    ``carpeta_base`` permite resolver rutas relativas al proyecto activo. Se
+    prioriza una ruta absoluta sobre un texto entre comillas que no parezca
+    una ruta (antes eso capturaba frases como "modo razonamiento máximo").
+    """
+    texto = texto or ""
+    candidatas: list[str] = []
+
+    # 1. Rutas absolutas de Windows (con espacios). Se corta en conectores para
+    #    no arrastrar "y luego haz esto".
+    for m in re.finditer(r"[a-zA-Z]:\\(?:[^<>|\"'\r\n,;]+)", texto):
+        valor = _CONECTORES_RUTA.split(m.group(), maxsplit=1)[0]
+        candidatas.append(_limpiar_ruta(valor))
+
+    # 2. Rutas entre comillas: solo si parecen ruta o archivo.
+    for m in re.finditer(r"['\"]([^'\"]+)['\"]", texto):
+        valor = _limpiar_ruta(m.group(1))
+        if re.match(r"^(?:[a-zA-Z]:[\\/]|\.{0,2}[\\/])", valor) or _EXT_ANALIZABLE.search(valor):
+            candidatas.append(valor)
+
+    # 3. Nombres de archivo con extensión conocida (pueden tener espacios).
+    for m in re.finditer(
+        r"(?<![\w\\/])([^\s\"'<>,;]+?\.(?:exe|dll|sys|bin|zip|7z|rar|torrent|rpf|xvd|ttpf|json|md|txt|py|pdf|docx?))\b",
+        texto,
+        re.IGNORECASE,
+    ):
+        candidatas.append(_limpiar_ruta(m.group(1)))
+
+    # 4. Forma clásica "en/de/archivo/carpeta/ruta <segmento>".
+    m_rel = re.search(r"(?:en|de|archivo|carpeta|ruta|fichero)\s+([a-zA-Z0-9_\-\.\/\\]+)", texto)
     if m_rel:
-        return m_rel.group(1).strip()
+        segmento = _limpiar_ruta(m_rel.group(1))
+        if segmento.lower() not in {"de", "la", "el", "los", "las", "del", "en", "con", "un", "una", "este", "esta"}:
+            candidatas.append(segmento)
+
+    for valor in candidatas:
+        if not valor:
+            continue
+        if not re.match(r"^(?:[a-zA-Z]:[\\/]|\.{0,2}[\\/])", valor):
+            if carpeta_base:
+                resuelto = str(Path(carpeta_base).expanduser() / valor)
+                if Path(resuelto).exists() or _EXT_ANALIZABLE.search(valor):
+                    return resuelto
+                continue
+            if not (Path(valor).exists() or "/" in valor or "\\" in valor):
+                # Un nombre suelto sin extensión conocida no es una ruta fiable.
+                continue
+        return str(Path(valor).expanduser())
     return ""
+
+
+def _carpeta_del_contexto(contexto: Any) -> str:
+    """Carpeta del proyecto activo, si el orquestador la proporcionó."""
+    if not isinstance(contexto, dict):
+        return ""
+    for clave in ("carpeta_proyecto", "carpeta", "ruta_proyecto", "carpeta_actual"):
+        valor = str(contexto.get(clave) or "").strip()
+        if valor:
+            return valor
+    return ""
+
+
+def _accion_para_ruta(ruta: str, t: str) -> str:
+    """Elige la skill de inspección según la extensión o el tipo de mención."""
+    bajo = (ruta or "").lower()
+    if bajo.endswith(".torrent"):
+        return "inventariar_torrent"
+    if bajo.endswith((".zip", ".7z", ".rar", ".tar", ".gz")):
+        return "inventariar_zip"
+    if _EXT_ANALIZABLE.search(bajo) and any(
+        bajo.endswith(ext) for ext in (".exe", ".dll", ".sys", ".bin", ".so", ".dylib", ".scr", ".com")
+    ):
+        return "analizar_binario"
+    if re.search(r"\b(?:virus|malware|amenaza|infeccion|infección|seguridad)\b", t):
+        return "escanear_carpeta"
+    if Path(ruta).is_dir() or not Path(ruta).suffix:
+        return "listar_archivos"
+    return "analizar_binario"
 
 
 def interpretar_conversion_documentos(t: str, texto: str) -> Propuesta | None:
@@ -1031,7 +1236,65 @@ def interpretar_conversion_documentos(t: str, texto: str) -> Propuesta | None:
     return None
 
 
-def interpretar_seguridad_antivirus(t: str, texto: str) -> Propuesta | None:
+def interpretar_inspeccion_ruta(
+    t: str, texto: str, carpeta_base: str = ""
+) -> Propuesta | None:
+    """Detecta «analiza la ruta …» y elige la skill de inspección adecuada."""
+    # Si el motivo es malware/virus, manda el manejador de seguridad (N2), no
+    # el inspector genérico de rutas.
+    if re.search(
+        r"\b(?:virus|malware|amenaza|infeccion|infección|seguridad|antivirus)\b", t
+    ):
+        return None
+    if not re.search(
+        r"\b(?:analiza|analizar|inspecciona|inspeccionar|revisa|revisar|escanea|escanear|checa|checar|examina|examinar)\b",
+        t,
+    ):
+        return None
+    hay_objeto = re.search(
+        r"\b(?:ruta|path|archivo|binario|ejecutable|exe|dll|torrent|zip|comprimido|carpeta|directorio|fichero)\b",
+        t,
+    )
+    if not hay_objeto and not re.search(r"[a-zA-Z]:\\", texto or ""):
+        return None
+
+    ruta = _extraer_ruta_seguridad(texto, carpeta_base)
+    if not ruta and carpeta_base and re.search(r"\b(?:carpeta|directorio|proyecto)\b", t):
+        # En un chat de proyecto, "analiza la carpeta" alude a la del proyecto.
+        ruta = str(Path(carpeta_base).expanduser())
+    if not ruta:
+        return None
+    if not Path(ruta).exists() and not re.search(r"[a-zA-Z]:\\", texto or ""):
+        return None
+
+    pide_desensamblar = bool(
+        re.search(r"\b(?:desensambla|desensamblar|desensamblado|disassemble|disassembly)\b", t)
+    )
+    accion = (
+        "desensamblar_binario"
+        if pide_desensamblar
+        else _accion_para_ruta(ruta, t)
+    )
+    if accion == "listar_archivos":
+        return Propuesta(
+            accion="listar_archivos", parametros={"carpeta": ruta}, confianza=0.9
+        )
+    if accion == "escanear_carpeta":
+        return Propuesta(
+            accion="escanear_seguridad",
+            parametros={"accion": "escanear_carpeta", "objetivo": ruta},
+            confianza=0.9,
+        )
+    return Propuesta(
+        accion="analizar_ingenieria_inversa",
+        parametros={"accion": accion, "objetivo": ruta},
+        confianza=0.92,
+    )
+
+
+def interpretar_seguridad_antivirus(
+    t: str, texto: str, carpeta_base: str = ""
+) -> Propuesta | None:
     """Detecta intenciones de ciberseguridad, antivirus, escaneo y defensa activa."""
     # 1. Defensa activa (bloquear IP o terminar proceso atacante)
     m_bloquear = re.search(r"\b(?:bloquea|bloquear|banea|banear)\s+(?:la\s+)?ip\s+([0-9a-fA-F\.\:]+)\b", t)
@@ -1074,7 +1337,7 @@ def interpretar_seguridad_antivirus(t: str, texto: str) -> Propuesta | None:
 
     # 3. Auditoría de dependencias
     if re.search(r"\b(?:audita(?:r)?|revisa(?:r)?)\s+(?:las\s+)?(?:dependencias|paquetes|vulnerabilidades\s+de\s+librerias)\b", t):
-        obj = _extraer_ruta_seguridad(texto) or "."
+        obj = _extraer_ruta_seguridad(texto, carpeta_base) or "."
         return Propuesta(
             accion="escanear_seguridad",
             parametros={"accion": "auditar_dependencias", "objetivo": obj},
@@ -1083,7 +1346,7 @@ def interpretar_seguridad_antivirus(t: str, texto: str) -> Propuesta | None:
 
     # 4. Fuga de secretos / credenciales / API keys
     if re.search(r"\b(?:busca(?:r)?|escanea(?:r)?|detecta(?:r)?)\s+(?:fuga\s+de\s+)?(?:secretos|api\s*keys?|credenciales|tokens|passwords?)\b", t) or re.search(r"\baudita(?:r)?\s+(?:los\s+)?secretos\b", t):
-        obj = _extraer_ruta_seguridad(texto) or "."
+        obj = _extraer_ruta_seguridad(texto, carpeta_base) or "."
         return Propuesta(
             accion="escanear_seguridad",
             parametros={"accion": "escanear_secretos", "objetivo": obj},
@@ -1092,11 +1355,35 @@ def interpretar_seguridad_antivirus(t: str, texto: str) -> Propuesta | None:
 
     # 5. Escaneo de carpeta en busca de virus
     if re.search(r"\b(?:escanea(?:r)?|analiza(?:r)?|revisa(?:r)?)\s+(?:la\s+)?carpeta\b", t) and any(k in t for k in ("virus", "malware", "amenaza", "seguridad", "infeccion")):
-        obj = _extraer_ruta_seguridad(texto) or "."
+        obj = _extraer_ruta_seguridad(texto, carpeta_base) or "."
         return Propuesta(
             accion="escanear_seguridad",
             parametros={"accion": "escanear_carpeta", "objetivo": obj},
             confianza=0.95,
+        )
+
+    # 5. Ingenieria inversa defensiva (binarios, torrents, ZIP): solo lectura.
+    if any(k in t for k in ("ingenieria inversa", "ingeniería inversa", "reverse engineering")) or re.search(
+        r"\b(?:analiza|analizar|inspecciona|inspeccionar|revisa|revisar)\s+(?:el\s+|este\s+|la\s+)?"
+        r"(?:binario|ejecutable|exe|dll|pe|torrent|archivo\s+comprimido|zip)\b",
+        t,
+    ) or re.search(r"\b(?:desensambla|desensamblar|desensamblado|disassemble|disassembly)\b", t):
+        obj = _extraer_ruta_seguridad(texto, carpeta_base)
+        if ".torrent" in t or "torrent" in t:
+            accion_ir = "inventariar_torrent"
+        elif ".zip" in t or "comprimido" in t:
+            accion_ir = "inventariar_zip"
+        elif re.search(
+            r"\b(?:desensambla|desensamblar|desensamblado|disassemble|disassembly)\b",
+            t,
+        ):
+            accion_ir = "desensamblar_binario"
+        else:
+            accion_ir = "analizar_binario"
+        return Propuesta(
+            accion="analizar_ingenieria_inversa",
+            parametros={"accion": accion_ir, "objetivo": obj},
+            confianza=0.9,
         )
 
     # 6. Escaneo de archivo / antivirus
@@ -1106,7 +1393,7 @@ def interpretar_seguridad_antivirus(t: str, texto: str) -> Propuesta | None:
     ) or (
         re.search(r"\b(?:escanea|escanear|analiza|analizar)\s+(?:este\s+|el\s+)?archivo\b", t)
     ):
-        obj = _extraer_ruta_seguridad(texto)
+        obj = _extraer_ruta_seguridad(texto, carpeta_base)
         return Propuesta(
             accion="escanear_seguridad",
             parametros={"accion": "escanear_archivo", "objetivo": obj},
@@ -1139,6 +1426,13 @@ def interpretar_instalacion_skill(t: str, texto: str) -> Propuesta | None:
         return None
 
     url_repo = m_url.group(1).rstrip(".,;!?'\")")
+    texto_sin_url = texto.replace(m_url.group(0), "").strip(" \t\r\n.,;!?<>\"'()[]{}")
+    if not texto_sin_url:
+        return Propuesta(
+            accion="inspeccionar_skill",
+            parametros={"repo_url": url_repo, "nombre": ""},
+            confianza=0.98,
+        )
 
     # Si el usuario pide instalar, aprender, sacar la skill o clonar el repo
     if (
@@ -1258,20 +1552,39 @@ class CerebroReglas(Brain):
 
     nombre = "reglas"
 
-    def interpretar(self, texto: str) -> Propuesta:
+    def interpretar(self, texto: str, contexto: Any = None) -> Propuesta:
         # Los guiones bajos al final son ruido de tipeo ("como estas_"), no un
         # identificador: se recortan antes de emparejar los patrones sociales.
         t = normalizar(texto).rstrip("_")
         if not t:
             return Propuesta(accion=_NO_ENTENDI)
+        carpeta_base = _carpeta_del_contexto(contexto)
+
+        prop_discord = interpretar_control_discord(texto)
+        if prop_discord is not None:
+            return prop_discord
+
+        prop_youtube = interpretar_control_youtube(texto)
+        if prop_youtube is not None:
+            return prop_youtube
+
+        # --- navegador Edge/Brave aislado (lectura N1, interacción N2) ---
+        prop_navegador = interpretar_control_navegador(texto)
+        if prop_navegador is not None:
+            return prop_navegador
 
         # --- multimedia / spotify / propuesta de app (listas cerradas, seguras) ---
         nuevo = interpretar_medios(texto)
         if nuevo is not None:
             return nuevo
 
+        # --- inspección de una ruta explícita (relativa al proyecto si aplica) ---
+        prop_ruta = interpretar_inspeccion_ruta(t, texto, carpeta_base)
+        if prop_ruta is not None:
+            return prop_ruta
+
         # --- ciberseguridad, antivirus y defensa activa (N2) ---
-        prop_sec = interpretar_seguridad_antivirus(t, texto)
+        prop_sec = interpretar_seguridad_antivirus(t, texto, carpeta_base)
         if prop_sec is not None:
             return prop_sec
 

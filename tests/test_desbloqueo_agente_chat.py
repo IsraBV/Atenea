@@ -1,9 +1,9 @@
-"""Regresiones del desbloqueo agéntico: /chat deja de tragarse el diagnóstico.
+"""Regresiones del enrutamiento agéntico desde /chat.
 
 Antes Qwen recibía el catalogo dinamico solo en `/agente/ejecutar`, endpoint que
-ninguna UI llamaba. Estas pruebas fijan que un pedido de analisis de codigo,
-skills o autorreparacion entra al bucle agente y que una respuesta en prosa del
-modelo no se convierte en la respuesta final sin antes leer codigo local.
+ninguna UI llamaba. Estas pruebas fijan que los diagnósticos y las peticiones
+operativas que el clasificador no reconoce llegan al catálogo vivo, sin
+convertir conversación normal en una acción.
 """
 from __future__ import annotations
 
@@ -80,6 +80,42 @@ def test_detector_no_se_secuestra_de_charla_ni_multimedia():
     }
 
 
+def test_cli_para_visual_studio_se_enruta_al_agente():
+    texto = "Haz un CLI para Visual Studio"
+
+    assert intencion_agente.es_consulta_programacion(texto)
+    assert intencion_agente.requiere_agente(texto)
+    assert intencion_agente.es_confirmacion_de_agente(
+        "Va hazlo", "Voy a crear un CLI para Visual Studio."
+    )
+
+
+def test_detector_operativo_solo_deriva_peticiones_de_herramienta():
+    assert intencion_agente.requiere_agente_operativo(
+        "Por favor, abre Chrome en mi computadora"
+    )
+    assert intencion_agente.requiere_agente_operativo(
+        "Usa la skill para convertir este archivo"
+    )
+    assert not intencion_agente.requiere_agente_operativo(
+        "¿Qué skills tienes?"
+    )
+    assert not intencion_agente.requiere_agente_operativo(
+        "Hola Atenea, ¿cómo estás?"
+    )
+    assert not intencion_agente.requiere_agente_operativo(
+        "¿Tienes acceso a mi computadora para abrir Chrome?"
+    )
+    assert not intencion_agente.requiere_agente_operativo(
+        "Por favor, abre Chrome en mi computadora",
+        es_chat_seguidores=True,
+    )
+    assert not intencion_agente.requiere_agente_operativo(
+        "¿Puedes ver mi pantalla?",
+        es_consulta_pantalla=True,
+    )
+
+
 def test_orquestador_fuerza_lectura_si_modelo_respondio_prosa(tmp_path: Path):
     orch = Orquestador(
         permisos=Permisos(Config(modo_estricto=False, internet_habilitado=True)),
@@ -130,6 +166,17 @@ def test_chat_desvia_diagnostico_al_agente(cliente_agente, monkeypatch):
     def falso_agente(texto: str, **kwargs: Any) -> dict[str, Any]:
         vistos["texto"] = texto
         vistos["kwargs"] = kwargs
+        callback_progreso = kwargs.get("en_progreso")
+        assert callable(callback_progreso)
+        callback_progreso("Analizando paso 1…", "en_curso", "")
+        callback_progreso("Analizando paso 1…", "listo", "")
+        from core import progreso
+
+        progreso.registrar_actividad(
+            "archivo_leido",
+            "Leyó código de Atenea",
+            recurso="api/local_server.py",
+        )
         return {
             "ok": True,
             "estado": "completado",
@@ -150,3 +197,217 @@ def test_chat_desvia_diagnostico_al_agente(cliente_agente, monkeypatch):
     assert cuerpo["agente"]["estado"] == "completado"
     assert cuerpo["agente"]["pasos"] == ["leer_codigo_app"]
     assert vistos["texto"] == TEXTO_DIAGNOSTICO
+    etapa = next(
+        paso
+        for paso in cuerpo["pasos"]
+        if paso.get("texto") == "Analizando paso 1…"
+    )
+    assert etapa["estado"] == "listo"
+
+
+def test_chat_desvia_cli_visual_studio_al_agente(cliente_agente, monkeypatch):
+    client, _tmp, orch = cliente_agente
+    vistos: list[str] = []
+
+    def falso_agente(texto: str, **_kwargs: Any) -> dict[str, Any]:
+        vistos.append(texto)
+        return {
+            "ok": True,
+            "estado": "completado",
+            "respuesta": "¿En qué carpeta quieres que cree el proyecto?",
+            "pasos": [],
+        }
+
+    monkeypatch.setattr(orch, "ejecutar_agente", falso_agente)
+    texto = "Haz un CLI para Visual Studio"
+    respuesta = client.post(
+        "/chat",
+        json={"texto": texto},
+        headers={"X-Atenea-Token": "tok-123"},
+    ).json()
+
+    assert vistos == [texto]
+    assert "carpeta" in respuesta["mensaje"]
+
+
+@pytest.mark.parametrize(
+    "afirmacion",
+    [
+        "Empiezo generando el código base para el CLI.",
+        "Ya leí el código relevante.",
+        "Ya creé el script para Visual Studio.",
+        "Ya ejecuté el comando de compilación.",
+    ],
+)
+def test_chat_no_afirma_trabajo_sin_actividad_de_herramienta(
+    cliente_agente, monkeypatch, afirmacion
+):
+    client, _tmp, orch = cliente_agente
+    monkeypatch.setattr(
+        orch,
+        "ejecutar_agente",
+        lambda *_a, **_kw: {
+            "ok": True,
+            "estado": "completado",
+            "respuesta": afirmacion,
+            "pasos": [],
+        },
+    )
+
+    respuesta = client.post(
+        "/chat",
+        json={"texto": TEXTO_DIAGNOSTICO},
+        headers={"X-Atenea-Token": "tok-123"},
+    ).json()
+
+    assert "No inicié esa acción" in respuesta["mensaje"]
+
+
+def test_confirmacion_no_elige_un_plan_de_autorreparacion_ajeno(
+    cliente_agente, monkeypatch
+):
+    from core import autoreparacion
+
+    client, _tmp, _orch = cliente_agente
+    chat_id = client.post(
+        "/chats",
+        json={"titulo": "Confirmación segura"},
+        headers={"X-Atenea-Token": "tok-123"},
+    ).json()["chat"]["id"]
+    client.post(
+        "/chat/mensaje_asistente",
+        json={
+            "chat_id": chat_id,
+            "mensaje": "Preparé un plan de autorreparación. Responde sí para aplicarlo.",
+        },
+        headers={"X-Atenea-Token": "tok-123"},
+    )
+    ejecuciones: list[str] = []
+    monkeypatch.setattr(
+        autoreparacion,
+        "listar_planes",
+        lambda **_kw: [{"plan_id": "plan-ajeno", "estado": "pendiente_permiso"}],
+    )
+    monkeypatch.setattr(
+        autoreparacion,
+        "ejecutar_plan",
+        lambda plan_id, **_kw: ejecuciones.append(plan_id),
+    )
+
+    respuesta = client.post(
+        "/chat",
+        json={"chat_id": chat_id, "texto": "Va hazlo"},
+        headers={"X-Atenea-Token": "tok-123"},
+    ).json()
+
+    assert respuesta["decision"] == "sin_confirmacion_pendiente"
+    assert ejecuciones == []
+
+
+def test_chat_reintenta_pedido_operativo_no_clasificado_con_catalogo_vivo(
+    cliente_agente, monkeypatch
+):
+    client, _tmp, orch = cliente_agente
+    vistos: dict[str, Any] = {}
+
+    def clasificacion_conversacional(texto: str, contexto: Any = None):
+        return Propuesta(accion="conversacion", parametros={"texto": texto}), None, 0
+
+    def agente_pendiente(texto: str, **kwargs: Any) -> dict[str, Any]:
+        vistos["texto"] = texto
+        vistos["kwargs"] = kwargs
+        return {
+            "ok": False,
+            "estado": "pendiente_confirmacion",
+            "respuesta": "",
+            "pasos": [{"accion": "abrir_aplicacion", "ok": False}],
+            "propuesta": Propuesta(
+                accion="abrir_aplicacion",
+                parametros={"app": "Chrome"},
+            ),
+        }
+
+    monkeypatch.setattr(orch, "preparar_texto", clasificacion_conversacional)
+    monkeypatch.setattr(orch, "ejecutar_agente", agente_pendiente)
+    texto = "Por favor, abre Chrome en mi computadora"
+    r = client.post(
+        "/chat",
+        json={"texto": texto},
+        headers={"X-Atenea-Token": "tok-123"},
+    )
+
+    assert r.status_code == 200
+    cuerpo = r.json()
+    assert "permiso explícito" in cuerpo["mensaje"]
+    assert cuerpo["agente"]["pasos"] == ["abrir_aplicacion"]
+    assert vistos["texto"] == texto
+
+
+def test_chat_muestra_y_recuerda_la_propuesta_terminal_pendiente(
+    cliente_agente, monkeypatch
+):
+    client, _tmp, orch = cliente_agente
+    comando = "python -m pytest tests/test_terminal_y_confirmacion.py -q"
+    ejecuciones: list[tuple[Any, ...]] = []
+
+    def clasificacion_conversacional(texto: str, contexto: Any = None):
+        return Propuesta(accion="conversacion", parametros={"texto": texto}), None, 0
+
+    def agente_pendiente(texto: str, **kwargs: Any) -> dict[str, Any]:
+        return {
+            "ok": False,
+            "estado": "pendiente_confirmacion",
+            "respuesta": "",
+            "pasos": [],
+            "propuesta": Propuesta(
+                accion="ejecutar_terminal",
+                parametros={"comando": comando, "cwd": "", "timeout": 45},
+            ),
+        }
+
+    monkeypatch.setattr(orch, "preparar_texto", clasificacion_conversacional)
+    monkeypatch.setattr(orch, "ejecutar_agente", agente_pendiente)
+    monkeypatch.setattr(
+        orch,
+        "responder_conversacion_compacta",
+        lambda *args, **kwargs: ("No hay una propuesta pendiente.", ""),
+    )
+    monkeypatch.setattr(
+        orch,
+        "ejecutar_propuesta",
+        lambda *args, **kwargs: ejecuciones.append(args),
+    )
+
+    primera = client.post(
+        "/chat",
+        json={"texto": "Ejecuta un comando en terminal"},
+        headers={"X-Atenea-Token": "tok-123"},
+    ).json()
+
+    assert primera["decision"] == "pendiente_confirmacion"
+    assert comando in primera["mensaje"]
+    assert "No ejecuté nada todavía" in primera["mensaje"]
+    propuesta_paso = next(
+        paso
+        for paso in primera["pasos"]
+        if paso.get("categoria") == "terminal_propuesta"
+    )
+    assert comando in propuesta_paso["detalle"]
+
+    consulta = client.post(
+        "/chat",
+        json={
+            "chat_id": primera["chat_id"],
+            "texto": "Pero cuál es la propuesta?",
+        },
+        headers={"X-Atenea-Token": "tok-123"},
+    ).json()
+
+    assert consulta["decision"] == "informacion_propuesta"
+    assert comando in consulta["mensaje"]
+    assert ejecuciones == []
+    mensajes = client.get(
+        f"/chats/{primera['chat_id']}", headers={"X-Atenea-Token": "tok-123"}
+    ).json()["mensajes"]
+    ultima_respuesta = next(m for m in reversed(mensajes) if m["rol"] == "assistant")
+    assert ultima_respuesta["meta"]["confirmacion_pendiente"]["id"] == primera["id"]

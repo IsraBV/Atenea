@@ -295,7 +295,24 @@ def resumen_capacidades_texto(*, raiz: Path | None = None) -> str:
     caps = obtener_capacidades_app(raiz=raiz)
     disponibles = [c.nombre for c in caps.values() if c.categoria == "visor_ui" and c.disponible]
     faltantes = [c.nombre for c in caps.values() if c.categoria == "visor_ui" and not c.disponible]
-    return (
+    texto = (
         f"Visores UI activos en Atenea: {', '.join(disponibles) or 'solo texto'}. "
         f"Visores aún no implementados: {', '.join(faltantes) or 'ninguno'}."
     )
+    # Mapa derivado del AST, no escrito a mano: el cerebro sabe dónde buscar
+    # aunque aparezca un módulo nuevo. Si hay raíz temporal (tests), se calcula
+    # en memoria y no se escribe nada.
+    try:
+        from core import mapa_app
+
+        base = Path(raiz).resolve() if raiz else mapa_app.RAIZ
+        destino = (
+            base / "config" / "mapa_app.json"
+            if raiz else mapa_app.MAPA_POR_DEFECTO
+        )
+        texto += " " + mapa_app.resumen_mapa_app_texto(
+            base=base, destino=destino, max_items=10
+        )
+    except Exception:  # el resumen de capacidades nunca debe tumbar el prompt
+        pass
+    return texto
