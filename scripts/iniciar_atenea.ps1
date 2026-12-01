@@ -1,5 +1,5 @@
-# Lanzador del icono de escritorio.
-# Levanta la API en segundo plano solo si no está corriendo y abre el panel.
+# Lanzador del icono de escritorio para la app nativa.
+# Levanta la API en segundo plano solo si no está corriendo.
 $ErrorActionPreference = "Stop"
 
 # Misma identidad para el icono fijado y la ventana: asi la rayita azul de la
@@ -14,7 +14,6 @@ $pythonw = Join-Path $raiz ".venv\Scripts\pythonw.exe"
 $python = if (Test-Path $pythonw) { $pythonw } else { Join-Path $raiz ".venv\Scripts\python.exe" }
 $pythonConsola = Join-Path $raiz ".venv\Scripts\python.exe"
 if (-not (Test-Path $pythonConsola)) { $pythonConsola = $python }
-$panel = "http://127.0.0.1:8765/panel"
 $puerto = 8765
 $directorioDatos = Join-Path $env:LOCALAPPDATA "Atenea"
 $salida = Join-Path $directorioDatos "servidor.log"
@@ -22,6 +21,10 @@ $errores = Join-Path $directorioDatos "servidor.err.log"
 
 if (-not (Test-Path $python)) {
     throw "No encuentro el entorno virtual en $python"
+}
+$appDesktopPy = Join-Path $raiz "app\desktop_app.py"
+if (-not (Test-Path $appDesktopPy)) {
+    throw "No encuentro la aplicación nativa en $appDesktopPy"
 }
 
 New-Item -ItemType Directory -Path $directorioDatos -Force | Out-Null
@@ -123,45 +126,6 @@ if (-not (Test-AteneaActiva)) {
     }
 }
 
-# Si la app de escritorio nativa está disponible, se lanza como interfaz principal
-# con ventana propia, soporte de icono en la bandeja del sistema (systray) y overlay.
-$appDesktopPy = Join-Path $raiz "app\desktop_app.py"
-if ((Test-Path $appDesktopPy) -and ($env:ATENEA_FORZAR_NAVEGADOR -ne "1")) {
-    $env:ATENEA_DESKTOP = "1"
-    Start-Process -FilePath $pythonw -ArgumentList "-m", "app.desktop_app" -WorkingDirectory $raiz -WindowStyle Hidden
-    return
-}
-
-# Abrir como aplicación: ventana propia, sin pestañas ni barra de direcciones.
-$navegadores = @(
-    (Join-Path ${env:ProgramFiles(x86)} "Microsoft\Edge\Application\msedge.exe"),
-    (Join-Path $env:ProgramFiles "Microsoft\Edge\Application\msedge.exe"),
-    (Join-Path $env:ProgramFiles "Google\Chrome\Application\chrome.exe"),
-    (Join-Path ${env:ProgramFiles(x86)} "Google\Chrome\Application\chrome.exe"),
-    (Join-Path $env:LOCALAPPDATA "Google\Chrome\Application\chrome.exe")
-)
-$navegador = $navegadores | Where-Object { Test-Path $_ } | Select-Object -First 1
-
-if ($navegador) {
-    Start-Process -FilePath $navegador -ArgumentList @(
-        "--app=$panel",
-        "--window-size=1180,820",
-        "--no-first-run",
-        "--no-default-browser-check"
-    )
-} else {
-    # Sin Edge ni Chrome: el panel sigue funcionando en el navegador por defecto.
-    Start-Process $panel
-}
-
-# La ventana recien abierta tambien debe pertenecer al mismo boton de la barra.
-for ($intento = 0; $intento -lt 20; $intento++) {
-    $ventana = Get-Process msedge,chrome -ErrorAction SilentlyContinue | Where-Object {
-        $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -eq "Atenea"
-    } | Select-Object -First 1
-    if ($ventana) {
-        [void](Set-AteneaAumidEnVentana -Handle $ventana.MainWindowHandle)
-        break
-    }
-    Start-Sleep -Milliseconds 500
-}
+$env:ATENEA_DESKTOP = "1"
+Start-Process -FilePath $pythonw -ArgumentList "-m", "app.desktop_app" `
+    -WorkingDirectory $raiz -WindowStyle Hidden

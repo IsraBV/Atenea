@@ -1,6 +1,6 @@
 """App de escritorio local de Atenea (Windows).
 
-Levanta la API local (127.0.0.1), abre el panel en una ventana nativa y
+Levanta la API local (127.0.0.1), abre Atenea en su interfaz nativa y
 gestiona el ciclo de vida del overlay. Incluye icono en bandeja del sistema.
 """
 from __future__ import annotations
@@ -699,7 +699,7 @@ def obtener_dispositivos_audio() -> dict[str, Any]:
 
 HOST = "127.0.0.1"
 PUERTO = 8765
-ICONO = RAIZ / "api" / "panel" / "icon-atenea.ico"
+ICONO = RAIZ / "app" / "assets" / "icon-atenea.ico"
 APP_USER_MODEL_ID = "Atenea.App.1"
 
 
@@ -856,7 +856,7 @@ def _cargar_icono_tray():
     except Exception:
         pass
     try:
-        alt_icono = RAIZ / "api" / "panel" / "icon.ico"
+        alt_icono = RAIZ / "app" / "assets" / "icon.ico"
         if alt_icono.exists():
             return Image.open(alt_icono).convert("RGBA")
     except Exception:

@@ -675,7 +675,11 @@ $env:ATENEA_TOKEN = "un-token-largo"
 - H12 y la preferencia de formato de hora siguen pendientes de decision
   explicita. Push no autorizado: los commits locales no se suben.
 
-## Estado 19/11/2026: panel web instalable, multimedia y Spotify opt-in
+## Registro histórico 19/11/2026: panel web instalable (retirado 30/11/2026)
+
+El panel web, su PWA y el fallback del lanzador fueron retirados el 30/11/2026
+por decisión del usuario. La app nativa conserva la API local compartida; esta
+sección se mantiene únicamente como registro histórico de aquella interfaz.
 
 - Israel pidio una pagina que se pueda instalar «como tipo aplicacion como una
   awp pa no andar abriendo el navegador». Se descarto PySide6 (~100-200 MB de

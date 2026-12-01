@@ -1068,13 +1068,6 @@ def crear_app(
             "texto": texto_extraido,
         }
 
-    # ---------------------------------------------------------------- panel web
-    @app.get("/panel", response_class=HTMLResponse, include_in_schema=False)
-    def panel() -> HTMLResponse:
-        if not PANEL_HTML.is_file():
-            raise HTTPException(status_code=404, detail="panel no encontrado")
-        return HTMLResponse(PANEL_HTML.read_text(encoding="utf-8"))
-
     @app.get("/overlay", response_class=HTMLResponse, include_in_schema=False)
     def overlay_obs_browser_source() -> HTMLResponse:
         """Browser Source transparente para OBS Studio: muestra únicamente la esfera de Atenea."""
@@ -1448,27 +1441,6 @@ def crear_app(
             except Exception as exc:
                 return {"ok": False, "error": str(exc)}
         return {"ok": False, "error": "sin ventana de escritorio"}
-
-    def _archivo_panel(nombre: str, tipo: str) -> Response:
-        ruta = DIR_PANEL / nombre
-        if not ruta.is_file():
-            raise HTTPException(status_code=404, detail="archivo del panel no encontrado")
-        return Response(content=ruta.read_bytes(), media_type=tipo)
-
-    @app.get("/panel/manifest.webmanifest", include_in_schema=False)
-    def manifiesto() -> Response:
-        return _archivo_panel("manifest.webmanifest", "application/manifest+json")
-
-    @app.get("/panel/sw.js", include_in_schema=False)
-    def service_worker() -> Response:
-        # El service worker debe servirse desde el mismo origen y sin token.
-        return _archivo_panel("sw.js", "application/javascript")
-
-    @app.get("/panel/icon-{tamano}.png", include_in_schema=False)
-    def icono(tamano: int) -> Response:
-        if tamano not in (192, 512):
-            raise HTTPException(status_code=404, detail="tamano de icono no soportado")
-        return _archivo_panel(f"icon-{tamano}.png", "image/png")
 
     @app.get("/app/estado_carga", include_in_schema=False)
     def app_estado_carga() -> dict[str, Any]:

@@ -56,12 +56,17 @@ def test_el_cliente_nativo_usa_la_cabecera_y_la_ruta_correctas(monkeypatch) -> N
     monkeypatch.setattr(native_ui, "urlopen", urlopen_falso)
     api = native_ui.ApiLocal("token-local")
 
-    assert api.enviar("hola", "c1")["ok"] is True
+    assert api.enviar(
+        "hola\n\nContenido extraído",
+        "c1",
+        texto_usuario="hola",
+    )["ok"] is True
     assert visto[0]["url"] == "http://127.0.0.1:8765/chat"
     assert visto[0]["metodo"] == "POST"
     assert visto[0]["cabeceras"]["x-atenea-token"] == "token-local"  # type: ignore[index]
     cuerpo = visto[0]["cuerpo"]
-    assert cuerpo["texto"] == "hola" and cuerpo["chat_id"] == "c1"
+    assert cuerpo["texto"] == "hola\n\nContenido extraído" and cuerpo["chat_id"] == "c1"
+    assert cuerpo["texto_usuario"] == "hola"
     assert cuerpo["imagenes"] == [] and cuerpo["archivos_info"] == []
     assert cuerpo["origen_voz"] is False and cuerpo["progreso_id"]
 

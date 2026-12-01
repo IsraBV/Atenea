@@ -9,7 +9,7 @@ $python = Join-Path $raiz ".venv\Scripts\python.exe"
 $directorioDatos = Join-Path $env:LOCALAPPDATA "Atenea"
 $rutaToken = Join-Path $directorioDatos "token.txt"
 $lanzador = Join-Path $PSScriptRoot "iniciar_atenea.ps1"
-$icono = Join-Path $raiz "api\panel\icon-atenea.ico"
+$icono = Join-Path $raiz "app\assets\icon-atenea.ico"
 
 if (-not (Test-Path $python)) {
     throw "No encuentro el entorno virtual en $python"
@@ -54,4 +54,4 @@ $atajo.Save()
 [void](Set-AteneaAumidEnFijados)
 
 Write-Host "Listo. Abre el icono «Atenea» del escritorio para iniciarla."
-Write-Host "La clave quedó en $rutaToken y el panel la recordará en este navegador."
+Write-Host "La clave quedó en $rutaToken y la app nativa la usará automáticamente."

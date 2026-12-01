@@ -71,7 +71,7 @@ def _asegurar_qapp() -> QApplication:
         app = QApplication(sys.argv if sys.argv else ["Atenea"])
     app.setStyle("Fusion")
     app.setApplicationName("Atenea")
-    icono = RAIZ / "api" / "panel" / "icon-atenea.ico"
+    icono = RAIZ / "app" / "assets" / "icon-atenea.ico"
     if icono.exists():
         app.setWindowIcon(QIcon(str(icono)))
     app.setStyleSheet(construir_qss())
@@ -85,7 +85,7 @@ class _AteneaMainWindow(QMainWindow):
         self.setWindowTitle("Atenea")
         self.resize(1220, 820)
         self.setMinimumSize(940, 640)
-        icono = RAIZ / "api" / "panel" / "icon-atenea.ico"
+        icono = RAIZ / "app" / "assets" / "icon-atenea.ico"
         if icono.exists():
             self.setWindowIcon(QIcon(str(icono)))
 
