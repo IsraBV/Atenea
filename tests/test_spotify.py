@@ -123,6 +123,27 @@ def test_el_canje_guarda_el_token_fuera_del_repo(monkeypatch, tmp_path):
     assert not (tmp_path / "spotify_pending.json").exists()
 
 
+def test_guardar_tokens_no_crea_respaldo_en_el_repositorio(monkeypatch, tmp_path):
+    principal = tmp_path / "local" / "spotify_token.json"
+    respaldo_legacy = tmp_path / "repo" / "data" / "spotify_token.json"
+    monkeypatch.setattr(spotify, "_ruta_respaldo_tokens", lambda: respaldo_legacy)
+
+    spotify._escribir(principal, {"access_token": "token-secreto"})
+
+    assert principal.exists()
+    assert not respaldo_legacy.exists()
+
+
+def test_fallo_al_guardar_estado_de_spotify_se_reporta(monkeypatch, tmp_path):
+    def falla_escritura(*_args, **_kwargs):
+        raise OSError("disco lleno")
+
+    monkeypatch.setattr(spotify.Path, "write_text", falla_escritura)
+
+    with pytest.raises(spotify.ErrorSpotify, match="no se pudo guardar"):
+        spotify._escribir(tmp_path / "spotify_token.json", {"access_token": "token"})
+
+
 def test_listar_y_reproducir_playlist_de_la_biblioteca(monkeypatch):
     monkeypatch.setattr(
         spotify,
@@ -225,8 +246,8 @@ def test_pagina_de_retorno_escapa_el_codigo(tmp_path):
 def test_reproducir_cancion_y_agregar_a_cola(monkeypatch):
     llamadas = []
 
-    def mock_http(url, metodo="GET", datos=None, cabeceras=None):
-        llamadas.append((url, metodo, datos))
+    def mock_http(url, metodo="GET", datos=None, cabeceras=None, **kwargs):
+        llamadas.append((url, metodo, datos, kwargs))
         if "/search" in url:
             return {
                 "tracks": {
@@ -253,13 +274,60 @@ def test_reproducir_cancion_y_agregar_a_cola(monkeypatch):
     msg_cola = spotify.agregar_cola("rompe", "daddy yankee", CLIENTE)
     assert "cola" in msg_cola
     assert "Rompe" in msg_cola
-    assert any("/me/player/queue" in u for u, _, _ in llamadas)
+    assert any(
+        "/me/player/queue" in url and opciones.get("permitir_vacio") is True
+        for url, _, _, opciones in llamadas
+    )
 
     # 3. Función general reproducir()
-    p_cola = type("P", (), {"cola": True, "cancion": "rompe", "artista": "daddy yankee", "playlist": ""})()
+    p_cola = type(
+        "P",
+        (),
+        {"cola": True, "cancion": "rompe", "artista": "daddy yankee", "playlist": ""},
+    )()
     permisos = type("Perm", (), {"config": type("C", (), {"spotify_client_id": CLIENTE})()})()
     msg_gen = spotify.reproducir(p_cola, permisos)
     assert "cola" in msg_gen
+
+
+def test_respuesta_vacia_del_endpoint_de_cola_es_un_exito(monkeypatch):
+    class RespuestaVacia:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self):
+            return b""
+
+    monkeypatch.setattr(spotify, "urlopen", lambda *_args, **_kwargs: RespuestaVacia())
+
+    url_cola = "https://api.spotify.com/v1/me/player/queue"
+    assert spotify._http_json(url_cola, permitir_vacio=True) == {}
+    with pytest.raises(spotify.ErrorSpotify, match="no pude leer"):
+        spotify._http_json(url_cola)
+
+
+def test_fallo_de_cola_no_se_convierte_en_busqueda_abierta(monkeypatch):
+    abiertas = []
+    monkeypatch.setattr(spotify, "_abrir_uri_local", lambda uri, **_kwargs: abiertas.append(uri))
+
+    def falla_cola(*_args, **_kwargs):
+        raise spotify.ErrorSpotify("Spotify devolvio 404")
+
+    monkeypatch.setattr(spotify, "agregar_cola", falla_cola)
+    parametros = type(
+        "P",
+        (),
+        {"cola": True, "solo_abrir": False, "cancion": "rompe", "artista": "", "playlist": ""},
+    )()
+    permisos = type("Perm", (), {"config": type("C", (), {"spotify_client_id": CLIENTE})()})()
+
+    with pytest.raises(spotify.ErrorSpotify, match="No pude agregar.*404"):
+        spotify.reproducir(parametros, permisos)
+
+    assert abiertas == []
 
 
 def test_busqueda_spotify_no_incluye_en_spotify_ni_signos_mas(monkeypatch):

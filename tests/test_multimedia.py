@@ -58,6 +58,26 @@ def test_matcher_rechaza_inyeccion_y_fuera_de_dominio(frase):
     assert interpretar(frase) is None
 
 
+@pytest.mark.parametrize(
+    "frase",
+    [
+        "agrega rompe de daddy yankee a la cola",
+        "agrega a la cola rompe de daddy yankee",
+        "pon en la cola la canción de rompe de daddy yankee",
+    ],
+)
+def test_matcher_agrega_canciones_a_la_cola_en_ambos_ordenes(frase):
+    propuesta = interpretar(frase)
+
+    assert propuesta is not None
+    assert propuesta.accion == "spotify_reproducir"
+    assert propuesta.parametros == {
+        "cancion": "rompe",
+        "artista": "daddy yankee",
+        "cola": True,
+    }
+
+
 def test_matcher_no_acepta_inyeccion_en_el_nombre_de_la_playlist():
     assert interpretar("pon la playlist Mi Mezcla; eliminar archivos") is None
     assert interpretar("pon la playlist <script>alert(1)</script>") is None

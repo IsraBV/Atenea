@@ -63,6 +63,7 @@ def _ruta_tokens() -> Path:
 
 
 def _ruta_respaldo_tokens() -> Path:
+    """Ubicacion de tokens de versiones anteriores, solo para migracion de lectura."""
     explicit = os.environ.get("ATENEA_SPOTIFY_TOKEN_PATH", "").strip()
     if explicit:
         return Path(explicit).expanduser().resolve()
@@ -78,22 +79,12 @@ def _escribir(ruta: Path, datos: dict[str, Any]) -> None:
     try:
         ruta.parent.mkdir(parents=True, exist_ok=True)
         ruta.write_text(json.dumps(datos), encoding="utf-8")
-        try:
-            ruta.chmod(0o600)
-        except OSError:
-            pass  # Windows no soporta chmod POSIX; el archivo sigue fuera del repo
-    except Exception:
-        pass
-
-    # Sincronizar en respaldo persistente si son los tokens de acceso
-    if ruta.name == "spotify_token.json":
-        try:
-            respaldo = _ruta_respaldo_tokens()
-            if respaldo != ruta:
-                respaldo.parent.mkdir(parents=True, exist_ok=True)
-                respaldo.write_text(json.dumps(datos), encoding="utf-8")
-        except Exception:
-            pass
+    except (OSError, TypeError, ValueError) as exc:
+        raise ErrorSpotify("no se pudo guardar el estado local de Spotify") from exc
+    try:
+        ruta.chmod(0o600)
+    except OSError:
+        pass  # Windows no soporta chmod POSIX; el archivo sigue fuera del repo
 
 
 def _leer(ruta: Path) -> dict[str, Any]:
@@ -102,7 +93,7 @@ def _leer(ruta: Path) -> dict[str, Any]:
             datos = json.loads(ruta.read_text(encoding="utf-8"))
             if isinstance(datos, dict) and datos:
                 return datos
-        except Exception:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             pass
 
     # Fallback al respaldo si no se encontró en la ruta primaria
@@ -112,12 +103,9 @@ def _leer(ruta: Path) -> dict[str, Any]:
             try:
                 datos = json.loads(respaldo.read_text(encoding="utf-8"))
                 if isinstance(datos, dict) and datos:
-                    try:
-                        _escribir(ruta, datos)
-                    except Exception:
-                        pass
+                    _escribir(ruta, datos)
                     return datos
-            except Exception:
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
                 pass
     return {}
 
@@ -739,6 +727,7 @@ def agregar_cola(cancion: str, artista: str, client_id: str) -> str:
         f"{_API}/me/player/queue?uri={uri_param}",
         metodo="POST",
         cabeceras={"Authorization": f"Bearer {_token(client_id)}"},
+        permitir_vacio=True,
     )
     return f"Agregué {track['nombre']} de {track['artista']} a la cola de Spotify."
 
@@ -789,7 +778,9 @@ def reproducir(parametros: Any, permisos: Any) -> str:
             return reproducir_cancion(cancion, artista, client_id)
         if playlist:
             return reproducir_playlist(playlist, client_id, solo_abrir=solo_abrir)
-    except ErrorSpotify:
+    except ErrorSpotify as exc:
+        if cola:
+            raise ErrorSpotify(f"No pude agregar la canción a la cola de Spotify: {exc}") from exc
         consulta = f"{cancion} {artista}".strip() or playlist
         if consulta:
             if playlist:
