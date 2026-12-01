@@ -52,7 +52,28 @@ REPARABLES = {
     "consultar_memoria_usuario",
 }
 
-_ESTADOS_ERROR = {"error", "fallo", "failed", "falso", "false", "denegada", "rechazada"}
+# Acciones de solo lectura: el contenido devuelto puede contener rutas de
+# código que no son artefactos creados. Verificarlas como si lo fueran daba un
+# falso "no existe" y tumbaba el diagnóstico del bucle agéntico.
+_SIN_VERIFICAR_RUTAS = {
+    "buscar_en_codigo_app",
+    "buscar_en_proyecto",
+    "analizar_proyecto",
+    "leer_codigo_app",
+    "proponer_autorreparacion",
+}
+
+_ESTADOS_ERROR = {
+    "error",
+    "fallo",
+    "failed",
+    "falso",
+    "false",
+    "denegada",
+    "rechazada",
+    "conflicto",
+    "dependencia_faltante",
+}
 _RE_RUTA = re.compile(
     r"(?:[A-Za-z]:[\\/][^\r\n\"']+|\\\\[^\\]+\\[^\r\n\"']+|/{1}[^\r\n\"']+?)"
     r"\.[A-Za-z0-9]{1,5}\b"
@@ -203,16 +224,26 @@ def verificar(accion: str, parametros: Any, datos: Any) -> Informe:
             informe.hallazgos.append(
                 Hallazgo("estado", f"la acción devolvió estado '{estado}'")
             )
+        validacion = datos.get("validacion")
+        if (
+            accion == "instalar_skill"
+            and isinstance(validacion, dict)
+            and validacion.get("adaptador_sintaxis_ok") is False
+        ):
+            informe.hallazgos.append(
+                Hallazgo("adaptador", "el adaptador generado no pasó la validación sintáctica")
+            )
         for clave in ("ok", "exito", "éxito", "guardado", "completado"):
             if datos.get(clave) is False:
                 informe.hallazgos.append(
                     Hallazgo("estado", f"la acción marcó '{clave}' como falso")
                 )
 
-    for ruta in _extraer_rutas(datos):
-        fallo = _fallo_ruta(ruta)
-        if fallo:
-            informe.hallazgos.append(Hallazgo("archivo", fallo))
+    if accion not in _SIN_VERIFICAR_RUTAS:
+        for ruta in _extraer_rutas(datos):
+            fallo = _fallo_ruta(ruta)
+            if fallo:
+                informe.hallazgos.append(Hallazgo("archivo", fallo))
 
     if isinstance(datos, dict) and bool(datos.get("visor_abierto")):
         ruta = str(
@@ -388,9 +419,43 @@ def mensaje_para_usuario(datos: Any, informe: Informe) -> str:
     if informe.ok and informe.reparacion:
         return f"{base} (Verifiqué el resultado y lo corregí: {informe.reparacion})"
     detalles = "; ".join(h.detalle for h in informe.hallazgos) or "no se confirmó el resultado"
-    return (
+    mensaje = (
         f"Algo salió mal: {detalles}. {informe.diagnostico} "
         "No pude arreglarlo automáticamente."
+    )
+    if isinstance(datos, dict):
+        error = str(datos.get("error") or datos.get("detalle") or "").strip()
+        if error and error not in detalles:
+            mensaje += f" Detalle reportado: {error[:500]}."
+    mensaje += " " + sugerencia_reparacion(informe.accion, datos)
+    return mensaje.strip()
+
+
+def sugerencia_reparacion(accion: str, datos: Any) -> str:
+    """Propone el siguiente paso seguro sin editar ni ejecutar código externo."""
+    if accion not in {"instalar_skill", "ejecutar_skill"}:
+        return ""
+    if isinstance(datos, dict):
+        if str(datos.get("status") or "").strip().lower() == "dependencia_faltante":
+            modulo = str(datos.get("modulo") or "la dependencia requerida").strip()
+            return (
+                f"Puedo solicitar la instalación de {modulo} como una acción aparte; "
+                "no instalé nada y esa acción requiere permiso explícito."
+            )
+        validacion = datos.get("validacion")
+        if (
+            accion == "instalar_skill"
+            and isinstance(validacion, dict)
+            and validacion.get("adaptador_sintaxis_ok") is False
+        ):
+            return (
+                "Puedo inspeccionar el adaptador y preparar un plan de reparación en "
+                "Modo Seguro; no modificaré ni ejecutaré el código del repositorio "
+                "sin permiso."
+            )
+    return (
+        "Puedo inspeccionar la skill y preparar un diagnóstico o plan de reparación; "
+        "no volveré a ejecutar código externo ni modificaré archivos sin permiso."
     )
 
 

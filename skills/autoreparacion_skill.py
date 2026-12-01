@@ -22,13 +22,25 @@ def consultar_capacidades_app(parametros: Any = None, permisos: Any = None) -> d
     }
 
 
+def buscar_en_codigo_app(parametros: Any = None, permisos: Any = None) -> dict[str, Any]:
+    """Descubre en qué archivos de la app vive un literal, sin conocer la ruta."""
+    consulta = str(_get(parametros, "consulta", "") or "").strip()
+    max_resultados = int(_get(parametros, "max_resultados", 20) or 20)
+    try:
+        datos = autoreparacion.buscar_en_codigo_app(consulta, max_resultados=max_resultados)
+        return {"status": "ok", **datos}
+    except autoreparacion.ErrorAutorreparacion as exc:
+        return {"status": "error", "error": str(exc)}
+
+
 def leer_codigo_app(parametros: Any = None, permisos: Any = None) -> dict[str, Any]:
     """Lee un fragmento de código fuente dentro de la app Atenea para diagnóstico."""
     ruta = str(_get(parametros, "ruta_relativa", "") or "").strip()
     inicio = int(_get(parametros, "inicio", 1) or 1)
     fin = int(_get(parametros, "fin", 200) or 200)
+    buscar = str(_get(parametros, "buscar", "") or "").strip()
     try:
-        datos = autoreparacion.leer_codigo_app(ruta, inicio=inicio, fin=fin)
+        datos = autoreparacion.leer_codigo_app(ruta, inicio=inicio, fin=fin, buscar=buscar)
         return {"status": "ok", **datos}
     except autoreparacion.ErrorAutorreparacion as exc:
         return {"status": "error", "error": str(exc)}

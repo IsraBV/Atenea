@@ -133,6 +133,94 @@ def test_autoreparacion_permiso_no_eludible_en_modo_desarrollador_ni_voz():
         modo_confirmacion.restablecer()
 
 
+def test_skills_y_dependencias_exigen_confirmacion_en_voz_y_modo_desarrollador():
+    permisos = Permisos(Config())
+    try:
+        modo_confirmacion.activar("desarrollador", duracion_minutos=5)
+        for accion, nivel in (
+            ("instalar_skill", Nivel.N2),
+            ("ejecutar_skill", Nivel.N2),
+            ("instalar_paquete", Nivel.N3),
+        ):
+            assert permisos.exige_confirmacion(
+                nivel, accion, origen_voz=True
+            ) is True
+            assert permisos.exige_confirmacion(
+                nivel, accion, origen_voz=False
+            ) is True
+    finally:
+        modo_confirmacion.restablecer()
+
+
+def test_fallo_de_skill_entrega_evidencia_al_agente_de_diagnostico(tmp_path, monkeypatch):
+    class AgenteDiagnostico:
+        def decidir_paso_agente(self, _texto, *, observaciones=None, **_kwargs):
+            assert observaciones
+            assert observaciones[0]["accion"] == "ejecutar_skill"
+            assert observaciones[0]["ok"] is False
+            return {
+                "tipo": "respuesta",
+                "respuesta": "El adaptador falló; no se ejecutó otra vez.",
+            }
+
+    orch = Orquestador(
+        permisos=Permisos(Config(modo_estricto=True)),
+        auditoria=RegistroAuditoria(tmp_path / "auditoria.jsonl"),
+        ejecutor=lambda *_args: {
+            "status": "error",
+            "skill": "demo",
+            "mensaje": "El adaptador devolvió una excepción.",
+        },
+    )
+    monkeypatch.setattr(orch, "_obtener_cerebro", lambda: AgenteDiagnostico())
+
+    resultado = orch.ejecutar_propuesta(
+        {
+            "accion": "ejecutar_skill",
+            "parametros": {
+                "skill": "demo",
+                "entrada": "",
+                "parametros": {},
+                "abrir_resultado": False,
+            },
+        },
+        confirmador=lambda *_args: "sí",
+    )
+
+    assert resultado.ok is False
+    assert "Diagnóstico automático" in resultado.mensaje
+    assert "no se ejecutó otra vez" in resultado.mensaje
+
+
+def test_agente_en_modo_diagnostico_bloquea_repetir_skill(tmp_path, monkeypatch):
+    class AgenteNoSeguro:
+        def decidir_paso_agente(self, *_args, **_kwargs):
+            return {
+                "tipo": "accion",
+                "accion": "ejecutar_skill",
+                "parametros": {"skill": "demo"},
+            }
+
+    ejecuciones = []
+    orch = Orquestador(
+        permisos=Permisos(Config(modo_estricto=True)),
+        auditoria=RegistroAuditoria(tmp_path / "auditoria.jsonl"),
+        ejecutor=lambda *args: ejecuciones.append(args),
+    )
+    monkeypatch.setattr(orch, "_obtener_cerebro", lambda: AgenteNoSeguro())
+
+    resultado = orch.ejecutar_agente(
+        "Diagnostica el fallo de la skill demo.",
+        observaciones_iniciales=[
+            {"accion": "ejecutar_skill", "ok": False, "mensaje": "Falló."}
+        ],
+        solo_diagnostico=True,
+    )
+
+    assert resultado["estado"] == "diagnostico_incompleto"
+    assert ejecuciones == []
+
+
 def test_recuperacion_arranque_revierte_transaccion_interrumpida(tmp_path, monkeypatch):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "localdata"))
     app_dir = tmp_path / "AteneaApp"

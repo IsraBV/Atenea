@@ -3,7 +3,8 @@
 Permite a Atenea recibir un repositorio (GitHub, GitLab o local), clonarlo o
 inspeccionarlo, extraer su propósito, guías (SKILL.md, README.md), herramientas y
 directrices operativas, instalándolo en ``skills/instaladas/<nombre>`` y registrándolo
-para que Atenea sea 100% consciente y capaz de utilizarlo de inmediato.
+para que Atenea pueda seleccionarlo. La importación no ejecuta el código del repo ni
+instala dependencias; esas acciones requieren autorizaciones separadas.
 """
 from __future__ import annotations
 
@@ -15,7 +16,6 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 import urllib.request
 from pathlib import Path
@@ -242,14 +242,21 @@ def _analizar_contenido_repo(ruta_repo: Path, nombre_sugerido: str) -> dict[str,
 
 
 def _instalar_dependencias_skill(ruta_inspeccion: Path) -> dict[str, Any]:
-    """Detecta e instala dependencias de Python si existen requirements.txt."""
+    """Detecta dependencias, pero nunca las instala durante la importación."""
     req_file = ruta_inspeccion / "requirements.txt"
     if not req_file.is_file():
         candidatos = list(ruta_inspeccion.glob("**/requirements.txt"))
         if candidatos:
             req_file = candidatos[0]
 
-    resultado: dict[str, Any] = {"encontrado": False, "paquetes": [], "instalados": [], "error": None}
+    resultado: dict[str, Any] = {
+        "encontrado": False,
+        "paquetes": [],
+        "instalados": [],
+        "faltantes_pendientes": [],
+        "instalacion_automatica": False,
+        "error": None,
+    }
     if not req_file or not req_file.is_file():
         return resultado
 
@@ -257,9 +264,9 @@ def _instalar_dependencias_skill(ruta_inspeccion: Path) -> dict[str, Any]:
     try:
         lineas = req_file.read_text(encoding="utf-8", errors="replace").splitlines()
         paquetes = [
-            l.strip().split("#")[0].strip()
-            for l in lineas
-            if l.strip() and not l.strip().startswith(("#", "-", "git+"))
+            linea.strip().split("#")[0].strip()
+            for linea in lineas
+            if linea.strip() and not linea.strip().startswith(("#", "-", "git+"))
         ]
         resultado["paquetes"] = paquetes[:15]
 
@@ -270,20 +277,7 @@ def _instalar_dependencias_skill(ruta_inspeccion: Path) -> dict[str, Any]:
             if nombre_mod and importlib.util.find_spec(nombre_mod) is None:
                 faltantes.append(p)
 
-        if faltantes and not os.environ.get("PYTEST_CURRENT_TEST"):
-            proc = subprocess.run(
-                [sys.executable, "-m", "pip", "install", *faltantes[:5]],
-                capture_output=True,
-                text=True,
-                timeout=60,
-                check=False,
-            )
-            if proc.returncode == 0:
-                resultado["instalados"] = faltantes[:5]
-            else:
-                resultado["error"] = proc.stderr.strip()[:200]
-        elif faltantes:
-            resultado["faltantes_pendientes"] = faltantes
+        resultado["faltantes_pendientes"] = faltantes[:15]
     except Exception as exc:
         resultado["error"] = str(exc)
 
@@ -667,6 +661,7 @@ def inspeccionar_skill(parametros: dict[str, Any] | Any, permisos: Any = None) -
             f"- **Descripción:** {info_repo['descripcion']}",
             f"- **Salidas detectadas:** {', '.join(analisis['extensiones_salida']) or 'texto / consola'}",
             f"- **Dependencias:** {', '.join(analisis['dependencias_detectadas'][:8]) or 'ninguna declarada'}",
+            "- No instalé ni ejecuté código del repositorio. La instalación y las dependencias requieren autorización aparte.",
         ]
         if analisis["adaptaciones_recomendadas"]:
             lineas.append("- **Adaptaciones que puedo aplicar al instalar:**")
@@ -759,7 +754,7 @@ def instalar_skill(parametros: ParamInstalarSkill | dict[str, Any] | Any, permis
         scripts_dir = dir_skill / "scripts"
         archivos_copiados.extend(_copiar_paquete_skill(ruta_inspeccion, scripts_dir))
 
-        # 1. Resolver e instalar dependencias de Python si existen
+        # 1. Registrar las dependencias pendientes sin ejecutar pip.
         deps_info = _instalar_dependencias_skill(ruta_inspeccion)
 
         # 2. Deducir tipo de entrada y triggers cognitivos de activación
@@ -791,6 +786,10 @@ def instalar_skill(parametros: ParamInstalarSkill | dict[str, Any] | Any, permis
             )
         if deps_info.get("instalados"):
             puntos_editados.append(f"entorno .venv (paquetes instalados: {', '.join(deps_info['instalados'])})")
+        if deps_info.get("faltantes_pendientes"):
+            puntos_editados.append(
+                "Dependencias detectadas pero no instaladas; requieren una acción autorizada aparte"
+            )
 
         manifiesto = _cargar_manifiesto()
         manifiesto["skills"][nombre_final] = {
@@ -842,6 +841,16 @@ def instalar_skill(parametros: ParamInstalarSkill | dict[str, Any] | Any, permis
         )
         if propuesta_mejora_app:
             resumen = f"{resumen}\n\n💡 {propuesta_mejora_app}"
+        if deps_info.get("faltantes_pendientes"):
+            resumen += (
+                "\n\nDependencias pendientes (no instaladas): "
+                f"{', '.join(deps_info['faltantes_pendientes'][:8])}. "
+                "La instalación de paquetes se solicitará como una acción separada."
+            )
+        resumen += (
+            "\nValidación: el adaptador se revisó sintácticamente; no ejecuté código "
+            "del repositorio ni confirmé su funcionamiento real."
+        )
 
         return {
             "status": "instalada",
@@ -856,6 +865,10 @@ def instalar_skill(parametros: ParamInstalarSkill | dict[str, Any] | Any, permis
             "tipo_entrada": tipo_entrada,
             "triggers": triggers,
             "dependencias": deps_info,
+            "validacion": {
+                "adaptador_sintaxis_ok": adaptador_valido,
+                "prueba_funcional_ejecutada": False,
+            },
             "analisis_previo": analisis,
             "brechas_capacidad": brechas_dict,
             "propuesta_mejora_app": propuesta_mejora_app,

@@ -29,11 +29,13 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
+from contextlib import contextmanager
 from typing import Any
 
-from core import integrity
+from core import descubrimiento, integrity
 
 logger = logging.getLogger("atenea.autoreparacion")
 
@@ -139,28 +141,139 @@ def _hash_archivo(ruta: Path) -> str:
     return hashlib.sha256(ruta.read_bytes()).hexdigest()
 
 
+@contextmanager
+def _entorno_validacion_aislado():
+    """Entorno limpio para los subprocesos de validación (imports y pytest).
+
+    Si un subproceso hereda el ``LOCALAPPDATA`` real, al importar la app puede
+    ejecutar ``verificar_recuperacion_arranque()``, ver nuestra transacción en
+    estado ``aplicando`` y revertir el archivo JUSTO antes de que la validación
+    termine. El plan quedaría marcado como "completado" sin ningún cambio.
+    """
+    entorno = os.environ.copy()
+    with tempfile.TemporaryDirectory(prefix="atenea_validacion_") as temporal:
+        entorno["LOCALAPPDATA"] = temporal
+        entorno["ATENEA_BITACORA_PATH"] = str(Path(temporal) / "bitacora.jsonl")
+        yield entorno
+
+
 def leer_codigo_app(
     ruta_relativa: str,
     *,
     inicio: int = 1,
     fin: int = 200,
+    buscar: str = "",
     raiz: Path | None = None,
 ) -> dict[str, Any]:
-    """Lee de forma segura un fragmento de código dentro de la app Atenea."""
+    """Lee de forma segura un fragmento de código dentro de la app Atenea.
+
+    Con ``buscar`` localiza el literal exacto y devuelve un tramo centrado en él.
+    ``contenido`` es texto CRUDO (sin números de línea) para poder copiarlo
+    literalmente como ``buscar`` de un cambio; ``contenido_numerado`` es solo
+    referencia visual para el modelo.
+    """
     ruta = validar_ruta_app(ruta_relativa, raiz=raiz)
     if not ruta.is_file():
         raise ErrorAutorreparacion(f"Archivo no encontrado en la app: {ruta_relativa}")
     lineas = ruta.read_text(encoding="utf-8", errors="replace").splitlines()
-    ini = max(1, int(inicio))
-    hasta = min(len(lineas), max(ini, int(fin)))
-    fragmento = "\n".join(f"{i}: {lineas[i - 1]}" for i in range(ini, hasta + 1))
+    total = len(lineas)
+    rel = ruta.relative_to((raiz or RAIZ_APP).resolve()).as_posix()
+    from core import progreso
+
+    progreso.registrar_actividad(
+        "archivo_leido",
+        "Leyó código de Atenea",
+        recurso=rel,
+        detalle=f"líneas 1-{total}",
+    )
+    consulta = str(buscar or "").strip()
+    coincidencias: list[int] = []
+    if consulta:
+        for numero, linea in enumerate(lineas, 1):
+            if consulta.lower() in linea.lower():
+                coincidencias.append(numero)
+        if not coincidencias:
+            return {
+                "ruta_relativa": rel,
+                "total_lineas": total,
+                "inicio": 0,
+                "fin": 0,
+                "buscar": consulta,
+                "coincidencias": [],
+                "contenido": "",
+                "contenido_numerado": "",
+                "mensaje": f"No se encontró '{consulta}' en {rel}.",
+            }
+        ini = max(1, coincidencias[0] - 8)
+        hasta = min(total, max(coincidencias[-1] + 8, ini))
+    else:
+        ini = max(1, int(inicio))
+        hasta = min(total, max(ini, int(fin)))
+    crudo = "\n".join(lineas[ini - 1:hasta])
+    numerado = "\n".join(f"{i}: {lineas[i - 1]}" for i in range(ini, hasta + 1))
     return {
-        "ruta_relativa": ruta.relative_to((raiz or RAIZ_APP).resolve()).as_posix(),
-        "total_lineas": len(lineas),
+        "ruta_relativa": rel,
+        "total_lineas": total,
         "inicio": ini,
         "fin": hasta,
-        "contenido": fragmento,
+        "buscar": consulta,
+        "coincidencias": coincidencias,
+        "contenido": crudo,
+        "contenido_numerado": numerado,
     }
+
+
+def _puntaje_coincidencia(linea: str, termino: str, rel: str) -> int:
+    """Mismo ranking que para proyectos; se mantiene por compatibilidad interna."""
+    return descubrimiento.puntaje_coincidencia(linea, termino, rel)
+
+
+def buscar_en_codigo_app(
+    consulta: str,
+    *,
+    raiz: Path | None = None,
+    max_resultados: int = 20,
+) -> dict[str, Any]:
+    """Descubre en qué archivos de Atenea vive un literal, sin conocer la ruta.
+
+    Solo lectura y solo dentro de la app: aplica ``validar_ruta_app`` a cada
+    archivo y usa el mismo ranking que la exploración de proyectos del usuario.
+    """
+    base = (raiz or RAIZ_APP).resolve()
+
+    def permitida(ruta: Path) -> bool:
+        try:
+            validar_ruta_app(ruta, raiz=base)
+        except ErrorAutorreparacion:
+            return False
+        return True
+
+    try:
+        datos = descubrimiento.buscar(
+            consulta,
+            raiz=base,
+            extensiones={".py"},
+            max_resultados=max_resultados,
+            validar=permitida,
+        )
+    except ValueError as exc:
+        raise ErrorAutorreparacion(str(exc)) from exc
+    datos["mensaje"] = datos["mensaje"].replace("bajo", "en la app Atenea")
+    rutas = [
+        str(archivo.get("ruta_relativa") or "")
+        for archivo in datos.get("archivos", [])
+        if isinstance(archivo, dict) and archivo.get("ruta_relativa")
+    ]
+    from core import progreso
+
+    progreso.registrar_actividad(
+        "busqueda_codigo",
+        f"Buscó código de Atenea: {str(consulta)[:100]}",
+        recurso="Atenea",
+        detalle=", ".join(rutas[:30])
+        + (f", y {len(rutas) - 30} archivo(s) más" if len(rutas) > 30 else ""),
+    )
+    return datos
 
 
 @dataclass
@@ -559,44 +672,63 @@ def _validar_post_cambios(
     if errores:
         return False, errores
 
-    # 2. Import smoke-test en subproceso limpio (solo para archivos dentro de RAIZ_APP real)
-    if modulos_py and raiz.resolve() == RAIZ_APP.resolve():
-        for mod in dict.fromkeys(modulos_py):
-            try:
-                proc = subprocess.run(
-                    [sys.executable, "-c", f"import {mod}"],
-                    cwd=str(raiz),
-                    capture_output=True,
-                    text=True,
-                    timeout=20,
-                    check=False,
-                )
-                if proc.returncode != 0:
-                    stderr = (proc.stderr or proc.stdout or "").strip()[-400:]
-                    errores.append(f"Fallo al importar {mod}: {stderr}")
-            except Exception as exc:
-                errores.append(f"Error validando importación de {mod}: {exc}")
+    # Los subprocesos NO deben compartir el estado persistente de la app: si lo
+    # heredan, una recuperación al arranque puede revert nuestra transacción.
+    with _entorno_validacion_aislado() as entorno_validacion:
+        # 2. Import smoke-test en subproceso limpio (solo para archivos dentro de RAIZ_APP real)
+        if modulos_py and raiz.resolve() == RAIZ_APP.resolve():
+            for mod in dict.fromkeys(modulos_py):
+                try:
+                    proc = subprocess.run(
+                        [sys.executable, "-c", f"import {mod}"],
+                        cwd=str(raiz),
+                        env=entorno_validacion,
+                        capture_output=True,
+                        text=True,
+                        timeout=20,
+                        check=False,
+                    )
+                    if proc.returncode != 0:
+                        stderr = (proc.stderr or proc.stdout or "").strip()[-400:]
+                        errores.append(f"Fallo al importar {mod}: {stderr}")
+                except Exception as exc:
+                    errores.append(f"Error validando importación de {mod}: {exc}")
 
-    if errores:
-        return False, errores
+        if errores:
+            return False, errores
 
-    # 3. Ejecutar pruebas pytest declaradas en el plan
-    if ejecutar_pytest and plan.pruebas_validar:
-        cmd = [sys.executable, "-m", "pytest", "-q", *plan.pruebas_validar]
-        try:
-            proc = subprocess.run(
-                cmd,
-                cwd=str(raiz),
-                capture_output=True,
-                text=True,
-                timeout=90,
-                check=False,
-            )
-            if proc.returncode != 0:
-                salida = (proc.stdout or proc.stderr or "").strip()[-600:]
-                errores.append(f"Pruebas fallidas ({', '.join(plan.pruebas_validar)}): {salida}")
-        except Exception as exc:
-            errores.append(f"Error ejecutando pytest: {exc}")
+        # 3. Ejecutar pruebas pytest declaradas en el plan. Los planes generados
+        # por el modelo pueden traer descripciones en lenguaje natural en lugar
+        # de rutas: se normalizan y se ignoran las que no sean objetivos reales.
+        if ejecutar_pytest and plan.pruebas_validar:
+            argumentos: list[str] = []
+            for prueba in plan.pruebas_validar:
+                destino = str(prueba).strip()
+                prefijo = re.match(r"(?:python\s+-m\s+)?pytest\s+(.+)", destino, re.IGNORECASE)
+                if prefijo:
+                    destino = prefijo.group(1).strip()
+                if not destino or any(c.isspace() for c in destino) or destino.startswith("-"):
+                    continue
+                if not (raiz / destino).exists():
+                    continue
+                argumentos.append(destino)
+            if argumentos:
+                cmd = [sys.executable, "-m", "pytest", "-q", *argumentos]
+                try:
+                    proc = subprocess.run(
+                        cmd,
+                        cwd=str(raiz),
+                        env=entorno_validacion,
+                        capture_output=True,
+                        text=True,
+                        timeout=90,
+                        check=False,
+                    )
+                    if proc.returncode != 0:
+                        salida = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()[-600:]
+                        errores.append(f"Pruebas fallidas ({', '.join(argumentos)}): {salida}")
+                except Exception as exc:
+                    errores.append(f"Error ejecutando pytest: {exc}")
 
     return (len(errores) == 0), errores
 
@@ -644,6 +776,7 @@ def ejecutar_plan(
     _guardar_plan(plan)
 
     # 2. Aplicar cambios
+    hashes_aplicados: dict[str, str] = {}
     try:
         for cambio in plan.cambios:
             ruta = validar_ruta_app(cambio.ruta_relativa, raiz=base)
@@ -653,6 +786,7 @@ def ejecutar_plan(
             else:
                 ruta.parent.mkdir(parents=True, exist_ok=True)
                 ruta.write_text(final, encoding="utf-8")
+            hashes_aplicados[cambio.ruta_relativa] = _hash_archivo(ruta)
     except Exception as exc:
         rb = revertir_transaccion(plan.plan_id)
         resultado = {
@@ -686,9 +820,56 @@ def ejecutar_plan(
         _guardar_plan(plan)
         return resultado
 
-    # 4. Marcar transacción completada y actualizar manifiesto de integridad
+    # 4. Comprobar que nadie (ni un subproceso de validación) tocó los archivos
+    # ni la transacción mientras se validaba. Sin esto un rollback externo puede
+    # terminar reportado falsamente como "completado".
     estado_path = tx_dir / "estado.json"
     estado_tx = json.loads(estado_path.read_text(encoding="utf-8"))
+    for rel, hash_aplicado in hashes_aplicados.items():
+        ruta_actual = validar_ruta_app(rel, raiz=base)
+        if _hash_archivo(ruta_actual) != hash_aplicado:
+            rb = revertir_transaccion(plan.plan_id)
+            resultado = {
+                "ok": False,
+                "plan_id": plan.plan_id,
+                "estado": "revertido",
+                "error": (
+                    f"El archivo '{rel}' cambió durante la validación en Modo Seguro; "
+                    "se revirtieron todos los cambios automáticamente."
+                ),
+                "rollback": rb,
+            }
+            plan.estado = "revertido"
+            plan.resultado_ejecucion = resultado
+            _guardar_plan(plan)
+            return resultado
+    if estado_tx.get("estado") != "aplicando":
+        rb = revertir_transaccion(plan.plan_id)
+        resultado = {
+            "ok": False,
+            "plan_id": plan.plan_id,
+            "estado": "revertido",
+            "error": (
+                f"La transacción cambió de estado durante la validación "
+                f"({estado_tx.get('estado')}); se revirtieron los cambios."
+            ),
+            "rollback": rb,
+        }
+        plan.estado = "revertido"
+        plan.resultado_ejecucion = resultado
+        _guardar_plan(plan)
+        return resultado
+
+    # 5. Marcar transacción completada y actualizar manifiesto de integridad
+    from core import progreso
+
+    for cambio in plan.cambios:
+        creado = cambio.operacion == "crear"
+        progreso.registrar_actividad(
+            "archivo_creado" if creado else "archivo_editado",
+            "Creó archivo de Atenea" if creado else "Editó archivo de Atenea",
+            recurso=cambio.ruta_relativa,
+        )
     estado_tx["estado"] = "completado"
     estado_tx["completado_en"] = time.time()
     estado_path.write_text(json.dumps(estado_tx, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -698,6 +879,14 @@ def ejecutar_plan(
             integrity.guardar_manifiesto(base=base)
         except Exception as exc:
             logger.warning("No se pudo actualizar config/integridad.json: %s", exc)
+        # El mapa de componentes se deriva del código: si un plan crea o cambia
+        # un módulo, debe reflejarse en el próximo diagnóstico del agente.
+        try:
+            from core import mapa_app
+
+            mapa_app.generar_mapa(base=base, destino=base / "config" / "mapa_app.json")
+        except Exception as exc:
+            logger.warning("No se pudo actualizar config/mapa_app.json: %s", exc)
 
     resultado = {
         "ok": True,

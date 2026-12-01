@@ -11,6 +11,7 @@ import pytest
 from brain.rules import CerebroReglas
 from core.schemas import ACCIONES, Nivel, ParamInstalarSkill, ParamListarSkillsInstaladas, validar
 from skills import REGISTRO
+from skills import installer
 from skills.installer import (
     DIR_SKILLS_INSTALADAS,
     MANIFESTO_SKILLS,
@@ -140,3 +141,38 @@ def test_reglas_cerebro_interpretan_instalacion():
 
     p5 = cerebro.interpretar("muestra las skills instaladas")
     assert p5.accion == "listar_skills_instaladas"
+
+
+def test_un_enlace_de_repo_solo_inicia_inspeccion():
+    propuesta = CerebroReglas().interpretar(
+        "https://github.com/example/blender-skill"
+    )
+
+    assert propuesta.accion == "inspeccionar_skill"
+    assert propuesta.parametros == {
+        "repo_url": "https://github.com/example/blender-skill",
+        "nombre": "",
+    }
+
+
+def test_importar_skill_no_instala_dependencias_implicitamente(tmp_path, monkeypatch):
+    requirements = tmp_path / "requirements.txt"
+    requirements.write_text(
+        "atenea_skill_test_dependency_94731==1.0\n", encoding="utf-8"
+    )
+    llamadas = []
+
+    def run(*args, **kwargs):
+        llamadas.append((args, kwargs))
+        raise AssertionError("La importación no debe invocar pip.")
+
+    monkeypatch.setattr(installer.subprocess, "run", run)
+
+    resultado = installer._instalar_dependencias_skill(tmp_path)
+
+    assert resultado["instalacion_automatica"] is False
+    assert resultado["instalados"] == []
+    assert resultado["faltantes_pendientes"] == [
+        "atenea_skill_test_dependency_94731==1.0"
+    ]
+    assert llamadas == []

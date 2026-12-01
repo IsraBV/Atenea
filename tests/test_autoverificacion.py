@@ -51,6 +51,66 @@ def test_archivo_vacio_tambien_se_detecta(tmp_path):
     assert "vacío" in informe.hallazgos[0].detalle
 
 
+def test_dependencia_de_skill_faltante_es_fallo_y_exige_paso_autorizado():
+    datos = {
+        "status": "dependencia_faltante",
+        "skill": "video_maker",
+        "modulo": "ffmpeg_python",
+        "mensaje": "Falta ffmpeg_python.",
+    }
+
+    informe = autoverificacion.verificar("ejecutar_skill", {}, datos)
+    mensaje = autoverificacion.mensaje_para_usuario(datos, informe)
+
+    assert informe.ok is False
+    assert "dependencia_faltante" in informe.hallazgos[0].detalle
+    assert "ffmpeg_python" in mensaje
+    assert "permiso explícito" in mensaje
+
+
+def test_adaptador_no_valido_no_se_reporta_como_skill_correcta():
+    datos = {
+        "status": "instalada",
+        "validacion": {
+            "adaptador_sintaxis_ok": False,
+            "prueba_funcional_ejecutada": False,
+        },
+    }
+
+    informe = autoverificacion.verificar("instalar_skill", {}, datos)
+    mensaje = autoverificacion.mensaje_para_usuario(datos, informe)
+
+    assert informe.ok is False
+    assert informe.hallazgos[0].tipo == "adaptador"
+    assert "Modo Seguro" in mensaje
+
+
+def test_error_de_accion_incluye_el_detalle_original_en_la_respuesta():
+    datos = {
+        "status": "error",
+        "error": "el archivo cambió desde que se mostró el diff: main.py",
+    }
+
+    informe = autoverificacion.verificar("aplicar_cambios_proyecto", {}, datos)
+    mensaje = autoverificacion.mensaje_para_usuario(datos, informe)
+
+    assert informe.ok is False
+    assert datos["error"] in mensaje
+
+
+def test_proponer_no_verifica_rutas_del_diff_como_artefactos():
+    datos = {
+        "plan_id": "rep_prueba",
+        "informe": "--- a/app/ui/overlay_dock.py\n+++ b/app/ui/overlay_dock.py",
+        "archivos": ["app/ui/overlay_dock.py"],
+    }
+
+    informe = autoverificacion.verificar("proponer_autorreparacion", {}, datos)
+
+    assert informe.ok is True
+    assert informe.hallazgos == []
+
+
 def test_el_orquestador_repara_reintentando_una_vez(tmp_path):
     destino = tmp_path / "salida.txt"
     llamadas: list[object] = []
