@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
+import shutil
 import urllib.parse
 import urllib.request
 import webbrowser
@@ -18,6 +20,65 @@ from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger("atenea.browser")
+
+
+def resolver_ejecutable_navegador(navegador: str) -> Path | None:
+    """Busca el ejecutable instalado de Edge, Brave o Chrome sin abrirlo."""
+    clave = str(navegador or "").strip().lower()
+    if clave not in {"edge", "brave", "chrome"}:
+        raise ValueError("Navegador no soportado.")
+
+    if clave == "edge":
+        nombre = "msedge.exe" if os.name == "nt" else "msedge"
+        ubicaciones = ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA")
+        subruta = Path("Microsoft") / "Edge" / "Application" / nombre
+    elif clave == "brave":
+        nombre = "brave.exe" if os.name == "nt" else "brave"
+        ubicaciones = ("LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)")
+        subruta = Path("BraveSoftware") / "Brave-Browser" / "Application" / nombre
+    else:
+        nombre = "chrome.exe" if os.name == "nt" else "chrome"
+        ubicaciones = ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA")
+        subruta = Path("Google") / "Chrome" / "Application" / nombre
+
+    candidatos = []
+    for variable in ubicaciones:
+        base = os.environ.get(variable)
+        if base:
+            candidatos.append(Path(base) / subruta)
+
+    for candidato in candidatos:
+        if candidato.is_file():
+            return candidato
+    encontrado = shutil.which(nombre) or shutil.which(clave)
+    return Path(encontrado) if encontrado else None
+
+
+def _lanzar_browser_playwright(playwright: Any, navegador: str | None = None) -> Any:
+    """Lanza el motor disponible; una selección explícita no cambia de navegador."""
+    clave = str(navegador or "").strip().lower()
+    if clave and clave not in {"edge", "brave", "chrome"}:
+        raise ValueError("Navegador no soportado.")
+
+    candidatos = [clave] if clave else ["edge", "brave", "chrome"]
+    canales = {"edge": "msedge", "chrome": "chrome"}
+    for candidato in candidatos:
+        ejecutable = resolver_ejecutable_navegador(candidato)
+        try:
+            if ejecutable:
+                return playwright.chromium.launch(
+                    executable_path=str(ejecutable), headless=True
+                )
+            canal = canales.get(candidato)
+            if canal:
+                return playwright.chromium.launch(channel=canal, headless=True)
+        except Exception as exc:
+            logger.debug("No se pudo lanzar %s con Playwright: %s", candidato, type(exc).__name__)
+
+    if clave:
+        raise RuntimeError(f"No se pudo iniciar el navegador seleccionado: {clave}.")
+    return playwright.chromium.launch(headless=True)
+
 
 DOMINIOS_COMPRAS_FISICAS: set[str] = {
     "mercadolibre.com",
@@ -252,27 +313,16 @@ def buscar_web_ddgs(query: str, max_results: int = 5) -> list[dict[str, Any]]:
     return resultados
 
 
-def extraer_pagina_playwright(url: str, timeout_ms: int = 8000) -> dict[str, str]:
-    """Extrae el título y texto limpio de una página web usando Playwright con Edge/Chrome."""
+def extraer_pagina_playwright(
+    url: str, timeout_ms: int = 8000, navegador: str | None = None
+) -> dict[str, str]:
+    """Extrae el título y texto limpio usando Edge, Brave o Chrome headless."""
     resultado = {"titulo": "", "texto": "", "url": url}
     try:
         from playwright.sync_api import sync_playwright
 
         with sync_playwright() as p:
-            # Preferir Microsoft Edge preinstalado en Windows
-            browser = None
-            for canal in ("msedge", "chrome", None):
-                try:
-                    if canal:
-                        browser = p.chromium.launch(channel=canal, headless=True)
-                    else:
-                        browser = p.chromium.launch(headless=True)
-                    break
-                except Exception:
-                    continue
-
-            if browser is None:
-                return _extraer_pagina_fallback(url)
+            browser = _lanzar_browser_playwright(p, navegador)
 
             try:
                 page = browser.new_page()
@@ -289,6 +339,8 @@ def extraer_pagina_playwright(url: str, timeout_ms: int = 8000) -> dict[str, str
                 browser.close()
     except Exception as exc:
         logger.warning("Playwright no disponible o falló para %s: %s", url, exc)
+        if navegador:
+            raise
         return _extraer_pagina_fallback(url)
     return resultado
 
@@ -315,7 +367,12 @@ def _extraer_pagina_fallback(url: str) -> dict[str, str]:
     return res
 
 
-def capturar_pagina_playwright(url: str, ruta_salida: str | Path, timeout_ms: int = 10000) -> str | None:
+def capturar_pagina_playwright(
+    url: str,
+    ruta_salida: str | Path,
+    timeout_ms: int = 10000,
+    navegador: str | None = None,
+) -> str | None:
     """Toma una captura de pantalla de una URL web y la guarda en disco."""
     ruta = Path(ruta_salida)
     ruta.parent.mkdir(parents=True, exist_ok=True)
@@ -323,19 +380,7 @@ def capturar_pagina_playwright(url: str, ruta_salida: str | Path, timeout_ms: in
         from playwright.sync_api import sync_playwright
 
         with sync_playwright() as p:
-            browser = None
-            for canal in ("msedge", "chrome", None):
-                try:
-                    if canal:
-                        browser = p.chromium.launch(channel=canal, headless=True)
-                    else:
-                        browser = p.chromium.launch(headless=True)
-                    break
-                except Exception:
-                    continue
-
-            if browser is None:
-                return None
+            browser = _lanzar_browser_playwright(p, navegador)
 
             try:
                 page = browser.new_page(viewport={"width": 1280, "height": 800})
@@ -346,4 +391,6 @@ def capturar_pagina_playwright(url: str, ruta_salida: str | Path, timeout_ms: in
                 browser.close()
     except Exception as exc:
         logger.warning("Fallo al capturar página con Playwright: %s", exc)
+        if navegador:
+            raise
         return None
