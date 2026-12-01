@@ -1,10 +1,29 @@
 # Handoff — Proyecto Atenea (estado de continuación)
 
-Fecha del corte: 2026-11-12/19 (última actualización: icono de escritorio que arranca la API y abre Atenea como app, clave persistente, panel con vistas separadas y charla afectiva)
+Fecha del corte: 2026-11-12/19 (última actualización: icono de escritorio que arranca la API y abre Atenea como app nativa, clave persistente, vistas separadas y charla afectiva)
 Directorio de trabajo: `C:\Users\ifgom\Desktop\Atenea\Atenea`
 
 ## Continuación actual
 
+- **Ajustes locales de Qwen (2026-12-01):** los parámetros del modelo que el
+  panel permite cambiar se guardan en `config/qwen.local.toml`, ignorado por Git.
+  `config/settings.toml` conserva la configuración base; el override local se
+  aplica al arrancar y al guardar cambios del perfil.
+- **Chats por proyecto (2026-11-30):** en la app nativa, la pestaña **Chats**
+  lista únicamente conversaciones sin proyecto. La pestaña **Proyectos**
+  muestra cada proyecto como carpeta desplegable con sus chats anidados; permite
+  abrir o crear un chat desde el proyecto. La papelera de cada chat inicia la
+  selección para eliminarlo individualmente o seleccionar todos los chats
+  visibles. `GET /chats` lista solo chats libres y
+  `GET /chats?proyecto_id=...` conserva el listado aislado del proyecto.
+- **Enrutamiento de herramientas (`/chat`, 2026-11-30):** si el clasificador
+  ordinario no identifica una acción, las órdenes claras que mencionan una
+  operación y un recurso (por ejemplo, abrir una app o usar una skill) se
+  reintentan con el agente y su catálogo vivo. La conversación normal, las
+  consultas visuales, el chat de seguidores y preguntas de acceso sin una orden
+  explícita no disparan herramientas. El Orquestador conserva validación,
+  permisos, confirmaciones y auditoría; la app nativa muestra el paso del reintento.
+  Regresión cubierta por `tests/test_desbloqueo_agente_chat.py`.
 - H0 aprobó ALOS como referencia/base de **infraestructura** (patrones de
   skills, SQLite, puente ESP32 y GUI); no se integra su cerebro Ollama/Whisper
   ni se copia el proyecto completo. Toda reutilización de código derivado debe

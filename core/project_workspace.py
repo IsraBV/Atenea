@@ -1,0 +1,760 @@
+"""Indice incremental y operaciones transaccionales para proyectos autorizados."""
+from __future__ import annotations
+
+import ast
+from datetime import UTC, datetime
+import difflib
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+from typing import Any
+
+from core.descubrimiento import EXTENSIONES_CODIGO
+from core.permissions import PermissionDenied
+
+_BASE_DATOS = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Atenea"
+RUTA_INDICE = _BASE_DATOS / "project_workspace.db"
+DIR_RESPALDOS = _BASE_DATOS / "project_backups"
+MAX_ARCHIVOS = 40000
+MAX_TAMANO_ARCHIVO = 2_000_000
+MAX_TAMANO_CAMBIOS = 5_000_000
+MAX_ARCHIVOS_CAMBIO = 10
+
+_IGNORAR_DIRS = frozenset({
+    ".git", ".svn", ".hg", ".venv", "venv", "env", "__pycache__",
+    ".mypy_cache", ".pytest_cache", ".ruff_cache", "node_modules",
+    "site-packages", "dist", "build", "vendor", ".next", "coverage",
+})
+_SENSIBLE = ("secret", "token", "password", "credential", "private_key", ".env")
+_DECLARACIONES = re.compile(
+    r"^\s*(?:export\s+)?(?:async\s+)?(?:function|class|interface|type|"
+    r"enum|struct|trait|fn|func|def)\s+([A-Za-z_$][\w$]*)",
+    re.MULTILINE,
+)
+_RUNNERS: dict[str, tuple[str, ...]] = {
+    "pytest": ("python", "-m", "pytest", "-q"),
+    "npm_test": ("npm", "test", "--", "--run"),
+    "cargo_test": ("cargo", "test"),
+    "go_test": ("go", "test", "./..."),
+    "dotnet_test": ("dotnet", "test", "--nologo"),
+}
+_REDACTAR = re.compile(
+    r"(?i)\b(api[_-]?key|token|password|secret|authorization)\b"
+    r"(\s*[:=]\s*|\s+)([^\s,;]+)"
+)
+
+
+def _conectar() -> sqlite3.Connection:
+    RUTA_INDICE.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(RUTA_INDICE), timeout=15)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS project_files (
+            root TEXT NOT NULL,
+            relpath TEXT NOT NULL,
+            size INTEGER NOT NULL,
+            mtime_ns INTEGER NOT NULL,
+            language TEXT NOT NULL,
+            symbols TEXT NOT NULL,
+            PRIMARY KEY(root, relpath)
+        );
+        CREATE TABLE IF NOT EXISTS project_meta (
+            root TEXT PRIMARY KEY,
+            updated_at TEXT NOT NULL,
+            file_count INTEGER NOT NULL,
+            total_bytes INTEGER NOT NULL,
+            languages TEXT NOT NULL,
+            runners TEXT NOT NULL,
+            truncated INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS project_transactions (
+            id TEXT PRIMARY KEY,
+            root TEXT NOT NULL,
+            status TEXT NOT NULL,
+            entries TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS project_test_runs (
+            id TEXT PRIMARY KEY,
+            root TEXT NOT NULL,
+            runner TEXT NOT NULL,
+            passed INTEGER NOT NULL,
+            exit_code INTEGER,
+            output TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            duration_ms INTEGER NOT NULL DEFAULT 0
+        );
+        """
+    )
+    columnas_pruebas = {
+        fila["name"] for fila in conn.execute("PRAGMA table_info(project_test_runs)")
+    }
+    if "duration_ms" not in columnas_pruebas:
+        conn.execute(
+            "ALTER TABLE project_test_runs "
+            "ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0"
+        )
+    try:
+        RUTA_INDICE.chmod(0o600)
+    except OSError:
+        pass
+    return conn
+
+
+def _dentro_de(ruta: Path, raiz: Path) -> bool:
+    try:
+        ruta.resolve().relative_to(raiz.resolve())
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def resolver_proyecto(
+    permisos: Any,
+    ruta: str | Path = "",
+    *,
+    escritura: bool = False,
+) -> Path:
+    """Resuelve un proyecto bajo una de las carpetas autorizadas."""
+    if permisos is None:
+        raise PermissionDenied("se requieren permisos para acceder al proyecto")
+    autorizadas = [
+        Path(permisos.validar_ruta(c)).resolve()
+        for c in (getattr(permisos.config, "carpetas", []) or [])
+    ]
+    if not autorizadas:
+        raise PermissionDenied("no hay carpetas autorizadas")
+    destino = (
+        Path(permisos.validar_ruta(ruta, escritura=escritura)).resolve()
+        if str(ruta or "").strip()
+        else autorizadas[0]
+    )
+    raiz = destino if destino.is_dir() else destino.parent
+    if not raiz.is_dir():
+        raise PermissionDenied(f"la carpeta del proyecto no existe: {raiz}")
+    if not any(_dentro_de(raiz, base) for base in autorizadas):
+        raise PermissionDenied(f"proyecto fuera de las carpetas autorizadas: {raiz}")
+    return raiz.resolve()
+
+
+def _ruta_segura(root: Path, relpath: str, *, escritura: bool) -> Path:
+    texto = str(relpath or "").strip()
+    relativa = Path(texto)
+    if (
+        not texto
+        or relativa.is_absolute()
+        or ".." in relativa.parts
+        or any(p.lower() in _IGNORAR_DIRS for p in relativa.parts)
+        or any(any(s in p.lower() for s in _SENSIBLE) for p in relativa.parts)
+    ):
+        raise PermissionDenied(f"ruta de proyecto no permitida: {texto!r}")
+    destino = (root / relativa).resolve()
+    if not _dentro_de(destino, root):
+        raise PermissionDenied("la ruta sale de la carpeta del proyecto")
+    actual = root / relativa
+    for parte in [actual, *actual.parents]:
+        if parte == root.parent:
+            break
+        if parte.is_symlink():
+            raise PermissionDenied("no se permiten enlaces simbólicos en cambios de proyecto")
+        if parte == root:
+            break
+    if escritura and actual.exists() and not actual.is_file():
+        raise PermissionDenied("el destino debe ser un archivo regular")
+    return actual
+
+
+def precondicion_cambio(root: str | Path, relpath: str) -> dict[str, Any]:
+    """Captura si un archivo existe y su hash para invalidar una aprobación obsoleta."""
+    base = Path(root).resolve()
+    destino = _ruta_segura(base, relpath, escritura=True)
+    if not destino.exists():
+        return {"existe_esperado": False, "sha256_esperado": ""}
+    if not destino.is_file() or destino.stat().st_size > MAX_TAMANO_ARCHIVO:
+        raise ValueError(f"no se puede previsualizar el archivo: {relpath}")
+    return {
+        "existe_esperado": True,
+        "sha256_esperado": hashlib.sha256(destino.read_bytes()).hexdigest(),
+    }
+
+
+def _es_indexable(rel: Path, ruta: Path) -> bool:
+    if ruta.is_symlink() or ruta.suffix.lower() not in EXTENSIONES_CODIGO:
+        return False
+    if any(p.lower() in _IGNORAR_DIRS for p in rel.parts):
+        return False
+    if any(any(s in p.lower() for s in _SENSIBLE) for p in rel.parts):
+        return False
+    try:
+        return ruta.stat().st_size <= MAX_TAMANO_ARCHIVO
+    except OSError:
+        return False
+
+
+def _extraer_simbolos(ruta: Path, texto: str) -> list[str]:
+    simbolos: list[str] = []
+    if ruta.suffix.lower() == ".py":
+        try:
+            arbol = ast.parse(texto)
+            for nodo in ast.walk(arbol):
+                if isinstance(nodo, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    simbolos.append(nodo.name)
+                elif isinstance(nodo, (ast.Import, ast.ImportFrom)):
+                    simbolos.extend(
+                        alias.asname or alias.name.split(".", 1)[0]
+                        for alias in nodo.names
+                    )
+                elif isinstance(nodo, (ast.Assign, ast.AnnAssign)):
+                    objetivos = nodo.targets if isinstance(nodo, ast.Assign) else [nodo.target]
+                    for objetivo in objetivos:
+                        if isinstance(objetivo, ast.Name):
+                            simbolos.append(objetivo.id)
+        except SyntaxError:
+            pass
+    else:
+        simbolos.extend(_DECLARACIONES.findall(texto))
+        simbolos.extend(
+            match.group(1)
+            for match in re.finditer(r"^\s*(?:const|let|var)\s+([A-Za-z_$][\w$]*)", texto, re.M)
+        )
+    return list(dict.fromkeys(s for s in simbolos if s))[:200]
+
+
+def _detectar_runners(root: Path) -> list[str]:
+    runners: list[str] = []
+    if (root / "pyproject.toml").is_file() or (root / "pytest.ini").is_file() or (root / "tests").is_dir():
+        runners.append("pytest")
+    package = root / "package.json"
+    if package.is_file():
+        try:
+            scripts = json.loads(package.read_text(encoding="utf-8")).get("scripts", {})
+            if isinstance(scripts, dict) and scripts.get("test"):
+                runners.append("npm_test")
+        except (OSError, ValueError, AttributeError):
+            pass
+    if (root / "Cargo.toml").is_file():
+        runners.append("cargo_test")
+    if (root / "go.mod").is_file():
+        runners.append("go_test")
+    if any(root.glob("*.sln")) or any(root.glob("*.csproj")):
+        runners.append("dotnet_test")
+    return runners
+
+
+def indexar_proyecto(root: str | Path, *, forzar: bool = False) -> dict[str, Any]:
+    """Indexa símbolos y metadatos; solo vuelve a analizar archivos nuevos/cambiados."""
+    base = Path(root).resolve()
+    if not base.is_dir():
+        raise ValueError(f"no existe el directorio del proyecto: {base}")
+    conn = _conectar()
+    inicio = time.perf_counter()
+    vistos: set[str] = set()
+    lenguajes: dict[str, int] = {}
+    total_bytes = 0
+    indexados = 0
+    reutilizados = 0
+    archivos_leidos: list[str] = []
+    limite_alcanzado = False
+    try:
+        existentes = {
+            fila["relpath"]: (int(fila["size"]), int(fila["mtime_ns"]))
+            for fila in conn.execute(
+                "SELECT relpath,size,mtime_ns FROM project_files WHERE root=?", (str(base),)
+            )
+        }
+        with conn:
+            for actual, dirs, nombres in os.walk(base, followlinks=False):
+                dirs[:] = sorted(
+                    [
+                    d for d in dirs
+                    if d.lower() not in _IGNORAR_DIRS
+                    and not (Path(actual) / d).is_symlink()
+                    ]
+                )
+                for nombre in sorted(nombres):
+                    ruta = Path(actual) / nombre
+                    rel = ruta.relative_to(base)
+                    if not _es_indexable(rel, ruta):
+                        continue
+                    if len(vistos) >= MAX_ARCHIVOS:
+                        limite_alcanzado = True
+                        dirs.clear()
+                        break
+                    relativo = rel.as_posix()
+                    try:
+                        stat = ruta.stat()
+                    except OSError:
+                        continue
+                    vistos.add(relativo)
+                    total_bytes += stat.st_size
+                    lang = ruta.suffix.lower().lstrip(".")
+                    lenguajes[lang] = lenguajes.get(lang, 0) + 1
+                    marca = (int(stat.st_size), int(stat.st_mtime_ns))
+                    if not forzar and existentes.get(relativo) == marca:
+                        reutilizados += 1
+                        continue
+                    try:
+                        texto = ruta.read_text(encoding="utf-8", errors="replace")
+                    except OSError:
+                        continue
+                    simbolos = _extraer_simbolos(ruta, texto)
+                    conn.execute(
+                        "INSERT INTO project_files(root,relpath,size,mtime_ns,language,symbols) "
+                        "VALUES(?,?,?,?,?,?) ON CONFLICT(root,relpath) DO UPDATE SET "
+                        "size=excluded.size,mtime_ns=excluded.mtime_ns,"
+                        "language=excluded.language,symbols=excluded.symbols",
+                        (str(base), relativo, *marca, lang, json.dumps(simbolos, ensure_ascii=False)),
+                    )
+                    indexados += 1
+                    if len(archivos_leidos) < 30:
+                        archivos_leidos.append(relativo)
+                if limite_alcanzado:
+                    break
+            filas_actuales = conn.execute(
+                "SELECT relpath FROM project_files WHERE root=?", (str(base),)
+            ).fetchall()
+            obsoletos = (
+                []
+                if limite_alcanzado
+                else [f["relpath"] for f in filas_actuales if f["relpath"] not in vistos]
+            )
+            conn.executemany(
+                "DELETE FROM project_files WHERE root=? AND relpath=?",
+                [(str(base), rel) for rel in obsoletos],
+            )
+            runners = _detectar_runners(base)
+            conn.execute(
+                "INSERT INTO project_meta(root,updated_at,file_count,total_bytes,languages,runners,truncated) "
+                "VALUES(?,?,?,?,?,?,?) ON CONFLICT(root) DO UPDATE SET "
+                "updated_at=excluded.updated_at,file_count=excluded.file_count,"
+                "total_bytes=excluded.total_bytes,languages=excluded.languages,"
+                "runners=excluded.runners,truncated=excluded.truncated",
+                (
+                    str(base), datetime.now(UTC).isoformat(), len(vistos), total_bytes,
+                    json.dumps(lenguajes, ensure_ascii=False),
+                    json.dumps(runners), int(limite_alcanzado),
+                ),
+            )
+        if indexados:
+            from core import progreso
+
+            detalle_archivos = ", ".join(archivos_leidos)
+            omitidos = indexados - len(archivos_leidos)
+            if omitidos:
+                detalle_archivos += f", y {omitidos} archivo(s) más"
+            progreso.registrar_actividad(
+                "archivos_leidos",
+                f"Indexó {indexados} archivo(s) cambiado(s)",
+                recurso=str(base),
+                detalle=detalle_archivos,
+            )
+        return {
+            "raiz": str(base),
+            "archivos": len(vistos),
+            "bytes": total_bytes,
+            "lenguajes": dict(sorted(lenguajes.items(), key=lambda p: (-p[1], p[0]))),
+            "runners_pruebas": runners,
+            "indexados_o_actualizados": indexados,
+            "reutilizados": reutilizados,
+            "eliminados_del_indice": len(obsoletos),
+            "limite_alcanzado": limite_alcanzado,
+            "duracion_ms": round((time.perf_counter() - inicio) * 1000, 1),
+            "actualizado": datetime.now(UTC).isoformat(),
+        }
+    finally:
+        conn.close()
+
+
+def buscar_candidatos(root: str | Path, consulta: str, *, max_resultados: int = 100) -> list[str]:
+    """Devuelve rutas cuyo nombre o símbolos indexados coinciden con la consulta."""
+    base = Path(root).resolve()
+    terminos = [t.lower() for t in re.split(r"[,;|\s]+", str(consulta or "")) if len(t) >= 2]
+    if not terminos:
+        return []
+    conn = _conectar()
+    try:
+        filas = conn.execute(
+            "SELECT relpath,symbols FROM project_files WHERE root=?", (str(base),)
+        ).fetchall()
+    finally:
+        conn.close()
+    resultados: list[tuple[int, str]] = []
+    for fila in filas:
+        rel = str(fila["relpath"])
+        nombres = [rel.lower()]
+        try:
+            nombres.extend(str(s).lower() for s in json.loads(fila["symbols"]))
+        except (TypeError, ValueError):
+            pass
+        puntuacion = sum(1 for termino in terminos if any(termino in nombre for nombre in nombres))
+        if puntuacion:
+            resultados.append((puntuacion, rel))
+    resultados.sort(key=lambda item: (-item[0], item[1]))
+    return [rel for _, rel in resultados[:max(1, min(int(max_resultados), 500))]]
+
+
+def aplicar_cambios(
+    root: str | Path,
+    cambios: list[dict[str, str]],
+) -> dict[str, Any]:
+    """Guarda respaldo externo y aplica reemplazos con rollback si una escritura falla."""
+    base = Path(root).resolve()
+    if not cambios or len(cambios) > MAX_ARCHIVOS_CAMBIO:
+        raise ValueError(f"se requieren entre 1 y {MAX_ARCHIVOS_CAMBIO} cambios")
+    normalizados: list[tuple[str, Path, str, bool | None, str]] = []
+    vistos: set[str] = set()
+    bytes_total = 0
+    for cambio in cambios:
+        relativo = str(cambio.get("ruta_relativa") or "").strip()
+        contenido = str(cambio.get("contenido") or "")
+        destino = _ruta_segura(base, relativo, escritura=True)
+        existe_esperado = cambio.get("existe_esperado")
+        sha256_esperado = str(cambio.get("sha256_esperado") or "")
+        if existe_esperado is not None:
+            if bool(existe_esperado) != destino.is_file():
+                raise ValueError(f"el archivo cambió desde que se mostró el diff: {relativo}")
+            if existe_esperado and (
+                not sha256_esperado
+                or hashlib.sha256(destino.read_bytes()).hexdigest() != sha256_esperado
+            ):
+                raise ValueError(f"el archivo cambió desde que se mostró el diff: {relativo}")
+        clave = Path(relativo).as_posix().lower()
+        if clave in vistos:
+            raise ValueError(f"cambio duplicado para {relativo}")
+        vistos.add(clave)
+        if destino.exists() and destino.stat().st_size > MAX_TAMANO_ARCHIVO:
+            raise ValueError(f"el archivo excede el límite permitido: {relativo}")
+        bytes_total += len(contenido.encode("utf-8"))
+        normalizados.append((
+            Path(relativo).as_posix(),
+            destino,
+            contenido,
+            existe_esperado,
+            sha256_esperado,
+        ))
+    if bytes_total > MAX_TAMANO_CAMBIOS:
+        raise ValueError("el conjunto de cambios excede 5 MB")
+
+    txid = uuid.uuid4().hex
+    dir_respaldo = DIR_RESPALDOS / txid
+    dir_respaldo.mkdir(parents=True, exist_ok=False)
+    try:
+        dir_respaldo.chmod(0o700)
+    except OSError:
+        pass
+    entradas: list[dict[str, Any]] = []
+    for relativo, destino, _, _, _ in normalizados:
+        existia = destino.exists()
+        copia = ""
+        if existia:
+            try:
+                anterior = destino.read_bytes()
+                anterior.decode("utf-8")
+            except (OSError, UnicodeDecodeError) as exc:
+                shutil.rmtree(dir_respaldo, ignore_errors=True)
+                raise ValueError(f"no se pudo respaldar como texto UTF-8: {relativo}") from exc
+            copia = str(dir_respaldo / Path(relativo))
+            Path(copia).parent.mkdir(parents=True, exist_ok=True)
+            Path(copia).write_bytes(anterior)
+        entradas.append({
+            "ruta_relativa": relativo,
+            "existia": existia,
+            "respaldo": copia,
+            "sha256_aplicado": "",
+        })
+
+    conn = _conectar()
+    try:
+        with conn:
+            conn.execute(
+                "INSERT INTO project_transactions(id,root,status,entries,created_at) VALUES(?,?,?,?,?)",
+                (txid, str(base), "preparando", json.dumps(entradas), datetime.now(UTC).isoformat()),
+            )
+        from core import progreso
+
+        for entrada, (_, destino, contenido, _, _) in zip(entradas, normalizados):
+            with progreso.Etapa(
+                "Escribiendo archivo de proyecto",
+                detalle=entrada["ruta_relativa"],
+            ):
+                destino.parent.mkdir(parents=True, exist_ok=True)
+                temporal = ""
+                try:
+                    with tempfile.NamedTemporaryFile(
+                        mode="w", encoding="utf-8", newline="", delete=False,
+                        dir=str(destino.parent), prefix=f".{destino.name}.atenea-",
+                    ) as tmp:
+                        temporal = tmp.name
+                        tmp.write(contenido)
+                        tmp.flush()
+                        os.fsync(tmp.fileno())
+                    os.replace(temporal, destino)
+                finally:
+                    if temporal and os.path.exists(temporal):
+                        os.unlink(temporal)
+            entrada["sha256_aplicado"] = hashlib.sha256(destino.read_bytes()).hexdigest()
+            with conn:
+                conn.execute(
+                    "UPDATE project_transactions SET entries=? WHERE id=?",
+                    (json.dumps(entradas), txid),
+                )
+        with conn:
+            conn.execute(
+                "UPDATE project_transactions SET status='aplicado',entries=? WHERE id=?",
+                (json.dumps(entradas), txid),
+            )
+        for entrada in entradas:
+            creado = not bool(entrada["existia"])
+            progreso.registrar_actividad(
+                "archivo_creado" if creado else "archivo_editado",
+                "Creó archivo de proyecto" if creado else "Editó archivo de proyecto",
+                recurso=str(base / entrada["ruta_relativa"]),
+            )
+        return {
+            "status": "aplicado",
+            "transaction_id": txid,
+            "raiz": str(base),
+            "archivos": [e["ruta_relativa"] for e in entradas],
+            "respaldo": str(dir_respaldo),
+            "mensaje": f"Cambios aplicados en {len(entradas)} archivo(s); respaldo disponible para revertir.",
+        }
+    except Exception:
+        _restaurar_transaccion(conn, txid, base, entradas, comprobar_hash=False)
+        raise
+    finally:
+        conn.close()
+
+
+def preparar_revision(
+    root: str | Path, cambios: list[dict[str, Any]]
+) -> tuple[str, list[dict[str, Any]]]:
+    """Genera el diff y sus hashes desde la misma lectura del estado actual."""
+    base = Path(root).resolve()
+    if not cambios or len(cambios) > MAX_ARCHIVOS_CAMBIO:
+        raise ValueError(f"se requieren entre 1 y {MAX_ARCHIVOS_CAMBIO} cambios")
+    partes: list[str] = []
+    precondiciones: list[dict[str, Any]] = []
+    vistos: set[str] = set()
+    bytes_total = 0
+    diff_truncado = False
+    for cambio in cambios:
+        relativo = str(cambio.get("ruta_relativa") or "").strip()
+        clave = Path(relativo).as_posix().lower()
+        if clave in vistos:
+            raise ValueError(f"cambio duplicado para {relativo}")
+        vistos.add(clave)
+        bytes_total += len(str(cambio.get("contenido") or "").encode("utf-8"))
+        if bytes_total > MAX_TAMANO_CAMBIOS:
+            raise ValueError("el conjunto de cambios excede 5 MB")
+        destino = _ruta_segura(base, relativo, escritura=True)
+        existe = destino.is_file()
+        contenido_anterior = destino.read_bytes() if existe else b""
+        if len(contenido_anterior) > MAX_TAMANO_ARCHIVO:
+            raise ValueError(f"el archivo excede el límite permitido: {relativo}")
+        try:
+            anterior = contenido_anterior.decode("utf-8").splitlines(keepends=True)
+        except UnicodeDecodeError as exc:
+            raise ValueError(f"el archivo no es texto UTF-8: {relativo}") from exc
+        nuevo = str(cambio.get("contenido") or "").splitlines(keepends=True)
+        precondiciones.append({
+            "existe_esperado": existe,
+            "sha256_esperado": (
+                hashlib.sha256(contenido_anterior).hexdigest() if existe else ""
+            ),
+        })
+        if not diff_truncado:
+            partes.extend(
+                difflib.unified_diff(
+                    anterior,
+                    nuevo,
+                    fromfile=f"a/{Path(relativo).as_posix()}",
+                    tofile=f"b/{Path(relativo).as_posix()}",
+                    n=2,
+                )
+            )
+        if not diff_truncado and sum(len(p) for p in partes) > 5000:
+            partes.append("\n[Diff truncado; se mostrarán solo los primeros 5 KB.]\n")
+            diff_truncado = True
+    return "".join(partes) or "(sin diferencias)", precondiciones
+
+
+def previsualizar_cambios(root: str | Path, cambios: list[dict[str, Any]]) -> str:
+    """Genera un diff acotado y valida las mismas rutas que la acción de escritura."""
+    return preparar_revision(root, cambios)[0]
+
+
+def _restaurar_transaccion(
+    conn: sqlite3.Connection,
+    txid: str,
+    root: Path,
+    entradas: list[dict[str, Any]],
+    *,
+    comprobar_hash: bool,
+) -> list[str]:
+    conflictos: list[str] = []
+    for entrada in reversed(entradas):
+        destino = _ruta_segura(root, str(entrada["ruta_relativa"]), escritura=True)
+        if comprobar_hash and entrada.get("sha256_aplicado"):
+            if not destino.is_file() or hashlib.sha256(destino.read_bytes()).hexdigest() != entrada["sha256_aplicado"]:
+                conflictos.append(str(entrada["ruta_relativa"]))
+                continue
+        if entrada.get("existia"):
+            respaldo = Path(str(entrada.get("respaldo") or ""))
+            if not respaldo.is_file():
+                conflictos.append(str(entrada["ruta_relativa"]))
+                continue
+            destino.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(respaldo, destino)
+        elif destino.exists():
+            destino.unlink()
+    with conn:
+        conn.execute(
+            "UPDATE project_transactions SET status=? WHERE id=?",
+            ("conflicto" if conflictos else "revertido", txid),
+        )
+    return conflictos
+
+
+def revertir_cambios(root: str | Path, transaction_id: str) -> dict[str, Any]:
+    base = Path(root).resolve()
+    conn = _conectar()
+    try:
+        fila = conn.execute(
+            "SELECT root,status,entries FROM project_transactions WHERE id=?",
+            (str(transaction_id),),
+        ).fetchone()
+        if fila is None or str(fila["root"]) != str(base):
+            raise ValueError("no existe esa transacción para el proyecto")
+        if fila["status"] != "aplicado":
+            raise ValueError(f"la transacción no se puede revertir (estado: {fila['status']})")
+        entradas = json.loads(fila["entries"])
+        conflictos = _restaurar_transaccion(
+            conn, str(transaction_id), base, entradas, comprobar_hash=True
+        )
+        from core import progreso
+
+        conflictos_set = set(conflictos)
+        for entrada in entradas:
+            if entrada["ruta_relativa"] not in conflictos_set:
+                progreso.registrar_actividad(
+                    "archivo_revertido",
+                    "Revirtió cambio del proyecto",
+                    recurso=str(base / entrada["ruta_relativa"]),
+                )
+        return {
+            "status": "conflicto" if conflictos else "revertido",
+            "archivos_en_conflicto": conflictos,
+            "transaction_id": str(transaction_id),
+            "mensaje": (
+                "No sobreescribí archivos editados desde la transacción: "
+                + ", ".join(conflictos)
+                if conflictos else "Se restauraron los respaldos del proyecto."
+            ),
+        }
+    finally:
+        conn.close()
+
+
+def ejecutar_pruebas(
+    root: str | Path,
+    runner: str,
+    *,
+    timeout: int = 600,
+) -> dict[str, Any]:
+    """Ejecuta solo runners reconocidos, sin shell, y registra el resultado observado."""
+    base = Path(root).resolve()
+    if runner not in _RUNNERS:
+        raise ValueError("runner de pruebas no permitido")
+    disponibles = _detectar_runners(base)
+    if runner not in disponibles:
+        raise ValueError(f"el proyecto no declara el runner {runner}")
+    comando = list(_RUNNERS[runner])
+    if runner == "pytest":
+        comando[0] = sys.executable
+    inicio = datetime.now(UTC).isoformat()
+    inicio_monotono = time.perf_counter()
+    try:
+        proc = subprocess.run(
+            comando,
+            cwd=str(base),
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            timeout=max(1, min(int(timeout), 600)),
+            shell=False,
+            check=False,
+        )
+        codigo = proc.returncode
+        salida = (proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")
+    except subprocess.TimeoutExpired as exc:
+        codigo = -1
+        salida = (
+            (exc.stdout.decode(errors="replace") if isinstance(exc.stdout, bytes) else str(exc.stdout or ""))
+            + "\nSe agotó el tiempo máximo de ejecución."
+        )
+    except OSError as exc:
+        codigo = -2
+        salida = f"No se pudo iniciar {runner}: {exc}"
+    duracion_ms = round((time.perf_counter() - inicio_monotono) * 1000, 1)
+    salida = _REDACTAR.sub(r"\1\2[REDACTADO]", salida)[-12000:]
+    run_id = uuid.uuid4().hex
+    pasado = codigo == 0
+    conn = _conectar()
+    try:
+        with conn:
+            conn.execute(
+                "INSERT INTO project_test_runs("
+                "id,root,runner,passed,exit_code,output,created_at,duration_ms"
+                ") VALUES(?,?,?,?,?,?,?,?)",
+                (
+                    run_id, str(base), runner, int(pasado), codigo, salida,
+                    inicio, duracion_ms,
+                ),
+            )
+    finally:
+        conn.close()
+    from core import progreso
+
+    comando_visible = progreso.redactar_detalle(subprocess.list2cmdline(comando))
+    progreso.registrar_actividad(
+        "pruebas",
+        f"Ejecutó pruebas ({runner})",
+        recurso=str(base),
+        detalle=(
+            f"$ {comando_visible}\ncódigo de salida: {codigo}\n"
+            f"duración: {duracion_ms} ms"
+        ),
+        estado="listo" if pasado else "error",
+    )
+    return {
+        "status": "ok" if pasado else "fallo",
+        "run_id": run_id,
+        "runner": runner,
+        "comando": comando,
+        "codigo_salida": codigo,
+        "duracion_ms": duracion_ms,
+        "salida": salida,
+        "mensaje": "Las pruebas terminaron correctamente." if pasado else "Las pruebas fallaron; revisa la salida antes de decidir si revertir.",
+    }
+
+
+def prueba_exitosa(run_id: str, root: str | Path) -> bool:
+    conn = _conectar()
+    try:
+        fila = conn.execute(
+            "SELECT passed,root FROM project_test_runs WHERE id=?", (str(run_id),)
+        ).fetchone()
+        return bool(fila and fila["passed"] and fila["root"] == str(Path(root).resolve()))
+    finally:
+        conn.close()

@@ -103,6 +103,18 @@ class ChatStore:
             )
         return {"id": pid, "nombre": nombre, "carpeta": carpeta, "creado": ahora, "actualizado": ahora}
 
+    def actualizar_carpeta_proyecto(self, proyecto_id: str, carpeta: str) -> dict[str, Any] | None:
+        """Guarda la carpeta detectada al crear/usar un chat de proyecto."""
+        carpeta = str(carpeta or "").strip()
+        if not carpeta:
+            return self.obtener_proyecto(proyecto_id)
+        with self._conn:
+            self._conn.execute(
+                "UPDATE proyectos SET carpeta=?, actualizado=? WHERE id=?",
+                (carpeta, _ahora(), str(proyecto_id)),
+            )
+        return self.obtener_proyecto(proyecto_id)
+
     def listar_proyectos(self) -> list[dict[str, Any]]:
         filas = self._conn.execute(
             "SELECT id,nombre,carpeta,creado,actualizado FROM proyectos ORDER BY actualizado DESC"
@@ -260,8 +272,15 @@ class ChatStore:
             return True
 
     def contexto_proyecto(self, proyecto_id: str, limite_mensajes: int = 12) -> str:
+        proyecto = self.obtener_proyecto(proyecto_id)
+        if not proyecto:
+            return ""
         chats = self.listar_chats(proyecto_id=proyecto_id)[:3]
-        partes: list[str] = []
+        partes: list[str] = [
+            f"Proyecto: {proyecto.get('nombre', '')}",
+        ]
+        if proyecto.get("carpeta"):
+            partes.append(f"Carpeta del proyecto: {proyecto['carpeta']}")
         for c in chats:
             msgs = self.listar_mensajes(c["id"], limite=limite_mensajes)
             if not msgs:
