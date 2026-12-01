@@ -1,11 +1,8 @@
 """API local de Atenea (FastAPI, solo 127.0.0.1) - seccion 5.1 del documento.
 
-Endpoints de 0.1: /interpretar, /ejecutar, /confirmar, /estado, /memoria,
-/alto, /reanudar y /documentos/extraer. El panel anade /panel, /chat,
-/configuracion y /spotify. Toda peticion de datos exige el token
-``X-Atenea-Token``; el HTML del panel es estatico y no contiene secretos.
-La extraccion de documentos no pasa por el orquestador y su texto se devuelve
-siempre como dato (R4/C10).
+API local para la app nativa de Atenea y sus servicios auxiliares. Toda petición
+de datos exige el token ``X-Atenea-Token``. La extracción de documentos no pasa
+por el orquestador y su texto se devuelve siempre como dato (R4/C10).
 """
 from __future__ import annotations
 
@@ -35,13 +32,16 @@ try:
     from core.env_local import cargar_env
     cargar_env()
 except Exception:
-    pass
+    logging.getLogger("atenea.api").warning(
+        "No se pudo cargar la configuración de entorno local.",
+        exc_info=True,
+    )
 
 from brain.documentos import EXTENSIONES, LIMITE_ARCHIVO_BYTES, extraer_texto
 from core import config_panel, evidencia_visual, progreso, visual_grounding
 from core.ack import acuse_para
 from core.orchestrator import AccionInexistente, Orquestador, ParametrosInvalidos
-from core.permissions import DIR_CONFIG, cargar_config
+from core.permissions import DIR_CONFIG, PermissionDenied, cargar_config
 from skills import spotify as spotify_skill
 from skills.memory import memoria_actual
 
@@ -118,6 +118,7 @@ class PeticionProyecto(BaseModel):
 class PeticionChatNuevo(BaseModel):
     proyecto_id: str | None = None
     titulo: str = Field(default="Nuevo chat", max_length=120)
+    carpeta: str | None = Field(default=None, max_length=500)
 
 
 class PeticionEjecutar(BaseModel):
@@ -128,6 +129,7 @@ class PeticionEjecutar(BaseModel):
 class PeticionConfirmar(BaseModel):
     id: str = Field(min_length=1)
     respuesta: str = ""
+    progreso_id: str | None = Field(default=None, max_length=64)
 
 
 class PeticionApp(BaseModel):
@@ -142,14 +144,34 @@ class PeticionMultimedia(BaseModel):
     confirmar: bool = False
 
 
+def _formatear_propuesta_terminal(
+    permisos: Any, parametros: dict[str, Any], nivel: Any
+) -> tuple[str, str, str]:
+    comando = str(parametros.get("comando") or "").strip()
+    if not comando:
+        raise ValueError("la propuesta no contiene un comando")
+    cwd = str(permisos.validar_cwd_terminal(str(parametros.get("cwd") or "")))
+    timeout = int(parametros.get("timeout") or 120)
+    comando_visible = progreso.redactar_detalle(comando)
+    mensaje = (
+        f"Propuesta de terminal (N{int(nivel or 0)}):\n"
+        f"Comando: {comando_visible}\n"
+        f"Directorio de trabajo: {cwd}\n"
+        f"Tiempo límite: {timeout} s.\n"
+        "No ejecuté nada todavía. Revisa la propuesta y responde «sí» para "
+        "autorizarla o «no» para cancelarla."
+    )
+    detalle = (
+        f"$ {comando_visible}\ncwd: {cwd}\ntimeout: {timeout}s\n"
+        "No ejecutado; permiso pendiente."
+    )
+    return mensaje, cwd, detalle
+
+
 class PeticionSpotify(BaseModel):
     codigo: str = ""
     estado: str = ""
     playlist: str = ""
-
-
-DIR_PANEL = Path(__file__).resolve().parent / "panel"
-PANEL_HTML = DIR_PANEL / "index.html"
 
 
 def detectar_emocion_texto(texto: str) -> str:
@@ -379,7 +401,7 @@ def crear_app(
 
     @app.middleware("http")
     async def registrar_interaccion_usuario(request: Request, call_next: Any) -> Response:
-        # Solo una acción real cuenta: los sondeos GET del panel/overlay no.
+        # Solo una acción real cuenta: los sondeos GET del overlay no.
         # /chat/mensaje_asistente es la propia iniciativa, no la del usuario.
         if (
             request.method in {"POST", "PUT", "PATCH", "DELETE"}
@@ -467,10 +489,42 @@ def crear_app(
 
         plan_id = str(payload.get("plan_id", "")).strip()
         confirmado = bool(payload.get("permiso_explicito", False))
+        chat_id = str(payload.get("chat_id", "") or "").strip()
         try:
-            return autoreparacion.ejecutar_plan(plan_id, permiso_explicito=confirmado)
+            resultado = autoreparacion.ejecutar_plan(plan_id, permiso_explicito=confirmado)
         except autoreparacion.ErrorAutorreparacion as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+        archivos = [str(a) for a in (resultado.get("archivos_modificados") or [])]
+        # Un cambio en el overlay vive en un proceso aparte: reiniciarlo es
+        # parte de "aplicar" el plan, si no el usuario no ve el resultado.
+        if resultado.get("ok") and any(
+            a in {"app/ui/overlay_dock.py", "app/voz/overlay_local.py"}
+            for a in archivos
+        ):
+            try:
+                _forzar_cierre_overlay()
+                voz_overlay_abrir()
+                resultado["overlay_reiniciado"] = True
+            except Exception as exc:
+                logger.warning("No se pudo reiniciar el overlay tras la reparación: %s", exc)
+        if chat_id:
+            try:
+                chats.agregar_mensaje(
+                    chat_id,
+                    "assistant",
+                    str(resultado.get("mensaje") or "Plan de Modo Seguro aplicado."),
+                    meta={
+                        "accion": "ejecutar_autorreparacion",
+                        "plan_id": plan_id,
+                        "estado": str(resultado.get("estado") or ""),
+                    },
+                )
+            except Exception:
+                logger.warning(
+                    "Falló el clasificador determinista; se continuará con el principal.",
+                    exc_info=True,
+                )
+        return resultado
 
     @app.post("/autoreparacion/rechazar", dependencies=dependencia)
     def rechazar_reparacion(payload: dict[str, Any]) -> dict[str, Any]:
@@ -511,12 +565,46 @@ def crear_app(
         if res.get("estado") == "pendiente_confirmacion":
             prop = res["propuesta"]
             nivel = res["nivel"]
+            parametros_pendientes = dict(prop.parametros or {})
+            mensaje_pendiente = (
+                "La acción necesita confirmación explícita. No se ejecutó todavía."
+            )
+            if prop.accion == "aplicar_cambios_proyecto":
+                try:
+                    from core import project_workspace
+
+                    root = project_workspace.resolver_proyecto(
+                        orch.permisos,
+                        str(parametros_pendientes.get("carpeta") or ""),
+                        escritura=True,
+                    )
+                    cambios = [
+                        dict(c)
+                        for c in (parametros_pendientes.get("cambios") or [])
+                        if isinstance(c, dict)
+                    ]
+                    diff, precondiciones = project_workspace.preparar_revision(root, cambios)
+                    for cambio, precondicion in zip(cambios, precondiciones):
+                        cambio.update(precondicion)
+                    parametros_pendientes["cambios"] = cambios
+                    mensaje_pendiente = (
+                        f"Diff del cambio en {len(cambios)} archivo(s):\n{diff}\n"
+                        "No apliqué nada. Confírmalo con el endpoint /confirmar o cancélalo."
+                    )
+                except (OSError, ValueError, PermissionDenied) as exc:
+                    return {
+                        "ok": False,
+                        "estado": "rechazado",
+                        "mensaje": f"No pude validar el diff; no modifiqué nada: {exc}",
+                        "pasos": res.get("pasos", []),
+                    }
             pendiente_id = uuid.uuid4().hex
             pendientes[pendiente_id] = {
-                "datos": {"accion": prop.accion, "parametros": dict(prop.parametros)},
+                "datos": {"accion": prop.accion, "parametros": parametros_pendientes},
                 "nivel": nivel,
                 "requeridas": max(1, orch.confirmaciones_requeridas(prop.accion, nivel)),
                 "recibidas": 0,
+                "creado": time.time(),
             }
             return {
                 "ok": False,
@@ -524,6 +612,7 @@ def crear_app(
                 "id": pendiente_id,
                 "accion": prop.accion,
                 "nivel": int(nivel),
+                "mensaje": mensaje_pendiente,
                 "razonamiento": res.get("razonamiento", ""),
                 "plan": res.get("plan", []),
                 "pasos": res.get("pasos", []),
@@ -559,6 +648,7 @@ def crear_app(
                 "nivel": nivel,
                 "requeridas": requeridas,
                 "recibidas": 0,
+                "creado": time.time(),
             }
             return {
                 "ok": False,
@@ -577,6 +667,10 @@ def crear_app(
         pendiente = pendientes.get(peticion.id)
         if pendiente is None:
             raise HTTPException(status_code=404, detail="confirmacion no encontrada")
+        creado = float(pendiente.get("creado", 0) or 0)
+        if creado <= 0 or time.time() - creado > 900:
+            pendientes.pop(peticion.id, None)
+            raise HTTPException(status_code=410, detail="la confirmacion expiro; prepara la accion de nuevo")
 
         datos = pendiente["datos"]
         nivel = pendiente["nivel"]
@@ -615,10 +709,54 @@ def crear_app(
             }
 
         pendientes.pop(peticion.id, None)
-        resultado = orch.ejecutar_propuesta(
-            datos, confirmador=lambda *_: peticion.respuesta
+        parametros = datos.get("parametros") or {}
+        accion = str(datos.get("accion") or "acción")
+        detalle = ""
+        if isinstance(parametros, dict):
+            detalle = str(
+                parametros.get("comando")
+                or parametros.get("ruta")
+                or parametros.get("ruta_relativa")
+                or parametros.get("carpeta")
+                or ""
+            )
+        detalle = progreso.redactar_detalle(detalle)
+        pid = progreso.iniciar(
+            peticion.progreso_id or f"c{uuid.uuid4().hex[:12]}"
         )
-        return resultado.to_dict()
+        try:
+            with progreso.Etapa(f"Ejecutando {accion}", detalle=detalle):
+                resultado = orch.ejecutar_propuesta(
+                    datos, confirmador=lambda *_: peticion.respuesta
+                )
+            respuesta = resultado.to_dict()
+            pasos = progreso.obtener_pasos(pid)
+            respuesta["pasos"] = pasos
+            chat_id = str(pendiente.get("chat_id") or "")
+            if chat_id:
+                respuesta["chat_id"] = chat_id
+                try:
+                    chats.agregar_mensaje(
+                        chat_id,
+                        "assistant",
+                        str(respuesta.get("mensaje") or ""),
+                        meta={
+                            "accion": accion,
+                            "decision": respuesta.get("decision", ""),
+                            "pasos": pasos,
+                        },
+                    )
+                except Exception:
+                    logger.exception(
+                        "La acción se ejecutó pero no se pudo guardar su resultado "
+                        "en el chat %s",
+                        chat_id,
+                    )
+                    respuesta["historial_guardado"] = False
+            return respuesta
+        finally:
+            progreso.marcar_respondida(pid)
+            progreso.finalizar(pid)
 
     @app.post("/alto", dependencies=dependencia)
     def alto() -> dict[str, Any]:
@@ -903,7 +1041,11 @@ def crear_app(
                 texto_extraido = "\n".join(partes_docx).strip()
             except Exception as exc:
                 texto_extraido = f"[DOCX {nombre}: {exc}]"
-        else:
+        elif extension in {
+            ".txt", ".md", ".py", ".js", ".ts", ".tsx", ".jsx", ".json",
+            ".csv", ".html", ".xml", ".yaml", ".yml", ".sql", ".toml",
+            ".ini", ".css", ".log",
+        }:
             try:
                 texto_extraido = contenido_bytes.decode("utf-8")
             except UnicodeDecodeError:
@@ -911,6 +1053,11 @@ def crear_app(
                     texto_extraido = contenido_bytes.decode("latin-1", errors="replace")
                 except Exception:
                     texto_extraido = f"[Archivo binario {nombre} ({tamano} bytes)]"
+        else:
+            try:
+                texto_extraido = contenido_bytes.decode("utf-8")
+            except UnicodeDecodeError:
+                texto_extraido = contenido_bytes.decode("latin-1", errors="replace")
 
         return {
             "ok": True,
@@ -1428,6 +1575,38 @@ def crear_app(
             },
         }
 
+    def _carpeta_valida(valor: str) -> str:
+        """Acepta solo carpetas locales existentes; nunca UNC ni ``..``."""
+        valor = str(valor or "").strip()
+        if not valor or valor.startswith("\\\\"):
+            return ""
+        try:
+            cruda = Path(valor).expanduser()
+            if ".." in cruda.parts or not cruda.is_dir():
+                return ""
+            return str(cruda.resolve())
+        except (OSError, ValueError):
+            return ""
+
+    def _detectar_carpeta_proyecto(texto: str) -> str:
+        """Detecta la carpeta del proyecto en el texto del primer mensaje."""
+        texto = str(texto or "")
+        ruta = ""
+        try:
+            from core.intencion_agente import ruta_proyecto
+
+            ruta = ruta_proyecto(texto)
+        except Exception:
+            pass
+        if not ruta:
+            try:
+                from brain.rules import _extraer_ruta_seguridad
+
+                ruta = _extraer_ruta_seguridad(texto)
+            except Exception:
+                pass
+        return _carpeta_valida(ruta)
+
     def _resolver_chat(peticion: PeticionTexto) -> dict[str, Any]:
         cid = str(peticion.chat_id or "").strip()
         if not cid and ultimo_chat_activo[0]:
@@ -1446,7 +1625,24 @@ def crear_app(
                 ultimo_chat_activo[0] = chat_obj["id"]
         else:
             ultimo_chat_activo[0] = chat_obj["id"]
+
+        # Modo proyecto: si el proyecto aún no tiene carpeta, se toma de la
+        # ruta que el usuario indicó al crear el primer chat.
+        pid_chat = str(chat_obj.get("proyecto_id") or "").strip()
+        if pid_chat:
+            proy = chats.obtener_proyecto(pid_chat)
+            if proy and not proy.get("carpeta"):
+                detectada = _detectar_carpeta_proyecto(peticion.texto)
+                if detectada:
+                    chats.actualizar_carpeta_proyecto(pid_chat, detectada)
         return chat_obj
+
+    @app.get("/auditoria", dependencies=dependencia)
+    def leer_auditoria(limite: int = 100) -> dict[str, Any]:
+        """Historial append-only para que la app muestre lo que hace Atenea."""
+        limite = max(1, min(int(limite), 500))
+        registros = orch.auditoria.leer()
+        return {"registros": list(reversed(registros[-limite:]))}
 
     @app.get("/proyectos", dependencies=dependencia)
     def listar_proyectos() -> dict[str, Any]:
@@ -1483,11 +1679,20 @@ def crear_app(
 
     @app.get("/chats", dependencies=dependencia)
     def listar_chats(proyecto_id: str | None = None) -> dict[str, Any]:
-        return {"chats": chats.listar_chats(proyecto_id=proyecto_id)}
+        return {
+            "chats": chats.listar_chats(
+                proyecto_id=proyecto_id,
+                incluir_sin_proyecto=False,
+            )
+        }
 
     @app.post("/chats", dependencies=dependencia)
     def crear_chat(p: PeticionChatNuevo) -> dict[str, Any]:
         chat_obj = chats.crear_chat(proyecto_id=p.proyecto_id, titulo=p.titulo)
+        if p.proyecto_id:
+            carpeta = _carpeta_valida(p.carpeta or "")
+            if carpeta:
+                chats.actualizar_carpeta_proyecto(p.proyecto_id, carpeta)
         return {"ok": True, "chat": chat_obj}
 
     @app.get("/chats/{chat_id}", dependencies=dependencia)
@@ -1934,6 +2139,14 @@ def crear_app(
         chat_id = chat_obj["id"]
         proyecto = chats.obtener_proyecto(chat_obj["proyecto_id"]) if chat_obj.get("proyecto_id") else None
         contexto_proyecto = chats.contexto_proyecto(chat_obj["proyecto_id"]) if chat_obj.get("proyecto_id") else ""
+        # Contexto estructurado para el clasificador: la carpeta del proyecto
+        # resuelve rutas relativas dichas dentro de un chat de proyecto.
+        ctx_clasificador: dict[str, Any] | None = None
+        if proyecto:
+            ctx_clasificador = {
+                "nombre_proyecto": proyecto.get("nombre", ""),
+                "carpeta_proyecto": proyecto.get("carpeta", ""),
+            }
 
         # Cierre inesperado: aviso propio de Atenea, una sola vez, solo en este
         # chat. Nunca se sintetiza por TTS ni se envía a Discord. No ejecuta
@@ -1979,6 +2192,7 @@ def crear_app(
 
         # Detectar si Atenea le propuso o preguntó en el turno previo ver su pantalla o monitor
         ultimo_asistente = ""
+        ultimo_asistente_meta: dict[str, Any] = {}
         ofrecio_revisar_cierre = False
         turnos_usuario_vistos = 0
         for m in reversed(mensajes_previos):
@@ -1993,6 +2207,9 @@ def crear_app(
                 continue
             if not ultimo_asistente and m.get("texto"):
                 ultimo_asistente = str(m["texto"])
+                meta_anterior = m.get("meta")
+                if isinstance(meta_anterior, dict):
+                    ultimo_asistente_meta = meta_anterior
             if (m.get("meta") or {}).get("cierre"):
                 ofrecio_revisar_cierre = True
                 break
@@ -2060,7 +2277,7 @@ def crear_app(
                 "- PROHIBIDO afirmar que estás viendo su escritorio o sus monitores en vivo: lo único que tienes es la imagen que te pasó.\n"
                 "- PROHIBIDO usar lenguaje robótico o forense como 'Veo que me pasaste una captura de un navegador' o 'La pestaña activa es...'.\n"
                 "- PROHIBIDO terminantemente recitar URLs, enlaces técnicos o parámetros (como 'youtube.com/watch?...'). Refiérete a las webs y apps solo por su nombre común (YouTube, Discord, Chrome, etc.).\n"
-                "- IDENTIDAD CLARA: La barra o dock superior que dice 'ATENEA' eres TÚ misma (el overlay de Atenea). Israel se llama Israel; jamás digas 'una barra con tu nombre ATENEA'.\n"
+                "- IDENTIDAD CLARA: La esfera/orbe del dock superior eres TÚ misma (el overlay de Atenea). Israel se llama Israel; jamás digas que la esfera es Israel.\n"
                 "- Termina siempre tu respuesta con ideas y oraciones completas, sin cortar la frase a medias."
             )
         elif es_captura_overlay:
@@ -2106,6 +2323,317 @@ def crear_app(
         # de caer en la respuesta conversacional sin herramientas.
         from core import intencion_agente
 
+        # Regla general: cualquier orden de cambiar algo de la propia app entra
+        # al agente. No se enumeran componentes ni frases: la decisión la toma
+        # la intención (verbo de cambio + referencia a Atenea / su interfaz) y
+        # el archivo lo descubre el propio código después.
+        pedido_modificacion_app = intencion_agente.es_modificacion_app(texto)
+
+        # Confirmación corta de una edición que Atenea ofreció en el turno anterior
+        # ("hazlo", "sí, procede"). Sin esto, el modelo respondía "ya casi está...
+        # listo" sin ejecutar nada.
+        seguimiento_agente = intencion_agente.es_confirmacion_de_agente(
+            texto, ultimo_asistente
+        )
+        texto_normalizado = "".join(
+            c for c in unicodedata.normalize("NFD", texto.strip().lower())
+            if not unicodedata.combining(c)
+        )
+        confirmacion_anterior = ultimo_asistente_meta.get("confirmacion_pendiente")
+        confirmacion_anterior_id = (
+            str(confirmacion_anterior.get("id") or "")
+            if isinstance(confirmacion_anterior, dict)
+            else ""
+        )
+        pendiente_chat = pendientes.get(confirmacion_anterior_id)
+        if not (
+            pendiente_chat
+            and pendiente_chat.get("origen") == "chat"
+            and pendiente_chat.get("chat_id") == chat_id
+        ):
+            pendiente_chat = None
+        pendiente_agente = next(
+            (
+                (ident, item)
+                for ident, item in [(confirmacion_anterior_id, pendientes.get(confirmacion_anterior_id))]
+                if ident
+                and item
+                and item.get("origen") == "agente"
+                and item.get("chat_id") == chat_id
+            ),
+            None,
+        )
+        confirma_pendiente = texto_normalizado.strip(".!¡¿ ") in {
+            "si", "confirmo", "adelante", "hazlo", "dale", "claro", "ok", "vale",
+        }
+        cancela_pendiente = bool(
+            re.match(r"^\s*(?:no|cancela(?:lo)?|mejor\s+no|dejalo|detenlo)\b", texto_normalizado)
+        )
+        pregunta_propuesta = bool(
+            re.search(
+                r"\b(?:que|cual)\b.{0,80}\b(?:propuesta|comando|accion)\b",
+                texto_normalizado,
+            )
+        )
+        if pendiente_agente and (seguimiento_agente or cancela_pendiente):
+            ident, registro = pendiente_agente
+            mensaje_usuario_pendiente = chats.agregar_mensaje(
+                chat_id, "user", texto, meta={"texto_usuario": texto}
+            )
+            msg_u_pendiente_id = (
+                str(mensaje_usuario_pendiente.get("id") or "")
+                if isinstance(mensaje_usuario_pendiente, dict)
+                else ""
+            )
+            from core import snapshots
+
+            snapshots.fijar_mensaje_activo(msg_u_pendiente_id)
+            accion_pendiente = str((registro.get("datos") or {}).get("accion") or "")
+            caducada = time.time() - float(registro.get("creado", time.time())) > 900
+            if caducada:
+                pendientes.pop(ident, None)
+                mensaje_pendiente = (
+                    "La aprobación expiró; no ejecuté la acción. Revisa el diff y "
+                    "pídeme que lo prepare de nuevo."
+                )
+                decision_pendiente = "expirada"
+            elif cancela_pendiente and not confirma_pendiente:
+                pendientes.pop(ident, None)
+                mensaje_pendiente = "Cancelé la acción pendiente; no apliqué cambios."
+                orch.auditar(
+                    accion=accion_pendiente,
+                    parametros=(registro.get("datos") or {}).get("parametros") or {},
+                    nivel=int(registro.get("nivel") or 0),
+                    decision="cancelada_usuario",
+                    resultado="el usuario rechazó la acción pendiente del agente",
+                )
+                decision_pendiente = "cancelada"
+            elif int(registro.get("recibidas", 0)) + 1 < int(registro.get("requeridas", 1)):
+                registro["recibidas"] = int(registro.get("recibidas", 0)) + 1
+                mensaje_pendiente = (
+                    f"Confirmación {registro['recibidas']}/{registro['requeridas']} registrada. "
+                    "Necesito tu permiso explícito: responde «sí» otra vez para ejecutar o "
+                    "«no» para cancelar."
+                )
+                decision_pendiente = "pendiente_confirmacion"
+            else:
+                pendientes.pop(ident, None)
+                try:
+                    resultado_pendiente = orch.ejecutar_propuesta(
+                        registro.get("datos") or {},
+                        confirmador=lambda *_: "si",
+                        origen_voz=bool(peticion.origen_voz),
+                    )
+                    mensaje_pendiente = resultado_pendiente.mensaje
+                    decision_pendiente = resultado_pendiente.decision
+                except Exception as exc:
+                    logger.exception("No se pudo ejecutar la acción confirmada del agente")
+                    mensaje_pendiente = (
+                        f"No pude ejecutar la acción confirmada ({type(exc).__name__}: "
+                        f"{str(exc)[:240]}). No afirmaré que se completó."
+                    )
+                    decision_pendiente = "error"
+            mensaje_pendiente = str(mensaje_pendiente or "La acción terminó sin mensaje.")
+            m_pendiente = chats.agregar_mensaje(
+                chat_id,
+                "assistant",
+                mensaje_pendiente,
+                meta={
+                    "accion": accion_pendiente,
+                    "decision": decision_pendiente,
+                    "pasos": progreso.obtener_pasos(pid),
+                    **(
+                        {
+                            "confirmacion_pendiente": {
+                                "id": ident,
+                                "accion": accion_pendiente,
+                            }
+                        }
+                        if decision_pendiente == "pendiente_confirmacion"
+                        else {}
+                    ),
+                },
+            )
+            return {
+                "ok": decision_pendiente in {"aceptada", "completado"},
+                "decision": decision_pendiente,
+                "mensaje": mensaje_pendiente,
+                "accion": accion_pendiente,
+                "chat_id": chat_id,
+                "mensaje_id": str(m_pendiente.get("id") or ""),
+                "user_mensaje_id": msg_u_pendiente_id,
+            }
+        reparacion_anterior = ultimo_asistente_meta.get("reparacion")
+        plan_id_anterior = (
+            str(reparacion_anterior.get("plan_id") or "")
+            if isinstance(reparacion_anterior, dict)
+            and reparacion_anterior.get("estado") == "pendiente_permiso"
+            and reparacion_anterior.get("chat_id") == chat_id
+            else ""
+        )
+        es_afirmacion = texto_normalizado.strip(".!¡¿ ") in {
+            "si", "confirmo", "adelante", "hazlo", "dale", "claro", "ok", "vale",
+            "s", "yes", "y",
+        }
+        if (
+            plan_id_anterior
+            and (es_afirmacion or cancela_pendiente)
+        ):
+            mensaje_usuario_pendiente = chats.agregar_mensaje(
+                chat_id, "user", texto, meta={"texto_usuario": texto}
+            )
+            msg_u_pendiente_id = (
+                str(mensaje_usuario_pendiente.get("id") or "")
+                if isinstance(mensaje_usuario_pendiente, dict)
+                else ""
+            )
+            from core import snapshots
+
+            snapshots.fijar_mensaje_activo(msg_u_pendiente_id)
+            creado = float(reparacion_anterior.get("creado", 0) or 0)
+            try:
+                from core import autoreparacion as _autorep
+
+                plan = _autorep.cargar_plan(plan_id_anterior)
+                if creado <= 0 or time.time() - creado > 900:
+                    if plan is not None and plan.estado == "pendiente_permiso":
+                        _autorep.rechazar_plan(plan_id_anterior, "Aprobación expirada")
+                    mensaje_pendiente = (
+                        "La aprobación del plan expiró; no ejecuté cambios. "
+                        "Pídeme que revise el problema y prepare un plan nuevo."
+                    )
+                    decision_pendiente = "expirada"
+                elif plan is None or plan.estado != "pendiente_permiso":
+                    mensaje_pendiente = (
+                        "Ese plan ya no está disponible o ya no está pendiente; "
+                        "no ejecuté cambios."
+                    )
+                    decision_pendiente = "plan_no_disponible"
+                elif cancela_pendiente and not es_afirmacion:
+                    resultado_rechazo = _autorep.rechazar_plan(
+                        plan_id_anterior, "Rechazado por el usuario en el chat"
+                    )
+                    mensaje_pendiente = (
+                        "Cancelé el plan; no apliqué cambios."
+                        if resultado_rechazo.get("ok")
+                        else "No pude cancelar el plan. No ejecuté cambios."
+                    )
+                    decision_pendiente = (
+                        "cancelada" if resultado_rechazo.get("ok") else "error"
+                    )
+                else:
+                    resultado_reparacion = _autorep.ejecutar_plan(
+                        plan_id_anterior, permiso_explicito=True
+                    )
+                    decision_pendiente = str(
+                        resultado_reparacion.get("estado") or "error"
+                    )
+                    archivos_reparacion = [
+                        str(ruta)
+                        for ruta in (
+                            resultado_reparacion.get("archivos_modificados") or []
+                        )
+                    ]
+                    mensaje_pendiente = str(
+                        resultado_reparacion.get("mensaje")
+                        or resultado_reparacion.get("error")
+                        or (
+                            "Plan aplicado y validado."
+                            if resultado_reparacion.get("ok")
+                            else "No se pudo aplicar el plan."
+                        )
+                    )
+                    if archivos_reparacion:
+                        mensaje_pendiente += (
+                            "\nArchivos modificados: "
+                            + ", ".join(archivos_reparacion)
+                        )
+                    if resultado_reparacion.get("ok") and any(
+                        ruta in {
+                            "app/ui/overlay_dock.py",
+                            "app/voz/overlay_local.py",
+                        }
+                        for ruta in archivos_reparacion
+                    ):
+                        try:
+                            _forzar_cierre_overlay()
+                            voz_overlay_abrir()
+                            mensaje_pendiente += " El overlay se reinició con el cambio."
+                        except Exception:
+                            logger.exception(
+                                "El plan se aplicó, pero no se pudo reiniciar el overlay"
+                            )
+                            mensaje_pendiente += (
+                                " El cambio fue aplicado, pero el overlay no se pudo "
+                                "reiniciar automáticamente."
+                            )
+                    if pid:
+                        progreso.registrar_actividad(
+                            "autorreparacion",
+                            "Aplicó plan de autorreparación"
+                            if resultado_reparacion.get("ok")
+                            else "Falló plan de autorreparación",
+                            detalle=", ".join(archivos_reparacion),
+                            estado="listo" if resultado_reparacion.get("ok") else "error",
+                            pid=pid,
+                        )
+            except Exception as exc:
+                logger.exception("No se pudo procesar la confirmación de autorreparación")
+                mensaje_pendiente = (
+                    "No pude completar la autorreparación "
+                    f"({type(exc).__name__}: {str(exc)[:240]}). No afirmaré que se aplicó."
+                )
+                decision_pendiente = "error"
+            mensaje_pendiente = str(mensaje_pendiente or "No se ejecutó el plan.")
+            m_pendiente = chats.agregar_mensaje(
+                chat_id,
+                "assistant",
+                mensaje_pendiente,
+                meta={
+                    "reparacion": {
+                        "plan_id": plan_id_anterior,
+                        "estado": decision_pendiente,
+                    },
+                    "decision": decision_pendiente,
+                    "pasos": progreso.obtener_pasos(pid),
+                },
+            )
+            return {
+                "ok": decision_pendiente == "completado",
+                "decision": decision_pendiente,
+                "mensaje": mensaje_pendiente,
+                "chat_id": chat_id,
+                "mensaje_id": str(m_pendiente.get("id") or ""),
+                "user_mensaje_id": msg_u_pendiente_id,
+                "pasos": progreso.obtener_pasos(pid),
+            }
+        if seguimiento_agente and not pendiente_chat:
+            mensaje_usuario_pendiente = chats.agregar_mensaje(
+                chat_id, "user", texto, meta={"texto_usuario": texto}
+            )
+            msg_u_pendiente_id = (
+                str(mensaje_usuario_pendiente.get("id") or "")
+                if isinstance(mensaje_usuario_pendiente, dict)
+                else ""
+            )
+            mensaje_sin_pendiente = (
+                "No encuentro una acción vigente para confirmar en este chat. "
+                "No ejecuté ni modifiqué nada; pídeme que prepare la propuesta otra vez."
+            )
+            m_sin_pendiente = chats.agregar_mensaje(
+                chat_id,
+                "assistant",
+                mensaje_sin_pendiente,
+                meta={"decision": "sin_confirmacion_pendiente"},
+            )
+            return {
+                "ok": False,
+                "decision": "sin_confirmacion_pendiente",
+                "mensaje": mensaje_sin_pendiente,
+                "chat_id": chat_id,
+                "mensaje_id": str(m_sin_pendiente.get("id") or ""),
+                "user_mensaje_id": msg_u_pendiente_id,
+            }
         usar_agente = intencion_agente.requiere_agente(
             texto,
             imagenes=bool(imagenes),
@@ -2113,7 +2641,10 @@ def crear_app(
             correccion_visual=bool(correccion_visual),
             seguimiento_visual=bool(seguimiento_visual),
             es_consulta_pantalla=bool(es_consulta_pantalla),
+            seguimiento_agente=seguimiento_agente,
         )
+        if pedido_modificacion_app and not peticion.es_chat_seguidores:
+            usar_agente = True
         # «Sí, revísalo» después del aviso de cierre debe abrir el agente aunque
         # el mensaje no nombre código: la oferta está en el turno anterior.
         if ofrecio_revisar_cierre and re.match(
@@ -2145,6 +2676,171 @@ def crear_app(
         snapshots.fijar_mensaje_activo(msg_u_id)
         if chat_obj.get("titulo") in {"Nuevo chat", "", None} and texto:
             chats.tocar_chat(chat_id, titulo=texto[:60])
+
+        pendiente_para_consultar = pendiente_agente
+        if not pendiente_para_consultar and pendiente_chat:
+            pendiente_para_consultar = (confirmacion_anterior_id, pendiente_chat)
+        if (
+            pendiente_para_consultar
+            and pregunta_propuesta
+            and not confirma_pendiente
+            and not cancela_pendiente
+        ):
+            ident, registro = pendiente_para_consultar
+            datos_p = registro.get("datos") or {}
+            accion_p = str(datos_p.get("accion") or "")
+            if accion_p == "ejecutar_terminal":
+                params_p = dict(datos_p.get("parametros") or {})
+                resumen = str(registro.get("resumen_propuesta") or "")
+                cwd = str(registro.get("cwd_propuesta") or "")
+                detalle = str(registro.get("detalle_propuesta") or "")
+                if not resumen or not detalle:
+                    resumen, cwd, detalle = _formatear_propuesta_terminal(
+                        orch.permisos,
+                        params_p,
+                        registro.get("nivel"),
+                    )
+                progreso.registrar_actividad(
+                    "terminal_propuesta",
+                    "Comando propuesto; esperando permiso",
+                    recurso=cwd,
+                    detalle=detalle,
+                    estado="ack",
+                    pid=pid,
+                )
+                pasos_hist = progreso.obtener_pasos(pid)
+                confirmacion_info = {
+                    "id": ident,
+                    "accion": accion_p,
+                }
+                m_a = chats.agregar_mensaje(
+                    chat_id,
+                    "assistant",
+                    resumen,
+                    meta={
+                        "accion": accion_p,
+                        "decision": "informacion_propuesta",
+                        "pasos": pasos_hist,
+                        "confirmacion_pendiente": confirmacion_info,
+                    },
+                )
+                mensaje_id = str(m_a.get("id") or "") if isinstance(m_a, dict) else ""
+                return {
+                    "ok": True,
+                    "decision": "informacion_propuesta",
+                    "mensaje": resumen,
+                    "accion": accion_p,
+                    "chat_id": chat_id,
+                    "pasos": pasos_hist,
+                    "mensaje_id": mensaje_id,
+                    "user_mensaje_id": msg_u_id,
+                }
+
+        if pendiente_chat and (es_afirmacion or cancela_pendiente):
+            pendiente_id = confirmacion_anterior_id
+            datos_p = pendiente_chat.get("datos", {})
+            accion_p = str(datos_p.get("accion") or "")
+            creado_p = float(pendiente_chat.get("creado", 0) or 0)
+            decision_ej = ""
+            res_ej = None
+            if creado_p <= 0 or time.time() - creado_p > 900:
+                pendientes.pop(pendiente_id, None)
+                mensaje_ej = (
+                    "La confirmación expiró; no ejecuté la acción. "
+                    "Pídeme que la prepare de nuevo."
+                )
+                decision_ej = "expirada"
+            elif cancela_pendiente and not es_afirmacion:
+                pendientes.pop(pendiente_id, None)
+                mensaje_ej = "Cancelé la acción pendiente; no ejecuté nada."
+                decision_ej = "cancelada"
+                orch.auditar(
+                    accion=accion_p,
+                    parametros=datos_p.get("parametros") or {},
+                    nivel=int(pendiente_chat.get("nivel") or 0),
+                    decision="cancelada_usuario",
+                    resultado="el usuario rechazó la acción pendiente del chat",
+                )
+            elif int(pendiente_chat.get("recibidas", 0)) + 1 < int(
+                pendiente_chat.get("requeridas", 1)
+            ):
+                pendiente_chat["recibidas"] = int(pendiente_chat.get("recibidas", 0)) + 1
+                mensaje_ej = (
+                    f"Confirmación {pendiente_chat['recibidas']}/"
+                    f"{pendiente_chat['requeridas']} registrada. "
+                    "Responde «sí» otra vez para ejecutar o «no» para cancelar."
+                )
+                decision_ej = "pendiente_confirmacion"
+            else:
+                pendientes.pop(pendiente_id, None)
+                try:
+                    res_ej = orch.ejecutar_propuesta(
+                        datos_p,
+                        confirmador=lambda *_: "si",
+                        origen_voz=peticion.origen_voz,
+                    )
+                    mensaje_ej = str(
+                        res_ej.mensaje or "La acción terminó sin mensaje."
+                    )
+                    decision_ej = str(res_ej.decision or "aceptada")
+                except Exception as exc:
+                    logger.exception("No se pudo ejecutar la acción confirmada del chat")
+                    mensaje_ej = (
+                        f"No pude ejecutar la acción confirmada ({type(exc).__name__}: "
+                        f"{str(exc)[:240]}). No afirmaré que se completó."
+                    )
+                    decision_ej = "error"
+            pasos_hist = progreso.obtener_pasos(pid)
+            meta_ej: dict[str, Any] = {
+                "accion": accion_p,
+                "decision": decision_ej,
+                "pasos": pasos_hist,
+            }
+            if decision_ej == "pendiente_confirmacion":
+                meta_ej["confirmacion_pendiente"] = {
+                    "id": pendiente_id,
+                    "accion": accion_p,
+                }
+            m_a = chats.agregar_mensaje(
+                chat_id, "assistant", mensaje_ej, meta=meta_ej
+            )
+            mensaje_id = str(m_a.get("id") or "") if isinstance(m_a, dict) else ""
+            respuesta_chat: dict[str, Any] = {
+                "ok": decision_ej in {"aceptada", "completado"},
+                "decision": decision_ej,
+                "mensaje": mensaje_ej,
+                "accion": accion_p,
+                "chat_id": chat_id,
+                "pasos": pasos_hist,
+                "mensaje_id": mensaje_id,
+                "user_mensaje_id": msg_u_id,
+            }
+            if res_ej is not None:
+                respuesta_chat.update(res_ej.to_dict())
+                respuesta_chat.update({
+                    "mensaje": mensaje_ej,
+                    "decision": decision_ej,
+                    "chat_id": chat_id,
+                    "pasos": pasos_hist,
+                    "mensaje_id": mensaje_id,
+                    "user_mensaje_id": msg_u_id,
+                })
+            if peticion.origen_voz and mensaje_ej:
+                try:
+                    voz = config_panel.leer_voz(base_config)
+                    if bool(voz.get("tts_habilitado")):
+                        b64, fmt = _sintetizar(
+                            _texto_para_hablar(mensaje_ej, peticion.origen_voz),
+                            reproducir_local=False,
+                        )
+                        if b64:
+                            respuesta_chat["audio_b64"] = _audio_para_ui(b64)
+                            respuesta_chat["formato"] = fmt
+                except Exception as exc:
+                    _log_audio(
+                        f"chat_confirmacion: error={type(exc).__name__}:{str(exc)[:120]}"
+                    )
+            return respuesta_chat
 
         # Entrada al VC de Discord SOLO por comando hablado. El dock es solo
         # indicador y la invitación por DM se atiende dentro del bot de voz.
@@ -2396,16 +3092,19 @@ def crear_app(
                     r_rapido = getattr(cerebro, "_respaldo", None)
                     if r_rapido is not None:
                         try:
-                            p_regla = r_rapido.interpretar(texto)
+                            p_regla = r_rapido.interpretar(texto, contexto=ctx_clasificador)
                             if getattr(p_regla, "accion", "desconocido") not in ("conversacion", "desconocido", "desambiguar"):
                                 p_cand = p_regla
                                 if getattr(p_cand, "accion", "") == "generar_modelo_3d" and peticion.imagenes:
                                     p_cand.parametros["imagen"] = peticion.imagenes[0]
                                 es_orden_accion = True
                         except Exception:
-                            pass
+                            logger.warning(
+                                "Falló el clasificador determinista; se continuará con el principal.",
+                                exc_info=True,
+                            )
                     if not es_orden_accion:
-                        p_cand, _, nivel_cand = orch.preparar_texto(texto)
+                        p_cand, _, nivel_cand = orch.preparar_texto(texto, contexto=ctx_clasificador)
                         if p_cand.accion not in ("conversacion", "desconocido", "desambiguar"):
                             es_orden_accion = True
                     if not es_orden_accion:
@@ -2417,10 +3116,16 @@ def crear_app(
                             historial=historial,
                         )
                         if prop_skill is not None:
+                            from core.schemas import nivel_de as _nivel_de
+
                             p_cand = prop_skill
-                            nivel_cand = schemas.ACCIONES.get(p_cand.accion)
+                            nivel_cand = _nivel_de(p_cand.accion)
                             es_orden_accion = True
             except Exception:
+                logger.warning(
+                    "No se pudo clasificar la petición operativa; se evaluará el enrutamiento agéntico.",
+                    exc_info=True,
+                )
                 es_orden_accion = False
 
         # Autoreparación de enrutamiento: si el clasificador no vio la acción
@@ -2441,8 +3146,10 @@ def crear_app(
                     texto, imagenes[0], conversacion_actual
                 )
                 if reparo is not None:
+                    from core.schemas import nivel_de as _nivel_de
+
                     p_cand = reparo
-                    nivel_cand = schemas.ACCIONES.get(reparo.accion)
+                    nivel_cand = _nivel_de(reparo.accion)
                     es_orden_accion = True
                     if pid:
                         progreso.registrar_paso(
@@ -2452,6 +3159,25 @@ def crear_app(
                         )
             except Exception:
                 pass
+
+        if (
+            not es_orden_accion
+            and not usar_agente
+            and intencion_agente.requiere_agente_operativo(
+                texto,
+                es_chat_seguidores=bool(peticion.es_chat_seguidores),
+                correccion_visual=bool(correccion_visual),
+                seguimiento_visual=bool(seguimiento_visual),
+                es_consulta_pantalla=bool(es_consulta_pantalla),
+            )
+        ):
+            usar_agente = True
+            if pid:
+                progreso.registrar_paso(
+                    pid,
+                    "Reintentando la petición con el catálogo vivo de herramientas",
+                    "think",
+                )
 
         if pid and progreso.cancelado(pid):
             return {"ok": False, "cancelado": True, "mensaje": "Generación cancelada."}
@@ -2476,7 +3202,7 @@ def crear_app(
                         "[INSTRUCCIÓN ESTRICTA DE VISIÓN EN VIVO]: Describe con fidelidad absoluta y lenguaje natural lo que se ve en la pantalla en este momento según el reporte visual de arriba. "
                         "PROHIBIDO decir URLs completas, enlaces web o parámetros técnicos (como 'youtube.com/watch?...'); nombra las apps o webs por su nombre común (YouTube, etc.). "
                         "NO inventes aplicaciones ni repitas cosas de mensajes anteriores (como Spotify o Discord si no están visibles ahora en la pantalla). "
-                        "La barra superior 'ATENEA' eres TÚ misma (el overlay de Atenea), no el nombre de Israel.\n\n"
+                        "La esfera/orbe del dock superior eres TÚ misma (el overlay de Atenea), no Israel.\n\n"
                         f"Pregunta de Israel:\n{prompt_img}"
                     )
             if contexto_proyecto:
@@ -2522,6 +3248,8 @@ def crear_app(
             pensamiento = ""
             tokens_por_segundo = None
             datos_agente: dict[str, Any] | None = None
+            reparacion_pendiente: dict[str, Any] | None = None
+            confirmacion_agente: dict[str, Any] | None = None
             if correccion_visual:
                 # El usuario acaba de negar una afirmación visual anterior: no
                 # se le pide al modelo que la vuelva a evaluar ni a repetir.
@@ -2567,6 +3295,9 @@ def crear_app(
                         logger.warning("No se pudo comprobar el modelo local antes de responder", exc_info=True)
                 respuesta, pensamiento = "", ""
                 if usar_agente and not es_orden_accion:
+                    # Las confirmaciones se resuelven antes de entrar al agente,
+                    # usando el ID ligado al mensaje anterior de este chat.
+                    plan_confirmado: dict[str, Any] | None = None
                     try:
                         if pid:
                             progreso.registrar_paso(
@@ -2574,39 +3305,227 @@ def crear_app(
                                 "Agente: abriendo herramientas locales de Atenea",
                                 "think",
                             )
-                        res_ag = orch.ejecutar_agente(
-                            texto,
-                            historial=hist_filtrado,
-                            imagenes=imagenes,
-                            archivos=[
-                                str(f.get("nombre", ""))
-                                for f in peticion.archivos_info
-                                if isinstance(f, dict) and f.get("nombre")
-                            ],
-                            max_pasos=4,
-                            origen_voz=bool(peticion.origen_voz),
-                        )
-                        datos_agente = res_ag
-                        for paso_ag in (res_ag.get("pasos") or []):
-                            if pid and isinstance(paso_ag, dict):
-                                progreso.registrar_paso(
-                                    pid,
-                                    f"Agente: {paso_ag.get('accion', 'paso')}",
-                                    "think",
-                                )
-                        if res_ag.get("estado") == "pendiente_confirmacion":
-                            prop_ag = res_ag.get("propuesta")
-                            nombre_ag = getattr(prop_ag, "accion", "") or "esa acción"
-                            respuesta = (
-                                "Tengo una propuesta que necesita tu permiso explícito "
-                                f"({nombre_ag}). No ejecuté nada todavía: dime 'sí' para autorizarla."
+                        if plan_confirmado is not None:
+                            from core import autoreparacion as _autorep
+
+                            res_rep = _autorep.ejecutar_plan(
+                                str(plan_confirmado.get("plan_id") or ""),
+                                permiso_explicito=True,
                             )
+                            archivos_rep = [
+                                str(a) for a in (res_rep.get("archivos_modificados") or [])
+                            ]
+                            datos_agente = {
+                                "estado": str(res_rep.get("estado") or ""),
+                                "pasos": [{
+                                    "accion": "ejecutar_autorreparacion",
+                                    "ok": bool(res_rep.get("ok")),
+                                }],
+                            }
+                            if res_rep.get("ok") and any(
+                                a in {
+                                    "app/ui/overlay_dock.py",
+                                    "app/voz/overlay_local.py",
+                                }
+                                for a in archivos_rep
+                            ):
+                                try:
+                                    _forzar_cierre_overlay()
+                                    voz_overlay_abrir()
+                                except Exception:
+                                    pass
+                            respuesta = str(
+                                res_rep.get("mensaje") or "Plan aplicado en Modo Seguro."
+                            )
+                            if archivos_rep:
+                                respuesta += " El overlay se reinició con el cambio."
                         else:
-                            respuesta = str(res_ag.get("respuesta") or "").strip()
-                        pensamiento = str(res_ag.get("razonamiento") or "")
+                            res_ag = orch.ejecutar_agente(
+                                texto,
+                                historial=hist_filtrado,
+                                imagenes=imagenes,
+                                archivos=[
+                                    str(f.get("nombre", ""))
+                                    for f in peticion.archivos_info
+                                    if isinstance(f, dict) and f.get("nombre")
+                                ],
+                                max_pasos=4,
+                                origen_voz=bool(peticion.origen_voz),
+                                seguimiento_agente=seguimiento_agente,
+                                en_progreso=lambda etapa, estado, detalle: progreso.registrar_paso(
+                                    pid, etapa, estado, detalle
+                                ),
+                            )
+                            datos_agente = res_ag
+                            for paso_ag in (res_ag.get("pasos") or []):
+                                if pid and isinstance(paso_ag, dict):
+                                    progreso.registrar_paso(
+                                        pid,
+                                        f"Agente: {paso_ag.get('accion', 'paso')}",
+                                        "think",
+                                    )
+                            if res_ag.get("estado") == "pendiente_confirmacion":
+                                prop_ag = res_ag.get("propuesta")
+                                nombre_ag = getattr(prop_ag, "accion", "") or "esa acción"
+                                params_ag = dict(getattr(prop_ag, "parametros", {}) or {})
+                                nivel_ag = res_ag.get("nivel")
+                                pendiente_id = uuid.uuid4().hex
+                                error_revision = ""
+                                resumen_propuesta = ""
+                                cwd_propuesta = ""
+                                detalle_propuesta = ""
+                                if nombre_ag == "aplicar_cambios_proyecto":
+                                    cambios_ag = [
+                                        dict(c)
+                                        for c in (params_ag.get("cambios") or [])
+                                        if isinstance(c, dict)
+                                    ]
+                                    rutas_ag = [
+                                        str(c.get("ruta_relativa") or "")
+                                        for c in cambios_ag[:8]
+                                    ]
+                                    try:
+                                        from core import project_workspace
+
+                                        raiz_ag = project_workspace.resolver_proyecto(
+                                            orch.permisos,
+                                            str(params_ag.get("carpeta") or ""),
+                                            escritura=True,
+                                        )
+                                        diff_ag, precondiciones_ag = (
+                                            project_workspace.preparar_revision(
+                                                raiz_ag, cambios_ag
+                                            )
+                                        )
+                                        for cambio, precondicion in zip(
+                                            cambios_ag, precondiciones_ag
+                                        ):
+                                            cambio.update(precondicion)
+                                        params_ag["cambios"] = cambios_ag
+                                    except (OSError, ValueError, PermissionDenied) as exc:
+                                        error_revision = str(exc)
+                                    if error_revision:
+                                        respuesta = (
+                                            "No puedo pedir permiso para ese cambio porque no "
+                                            f"pude validar el diff ({error_revision}). No modifiqué nada."
+                                        )
+                                    else:
+                                        respuesta = (
+                                            f"Propuesta de cambio en {len(cambios_ag)} archivo(s): "
+                                            f"{', '.join(rutas_ag) or 'rutas indicadas'}.\n"
+                                            f"Diff:\n{diff_ag}\n"
+                                            "No apliqué nada. Necesito tu permiso explícito: responde "
+                                            "«sí» para aplicar exactamente "
+                                            "esta propuesta o «no» para cancelarla."
+                                        )
+                                elif nombre_ag == "ejecutar_terminal":
+                                    try:
+                                        (
+                                            respuesta,
+                                            cwd_propuesta,
+                                            detalle_propuesta,
+                                        ) = _formatear_propuesta_terminal(
+                                            orch.permisos,
+                                            params_ag,
+                                            nivel_ag,
+                                        )
+                                        resumen_propuesta = respuesta
+                                        progreso.registrar_actividad(
+                                            "terminal_propuesta",
+                                            "Comando propuesto; esperando permiso",
+                                            recurso=cwd_propuesta,
+                                            detalle=detalle_propuesta,
+                                            estado="ack",
+                                            pid=pid,
+                                        )
+                                    except (PermissionDenied, TypeError, ValueError) as exc:
+                                        error_revision = str(exc)
+                                        respuesta = (
+                                            "No puedo pedir permiso para esa terminal porque "
+                                            f"no pude validar la propuesta ({error_revision}). "
+                                            "No ejecuté nada."
+                                        )
+                                else:
+                                    respuesta = (
+                                        "Tengo una propuesta que necesita tu permiso explícito "
+                                        f"({nombre_ag}). No ejecuté nada todavía: responde «sí» "
+                                        "para autorizarla o «no» para cancelarla."
+                                    )
+                                if not error_revision:
+                                    pendientes[pendiente_id] = {
+                                        "datos": {
+                                            "accion": nombre_ag,
+                                            "parametros": params_ag,
+                                        },
+                                        "nivel": int(nivel_ag or 0),
+                                        "requeridas": max(
+                                            1,
+                                            orch.confirmaciones_requeridas(
+                                                nombre_ag, nivel_ag, origen_voz=peticion.origen_voz
+                                            ),
+                                        ),
+                                        "recibidas": 0,
+                                        "origen": "agente",
+                                        "chat_id": chat_id,
+                                        "creado": time.time(),
+                                    }
+                                    if resumen_propuesta:
+                                        pendientes[pendiente_id].update({
+                                            "resumen_propuesta": resumen_propuesta,
+                                            "cwd_propuesta": cwd_propuesta,
+                                            "detalle_propuesta": detalle_propuesta,
+                                        })
+                                    confirmacion_agente = {
+                                        "id": pendiente_id,
+                                        "accion": nombre_ag,
+                                        "nivel": int(nivel_ag or 0),
+                                        "confirmaciones_requeridas": int(
+                                            pendientes[pendiente_id]["requeridas"]
+                                        ),
+                                    }
+                            elif res_ag.get("estado") == "pendiente_permiso_reparacion":
+                                informe = str(
+                                    res_ag.get("informe") or res_ag.get("respuesta") or ""
+                                ).strip()
+                                plan_id = str(res_ag.get("plan_id") or "").strip()
+                                archivos_plan: list[str] = []
+                                if plan_id:
+                                    try:
+                                        from core import autoreparacion as _autorep
+
+                                        plan_obj = _autorep.cargar_plan(plan_id)
+                                        if plan_obj is not None:
+                                            archivos_plan = [
+                                                c.ruta_relativa for c in plan_obj.cambios
+                                            ]
+                                    except Exception:
+                                        pass
+                                reparacion_pendiente = {
+                                    "plan_id": plan_id,
+                                    "estado": "pendiente_permiso",
+                                    "informe": informe,
+                                    "archivos": archivos_plan,
+                                    "chat_id": chat_id,
+                                    "creado": time.time(),
+                                }
+                                respuesta = informe or (
+                                    "Preparé un plan en Modo Seguro. Necesito tu permiso "
+                                    "para aplicarlo; todavía no modifiqué nada."
+                                )
+                            else:
+                                respuesta = str(res_ag.get("respuesta") or "").strip()
+                            pensamiento = str(res_ag.get("razonamiento") or "")
+                            if not respuesta:
+                                respuesta = (
+                                    "Revisé el código con mis herramientas, pero no pude "
+                                    "completar el cambio. No afirmo que esté aplicado."
+                                )
                     except Exception:
                         logger.warning("Fallo el bucle agente en /chat", exc_info=True)
-                        respuesta = ""
+                        respuesta = (
+                            "No pude completar la revisión con mis herramientas. "
+                            "No hice ningún cambio."
+                        )
                 from core import prompt_rapido
                 es_charla = bool(
                     prompt_rapido.es_charla_rapida(texto)
@@ -2692,6 +3611,59 @@ def crear_app(
                     if isinstance(_tps, (int, float)) and not isinstance(_tps, bool) and float(_tps) > 0
                     else None
                 )
+            # Red de seguridad GENERAL contra el falso éxito: Atenea nunca debe
+            # decir que editó, borró o aplicó algo sin una herramienta de
+            # escritura real en este turno. Vale para su app, para un proyecto
+            # del usuario y para cualquier componente (no solo el overlay).
+            actividades_observadas = [
+                paso
+                for paso in progreso.obtener_pasos(pid)
+                if paso.get("tipo") == "actividad"
+                and paso.get("estado") in {"listo", "en_curso"}
+            ]
+            categorias_escritura = {
+                "archivo_creado",
+                "archivo_editado",
+                "archivo_revertido",
+                "autorreparacion",
+            }
+            categoria_afirmada = intencion_agente.categoria_trabajo_afirmado(
+                respuesta
+            )
+            categorias_por_afirmacion = {
+                "escritura": categorias_escritura,
+                "terminal": {"terminal", "pruebas"},
+                "busqueda": {"busqueda_codigo", "directorio_listado"},
+                "lectura": {"archivo_leido", "archivos_leidos"},
+                "herramienta": {
+                    str(paso.get("categoria") or "")
+                    for paso in actividades_observadas
+                },
+            }
+            afirma_trabajo_sin_evidencia = (
+                bool(categoria_afirmada)
+                and not any(
+                    paso.get("categoria")
+                    in categorias_por_afirmacion.get(categoria_afirmada, set())
+                    for paso in actividades_observadas
+                )
+            )
+            if afirma_trabajo_sin_evidencia:
+                logger.warning(
+                    "Se bloqueó una respuesta que afirmaba trabajo sin actividad "
+                    "verificable: %s",
+                    str(respuesta)[:180],
+                )
+                respuesta = (
+                    "No inicié esa acción: en este turno no hay actividad de herramientas "
+                    "que la demuestre. No voy a decir que empecé o que terminé algo sin "
+                    "haberlo ejecutado. Puedo retomarlo ahora con las herramientas y "
+                    "permisos correspondientes."
+                )
+                if pid:
+                    progreso.registrar_paso(
+                        pid, "Bloqueado: cambio afirmado sin escritura real", "think"
+                    )
             # Capturar [emocion: ...] y [orbe: ...] ANTES de sanitizar: si se
             # limpia primero, el detector solo ve serena y ella no puede
             # decidir su propio color.
@@ -2726,6 +3698,10 @@ def crear_app(
                         if isinstance(p, dict)
                     ],
                 }
+            if reparacion_pendiente is not None:
+                meta_respuesta["reparacion"] = reparacion_pendiente
+            if confirmacion_agente is not None:
+                meta_respuesta["confirmacion_pendiente"] = confirmacion_agente
             if tokens_por_segundo is not None:
                 meta_respuesta["tokens_por_segundo"] = tokens_por_segundo
             m_a = chats.agregar_mensaje(chat_id, "assistant", respuesta, pensamiento=pensamiento, meta=meta_respuesta)
@@ -2752,9 +3728,16 @@ def crear_app(
                 r["tokens_por_segundo"] = tokens_por_segundo
             if datos_agente is not None:
                 r["agente"] = meta_respuesta["agente"]
+            if reparacion_pendiente is not None:
+                r["reparacion"] = reparacion_pendiente
+            if confirmacion_agente is not None:
+                r["ok"] = False
+                r["decision"] = "pendiente_confirmacion"
+                r.update(confirmacion_agente)
             try:
                 from core import perfiles_qwen
                 r["perfil"] = perfiles_qwen.nombre_activo()
+                r["perfil_nombre"] = perfiles_qwen.nombre_visible()
                 r["en_juego"] = bool(perfiles_qwen.estado().get("en_juego", False))
             except Exception:
                 pass
@@ -2780,69 +3763,6 @@ def crear_app(
                     )
             return r
 
-        afirmaciones = {
-            "si", "si.", "si!", "sí", "sí.", "sí!", "confirmo", "si confirmo",
-            "sí confirmo", "se confirmo", "se confirmó", "adelante", "hazlo",
-            "dale", "s", "yes", "y"
-        }
-        texto_limpio = "".join(
-            c for c in unicodedata.normalize("NFD", texto.strip().lower()) if not unicodedata.combining(c)
-        ).strip(".!¡¿ ")
-
-        if pendientes and (texto.strip().lower() in afirmaciones or texto_limpio in {"si", "confirmo", "si confirmo", "se confirmo", "adelante", "hazlo", "dale", "s"}):
-            pendiente_id = list(pendientes.keys())[-1]
-            pendiente = pendientes.pop(pendiente_id)
-            datos_p = pendiente.get("datos", {})
-            try:
-                res_ej = orch.ejecutar_propuesta(
-                    datos_p, confirmador=lambda *_: "si", origen_voz=peticion.origen_voz
-                )
-                msg_ej = res_ej.mensaje or "Acción confirmada y ejecutada."
-                pen_ej = res_ej.pensamiento or ""
-                _marca_ej = aplicar_marca_orbe_respuesta(msg_ej)
-                emo_ej, dur_ej = emocion_y_duracion_respuesta(msg_ej, aplicar_marca=False)
-                from skills.apps import sanitizar_texto_salida
-                msg_ej = sanitizar_texto_salida(msg_ej)
-                if _marca_ej and _marca_ej.get("segundos"):
-                    msg_ej = asegurar_duracion_dicha(msg_ej, int(_marca_ej["segundos"]))
-                msg_ej, cambios_ej = _validar_temporal(msg_ej, conversacion_actual, texto)
-                pasos_hist = progreso.obtener_pasos(pid)
-                m_a = chats.agregar_mensaje(chat_id, "assistant", msg_ej, pensamiento=pen_ej, meta={"accion": res_ej.accion, "decision": "aceptada", "pasos": pasos_hist})
-                msg_a_id = str(m_a.get("id") or "") if isinstance(m_a, dict) else ""
-                try:
-                    orch._ultimo_mensaje_overlay = msg_ej[:300]
-                except Exception:
-                    pass
-                d = res_ej.to_dict()
-                d["mensaje"] = msg_ej
-                d["emocion"] = emo_ej
-                d["duracion_emocion"] = dur_ej
-                d["chat_id"] = chat_id
-                d["proyecto"] = proyecto
-                d["pasos"] = pasos_hist
-                d["mensaje_id"] = msg_a_id
-                d["user_mensaje_id"] = msg_u_id
-                if cambios_ej:
-                    d["grounding_cambios"] = list(cambios_ej)
-                voz = config_panel.leer_voz(base_config)
-                if bool(voz.get("tts_habilitado")) and msg_ej:
-                    try:
-                        b64, fmt = _sintetizar(
-                            _texto_para_hablar(msg_ej, peticion.origen_voz),
-                            reproducir_local=False,
-                            emocion=d.get("emocion"),
-                        )
-                        if b64:
-                            d["audio_b64"] = _audio_para_ui(b64)
-                            d["formato"] = fmt
-                    except Exception as exc:
-                        _log_audio(
-                            f"chat_confirmacion: error={type(exc).__name__}:{str(exc)[:120]}"
-                        )
-                return d
-            except Exception:
-                pass
-
         if historial:
             try:
                 from skills.research_and_open import establecer_historial as est_ro
@@ -2855,12 +3775,12 @@ def crear_app(
             except Exception:
                 pass
 
-        texto_modelo = texto
+        texto_modelo = f"[Mensaje actual]\n{texto}"
         if contexto_proyecto:
-            texto_modelo = f"[Contexto del proyecto]\n{contexto_proyecto}\n\n[Mensaje actual]\n{texto}"
+            texto_modelo += f"\n\n[Contexto del proyecto]\n{contexto_proyecto}"
         try:
             with progreso.Etapa(f"Analyzed prompt and intent ({len(texto)} chars)"):
-                if p_cand is not None and not contexto_proyecto:
+                if p_cand is not None:
                     propuesta = p_cand
                     if propuesta.accion == "generar_modelo_3d" and peticion.imagenes and not propuesta.parametros.get("imagen"):
                         propuesta.parametros["imagen"] = peticion.imagenes[0]
@@ -2873,7 +3793,9 @@ def crear_app(
 
                         nivel = _nivel_de(propuesta.accion)
                 else:
-                    propuesta, _, nivel = orch.preparar_texto(texto_modelo)
+                    propuesta, _, nivel = orch.preparar_texto(
+                        texto_modelo, contexto=ctx_clasificador
+                    )
         except (AccionInexistente, ParametrosInvalidos) as exc:
             chats.agregar_mensaje(chat_id, "assistant", str(exc), meta={"error": True})
             return {"ok": False, "decision": "rechazada", "mensaje": str(exc), "chat_id": chat_id, "proyecto": proyecto}
@@ -2888,6 +3810,9 @@ def crear_app(
                 "nivel": int(nivel),
                 "requeridas": requeridas,
                 "recibidas": 0,
+                "origen": "chat",
+                "chat_id": chat_id,
+                "creado": time.time(),
             }
             orch.auditar(
                 accion=propuesta.accion,
@@ -2923,16 +3848,139 @@ def crear_app(
             elif propuesta.accion == "eliminar_archivo":
                 msg_conf = f"Voy a eliminar el archivo permanentemente. ¿Confirmas? (nivel {nivel.name})"
             elif propuesta.accion == "ejecutar_terminal":
-                cmd = str((propuesta.parametros or {}).get("comando", ""))
-                msg_conf = (
-                    f"Voy a ejecutar en el terminal: {cmd[:300]}. "
-                    f"¿Confirmas? (nivel {nivel.name})"
+                msg_conf, cwd_propuesta, detalle_propuesta = (
+                    _formatear_propuesta_terminal(
+                        orch.permisos,
+                        dict(propuesta.parametros or {}),
+                        nivel,
+                    )
+                )
+                pendientes[pendiente_id].update({
+                    "resumen_propuesta": msg_conf,
+                    "cwd_propuesta": cwd_propuesta,
+                    "detalle_propuesta": detalle_propuesta,
+                })
+                progreso.registrar_actividad(
+                    "terminal_propuesta",
+                    "Comando propuesto; esperando permiso",
+                    recurso=cwd_propuesta,
+                    detalle=detalle_propuesta,
+                    estado="ack",
+                    pid=pid,
                 )
             elif propuesta.accion == "instalar_paquete":
                 paq = propuesta.parametros or {}
                 msg_conf = (
                     f"Voy a instalar {paq.get('paquete', 'el paquete')} "
                     f"con {paq.get('gestor', 'pip')}. ¿Confirmas? (nivel {nivel.name})"
+                )
+            elif propuesta.accion == "instalar_skill":
+                datos_skill = propuesta.parametros or {}
+                repositorio = (
+                    datos_skill.get("url")
+                    or datos_skill.get("repo")
+                    or datos_skill.get("repositorio")
+                    or "el repositorio indicado"
+                )
+                msg_conf = (
+                    f"Voy a instalar la skill desde {repositorio}. Copiaré sus archivos, "
+                    "pero no ejecutaré su código ni instalaré dependencias; esas acciones "
+                    f"requieren confirmación aparte. ¿Confirmas? (nivel {nivel.name})"
+                )
+            elif propuesta.accion == "ejecutar_skill":
+                datos_skill = propuesta.parametros or {}
+                nombre_skill = (
+                    datos_skill.get("nombre")
+                    or datos_skill.get("skill")
+                    or "la skill indicada"
+                )
+                msg_conf = (
+                    f"Voy a ejecutar código de {nombre_skill} con los permisos de Atenea. "
+                    f"¿Confirmas? (nivel {nivel.name})"
+                )
+            elif propuesta.accion == "aplicar_cambios_proyecto":
+                datos_proyecto = propuesta.parametros or {}
+                cambios = datos_proyecto.get("cambios") or []
+                rutas = [
+                    str(c.get("ruta_relativa") or "")
+                    for c in cambios[:8]
+                    if isinstance(c, dict)
+                ]
+                listado = ", ".join(rutas) or "los archivos indicados"
+                try:
+                    from core import project_workspace
+
+                    raiz_proyecto = project_workspace.resolver_proyecto(
+                        orch.permisos,
+                        str(datos_proyecto.get("carpeta") or ""),
+                        escritura=True,
+                    )
+                    cambios_revision = [
+                        dict(c) for c in cambios if isinstance(c, dict)
+                    ]
+                    preview, precondiciones = project_workspace.preparar_revision(
+                        raiz_proyecto, cambios_revision
+                    )
+                    for cambio, precondicion in zip(cambios_revision, precondiciones):
+                        cambio.update(precondicion)
+                    datos_proyecto["cambios"] = cambios_revision
+                    datos["parametros"] = datos_proyecto
+                except (OSError, ValueError, PermissionDenied) as exc:
+                    pendientes.pop(pendiente_id, None)
+                    msg_error_preview = f"No pude validar el diff; no modifiqué nada: {exc}"
+                    try:
+                        chats.agregar_mensaje(
+                            chat_id,
+                            "assistant",
+                            msg_error_preview,
+                            meta={"accion": propuesta.accion, "decision": "rechazada"},
+                        )
+                    except (OSError, ValueError):
+                        logger.exception("No se pudo guardar el rechazo del diff")
+                    orch.auditar(
+                        accion=propuesta.accion,
+                        parametros=propuesta.parametros or None,
+                        nivel=int(nivel),
+                        decision="rechazada",
+                        resultado=msg_error_preview,
+                    )
+                    return {
+                        "ok": False,
+                        "decision": "rechazada",
+                        "mensaje": msg_error_preview,
+                        "accion": propuesta.accion,
+                        "nivel": int(nivel),
+                        "chat_id": chat_id,
+                        "user_mensaje_id": msg_u_id,
+                    }
+                msg_conf = (
+                    f"Voy a modificar {len(cambios)} archivo(s) del proyecto: {listado}. "
+                    "Guardaré respaldos fuera del repositorio para poder revertir. "
+                    f"Diff propuesto:\n{preview}\n¿Confirmas? (nivel {nivel.name})"
+                )
+            elif propuesta.accion == "ejecutar_pruebas_proyecto":
+                datos_prueba = propuesta.parametros or {}
+                runner = str(datos_prueba.get("runner") or "runner detectado")
+                msg_conf = (
+                    f"Voy a ejecutar {runner} dentro del proyecto autorizado. Esto ejecuta "
+                    "código de pruebas con los permisos de tu usuario y tiene límite de tiempo. "
+                    f"¿Confirmas? (nivel {nivel.name})"
+                )
+            elif propuesta.accion == "revertir_cambios_proyecto":
+                msg_conf = (
+                    "Voy a restaurar los respaldos de la transacción indicada. No sobrescribiré "
+                    f"archivos modificados después. ¿Confirmas? (nivel {nivel.name})"
+                )
+            elif propuesta.accion == "guardar_aprendizaje_programacion":
+                tema = str((propuesta.parametros or {}).get("tema") or "el tema técnico")
+                msg_conf = (
+                    f"Voy a guardar un borrador de aprendizaje sobre {tema} con sus fuentes. "
+                    "No instalaré ni ejecutaré código. ¿Confirmas?"
+                )
+            elif propuesta.accion == "verificar_aprendizaje_programacion":
+                msg_conf = (
+                    "Voy a marcar el aprendizaje como reutilizable porque se registró una "
+                    f"prueba exitosa en el proyecto vinculado. ¿Confirmas? (nivel {nivel.name})"
                 )
             elif propuesta.accion == "configurar_confirmacion":
                 modo = str((propuesta.parametros or {}).get("modo", ""))
@@ -2960,6 +4008,10 @@ def crear_app(
                         "decision": "pendiente_confirmacion",
                         "nivel": int(nivel),
                         "pasos": progreso.obtener_pasos(pid),
+                        "confirmacion_pendiente": {
+                            "id": pendiente_id,
+                            "accion": propuesta.accion,
+                        },
                     },
                 )
                 msg_conf_id = str(m_conf.get("id") or "") if isinstance(m_conf, dict) else ""
@@ -4033,6 +5085,7 @@ def crear_app(
                 "nivel": int(nivel),
                 "requeridas": 1,
                 "recibidas": 0,
+                "creado": time.time(),
             }
             return {
                 "ok": False,

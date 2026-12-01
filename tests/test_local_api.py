@@ -1,4 +1,4 @@
-"""Pruebas del panel web local servido por la FastAPI existente."""
+"""Pruebas de los endpoints locales usados por Atenea."""
 import json
 
 import pytest
@@ -18,7 +18,7 @@ CABECERA = {"X-Atenea-Token": TOKEN}
 
 
 class CerebroFalso:
-    """Propuesta fija: el panel se prueba sin depender del clasificador H4."""
+    """Propuesta fija para probar la API sin depender del clasificador H4."""
 
     def __init__(self, propuesta: Propuesta) -> None:
         self.propuesta = propuesta
@@ -44,123 +44,12 @@ def _cliente(tmp_path, propuesta: Propuesta | None = None, config=None):
     return cliente, orquestador, ejecutadas
 
 
-def test_el_panel_se_sirve_y_es_instalable(tmp_path):
+def test_la_interfaz_web_y_sus_recursos_no_se_publican(tmp_path):
     cliente, _, _ = _cliente(tmp_path)
 
-    pagina = cliente.get("/panel")
-
-    assert pagina.status_code == 200
-    assert 'rel="manifest"' in pagina.text
-    assert "/panel/manifest.webmanifest" in pagina.text
-    assert "serviceWorker.register" in pagina.text
-    assert "Instalar en el escritorio" in pagina.text
-    # La clave permanece entre visitas y la preferencia de cierre también.
-    assert "localStorage" in pagina.text
-    assert "sessionStorage" not in pagina.text
-    assert 'id="cerrar-atenea"' in pagina.text
-    assert "/servidor/salir" in pagina.text
-    # La ventana se llama Atenea, no «panel local».
-    assert "panel local" not in pagina.text.lower()
-    assert "<title>Atenea</title>" in pagina.text
-
-
-def test_el_titulo_del_chat_no_aparece_arriba_solo_en_lateral(tmp_path):
-    cliente, _, _ = _cliente(tmp_path)
-
-    pagina = cliente.get("/panel").text
-
-    assert "ocultar-titulo-chat" in pagina
-    assert "#stage-main-title" in pagina
-    assert "display: none !important" in pagina
-    assert 'class="stage-topbar ocultar-titulo-chat"' in pagina
-    assert 'id="lista-chats-atenea"' in pagina
-    # El titulo superior existe en el DOM solo por compatibilidad y se oculta.
-    assert 'class="chat-activo-lateral"' not in pagina
-
-
-def test_la_configuracion_muestra_apps_y_permiso_multimedia(tmp_path):
-    cliente, _, _ = _cliente(tmp_path)
-
-    pagina = cliente.get("/panel")
-
-    assert '<button id="tab-config">Configuración</button>' in pagina.text
-    assert "<h2>Permisos</h2>" in pagina.text
-    assert "Apps configuradas" in pagina.text
-    assert 'id="cantidad-apps-config"' in pagina.text
-    assert "Agregar otra app" in pagina.text
-    assert "sin-confirmacion" in pagina.text
-    assert "Controlar multimedia sin pedir confirmación" in pagina.text
-    assert "Propuestas de Atenea" in pagina.text
-    assert "Al cerrar la ventana" in pagina.text
-    assert 'value="fondo" checked' in pagina.text
-    assert "Cerrar Atenea definitivamente" in pagina.text
-    assert "Mantener Atenea en segundo plano" in pagina.text
-
-
-def test_la_configuracion_esta_separada_en_vistas(tmp_path):
-    cliente, _, _ = _cliente(tmp_path)
-
-    pagina = cliente.get("/panel")
-
-    assert 'id="vista-chat"' in pagina.text
-    assert 'id="vista-config" class="oculto"' in pagina.text
-    assert 'id="tab-config"' in pagina.text
-    assert 'id="olvidar-clave"' in pagina.text
-    assert 'id="volver-chat"' in pagina.text
-    # La configuración ya tiene su propio botón: no se repite en la vista de chat.
-    assert "Cerrar sesión" not in pagina.text
-    assert "Abrir configuración" not in pagina.text
-    for id_huerfano in ("abrir-config", "cerrar-config", "salir", "cantidad-apps"):
-        assert f'id="{id_huerfano}"' not in pagina.text
-        assert f'$("{id_huerfano}")' not in pagina.text
-    for vista in ("permisos", "apps", "spotify", "arranque"):
-        assert f'data-vista="{vista}"' in pagina.text
-        assert f'id="sub-{vista}"' in pagina.text
-    assert 'class="subvista oculto" id="sub-apps"' in pagina.text
-    assert 'class="subvista oculto" id="sub-spotify"' in pagina.text
-    assert 'class="subvista oculto" id="sub-arranque"' in pagina.text
-    assert "mostrarVista" in pagina.text
-    assert "mostrarSubVista" in pagina.text
-
-
-def test_el_chat_crece_y_encoge_con_la_ventana(tmp_path):
-    cliente, _, _ = _cliente(tmp_path)
-
-    pagina = cliente.get("/panel").text
-
-    assert "#vista-chat {" in pagina
-    assert "flex: 1 1 auto" in pagina
-    assert "#chat {" in pagina
-    assert "min-height: 180px" in pagina
-    assert "max-height: none" in pagina
-    assert "height: 340px" not in pagina
-
-
-def test_los_recursos_pwa_tienen_el_tipo_correcto(tmp_path):
-    cliente, _, _ = _cliente(tmp_path)
-
-    manifest = cliente.get("/panel/manifest.webmanifest")
-    datos = manifest.json()
-
-    assert manifest.headers["content-type"].startswith("application/manifest+json")
-    assert datos["name"] == "Atenea"
-    assert "panel local" not in datos["description"].lower()
-    assert datos["display"] == "standalone"
-    assert datos["start_url"] == "/panel"
-    assert datos["scope"] == "/panel/"
-    assert [i["sizes"] for i in datos["icons"]] == ["192x192", "512x512"]
-
-    sw = cliente.get("/panel/sw.js")
-    assert sw.status_code == 200
-    assert sw.headers["content-type"].startswith("application/javascript")
-    assert 'url.pathname.indexOf("/panel")' in sw.text
-    assert 'peticion.method !== "GET"' in sw.text
-    assert "atenea-panel-v" in sw.text
-
-    icono = cliente.get("/panel/icon-192.png")
-    assert icono.status_code == 200
-    assert icono.headers["content-type"] == "image/png"
-    assert icono.content[:8] == b"\x89PNG\r\n\x1a\n"
+    assert cliente.get("/panel").status_code == 404
+    assert cliente.get("/panel/manifest.webmanifest").status_code == 404
+    assert cliente.get("/panel/sw.js").status_code == 404
 
 
 def test_toda_llamada_de_datos_exige_token(tmp_path):
@@ -214,6 +103,43 @@ def test_chat_n1_queda_pendiente_y_se_confirma(tmp_path):
     assert ejecutadas == ["abrir_aplicacion"]
 
 
+def test_confirmacion_en_otro_chat_no_consume_la_pendiente(tmp_path):
+    propuesta = Propuesta(
+        accion="abrir_aplicacion", parametros={"app": "calculadora"}
+    )
+    cliente, _, ejecutadas = _cliente(
+        tmp_path, propuesta, Config(apps={"calculadora": "calc.exe"})
+    )
+    chat_a = cliente.post(
+        "/chats", json={"titulo": "A"}, headers=CABECERA
+    ).json()["chat"]["id"]
+    chat_b = cliente.post(
+        "/chats", json={"titulo": "B"}, headers=CABECERA
+    ).json()["chat"]["id"]
+
+    pendiente_a = cliente.post(
+        "/chat",
+        json={"chat_id": chat_a, "texto": "abre la calculadora"},
+        headers=CABECERA,
+    ).json()
+    respuesta_b = cliente.post(
+        "/chat",
+        json={"chat_id": chat_b, "texto": "sí"},
+        headers=CABECERA,
+    ).json()
+
+    assert pendiente_a["decision"] == "pendiente_confirmacion"
+    assert respuesta_b["decision"] == "pendiente_confirmacion"
+    assert ejecutadas == []
+    confirmada_a = cliente.post(
+        "/confirmar",
+        json={"id": pendiente_a["id"], "respuesta": "sí"},
+        headers=CABECERA,
+    ).json()
+    assert confirmada_a["ok"] is True
+    assert ejecutadas == ["abrir_aplicacion"]
+
+
 def test_chat_n1_guarda_la_confirmacion_que_atenea_habla(tmp_path):
     """Regresión: Atenea hablaba la confirmación pero no aparecía en el chat."""
     propuesta = Propuesta(
@@ -235,6 +161,30 @@ def test_chat_n1_guarda_la_confirmacion_que_atenea_habla(tmp_path):
         m.get("rol") == "assistant" and m.get("texto") == pendiente["mensaje"]
         for m in datos["mensajes"]
     )
+
+
+def test_confirmacion_de_cambios_de_proyecto_muestra_diff(tmp_path):
+    proyecto = tmp_path / "repo"
+    proyecto.mkdir()
+    (proyecto / "main.py").write_text("valor = 1\n", encoding="utf-8")
+    propuesta = Propuesta(
+        accion="aplicar_cambios_proyecto",
+        parametros={
+            "carpeta": str(proyecto),
+            "cambios": [{"ruta_relativa": "main.py", "contenido": "valor = 2\n"}],
+        },
+    )
+    config = Config(modo_estricto=False, carpetas=[proyecto])
+    cliente, _, ejecutadas = _cliente(tmp_path, propuesta, config)
+
+    pendiente = cliente.post(
+        "/chat", json={"texto": "cambia valor"}, headers=CABECERA
+    ).json()
+
+    assert pendiente["decision"] == "pendiente_confirmacion"
+    assert "-valor = 1" in pendiente["mensaje"]
+    assert "+valor = 2" in pendiente["mensaje"]
+    assert ejecutadas == []
 
 
 def test_chat_confirmar_con_no_no_ejecuta(tmp_path):
@@ -355,13 +305,16 @@ def test_el_token_local_se_crea_una_sola_vez(tmp_path, monkeypatch):
     assert ruta.read_text(encoding="utf-8").strip() == primero
 
 
-def test_el_icono_abre_atenea_como_aplicacion():
+def test_el_icono_inicia_solo_la_app_nativa():
     lanzador = (RAIZ / "scripts" / "iniciar_atenea.ps1").read_text(encoding="utf-8")
 
-    assert "--app=" in lanzador
-    assert "msedge.exe" in lanzador
-    assert "chrome.exe" in lanzador
-    assert "--window-size=" in lanzador
+    assert 'Start-Process -FilePath $pythonw -ArgumentList "-m", "app.desktop_app"' in lanzador
+    assert "127.0.0.1:8765/panel" not in lanzador
+    assert "--app=" not in lanzador
+    assert "msedge.exe" not in lanzador
+    assert "chrome.exe" not in lanzador
+    assert (RAIZ / "app" / "assets" / "icon-atenea.ico").is_file()
+    assert (RAIZ / "app" / "assets" / "icon.ico").is_file()
 
 
 def test_el_icono_enfoca_la_ventana_existente_sin_duplicarla():
@@ -375,7 +328,7 @@ def test_el_icono_enfoca_la_ventana_existente_sin_duplicarla():
     assert "ShowWindow" in modulo
     assert "AppActivate" in lanzador
     assert lanzador.index("MainWindowTitle") < lanzador.index(
-        "Start-Process -FilePath $navegador"
+        'Start-Process -FilePath $pythonw -ArgumentList "-m", "app.desktop_app"'
     )
 
 
@@ -435,45 +388,6 @@ def test_cerrar_servidor_exige_token_y_no_apaga_bajo_testclient(tmp_path):
 
     assert respuesta.status_code == 200
     assert "segundo plano" in respuesta.json()["mensaje"]
-
-
-def test_seleccion_multiple_y_modal_eliminar_chats(tmp_path):
-    cliente, _, _ = _cliente(tmp_path)
-    pagina = cliente.get("/panel").text
-
-    assert 'id="chat-batch-bar"' in pagina
-    assert 'id="chk-chats-todos"' in pagina
-    assert 'id="btn-batch-eliminar"' in pagina
-    assert 'id="btn-batch-cancelar"' in pagina
-    assert 'id="modal-confirmar-eliminar"' in pagina
-    assert 'id="modal-eliminar-titulo"' in pagina
-    assert 'id="btn-modal-cancelar"' in pagina
-    assert 'id="btn-modal-confirmar"' in pagina
-    assert "modoSeleccionChats" in pagina
-    assert "actualizarBarraSeleccionChats" in pagina
-    assert 'confirm("¿Eliminar este chat?")' not in pagina
-    assert 'id="columna-subpanel"' in pagina
-    assert 'colSub.classList.toggle("oculto", !esChat)' in pagina
-
-
-def test_modales_atenea_y_toasts_en_panel(tmp_path):
-    cliente, _, _ = _cliente(tmp_path)
-    pagina = cliente.get("/panel").text
-
-    assert 'id="modal-confirmacion-accion"' in pagina
-    assert 'id="modal-nuevo-proyecto"' in pagina
-    assert 'id="btn-examinar-carpeta-proyecto"' in pagina
-    assert 'id="toast-container"' in pagina
-    assert "confirmarAccion" in pagina
-    assert "mostrarAlerta" in pagina
-    assert 'id="bloque-push-to-talk-opciones"' in pagina
-    assert 'id="select-ptt-modo"' in pagina
-    assert 'id="caja-captura-tecla"' in pagina
-    assert 'id="input-ptt-tecla"' in pagina
-    assert 'id="btn-capturar-tecla"' in pagina
-    assert 'id="btn-desvincular-spotify"' in pagina
-    # Verificar que no hay botón duplicado de crear proyecto dentro de la lista
-    assert 'btnCrearP.textContent = "📁 + Crear nuevo proyecto"' not in pagina
 
 
 def test_api_proyectos_crear_y_borrar(tmp_path):
