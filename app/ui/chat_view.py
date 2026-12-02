@@ -42,6 +42,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QStyledItemDelegate,
     QVBoxLayout,
     QWidget,
@@ -377,7 +378,24 @@ class PasoReasoningAccordion(QFrame):
         )
 
     def actualizar_pasos(self, pasos: list[dict[str, Any]], titulo: str | None = None) -> None:
-        if titulo:
+        firma = (
+            titulo or self._btn_toggle.text(),
+            tuple(
+                (
+                    str(p.get("tipo") or ""),
+                    str(p.get("texto") or p.get("etapa") or ""),
+                    str(p.get("estado") or "listo"),
+                    str(p.get("detalle") or ""),
+                    str(p.get("recurso") or ""),
+                )
+                for p in pasos[-25:]
+                if isinstance(p, dict)
+            ),
+        )
+        if getattr(self, "_ultima_firma_pasos", None) == firma:
+            return
+        self._ultima_firma_pasos = firma
+        if titulo and self._btn_toggle.text() != titulo:
             self._btn_toggle.setText(titulo)
         while self._cuerpo_lay.count():
             item = self._cuerpo_lay.takeAt(0)
@@ -1283,13 +1301,18 @@ class VistaChat(QWidget):
         self.scroll.setWidget(self._cont_msgs)
         conv_lay.addWidget(self.scroll, 1)
 
-        # Panel vivo de pasos/razonamiento
+        # Panel vivo de pasos/razonamiento: alineado únicamente del lado de Atenea (izquierda)
+        # y colapsado por defecto para no empujar ni hacer saltar los mensajes del usuario.
         self.marco_progreso = QFrame()
         self.marco_progreso.setVisible(False)
-        mp_lay = QVBoxLayout(self.marco_progreso)
-        mp_lay.setContentsMargins(0, 0, 0, 0)
-        self._acordeon_vivo = PasoReasoningAccordion("Atenea está procesando…", [], abierto=True)
+        self.marco_progreso.setStyleSheet("background: transparent; border: none;")
+        mp_lay = QHBoxLayout(self.marco_progreso)
+        mp_lay.setContentsMargins(4, 2, 4, 2)
+        mp_lay.setSpacing(0)
+        self._acordeon_vivo = PasoReasoningAccordion("En proceso", [], abierto=False)
+        self._acordeon_vivo.setMaximumWidth(460)
         mp_lay.addWidget(self._acordeon_vivo)
+        mp_lay.addStretch(1)
         conv_lay.addWidget(self.marco_progreso)
 
         # Indicador de escucha activa
@@ -1390,14 +1413,18 @@ class VistaChat(QWidget):
             if item and item.widget():
                 item.widget().hide()
                 item.widget().deleteLater()
+        self._cont_msgs.setMinimumHeight(0)
+        self._lay_msgs.invalidate()
 
     def _mostrar_estado_vacio(self, texto: str) -> None:
         self._limpiar_burbujas()
         card = QFrame()
         card.setObjectName("Card")
+        card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        card.setMinimumHeight(136)
         c_lay = QVBoxLayout(card)
         c_lay.setContentsMargins(24, 24, 24, 24)
-        c_lay.setSpacing(8)
+        c_lay.setSpacing(10)
         c_lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
         ico = QLabel()
         ico.setPixmap(svg_pixmap("atenea", ACCENT_BRIGHT, 36))
@@ -1406,9 +1433,11 @@ class VistaChat(QWidget):
         lbl.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 13.5px; background: transparent; border: none;")
         lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lbl.setWordWrap(True)
+        lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         c_lay.addWidget(ico, 0, Qt.AlignmentFlag.AlignCenter)
         c_lay.addWidget(lbl)
         self._lay_msgs.insertWidget(0, card)
+        QTimer.singleShot(0, self._ajustar_altura_contenido)
 
     def _mensaje_aviso(self, texto: str) -> None:
         lbl = QLabel(texto)
@@ -1418,7 +1447,26 @@ class VistaChat(QWidget):
             "border-radius: 10px; padding: 8px 12px; font-size: 12.5px;"
         )
         self._lay_msgs.insertWidget(max(0, self._lay_msgs.count() - 1), lbl)
+        QTimer.singleShot(0, self._ajustar_altura_contenido)
         self._bajar_scroll()
+
+    def _ancho_max_burbuja(self) -> int:
+        ancho = self.scroll.viewport().width()
+        return min(720, max(1, int(ancho * 0.9))) if ancho > 0 else 720
+
+    def _ajustar_ancho_burbujas(self) -> None:
+        ancho = self._ancho_max_burbuja()
+        for burbuja in self._cont_msgs.findChildren(MessageBubbleWidget):
+            burbuja.setMaximumWidth(ancho)
+        for acordeon in self._cont_msgs.findChildren(PasoReasoningAccordion):
+            acordeon.setMaximumWidth(ancho)
+        QTimer.singleShot(0, self._ajustar_altura_contenido)
+
+    def _ajustar_altura_contenido(self) -> None:
+        self._lay_msgs.invalidate()
+        self._lay_msgs.activate()
+        self._cont_msgs.setMinimumHeight(self._lay_msgs.sizeHint().height())
+        self._cont_msgs.updateGeometry()
 
     def _insertar_burbuja(self, mensaje: dict[str, Any]) -> None:
         """Coloca 'Tú' a la derecha y 'Atenea' a la izquierda, sin encimarlos."""
@@ -1429,8 +1477,8 @@ class VistaChat(QWidget):
             al_borrar=self._borrar_mensaje,
             al_ver_imagen=self._mostrar_visor_imagen,
         )
-        ancho = max(300, int(self.scroll.viewport().width() * 0.78))
-        burbuja.setMaximumWidth(min(720, ancho))
+        ancho = self._ancho_max_burbuja()
+        burbuja.setMaximumWidth(ancho)
 
         es_usuario = str(mensaje.get("rol") or mensaje.get("role") or "") == "user"
         meta = mensaje.get("meta") if isinstance(mensaje.get("meta"), dict) else {}
@@ -1443,7 +1491,7 @@ class VistaChat(QWidget):
                 pasos,
                 abierto=False,
             )
-            acordeon.setMaximumWidth(min(720, ancho))
+            acordeon.setMaximumWidth(ancho)
             fila_ac = QHBoxLayout()
             fila_ac.setContentsMargins(0, 0, 0, 0)
             fila_ac.setSpacing(0)
@@ -1467,6 +1515,7 @@ class VistaChat(QWidget):
         contenedor.setStyleSheet("background: transparent;")
         contenedor.setLayout(fila)
         self._lay_msgs.insertWidget(max(0, self._lay_msgs.count() - 1), contenedor)
+        QTimer.singleShot(0, self._ajustar_altura_contenido)
 
     def _mostrar_visor_imagen(self, dato_o_ruta: str, titulo: str = "Vista previa de imagen") -> None:
         try:
@@ -2642,6 +2691,18 @@ class VistaChat(QWidget):
         self._mensaje_en_edicion_id = mid
         self._mensaje_en_edicion_chat_id = chat_id
         self.entrada.setPlainText(_texto_visible_usuario(mensaje))
+        # Conservar imágenes adjuntas del mensaje original al editar y reenviar
+        self._limpiar_adjuntos()
+        meta_m = mensaje.get("meta") if isinstance(mensaje.get("meta"), dict) else {}
+        imgs_prev = meta_m.get("imagenes")
+        if isinstance(imgs_prev, list):
+            for idx, img_url in enumerate(imgs_prev):
+                if isinstance(img_url, str) and img_url.startswith("data:image/"):
+                    self._anadir_adjunto({
+                        "tipo": "imagen",
+                        "nombre": f"Imagen {idx + 1}",
+                        "data_url": img_url,
+                    })
         self.entrada.setFocus()
 
     def _borrar_mensaje(self, mensaje: dict[str, Any]) -> None:
@@ -2780,6 +2841,12 @@ class VistaChat(QWidget):
 
     def eventFilter(self, obj: Any, event: Any) -> bool:
         """El composer hijo se queda los drops; aquí los rescatamos si son imagen."""
+        if (
+            obj is getattr(getattr(self, "scroll", None), "viewport", lambda: None)()
+            and event.type() == QEvent.Type.Resize
+            and hasattr(self, "_cont_msgs")
+        ):
+            self._ajustar_ancho_burbujas()
         if (
             obj is getattr(self, "scroll", None)
             and event.type() == QEvent.Type.Show

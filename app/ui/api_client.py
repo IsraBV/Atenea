@@ -258,6 +258,9 @@ class ApiLocal:
     def spotify(self, accion: str, datos: dict[str, Any] | None = None) -> dict[str, Any]:
         return self.peticion("POST", f"/spotify/{accion}", datos or {}, timeout=90.0)
 
+    def gmail(self, accion: str, datos: dict[str, Any] | None = None) -> dict[str, Any]:
+        return self.peticion("POST", f"/gmail/{accion}", datos or {}, timeout=30.0)
+
     def spotify_playlists(self) -> dict[str, Any]:
         return self.peticion("GET", "/spotify/playlists", timeout=30.0)
 

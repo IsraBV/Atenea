@@ -57,6 +57,10 @@ _SVG_PATHS: dict[str, str] = {
         '<path d="M4 12L20 4L15.5 20L11.8 13.8L4 12Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>'
         '<path d="M20 4L11.8 13.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>'
     ),
+    "mail": (
+        '<rect x="3.5" y="5" width="17" height="14" rx="2.2" stroke="currentColor" stroke-width="1.8"/>'
+        '<path d="M4.5 7L12 12.5L19.5 7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>'
+    ),
     "stop": (
         '<rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor"/>'
     ),

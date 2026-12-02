@@ -117,6 +117,7 @@ _PESTANAS_META: tuple[tuple[str, str], ...] = (
     ("Permisos", "shield"),
     ("Apps", "ban"),
     ("Spotify", "spotify"),
+    ("Gmail", "mail"),
     ("Voz y Audio", "mic"),
     ("Modo juego", "gamepad"),
     ("Cerebro", "brain"),
@@ -198,7 +199,7 @@ def _scroll_tab() -> tuple[QScrollArea, QVBoxLayout]:
 
 
 class PanelConfiguracion(QWidget):
-    """Panel nativo de configuración con 7 pestañas y API local."""
+    """Panel nativo de configuración con integraciones y API local."""
 
     def __init__(
         self,
@@ -250,6 +251,7 @@ class PanelConfiguracion(QWidget):
         self._construir_permisos()
         self._construir_apps()
         self._construir_spotify()
+        self._construir_gmail()
         self._construir_voz()
         self._construir_juego()
         self._construir_cerebro()
@@ -488,6 +490,99 @@ class PanelConfiguracion(QWidget):
                 self._puente.publicar(self._avisar, f"No pude desvincular Spotify: {exc}")
 
         self._en_hilo(tarea, "atenea-spotify-des")
+
+    # --------------------------------------------------------------------- Gmail
+    def _construir_gmail(self) -> None:
+        scroll, lay = _scroll_tab()
+        self._pestanas["Gmail"] = scroll
+        self.stack.addWidget(scroll)
+
+        card = QFrame()
+        card.setObjectName("Card")
+        c_lay = QVBoxLayout(card)
+        c_lay.setContentsMargins(20, 18, 20, 18)
+        c_lay.setSpacing(12)
+
+        top = QHBoxLayout()
+        top.addWidget(
+            etiqueta_seccion(
+                "Gmail (OAuth)",
+                "Acceso local de lectura y envío; cada envío requiere confirmación.",
+            )
+        )
+        self.badge_gmail = PillBadge("Sin configurar", DANGER)
+        top.addWidget(self.badge_gmail)
+        c_lay.addLayout(top)
+
+        c_lay.addWidget(
+            QLabel(
+                "Configura tu OAuth Client ID en "
+                "%LOCALAPPDATA%\\Atenea\\gmail.env. Atenea nunca solicita tu contraseña "
+                "ni guarda credenciales dentro del proyecto."
+            )
+        )
+        btns = QHBoxLayout()
+        btn_con = QPushButton("Conectar Gmail")
+        btn_con.setProperty("variant", "primary")
+        btn_con.setIcon(svg_icon("mail", "#FFFFFF", 15))
+        btn_con.clicked.connect(self._conectar_gmail)
+        btn_des = QPushButton("Desvincular cuenta")
+        btn_des.setProperty("variant", "danger")
+        btn_des.clicked.connect(self._desvincular_gmail)
+        btns.addWidget(btn_con)
+        btns.addWidget(btn_des)
+        btns.addStretch(1)
+        c_lay.addLayout(btns)
+
+        lay.addWidget(card)
+        lay.addStretch(1)
+
+    def _conectar_gmail(self) -> None:
+        def tarea() -> None:
+            try:
+                resultado = self.api.gmail("autorizar", {})
+                if not resultado.get("abierto") and resultado.get("url"):
+                    self._puente.publicar(
+                        self._avisar,
+                        "No pude abrir el navegador. Abre esta URL para autorizar Gmail: "
+                        + str(resultado["url"]),
+                    )
+                else:
+                    self._puente.publicar(
+                        self._avisar, "Esperando la autorización de Gmail en el navegador…"
+                    )
+                for _ in range(60):
+                    cfg = self.api.configuracion()
+                    gmail = cfg.get("gmail") or {}
+                    if gmail.get("autorizado"):
+                        self._puente.publicar(self._aplicar_config, cfg, None, None)
+                        return
+                    time.sleep(1.0)
+                self._puente.publicar(
+                    self._avisar,
+                    "La autorización sigue pendiente; vuelve a intentarlo desde Ajustes.",
+                )
+            except (OSError, RuntimeError, ValueError) as exc:
+                self._puente.publicar(self._avisar, f"No pude conectar Gmail: {exc}")
+
+        self._en_hilo(tarea, "atenea-gmail-con")
+
+    def _desvincular_gmail(self) -> None:
+        aviso = (
+            "Se eliminará el token guardado localmente. Para revocar el permiso en Google, "
+            "hazlo también desde la seguridad de tu cuenta."
+        )
+        if not self._confirmar("Desvincular Gmail", aviso, "Desvincular"):
+            return
+
+        def tarea() -> None:
+            try:
+                self.api.gmail("desvincular", {})
+                self._puente.publicar(self.recargar)
+            except (OSError, RuntimeError, ValueError) as exc:
+                self._puente.publicar(self._avisar, f"No pude desvincular Gmail: {exc}")
+
+        self._en_hilo(tarea, "atenea-gmail-des")
 
     def _poner_playlist(self) -> None:
         it = self.lista_playlists.currentItem()
@@ -869,15 +964,45 @@ class PanelConfiguracion(QWidget):
         if perfil:
             datos["perfil"] = perfil
 
+        nombre_visible = perfil or ("Razonamiento Máximo" if datos.get("thinking_habilitado") else "Trabajo")
+        modal = getattr(self, "_modal_cambio_modo", None)
+        if modal is None:
+            from app.ui.orb_widget import ModalCambioModoQt
+
+            modal = ModalCambioModoQt(self.window())
+            self._modal_cambio_modo = modal
+        modal.iniciar(nombre_visible, "Guardando parámetros y aplicando al motor local…")
+
         def tarea() -> None:
+            import time
+
             try:
                 resp = self.api.guardar_configuracion("cerebro", datos)
-                nombre = str(resp.get("perfil_nombre") or perfil or "").strip()
+                nombre = str(resp.get("perfil_nombre") or nombre_visible or "").strip()
+                if not resp.get("servidor_listo") and hasattr(self.api, "estado_carga"):
+                    self._puente.publicar(
+                        modal.actualizar_progreso,
+                        55,
+                        "Reiniciando motor local para aplicar el nuevo modo…",
+                    )
+                    for _ in range(90):
+                        try:
+                            est = self.api.estado_carga()
+                            pct = int(est.get("porcentaje") or 60)
+                            det = str(est.get("mensaje") or "Preparando modelo local…")
+                            if est.get("listo"):
+                                break
+                            self._puente.publicar(modal.actualizar_progreso, max(55, min(95, pct)), det)
+                        except Exception:
+                            pass
+                        time.sleep(0.4)
                 msg = f"Cerebro guardado: {nombre}" if nombre else "Cerebro guardado"
                 if resp.get("servidor_reiniciado") or resp.get("servidor_listo"):
                     msg += " y motor reiniciado"
+                self._puente.publicar(modal.marcar_lista, nombre or "Modo aplicado")
                 self._puente.publicar(self._avisar, msg)
             except Exception as exc:
+                self._puente.publicar(modal.marcar_error, str(exc))
                 self._puente.publicar(self._avisar, f"No pude guardar el cerebro: {exc}")
 
         self._en_hilo(tarea, "atenea-cerebro-guardar")
@@ -1032,6 +1157,18 @@ class PanelConfiguracion(QWidget):
         sp = dict(self._config.get("spotify") or {})
         conectado = bool(sp.get("conectado") or sp.get("autorizado"))
         self.badge_spotify.set_estado("Conectado" if conectado else "Desconectado", SUCCESS if conectado else DANGER)
+        gmail = dict(self._config.get("gmail") or {})
+        error_gmail = str(gmail.get("error") or "")
+        self.badge_gmail.setToolTip(error_gmail)
+        if error_gmail:
+            self.badge_gmail.set_estado("Error local", DANGER)
+            self._avisar(f"Estado de Gmail: {error_gmail}")
+        elif gmail.get("autorizado"):
+            self.badge_gmail.set_estado("Conectado", SUCCESS)
+        elif gmail.get("configurado"):
+            self.badge_gmail.set_estado("Desconectado", DANGER)
+        else:
+            self.badge_gmail.set_estado("Falta Client ID", DANGER)
 
         cmb_voz: QComboBox = self._controles["tts_voz"]
         if voces:

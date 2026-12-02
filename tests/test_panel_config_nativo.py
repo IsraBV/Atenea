@@ -29,6 +29,7 @@ class _ApiFalsa:
             "cerebro": {"temperatura": 0.7, "ctx_size": 8192},
             "lista_negra": {"Spotify": {"ejecutable": "spotify.exe"}},
             "spotify": {"conectado": True},
+            "gmail": {"configurado": True, "autorizado": False},
         }
 
     def audio_dispositivos(self) -> dict[str, Any]:
@@ -99,7 +100,7 @@ def test_el_panel_config_se_construye_con_la_api_falsa() -> None:
     QTimer.singleShot(300, comprobar)
     app.exec()
 
-    assert estado["tabs"] == 7
+    assert estado["tabs"] == 8
     assert estado["apps"] == 1
     assert estado["playlist"] == "Favoritas"
     assert estado["voz"] == "es_ES-PruebaNeural"

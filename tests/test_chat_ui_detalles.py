@@ -306,6 +306,36 @@ def test_burbujas_de_usuario_derecha_y_atenea_izquierda(app_qt) -> None:
         QApplication.processEvents()
 
 
+def test_burbujas_se_ajustan_al_ancho_del_chat_redimensionado(app_qt) -> None:
+    vista = _vista_prueba()
+    vista.resize(1100, 720)
+    vista.show()
+    try:
+        vista.aplicar_mensajes(
+            [
+                {
+                    "rol": "assistant",
+                    "texto": "Respuesta larga para validar el ajuste. " * 500,
+                    "id": "a1",
+                }
+            ]
+        )
+        QTest.qWait(80)
+        burbuja = vista._cont_msgs.findChild(MessageBubbleWidget)
+        assert burbuja is not None
+        assert vista.scroll.verticalScrollBar().maximum() > 0
+
+        vista.resize(480, 600)
+        QTest.qWait(80)
+
+        ancho_viewport = vista.scroll.viewport().width()
+        assert burbuja.maximumWidth() <= int(ancho_viewport * 0.9)
+        assert burbuja.width() <= ancho_viewport
+        assert vista.scroll.verticalScrollBar().maximum() > 0
+    finally:
+        _cerrar(vista)
+
+
 def test_historial_se_desplaza_al_final_al_mostrarse_tarde(app_qt) -> None:
     vista = _vista_prueba()
     vista.resize(1100, 760)

@@ -550,7 +550,29 @@ class VentanaAtenea:
 
         if modelo:
             perfil = str(modelo.get("perfil") or "trabajo")
+            perfil_nombre = str(modelo.get("perfil_nombre") or ("Modo Juego" if perfil == "juego" else perfil.title()))
             en_juego = bool(modelo.get("modo_juego", False)) or perfil == "juego"
+            servidor_listo = bool(modelo.get("servidor_listo", True))
+            clave_modo = f"{perfil_nombre}|{int(en_juego)}"
+            prev_clave = getattr(self, "_ultimo_modo_clave", None)
+            if prev_clave is None:
+                self._ultimo_modo_clave = clave_modo
+            elif clave_modo != prev_clave:
+                self._ultimo_modo_clave = clave_modo
+                etiqueta_modo = "Modo Juego" if en_juego else perfil_nombre
+                modal = getattr(self, "_modal_cambio_modo", None)
+                if modal is None:
+                    from app.ui.orb_widget import ModalCambioModoQt
+
+                    modal = ModalCambioModoQt(self.root)
+                    self._modal_cambio_modo = modal
+                modal.iniciar(etiqueta_modo, "Sincronizando motor local con el nuevo modo…")
+                if servidor_listo:
+                    QTimer.singleShot(550, lambda m=modal, e=etiqueta_modo: m.marcar_lista(e))
+            elif getattr(self, "_modal_cambio_modo", None) is not None and self._modal_cambio_modo.isVisible():
+                if servidor_listo and not getattr(self._modal_cambio_modo, "_finalizado", False):
+                    etiqueta_modo = "Modo Juego" if en_juego else perfil_nombre
+                    self._modal_cambio_modo.marcar_lista(etiqueta_modo)
             if en_juego != self._modo_juego_activo:
                 self._modo_juego_activo = en_juego
                 self.orbe_top.set_modo_juego(en_juego)

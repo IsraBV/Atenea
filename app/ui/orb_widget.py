@@ -528,23 +528,6 @@ class SplashAtenea(QWidget):
         titulo.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lay.addWidget(titulo)
 
-        sub = QLabel("Presencia local · 100 % en tu equipo")
-        sub.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12.5px; background: transparent;")
-        sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        lay.addWidget(sub)
-
-        chips_row = QHBoxLayout()
-        chips_row.setSpacing(8)
-        chips_row.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._chip_gpu = _HardwareChip("RTX 3080 · 64 GB")
-        self._chip_llm = _HardwareChip("Qwen 3.6 35B")
-        self._chip_tts = _HardwareChip("XTTS-v2")
-        self._chip_stt = _HardwareChip("Whisper")
-        for c in (self._chip_gpu, self._chip_llm, self._chip_tts, self._chip_stt):
-            chips_row.addWidget(c)
-        lay.addSpacing(4)
-        lay.addLayout(chips_row)
-
         prog_row = QHBoxLayout()
         prog_row.setSpacing(12)
         self.barra = QProgressBar()
@@ -589,15 +572,6 @@ class SplashAtenea(QWidget):
         self.barra.setValue(max(0, min(100, porcentaje)))
         self.lbl_pct.setText(f"{self.barra.value()} %")
         self.lbl_mensaje.setText(str(datos.get("mensaje") or "Cargando…"))
-
-        motores = datos.get("motores") if isinstance(datos.get("motores"), dict) else {}
-        estado_llm = str(motores.get("llama_server") or ("listo" if listo else "iniciando"))
-        estado_tts = str(motores.get("tts") or "cargando")
-        estado_stt = str(motores.get("stt") or "cargando")
-        self._chip_gpu.set_estado("listo" if listo else "cargando")
-        self._chip_llm.set_estado(estado_llm)
-        self._chip_tts.set_estado(estado_tts)
-        self._chip_stt.set_estado(estado_stt)
         if listo:
             self.orbe.set_emocion("alegre")
 
@@ -731,3 +705,214 @@ class ModoEsferaDialog(QDialog):
             self.close()
             return
         super().keyPressEvent(event)
+
+
+class ModalCambioModoQt(QWidget):
+    """Animación flotante al cambiar de modo (Razonamiento Máximo, Modo Juego, etc.).
+
+    Muestra el orbe animado en el color del modo destino, una barra de progreso
+    fluida mientras se reconfigura/reinicia el motor local y un destello dorado
+    con el aviso «¡Lista!» en cuanto Atenea está disponible para usarse.
+    """
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Atenea — Cambiando modo")
+        self.setWindowFlags(
+            Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.Tool
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setFixedSize(440, 236)
+
+        self._anim_opacidad: QPropertyAnimation | None = None
+        self._progreso_sim = 12
+        self._finalizado = False
+
+        self._timer_pulso = QTimer(self)
+        self._timer_pulso.setInterval(120)
+        self._timer_pulso.timeout.connect(self._avanzar_pulso)
+
+        raiz = QVBoxLayout(self)
+        raiz.setContentsMargins(10, 10, 10, 10)
+
+        self._card = QFrame()
+        self._card.setObjectName("ModeSwitchCard")
+        self._card.setStyleSheet(
+            f"QFrame#ModeSwitchCard {{ background-color: {BG_BASE}; "
+            f"border: 1.5px solid {BORDER_HOVER}; border-radius: 20px; }}"
+        )
+        raiz.addWidget(self._card)
+
+        lay = QVBoxLayout(self._card)
+        lay.setContentsMargins(24, 18, 24, 18)
+        lay.setSpacing(10)
+
+        self.orbe = AteneaOrbWidget(74, mostrar_particulas=True)
+        self.orbe.set_emocion("pensativa")
+        lay.addWidget(self.orbe, 0, Qt.AlignmentFlag.AlignCenter)
+
+        self.lbl_titulo = QLabel("Cambiando de modo…")
+        self.lbl_titulo.setStyleSheet(
+            f"color: {TEXT_PRIMARY}; font-size: 16px; font-weight: 700; background: transparent;"
+        )
+        self.lbl_titulo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lay.addWidget(self.lbl_titulo)
+
+        prog_row = QHBoxLayout()
+        prog_row.setSpacing(10)
+        self.barra = QProgressBar()
+        self.barra.setRange(0, 100)
+        self.barra.setValue(12)
+        self.barra.setTextVisible(False)
+        self.barra.setFixedHeight(7)
+        self.barra.setStyleSheet(
+            f"QProgressBar {{ background-color: {BG_ELEVATED}; border-radius: 3px; border: none; }}"
+            f"QProgressBar::chunk {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {ACCENT}, stop:1 {CYAN}); border-radius: 3px; }}"
+        )
+        self.lbl_pct = QLabel("12 %")
+        self.lbl_pct.setStyleSheet(
+            f"color: {CYAN}; font-size: 11.5px; font-weight: 700; min-width: 38px; background: transparent;"
+        )
+        prog_row.addWidget(self.barra, 1)
+        prog_row.addWidget(self.lbl_pct)
+        lay.addLayout(prog_row)
+
+        self.lbl_estado = QLabel("Aplicando configuración y preparando el motor local…")
+        self.lbl_estado.setStyleSheet(
+            f"color: {TEXT_SECONDARY}; font-size: 12px; background: transparent;"
+        )
+        self.lbl_estado.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_estado.setWordWrap(True)
+        lay.addWidget(self.lbl_estado)
+
+    @staticmethod
+    def _estilo_modo(nombre_modo: str) -> tuple[str, str, str]:
+        low = (nombre_modo or "").lower()
+        if "juego" in low or "vram" in low:
+            return "curiosa", SUCCESS, "#34D399"
+        if "razonamiento" in low or "máximo" in low or "maximo" in low:
+            return "pensativa", ACCENT, CYAN
+        return "serena", CYAN, ACCENT
+
+    def _centrar(self) -> None:
+        padre = self.parentWidget()
+        if padre is not None and padre.isVisible():
+            geo = padre.frameGeometry()
+            self.move(
+                geo.x() + (geo.width() - self.width()) // 2,
+                geo.y() + (geo.height() - self.height()) // 2,
+            )
+            return
+        pantalla = self.screen()
+        if pantalla is not None:
+            geo = pantalla.availableGeometry()
+            self.move(
+                geo.x() + (geo.width() - self.width()) // 2,
+                geo.y() + (geo.height() - self.height()) // 2,
+            )
+
+    def iniciar(self, nombre_modo: str, detalle: str = "") -> None:
+        """Muestra la animación de transición hacia el modo elegido."""
+        self._finalizado = False
+        self._progreso_sim = 12
+        emo, col_a, col_b = self._estilo_modo(nombre_modo)
+        self.orbe.set_animaciones_activas(True)
+        self.orbe.set_emocion(emo)
+        self._card.setStyleSheet(
+            f"QFrame#ModeSwitchCard {{ background-color: {BG_BASE}; "
+            f"border: 1.5px solid {col_a}; border-radius: 20px; }}"
+        )
+        self.barra.setStyleSheet(
+            f"QProgressBar {{ background-color: {BG_ELEVATED}; border-radius: 3px; border: none; }}"
+            f"QProgressBar::chunk {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {col_a}, stop:1 {col_b}); border-radius: 3px; }}"
+        )
+        self.lbl_pct.setStyleSheet(
+            f"color: {col_b}; font-size: 11.5px; font-weight: 700; min-width: 38px; background: transparent;"
+        )
+        etiqueta = (nombre_modo or "nuevo modo").strip()
+        self.lbl_titulo.setText(f"Cambiando a {etiqueta}")
+        self.lbl_estado.setText(detalle or "Aplicando parámetros y preparando el motor local…")
+        self.barra.setValue(12)
+        self.lbl_pct.setText("12 %")
+
+        self._centrar()
+        self.setWindowOpacity(0.0)
+        self.show()
+        self.raise_()
+        self._animar_opacidad(0.0, 1.0, 180)
+        if not self._timer_pulso.isActive():
+            self._timer_pulso.start()
+
+    def _avanzar_pulso(self) -> None:
+        if self._finalizado:
+            self._timer_pulso.stop()
+            return
+        if self._progreso_sim < 88:
+            paso = 3 if self._progreso_sim < 55 else 1
+            self._progreso_sim = min(88, self._progreso_sim + paso)
+            self.barra.setValue(self._progreso_sim)
+            self.lbl_pct.setText(f"{self._progreso_sim} %")
+
+    def actualizar_progreso(self, porcentaje: int, detalle: str = "") -> None:
+        if self._finalizado:
+            return
+        val = max(self._progreso_sim, min(95, int(porcentaje)))
+        self._progreso_sim = val
+        self.barra.setValue(val)
+        self.lbl_pct.setText(f"{val} %")
+        if detalle:
+            self.lbl_estado.setText(detalle)
+
+    def marcar_lista(self, nombre_modo: str, detalle: str = "") -> None:
+        """Indica visualmente con destello dorado que Atenea ya está lista para usarse."""
+        self._finalizado = True
+        self._timer_pulso.stop()
+        self.orbe.set_emocion("alegre")
+        self._card.setStyleSheet(
+            f"QFrame#ModeSwitchCard {{ background-color: {BG_BASE}; "
+            f"border: 1.5px solid {SUCCESS}; border-radius: 20px; }}"
+        )
+        self.barra.setStyleSheet(
+            f"QProgressBar {{ background-color: {BG_ELEVATED}; border-radius: 3px; border: none; }}"
+            f"QProgressBar::chunk {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {SUCCESS}, stop:1 {CYAN}); border-radius: 3px; }}"
+        )
+        self.barra.setValue(100)
+        self.lbl_pct.setText("100 %")
+        self.lbl_pct.setStyleSheet(
+            f"color: {SUCCESS}; font-size: 11.5px; font-weight: 700; min-width: 38px; background: transparent;"
+        )
+        etiqueta = (nombre_modo or "nuevo modo").strip()
+        self.lbl_titulo.setText(f"✨ ¡Lista! {etiqueta}")
+        self.lbl_estado.setText(detalle or "Atenea ya está lista para usarse en este modo.")
+        QTimer.singleShot(1350, self._cerrar_suave)
+
+    def marcar_error(self, detalle: str) -> None:
+        self._finalizado = True
+        self._timer_pulso.stop()
+        self.orbe.set_emocion("enojada")
+        self.lbl_titulo.setText("No se pudo completar el cambio")
+        self.lbl_estado.setText(detalle or "Error al reiniciar el motor local.")
+        QTimer.singleShot(2200, self._cerrar_suave)
+
+    def _animar_opacidad(self, inicio: float, fin: float, dur_ms: int, al_terminar: Any = None) -> None:
+        anim = QPropertyAnimation(self, b"windowOpacity", self)
+        anim.setDuration(dur_ms)
+        anim.setStartValue(inicio)
+        anim.setEndValue(fin)
+        anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        if callable(al_terminar):
+            anim.finished.connect(al_terminar)
+        self._anim_opacidad = anim
+        anim.start()
+
+    def _cerrar_suave(self) -> None:
+        if not self.isVisible():
+            return
+
+        def _ocultar() -> None:
+            self.orbe.set_animaciones_activas(False)
+            self.hide()
+
+        self._animar_opacidad(float(self.windowOpacity()), 0.0, 220, al_terminar=_ocultar)
