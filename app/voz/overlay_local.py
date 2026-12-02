@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import math
 import os
 import re
@@ -71,7 +72,7 @@ def _leer_token() -> str:
         tok = (leer_token_local() or "").strip()
         if tok:
             return tok
-    except Exception:
+    except (ImportError, RuntimeError, AttributeError):
         pass
     for p in [
         _RAIZ / "config" / "token.txt",
@@ -199,6 +200,119 @@ def _obtener_dimensiones_pantalla(root: Any = None) -> tuple[int, int]:
     return 1920, 1080
 
 
+def _obtener_pantalla_bajo_cursor(
+    root: Any = None, punto: tuple[int, int] | None = None
+) -> tuple[int, int, int, int, str]:
+    """Geometría global del monitor activo y su nombre de dispositivo Qt."""
+    try:
+        from PySide6.QtCore import QPoint
+        from PySide6.QtGui import QGuiApplication
+
+        app = QGuiApplication.instance()
+        if app is not None:
+            pantalla = (
+                app.screenAt(QPoint(int(punto[0]), int(punto[1])))
+                if punto is not None
+                else app.primaryScreen()
+            )
+            pantalla = pantalla or app.primaryScreen()
+            if pantalla is not None:
+                geo = pantalla.geometry()
+                return (
+                    int(geo.x()),
+                    int(geo.y()),
+                    int(geo.width()),
+                    int(geo.height()),
+                    str(pantalla.name() or ""),
+                )
+    except (ImportError, RuntimeError, AttributeError):
+        pass
+
+    sw, sh = _obtener_dimensiones_pantalla(root)
+    return 0, 0, sw, sh, ""
+
+
+def _obtener_cursor_ui() -> tuple[int, int]:
+    """Usa coordenadas Qt en el overlay Qt para resolver correctamente multi-monitor."""
+    try:
+        from PySide6.QtGui import QCursor
+
+        punto = QCursor.pos()
+        return int(punto.x()), int(punto.y())
+    except (ImportError, RuntimeError, AttributeError):
+        return _obtener_cursor()
+
+
+def _geometria_dock(
+    pantalla: tuple[int, int, int, int],
+    posicion: str,
+    ancho: int,
+    alto: int,
+    oculto: bool = False,
+) -> tuple[int, int, int, int]:
+    izquierda, arriba, sw, sh = pantalla
+    if posicion in {"top-center", "bottom-center"}:
+        x = izquierda + max(0, (sw - ancho) // 2)
+    elif posicion == "bottom-right":
+        x = izquierda + max(10, sw - ancho - 24)
+    else:
+        x = izquierda + 24
+
+    if oculto:
+        y = arriba - alto - 4 if posicion == "top-center" else arriba + sh + 4
+    elif posicion == "top-center":
+        y = arriba + 8
+    else:
+        y = arriba + max(0, sh - alto - 16)
+    return x, y, ancho, alto
+
+
+def _normalizar_dispositivo_monitor(nombre: str) -> str:
+    return str(nombre).upper().replace("/", "\\").split("\\")[-1]
+
+
+def _elegir_ancla_ocr(
+    monitor: tuple[int, int, int, int],
+    posicion_actual: str,
+    ancho: int,
+    alto: int,
+    extraer_texto: Callable[..., list[str]],
+) -> str | None:
+    """Elige entre arriba y abajo contando líneas OCR; no conserva el texto."""
+    if posicion_actual not in {"top-center", "bottom-center"}:
+        return None
+    izquierda, arriba, derecha, abajo = monitor
+    ancho_monitor = max(0, derecha - izquierda)
+    alto_monitor = max(0, abajo - arriba)
+    ancho_scan = min(ancho_monitor, max(1, ancho))
+    alto_scan = min(max(1, alto_monitor // 2), max(120, alto))
+    x = izquierda + max(0, (ancho_monitor - ancho_scan) // 2)
+    y_top = arriba + 54
+    y_bottom = abajo - alto_scan - 54
+    if y_top + alto_scan > abajo or y_bottom < arriba:
+        return None
+
+    try:
+        lineas_arriba = extraer_texto(
+            bbox=(x, y_top, x + ancho_scan, y_top + alto_scan), max_lineas=18
+        )
+        lineas_abajo = extraer_texto(
+            bbox=(x, y_bottom, x + ancho_scan, y_bottom + alto_scan), max_lineas=18
+        )
+    except Exception:
+        logging.getLogger(__name__).debug(
+            "No se pudo contar el texto de las regiones para ubicar el dock",
+            exc_info=True,
+        )
+        return None
+
+    cuenta_arriba = sum(bool(linea.strip()) for linea in lineas_arriba)
+    cuenta_abajo = sum(bool(linea.strip()) for linea in lineas_abajo)
+    if cuenta_arriba == cuenta_abajo:
+        return None
+    return "top-center" if cuenta_arriba < cuenta_abajo else "bottom-center"
+
+
 def _cargar_config_local() -> dict[str, Any]:
     """Carga configuración de respaldo directamente desde settings.toml."""
     try:
@@ -261,7 +375,7 @@ def _combo_esta_presionado(vks: list[int]) -> bool:
             if not bool(user32.GetAsyncKeyState(vk) & 0x8000):
                 return False
         return True
-    except Exception:
+    except (ImportError, RuntimeError, AttributeError):
         return False
 
 
@@ -509,6 +623,12 @@ class OverlayLocal:
         self._anim_id = 0
         self._tiempo_gracia = 0.50
         self._ultimo_tiempo_dentro = 0.0
+        self._dock_expandido = False
+        self._posicion_contextual: str | None = None
+        self._monitor_contextual = ""
+        self._monitor_activo: tuple[int, int, int, int, str] | None = None
+        self._ocr_layout_en_vuelo = False
+        self._ocr_layout_ultimo = 0.0
         self._obs_expandido = False
         self._vision_expandido = False
         self._base_height = 54
@@ -625,7 +745,11 @@ class OverlayLocal:
 
     def _aplicar_config(self, cfg: dict[str, Any] | None = None) -> None:
         if cfg is not None:
+            posicion_anterior = self.config.get("overlay_posicion", "top-center")
             self.config = dict(cfg)
+            if self.config.get("overlay_posicion", "top-center") != posicion_anterior:
+                self._posicion_contextual = None
+                self._monitor_contextual = ""
             # El polling toma snapshots cada ~0.8 s. Si el usuario acaba de
             # mover el control, un snapshot viejo no debe rebobinar el valor:
             # se conserva el local durante unos segundos tras el guardado.
@@ -735,13 +859,147 @@ class OverlayLocal:
             return dur
 
     def _posicion_actual(self) -> str:
+        if self._posicion_contextual:
+            return self._posicion_contextual
         pos = str(self._cfg("overlay_posicion", "top-center")).strip().lower()
         if pos not in {"top-center", "bottom-right", "bottom-center", "bottom-left"}:
             pos = "top-center"
         return pos
 
+    def _toggle_dock_expandido(self) -> None:
+        if (
+            self._root is not None
+            and self._ui_thread is not None
+            and threading.current_thread() is not self._ui_thread
+        ):
+            self._root.after(0, self._toggle_dock_expandido)
+            return
+
+        self._dock_expandido = not self._dock_expandido
+        if not self._dock_expandido:
+            self._vision_expandido = False
+            self._obs_expandido = False
+            if self._qt_dock is not None:
+                self._qt_dock.mostrar_subpanel(False, False)
+        if self._qt_dock is not None:
+            self._qt_dock.set_compacto(not self._dock_expandido)
+            if self._dock_expandido:
+                self._qt_dock.mostrar_subpanel(
+                    self._vision_expandido, self._obs_expandido
+                )
+        self._target_visible = True
+        self._ultimo_tiempo_dentro = time.time()
+        if self._dock is not None:
+            self._dock.deiconify()
+            self._dock.lift()
+            self._posicionar_dock(self._dock, oculto=False)
+        if self._dock_expandido:
+            self._iniciar_adaptacion_ocr()
+
+    def _iniciar_adaptacion_ocr(self) -> None:
+        """Ajusta arriba/abajo solo en el monitor que el usuario compartió explícitamente."""
+        if (
+            self._ocr_layout_en_vuelo
+            or (
+                self._ocr_layout_ultimo > 0
+                and time.monotonic() - self._ocr_layout_ultimo < 8.0
+            )
+            or self._cfg("vision_pantalla_habilitada", False) is not True
+        ):
+            return
+
+        px, py = _obtener_cursor_ui()
+        _left, _top, _sw, _sh, device_qt = _obtener_pantalla_bajo_cursor(
+            self._root, (px, py)
+        )
+        device_qt = _normalizar_dispositivo_monitor(device_qt)
+        if not device_qt:
+            return
+
+        try:
+            from app.voz import vision_local
+
+            visibles = vision_local.cargar_monitores_visibles()
+            monitores = vision_local.obtener_dispositivos_monitores()
+        except Exception:
+            logging.getLogger(__name__).debug(
+                "No se pudo consultar la selección de monitores para el OCR contextual",
+                exc_info=True,
+            )
+            return
+        indice = next(
+            (
+                i
+                for i, monitor in enumerate(monitores)
+                if _normalizar_dispositivo_monitor(monitor.get("device", ""))
+                == device_qt
+            ),
+            None,
+        )
+        if indice is None or indice not in visibles:
+            return
+
+        monitor = monitores[indice]
+        bbox_monitor = (
+            int(monitor["left"]),
+            int(monitor["top"]),
+            int(monitor["right"]),
+            int(monitor["bottom"]),
+        )
+        posicion = self._posicion_actual()
+        ancho = max(240, min(900, bbox_monitor[2] - bbox_monitor[0] - 32))
+        self._ocr_layout_en_vuelo = True
+        self._ocr_layout_ultimo = time.monotonic()
+
+        def analizar() -> None:
+            elegida = None
+            try:
+                from app.voz import ocr_local
+
+                if ocr_local.disponible():
+                    elegida = _elegir_ancla_ocr(
+                        bbox_monitor,
+                        posicion,
+                        ancho,
+                        168,
+                        ocr_local.extraer_texto_region,
+                    )
+            except Exception:
+                logging.getLogger(__name__).debug(
+                    "No se pudo ejecutar el OCR contextual local", exc_info=True
+                )
+            finally:
+                def aplicar() -> None:
+                    self._ocr_layout_en_vuelo = False
+                    _px, _py = _obtener_cursor_ui()
+                    _l, _t, _w, _h, device_actual = _obtener_pantalla_bajo_cursor(
+                        self._root, (_px, _py)
+                    )
+                    if (
+                        elegida
+                        and self._dock_expandido
+                        and _normalizar_dispositivo_monitor(device_actual)
+                        == device_qt
+                    ):
+                        self._posicion_contextual = elegida
+                        self._monitor_contextual = device_qt
+                        if self._dock is not None:
+                            self._posicionar_dock(self._dock, oculto=False)
+
+                if self._root is not None:
+                    self._root.after(0, aplicar)
+
+        threading.Thread(
+            target=analizar, name="atenea-overlay-contexto-ocr", daemon=True
+        ).start()
+
     def _posicionar_dock(self, dock: Any, oculto: bool = False) -> tuple[int, int, int, int]:
-        sw, sh = _obtener_dimensiones_pantalla(self._root)
+        px, py = _obtener_cursor_ui()
+        left, top, sw, sh, _device = _obtener_pantalla_bajo_cursor(
+            self._root, (px, py)
+        )
+        device_key = _normalizar_dispositivo_monitor(_device)
+        self._monitor_activo = (left, top, sw, sh, device_key)
         pos = self._posicion_actual()
         if self._vision_expandido:
             h = self._vision_height
@@ -752,20 +1010,20 @@ class OverlayLocal:
 
         # Ocultar significa FUERA de pantalla y transparente: ni la franja notch
         # de 3 px debe quedar visible (reporte de Israel).
-        visible_y = 8 if pos == "top-center" else max(0, sh - h - 16)
-        y = _y_oculto(pos, h, sh) if oculto else visible_y
-        if pos == "top-center":
-            w = min(900, max(680, sw - 140))
-            x = max(0, (sw - w) // 2)
+        compacto = self._qt_dock is not None and not self._dock_expandido
+        if compacto:
+            w = max(120, min(300, sw - 24))
+            h = self._base_height
+        elif pos in {"top-center", "bottom-center"}:
+            w = max(280, min(900, sw - 32))
         elif pos == "bottom-right":
-            w = 700
-            x = max(10, sw - w - 24)
-        elif pos == "bottom-center":
-            w = min(900, max(680, sw - 140))
-            x = max(0, (sw - w) // 2)
+            w = max(240, min(700, sw - 32))
         else:  # bottom-left
-            w = 700
-            x = 24
+            w = max(240, min(700, sw - 32))
+
+        x, y, w, h = _geometria_dock(
+            (left, top, sw, sh), pos, w, h, oculto=oculto
+        )
 
         try:
             dock.geometry(f"{w}x{h}+{x}+{y}")
@@ -784,6 +1042,8 @@ class OverlayLocal:
         if self._target_visible:
             return
         self._target_visible = True
+        if self._qt_dock is not None:
+            self._qt_dock.set_compacto(not self._dock_expandido)
         self._animar_hacia(True)
 
     def _ocultar_dock(self, *args: Any, **kwargs: Any) -> None:
@@ -795,6 +1055,17 @@ class OverlayLocal:
                 pass
         if not self._target_visible:
             return
+        if self._dock_expandido and not self._vision_lectura_oculta:
+            self._dock_expandido = False
+            if self._vision_expandido or self._obs_expandido:
+                self._vision_expandido = False
+                self._obs_expandido = False
+                if self._qt_dock is not None:
+                    self._qt_dock.mostrar_subpanel(False, False)
+        else:
+            self._dock_expandido = False
+        if self._qt_dock is not None:
+            self._qt_dock.set_compacto(True)
         self._target_visible = False
         self._animar_hacia(False)
 
@@ -805,7 +1076,10 @@ class OverlayLocal:
         self._anim_id += 1
         my_id = self._anim_id
 
-        sw, sh = _obtener_dimensiones_pantalla(self._root)
+        px, py = _obtener_cursor_ui()
+        left, top, sw, sh, _device = _obtener_pantalla_bajo_cursor(
+            self._root, (px, py)
+        )
         pos = self._posicion_actual()
         if self._vision_expandido:
             h = self._vision_height
@@ -814,20 +1088,23 @@ class OverlayLocal:
         else:
             h = self._base_height
 
-        if pos in {"top-center", "bottom-center"}:
-            w = min(900, max(680, sw - 140))
-            x = max(0, (sw - w) // 2)
-        elif pos == "bottom-right":
-            w = 700
-            x = max(10, sw - w - 24)
+        compacto = self._qt_dock is not None and not self._dock_expandido
+        if compacto:
+            w = max(120, min(300, sw - 24))
+            h = self._base_height
+        elif pos in {"top-center", "bottom-center"}:
+            w = max(280, min(900, sw - 32))
         else:
-            w = 700
-            x = 24
-
-        visible_y = 8 if pos == "top-center" else max(0, sh - h - 16)
-        target_y = visible_y if mostrar else _y_oculto(pos, h, sh)
+            w = max(240, min(700, sw - 32))
+        x, target_y, w, h = _geometria_dock(
+            (left, top, sw, sh), pos, w, h, oculto=not mostrar
+        )
 
         start_y = self._cur_y
+        if mostrar and not self._dock_visible:
+            start_y = _geometria_dock(
+                (left, top, sw, sh), pos, w, h, oculto=True
+            )[1]
         try:
             start_a = float(dock.attributes("-alpha") or 0.0)
         except Exception:
@@ -978,8 +1255,11 @@ class OverlayLocal:
         self._vision_expandido = not self._vision_expandido
         self._vision_lectura_oculta = bool(auto and self._vision_expandido)
         if not auto:
+            self._dock_expandido = True
             self._ultimo_tiempo_dentro = time.time()
             self._target_visible = True
+            if self._qt_dock is not None:
+                self._qt_dock.set_compacto(False)
         if self._vision_expandido and self._obs_expandido:
             self._obs_expandido = False
             if self._obs_subframe is not None:
@@ -1273,6 +1553,9 @@ class OverlayLocal:
         threading.Thread(target=_hilo, daemon=True, name="atenea-chat-lg").start()
 
     def _toggle_obs_panel(self) -> None:
+        self._dock_expandido = True
+        if self._qt_dock is not None:
+            self._qt_dock.set_compacto(False)
         self._obs_expandido = not self._obs_expandido
         if self._obs_expandido and self._vision_expandido:
             self._vision_expandido = False
@@ -2173,7 +2456,9 @@ class OverlayLocal:
             al_cambiar_color=lambda emo: self._publicar_estado_orbe(
                 emocion=emo, duracion=0 if emo == "automatico" else 60
             ),
+            al_toggle_expandir=self._toggle_dock_expandido,
         )
+        dock.set_compacto(True)
         self._qt_dock = dock
         self._esfera_flotante = EsferaFlotanteQt(
             al_abrir_app=self._abrir_ventana_principal,
@@ -2436,12 +2721,7 @@ class OverlayLocal:
         # Iniciar bucle de curiosidad proactiva
         threading.Thread(target=self._loop_curiosidad_proactiva, daemon=True, name="atenea-curiosidad-proactiva").start()
 
-        # Mostrar el dock de forma inicial por 4.5 segundos para confirmar visualmente su posición
-        self._ultimo_tiempo_dentro = time.time() + 4.5
-        try:
-            self._mostrar_dock()
-        except Exception:
-            pass
+        self._ultimo_tiempo_dentro = 0.0
 
         def tick_orbe() -> None:
             if self._stop.is_set():
@@ -2581,8 +2861,24 @@ class OverlayLocal:
                     root.after(60, tick)
                     return
 
-                sw, sh = _obtener_dimensiones_pantalla(root)
-                px, py = _obtener_cursor()
+                px, py = _obtener_cursor_ui()
+                screen_left, screen_top, sw, sh, active_device = (
+                    _obtener_pantalla_bajo_cursor(root, (px, py))
+                )
+                active_device = _normalizar_dispositivo_monitor(active_device)
+                pantalla_actual = (
+                    screen_left,
+                    screen_top,
+                    sw,
+                    sh,
+                    active_device,
+                )
+                if (
+                    self._monitor_contextual
+                    and active_device != self._monitor_contextual
+                ):
+                    self._posicion_contextual = None
+                    self._monitor_contextual = ""
                 pos = self._posicion_actual()
                 sens = max(4, min(25, int(self._cfg("overlay_sensibilidad", 10))))
                 if self._vision_expandido:
@@ -2592,30 +2888,44 @@ class OverlayLocal:
                 else:
                     h = self._base_height
 
-                if pos in {"top-center", "bottom-center"}:
-                    w = min(880, max(560, sw - 140))
-                    dock_x = max(0, (sw - w) // 2)
-                elif pos == "bottom-right":
-                    w = 620
-                    dock_x = max(10, sw - w - 24)
-                else:  # bottom-left
-                    w = 620
-                    dock_x = 24
+                compacto = self._qt_dock is not None and not self._dock_expandido
+                if compacto:
+                    w = max(120, min(300, sw - 24))
+                    h = self._base_height
+                elif pos in {"top-center", "bottom-center"}:
+                    w = max(280, min(900, sw - 32))
+                else:
+                    w = max(240, min(700, sw - 32))
+                dock_x, dock_y, w, h = _geometria_dock(
+                    (screen_left, screen_top, sw, sh), pos, w, h
+                )
 
                 # 1. Zona de activación: cursor toca el borde o la franja notch
                 near_edge = False
                 if pos == "top-center":
                     limite_y = max(30, sens)
-                    near_edge = (-30 <= py <= limite_y) and (dock_x - 80 <= px <= dock_x + w + 80)
+                    near_edge = (
+                        screen_top - 30 <= py <= screen_top + limite_y
+                        and dock_x - 80 <= px <= dock_x + w + 80
+                    )
                 elif pos == "bottom-right":
-                    limite_y = min(sh - 30, sh - sens)
-                    near_edge = (limite_y <= py <= sh + 20) and (dock_x - 40 <= px <= sw + 20)
+                    limite_y = screen_top + min(sh - 30, sh - sens)
+                    near_edge = (
+                        limite_y <= py <= screen_top + sh + 20
+                        and dock_x - 40 <= px <= screen_left + sw + 20
+                    )
                 elif pos == "bottom-center":
-                    limite_y = min(sh - 30, sh - sens)
-                    near_edge = (limite_y <= py <= sh + 20) and (dock_x - 80 <= px <= dock_x + w + 80)
+                    limite_y = screen_top + min(sh - 30, sh - sens)
+                    near_edge = (
+                        limite_y <= py <= screen_top + sh + 20
+                        and dock_x - 80 <= px <= dock_x + w + 80
+                    )
                 elif pos == "bottom-left":
-                    limite_y = min(sh - 30, sh - sens)
-                    near_edge = (limite_y <= py <= sh + 20) and (-20 <= px <= dock_x + w + 40)
+                    limite_y = screen_top + min(sh - 30, sh - sens)
+                    near_edge = (
+                        limite_y <= py <= screen_top + sh + 20
+                        and screen_left - 20 <= px <= dock_x + w + 40
+                    )
 
                 # 2. Zona de interacción: mantener abierto mientras el cursor esté sobre el dock o la zona superior
                 inside_dock = False
@@ -2624,24 +2934,17 @@ class OverlayLocal:
                         dw = self._dock.winfo_width()
                         dh = self._dock.winfo_height()
                         dx = self._dock.winfo_rootx()
-                        if dw > 100 and dh > 30:
-                            w = max(w, dw)
-                            h = max(h, dh)
-                            dock_x = dx
+                        dy = self._dock.winfo_rooty()
                     except Exception:
-                        pass
+                        dw = dh = dx = dy = 0
 
-                    # En modo lectura de pantalla la zona de interacción se reduce
-                    # al dock mismo: el cursor tiene que estar realmente ahí.
-                    pad_x = 24 if modo_lectura else 60
-                    pad_y = 16 if modo_lectura else (
-                        60 if (self._vision_expandido or self._obs_expandido) else 24
-                    )
-                    if pos == "top-center":
-                        inside_dock = (dock_x - pad_x <= px <= dock_x + w + pad_x) and (-40 <= py <= 8 + h + pad_y)
-                    elif pos in {"bottom-center", "bottom-right", "bottom-left"}:
-                        dock_y = max(0, sh - h - 16)
-                        inside_dock = (dock_x - pad_x <= px <= dock_x + w + pad_x) and (dock_y - pad_y <= py <= sh + 40)
+                    if dw > 100 and dh > 30:
+                        pad_x = 24 if modo_lectura else 40
+                        pad_y = 16 if modo_lectura else 24
+                        inside_dock = (
+                            dx - pad_x <= px <= dx + dw + pad_x
+                            and dy - pad_y <= py <= dy + dh + pad_y
+                        )
 
                 ahora = time.time()
                 hablando_o_respondiendo = (
@@ -2650,6 +2953,14 @@ class OverlayLocal:
                     or (ahora < getattr(self, "_fin_voz_activa", 0.0))
                     or getattr(self, "_procesando_voz", False)
                 ) and not modo_lectura
+
+                if (
+                    self._target_visible
+                    and self._dock is not None
+                    and (near_edge or inside_dock or hablando_o_respondiendo)
+                    and self._monitor_activo != pantalla_actual
+                ):
+                    self._posicionar_dock(self._dock, oculto=False)
 
                 if near_edge or inside_dock or hablando_o_respondiendo:
                     self._ultimo_tiempo_dentro = ahora

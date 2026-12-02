@@ -352,7 +352,7 @@ def limpiar_texto_para_tts(texto: str) -> str:
 
     # 0. Limpiar etiquetas internas: [emocion: alegre], [orbe: ...], [orbe_pos: ...]
     t = re.sub(
-        r"\[(?:emocion|orbe(?:_(?:pos|mover|tamano|esfera))?):\s*[^\]]+\]",
+        r"\[(?:emocion|orbe(?:_(?:pos|mover|tamano|esfera|deriva))?):\s*[^\]]+\]",
         "",
         t,
         flags=re.IGNORECASE,

@@ -134,6 +134,10 @@ _MARCA_ORBE_COORDS = re.compile(
 )
 _MARCA_ORBE_TAM = re.compile(r"\[orbe_tamano:\s*([^\]]+)\]", re.IGNORECASE)
 _MARCA_ORBE_ESFERA = re.compile(r"\[orbe_esfera:\s*([^\]]+)\]", re.IGNORECASE)
+_MARCA_ORBE_DERIVA = re.compile(
+    r"\[orbe_deriva:\s*(activar|iniciar|on|si|detener|parar|desactivar|off|no)\s*\]",
+    re.IGNORECASE,
+)
 _DECLARACION_ESFERA = re.compile(
     r"\b(?:"
     r"(?:me\s+(?:muevo|movi|paso|pase|voy|fui|acomodo|acomode|coloco|coloque|pongo|puse|quedo|quede))"
@@ -1016,7 +1020,7 @@ def reiniciar_esfera() -> None:
 
 
 def aplicar_marcas_esfera(texto: str) -> dict[str, Any] | None:
-    """Ejecuta marcas [orbe_pos:], [orbe_tamano:], [orbe_esfera:] o frase autónoma."""
+    """Ejecuta marcas de posición, tamaño, visibilidad, deriva o frase autónoma."""
     raw = str(texto or "")
     if not raw.strip():
         return None
@@ -1025,6 +1029,7 @@ def aplicar_marcas_esfera(texto: str) -> dict[str, Any] | None:
     y_rel: float | None = None
     tam = 0
     flotante: bool | None = None
+    deriva: bool | None = None
 
     m_pos = _MARCA_ORBE_POS.search(raw)
     if m_pos:
@@ -1051,15 +1056,20 @@ def aplicar_marcas_esfera(texto: str) -> dict[str, Any] | None:
             flotante = True
         elif val in ("ocultar", "guardar", "esconder", "dock", "no", "off"):
             flotante = False
+    m_deriva = _MARCA_ORBE_DERIVA.search(raw)
+    if m_deriva:
+        val_deriva = _sin_acentos(m_deriva.group(1))
+        deriva = val_deriva in ("activar", "iniciar", "on", "si")
 
+    resultado: dict[str, Any] | None = None
     if pos or (x_rel is not None and y_rel is not None) or tam or flotante is not None:
-        return mover_esfera(
-            pos,
-            x_rel=x_rel,
-            y_rel=y_rel,
-            flotante=flotante,
-            tamano=tam or None,
+        resultado = mover_esfera(
+            pos, x_rel=x_rel, y_rel=y_rel, flotante=flotante, tamano=tam or None
         )
+    if deriva is not None:
+        resultado = activar_deriva_orbe(deriva)
+    if resultado is not None:
+        return resultado
 
     # Frase natural en primera persona ("me muevo arriba a la derecha", "la puse arriba a la derecha").
     t = _sin_acentos(raw)

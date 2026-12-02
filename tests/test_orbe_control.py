@@ -401,12 +401,13 @@ def test_control_esfera_mover_tamano_y_marcas():
     from app.voz.tts_local import limpiar_texto_para_tts
     from skills.apps import sanitizar_texto_salida
 
-    txt = "[orbe_pos: arriba_izquierda][orbe_tamano: gigante] Aquí me ves mejor."
+    txt = "[orbe_pos: arriba_izquierda][orbe_tamano: gigante][orbe_deriva: detener] Aquí me ves mejor."
     esf = estado_orbe.aplicar_marcas_esfera(txt)
     assert esf is not None
     assert esf["posicion"] == "arriba_izquierda"
     assert esf["tamano"] == 280
     assert esf["flotante"] is True
+    assert esf["deriva"] is False
     assert "[orbe_" not in sanitizar_texto_salida(txt)
     assert "[orbe_" not in limpiar_texto_para_tts(txt)
 
@@ -429,6 +430,27 @@ def test_control_esfera_mover_tamano_y_marcas():
     assert datos["tamano"] == 210
     assert datos["flotante"] is True
     estado_orbe.reiniciar_esfera()
+
+
+def test_marcas_controlan_deriva_y_sanitizan_su_etiqueta():
+    from app.voz.tts_local import limpiar_texto_para_tts
+    from skills.apps import sanitizar_texto_salida
+
+    activar = estado_orbe.aplicar_marcas_esfera(
+        "[orbe_deriva: activar] Voy a dar una vuelta."
+    )
+    assert activar is not None
+    assert activar["deriva"] is True
+    assert activar["flotante"] is True
+    detener = estado_orbe.aplicar_marcas_esfera(
+        "[orbe_deriva: detener] Ya me quedo aquí."
+    )
+    assert detener is not None
+    assert detener["deriva"] is False
+
+    texto = "[orbe_deriva: activar] Voy a dar una vuelta."
+    assert "[orbe_deriva:" not in sanitizar_texto_salida(texto)
+    assert "[orbe_deriva:" not in limpiar_texto_para_tts(texto)
 
 
 def test_mover_esfera_libremente_y_sin_emocion(monkeypatch):
@@ -767,6 +789,37 @@ def test_deriva_espera_inactividad_y_rebota_en_bordes():
     assert res["x_rel"] > estado_orbe._DERIVA_MARGEN
     assert res["x_rel"] <= estado_orbe._DERIVA_MARGEN + 0.02
     assert estado_orbe._esfera["vel_x"] > 0
+
+
+def test_get_estado_avanza_deriva_activa():
+    from time import time
+
+    from fastapi.testclient import TestClient
+
+    from api.local_server import crear_app
+
+    cliente = TestClient(crear_app(token="orbe-deriva-test"))
+    estado_orbe.reiniciar_esfera()
+    estado_orbe.mover_esfera("centro")
+    estado_orbe.activar_deriva_orbe(True)
+    estado_orbe._esfera.update(
+        {
+            "x_rel": 0.5,
+            "y_rel": 0.5,
+            "vel_x": 0.1,
+            "vel_y": 0.0,
+            "ultima_interaccion": 0.0,
+            "ultimo_tick_deriva": time() - 0.25,
+            "proximo_cambio_vel": time() + 60.0,
+        }
+    )
+
+    r = cliente.get("/orbe/estado", headers={"X-Atenea-Token": "orbe-deriva-test"})
+
+    assert r.status_code == 200
+    datos = r.json()
+    assert datos["deriva"] is True
+    assert datos["x_rel"] > 0.5
 
 
 @pytest.mark.parametrize(

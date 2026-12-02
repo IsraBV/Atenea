@@ -163,8 +163,13 @@ El modo juego con voz, router de dos modelos, overlay, lectura del chat como dat
 y Spotify se documenta en `docs/modo_juego_propuesta.md`. D3 fue revocada en el
 alcance del cerebro principal por D28; D24/D25/D26 se reinterpretan bajo ese
 marco (voz/cerebro Gemma locales, con pausa o actividad en juego según configuración
-y medición H10). Varias bases ya existen, pero STT mic end-to-end, overlay
-runtime y OCR siguen pendientes de implementación y validación.
+y medición H10). El dock Qt del overlay ahora permanece oculto hasta acercar el
+puntero al borde del monitor activo; ese gesto muestra una cápsula compacta y un
+clic expande los controles. Al expandir, puede escoger entre arriba y abajo con
+OCR local, únicamente si `vision_pantalla_habilitada` está activado y ese monitor
+está seleccionado explícitamente. Solo usa el conteo de líneas; no guarda ni
+envía el texto OCR. El comportamiento todavía requiere validación en la app real;
+STT mic end-to-end y el runtime completo siguen pendientes.
 
 
 ## Síntesis de voz (TTS) y Clonación Zero-Shot en CPU / RAM (D27)

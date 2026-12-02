@@ -212,6 +212,7 @@ class DockOverlayQt(QWidget):
         al_toggle_mic_usuario: Callable[[bool], None] | None = None,
         al_toggle_canal_discord: Callable[[bool], None] | None = None,  # consulta de estado; nunca conecta
         al_cambiar_color: Callable[[str], None] | None = None,
+        al_toggle_expandir: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(None)
         self._al_abrir_app = al_abrir_app
@@ -232,8 +233,10 @@ class DockOverlayQt(QWidget):
         self._al_toggle_mic_usuario = al_toggle_mic_usuario
         self._al_toggle_canal_discord = al_toggle_canal_discord
         self._al_cambiar_color = al_cambiar_color
+        self._al_toggle_expandir = al_toggle_expandir or (lambda: None)
         self._mic_liberado: bool = False
         self._canal_discord_activo: bool = False
+        self._compacto = False
 
         self._volumen = max(0, min(100, int(volumen_inicial)))
         self._color_emocion_actual = QColor(ACCENT)
@@ -243,6 +246,7 @@ class DockOverlayQt(QWidget):
         self._puente = PuenteHilos(self)
         self._esfera_flotante_ref: Any | None = None
         self._orbe_acoplado: bool = True
+        self._socket_offset = QPoint(24, 24)
 
         self.setWindowTitle("Atenea Desktop Overlay")
         self.setWindowFlags(
@@ -301,6 +305,12 @@ class DockOverlayQt(QWidget):
         )
         self.status_label.setMinimumWidth(80)
         main_row.addWidget(self.status_label, 1)
+
+        self.btn_expandir = QPushButton("+")
+        self.btn_expandir.setFixedSize(26, 26)
+        self.btn_expandir.setToolTip("Expandir controles")
+        self.btn_expandir.clicked.connect(self._al_toggle_expandir)
+        main_row.addWidget(self.btn_expandir)
 
         # Pill de volumen
         vol_box = QFrame()
@@ -381,6 +391,15 @@ class DockOverlayQt(QWidget):
         self.btn_stop.clicked.connect(self._al_parar)
         main_row.addWidget(self.btn_stop)
 
+        self._widgets_solo_expandido = [
+            self.lbl_perfil,
+            vol_box,
+            self.btn_mic_usuario,
+            self.btn_mic_canal,
+            self.btn_vision,
+            self.btn_obs,
+            self.btn_stop,
+        ]
         raiz.addLayout(main_row)
 
         # ---- Subpanel Visión (monitores) ----
@@ -487,6 +506,22 @@ class DockOverlayQt(QWidget):
         po_lay.addLayout(self.obs_sc_row)
         raiz.addWidget(self.panel_obs)
 
+    def set_compacto(self, compacto: bool) -> None:
+        """Muestra solo el estado esencial hasta que el usuario expanda el dock."""
+        self._compacto = bool(compacto)
+        for widget in self._widgets_solo_expandido:
+            widget.setVisible(not self._compacto)
+        if self._compacto:
+            self.panel_vision.setVisible(False)
+            self.panel_obs.setVisible(False)
+        self.status_label.setMinimumWidth(52 if self._compacto else 80)
+        self.status_label.setMaximumWidth(150 if self._compacto else 16777215)
+        self.btn_expandir.setText("+" if self._compacto else "−")
+        self.btn_expandir.setToolTip(
+            "Expandir controles" if self._compacto else "Contraer controles"
+        )
+        self.updateGeometry()
+
     # --- Pintado cápsula Obsidian ---------------------------------------------
     def paintEvent(self, _event) -> None:
         p = QPainter(self)
@@ -523,8 +558,10 @@ class DockOverlayQt(QWidget):
 
     def posicion_socket_global(self) -> QPoint:
         try:
-            if self.brand_btn and self.isVisible():
-                return self.brand_btn.mapToGlobal(QPoint(16, self.brand_btn.height() // 2))
+            if self.brand_btn and self._orbe_acoplado and self.isVisible():
+                self._socket_offset = self.brand_btn.geometry().center()
+            if self.isVisible():
+                return self.mapToGlobal(self._socket_offset)
         except Exception:
             pass
         return self.pos() + QPoint(24, 24)
@@ -532,18 +569,13 @@ class DockOverlayQt(QWidget):
     def marcar_orbe_acoplado(self, acoplado: bool) -> None:
         self._orbe_acoplado = bool(acoplado)
         self.orbe.setVisible(self._orbe_acoplado)
+        self.brand_btn.setVisible(self._orbe_acoplado)
         if self._orbe_acoplado:
             self.brand_btn.setStyleSheet(
                 f"QFrame#DockBrandPill {{ background-color: {BG_ELEVATED}; border: 1px solid {BORDER_HOVER}; border-radius: 13px; }}"
                 f"QFrame#DockBrandPill:hover {{ border-color: {CYAN}; }}"
             )
             self.brand_btn.setToolTip("Click: sacar esfera flotante · Clic derecho: cambiar color")
-        else:
-            self.brand_btn.setStyleSheet(
-                f"QFrame#DockBrandPill {{ background-color: rgba(18, 14, 32, 160); border: 1.5px dashed {CYAN}; border-radius: 13px; }}"
-                f"QFrame#DockBrandPill:hover {{ background-color: rgba(26, 20, 48, 200); border-color: {ACCENT_BRIGHT}; }}"
-            )
-            self.brand_btn.setToolTip("Click: acoplar esfera de vuelta al dock")
 
     def resaltar_socket_magnetico(self, resaltar: bool) -> None:
         if self._orbe_acoplado:
@@ -561,9 +593,10 @@ class DockOverlayQt(QWidget):
 
     def animar_desacople_esfera(self) -> None:
         reproducir_tono_suave("orbe_desacoplar")
+        origen = self.posicion_socket_global()
         self.marcar_orbe_acoplado(False)
         if self._esfera_flotante_ref is not None:
-            self._esfera_flotante_ref.animar_desacople_desde_dock(self.posicion_socket_global())
+            self._esfera_flotante_ref.animar_desacople_desde_dock(origen)
 
     def _al_clic_brand_label(self, _evento: Any = None) -> None:
         if self._al_abrir_app is not None:
@@ -918,6 +951,9 @@ class DockOverlayQt(QWidget):
 
     def winfo_rootx(self) -> int:
         return int(self.x())
+
+    def winfo_rooty(self) -> int:
+        return int(self.y())
 
     def destroy(self) -> None:
         self.close()

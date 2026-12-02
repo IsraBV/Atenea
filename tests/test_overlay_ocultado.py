@@ -25,6 +25,43 @@ def test_y_oculto_esta_fuera_de_pantalla() -> None:
         assert overlay_local._y_oculto(pos, 54, 1080) == 1084
 
 
+def test_geometria_dock_respeta_origen_de_monitores_secundarios() -> None:
+    assert overlay_local._geometria_dock(
+        (-1920, 0, 1920, 1080), "top-center", 300, 54
+    ) == (-1110, 8, 300, 54)
+    assert overlay_local._geometria_dock(
+        (0, 1080, 1920, 1080), "top-center", 300, 54
+    ) == (810, 1088, 300, 54)
+
+
+def test_ocr_contextual_elige_region_con_menos_texto() -> None:
+    def extraer_texto(*, bbox: tuple[int, int, int, int], max_lineas: int) -> list[str]:
+        assert max_lineas == 18
+        return ["texto"] * (2 if bbox[1] < 500 else 5)
+
+    assert overlay_local._elegir_ancla_ocr(
+        (0, 0, 1920, 1080), "top-center", 900, 168, extraer_texto
+    ) == "top-center"
+
+    def sin_texto(*, bbox: tuple[int, int, int, int], max_lineas: int) -> list[str]:
+        return []
+
+    assert overlay_local._elegir_ancla_ocr(
+        (0, 0, 1920, 1080), "top-center", 900, 168, sin_texto
+    ) is None
+
+
+def test_ocr_contextual_no_consulta_pantalla_sin_opt_in(monkeypatch: Any) -> None:
+    ov = overlay_local.OverlayLocal({"vision_pantalla_habilitada": False})
+
+    def no_debe_consultar() -> tuple[int, int]:
+        raise AssertionError("El OCR no debe iniciar sin opt-in")
+
+    monkeypatch.setattr(overlay_local, "_obtener_cursor_ui", no_debe_consultar)
+    ov._iniciar_adaptacion_ocr()
+    assert ov._ocr_layout_en_vuelo is False
+
+
 def test_posicionar_dock_oculto_no_deja_franja(monkeypatch: Any) -> None:
     monkeypatch.setattr(
         overlay_local, "_obtener_dimensiones_pantalla", lambda root=None: (1920, 1080)
@@ -85,6 +122,7 @@ def test_dock_overlay_qt_estados_y_auto_pausa() -> None:
     app.setStyle("Fusion")
     app.setStyleSheet(construir_qss())
 
+    expansion: list[bool] = []
     dock = DockOverlayQt(
         volumen_inicial=80,
         texto_perfil="Trabajo",
@@ -103,7 +141,15 @@ def test_dock_overlay_qt_estados_y_auto_pausa() -> None:
         al_ver_todos=lambda: None,
         al_ocultar_todos=lambda: None,
         al_toggle_monitor=lambda _i: None,
+        al_toggle_expandir=lambda: expansion.append(True),
     )
+    dock.set_compacto(True)
+    assert dock.lbl_perfil.isHidden()
+    assert dock.btn_stop.isHidden()
+    dock.btn_expandir.click()
+    assert expansion == [True]
+    dock.set_compacto(False)
+    assert not dock.lbl_perfil.isHidden()
     dock.geometry("820x54+100+8")
     assert dock.winfo_width() == 820
     assert dock.winfo_height() == 54
@@ -365,9 +411,13 @@ def test_desacoplar_y_acoplar_esfera_con_dock() -> None:
     assert dock.btn_mic_canal.text() == "Discord: OFF"
 
     # Desacoplar: el orbe desaparece del dock y aparece la esfera flotante
+    status_x_acoplado = dock.status_label.x()
     dock.animar_desacople_esfera()
+    _app.processEvents()
     assert dock._orbe_acoplado is False
     assert dock.orbe.isVisible() is False
+    assert dock.brand_btn.isVisible() is False
+    assert dock.status_label.x() < status_x_acoplado
     assert esf.isVisible() is True
 
     # Acoplar: la esfera se oculta y el orbe reaparece en el dock
@@ -376,6 +426,7 @@ def test_desacoplar_y_acoplar_esfera_con_dock() -> None:
     dock.show()
     assert dock._orbe_acoplado is True
     assert dock.orbe.isVisible() is True
+    assert dock.brand_btn.isVisible() is True
     assert esf.isVisible() is False
 
     dock.close()

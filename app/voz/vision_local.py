@@ -7,6 +7,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import logging
 import os
 import re
 import sys
@@ -116,6 +117,62 @@ def _asegurar_desktop_interactivo() -> None:
             user32.SetThreadDesktop(hdesk)
     except Exception:
         pass
+
+
+def obtener_dispositivos_monitores() -> list[dict[str, Any]]:
+    """Devuelve solo dispositivo y geometría, sin leer títulos de ventanas."""
+    if sys.platform != "win32":
+        return []
+    _asegurar_desktop_interactivo()
+
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class MONITORINFOEXW(ctypes.Structure):
+            _fields_ = [
+                ("cbSize", wintypes.DWORD),
+                ("rcMonitor", wintypes.RECT),
+                ("rcWork", wintypes.RECT),
+                ("dwFlags", wintypes.DWORD),
+                ("szDevice", wintypes.WCHAR * 32),
+            ]
+
+        monitores: list[dict[str, Any]] = []
+        user32 = ctypes.windll.user32
+
+        def _cb(h_monitor, _hdc, _rect, _data):
+            info = MONITORINFOEXW()
+            info.cbSize = ctypes.sizeof(MONITORINFOEXW)
+            if user32.GetMonitorInfoW(h_monitor, ctypes.byref(info)):
+                rect = info.rcMonitor
+                monitores.append(
+                    {
+                        "device": info.szDevice,
+                        "left": int(rect.left),
+                        "top": int(rect.top),
+                        "right": int(rect.right),
+                        "bottom": int(rect.bottom),
+                    }
+                )
+            return 1
+
+        callback = ctypes.WINFUNCTYPE(
+            ctypes.c_int,
+            wintypes.HMONITOR,
+            wintypes.HDC,
+            ctypes.POINTER(wintypes.RECT),
+            wintypes.LPARAM,
+        )(_cb)
+        if not user32.EnumDisplayMonitors(None, None, callback, 0):
+            return []
+        return sorted(monitores, key=lambda monitor: monitor["left"])
+    except Exception:
+        logging.getLogger(__name__).debug(
+            "No se pudo consultar la geometría de monitores en Windows",
+            exc_info=True,
+        )
+        return []
 
 
 def capturar_imagen(voz: dict[str, Any]):
