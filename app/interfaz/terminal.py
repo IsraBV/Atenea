@@ -15,9 +15,20 @@ from core.orchestrator import Orquestador
 
 def _resumen_confirmacion(accion: str, parametros: dict[str, Any]) -> str:
     if accion == "instalar_software":
+        alcance = str(parametros.get("alcance", "usuario") or "usuario")
+        destino = (
+            "alcance sistema; Windows puede solicitar confirmación UAC"
+            if alcance == "sistema"
+            else "alcance solo usuario"
+        )
+        componente = (
+            " con herramientas C++"
+            if parametros.get("componente") == "vc_tools"
+            else ""
+        )
         return (
             f"instalar {parametros['id_winget']} desde winget "
-            "(alcance solo usuario)"
+            f"({destino}{componente})"
         )
     if accion == "grabar_pantalla":
         verbo = "iniciar" if parametros.get("accion") == "iniciar" else "detener"

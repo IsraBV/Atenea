@@ -11,9 +11,11 @@ import os
 import re
 import tomllib
 import unicodedata
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from core.modo_confirmacion import esta_activo as _modo_desarrollador_activo
 from core.schemas import Nivel
@@ -26,6 +28,51 @@ except Exception:
 
 RAIZ = Path(__file__).resolve().parents[1]
 DIR_CONFIG = RAIZ / "config"
+_PROYECTO_AUTORIZADO_TEMPORAL: ContextVar[Path | None] = ContextVar(
+    "atenea_proyecto_autorizado_temporal", default=None
+)
+
+
+def proyecto_autorizado_actual() -> Path | None:
+    """Devuelve el alcance de carpeta aprobado solo para la tarea actual."""
+    return _PROYECTO_AUTORIZADO_TEMPORAL.get()
+
+
+def _ruta_dentro_de(ruta: Path, raiz: Path) -> bool:
+    try:
+        ruta.resolve().relative_to(raiz.resolve())
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+@contextmanager
+def autorizar_proyecto_temporalmente(ruta: str | Path) -> Iterator[Path]:
+    """Limita una tarea a una carpeta aprobada sin guardarla en configuración."""
+    candidata = Path(ruta).expanduser()
+    if not candidata.is_absolute() or ".." in candidata.parts or candidata.is_symlink():
+        raise PermissionDenied("la carpeta autorizada debe ser una ruta local absoluta")
+    raiz = candidata.resolve()
+    if not raiz.is_dir():
+        raise PermissionDenied(f"la carpeta autorizada no existe: {raiz}")
+    estado = Path(
+        os.environ.get(
+            "LOCALAPPDATA",
+            str(Path.home() / "AppData" / "Local"),
+        )
+    ) / "Atenea"
+    if (
+        _ruta_dentro_de(raiz, RAIZ)
+        or _ruta_dentro_de(RAIZ, raiz)
+        or _ruta_dentro_de(raiz, estado)
+        or _ruta_dentro_de(estado, raiz)
+    ):
+        raise PermissionDenied("el código y estado de Atenea no admiten acceso de proyecto")
+    token = _PROYECTO_AUTORIZADO_TEMPORAL.set(raiz)
+    try:
+        yield raiz
+    finally:
+        _PROYECTO_AUTORIZADO_TEMPORAL.reset(token)
 
 
 def _leer_spotify_client_id_guardado() -> str:
@@ -282,13 +329,23 @@ class Permisos:
         if ".." in ruta_obj.parts:
             raise PermissionDenied("la ruta contiene '..'")
 
-        if not self._carpetas:
+        alcance_temporal = proyecto_autorizado_actual()
+        if not self._carpetas and alcance_temporal is None:
             raise PermissionDenied("no hay carpetas autorizadas")
 
         if ruta_obj.is_absolute():
             candidato = ruta_obj.resolve()
         else:
-            candidato = (self._carpetas[0] / ruta_obj).resolve()
+            base = alcance_temporal or self._carpetas[0]
+            candidato = (base / ruta_obj).resolve()
+
+        if alcance_temporal is not None:
+            try:
+                candidato.relative_to(alcance_temporal)
+            except ValueError as exc:
+                raise PermissionDenied(
+                    f"la ruta sale de la carpeta autorizada para esta tarea: {alcance_temporal}"
+                ) from exc
 
         if escritura and self._es_ruta_protegida(candidato):
             raise PermissionDenied(
@@ -313,7 +370,7 @@ class Permisos:
     def validar_cwd_terminal(self, ruta: str = "") -> Path:
         """Carpeta de trabajo del terminal: nunca el código propio."""
         if not str(ruta).strip():
-            base = self.config.carpeta_salida or (
+            base = proyecto_autorizado_actual() or self.config.carpeta_salida or (
                 self._carpetas[0] if self._carpetas else Path.home()
             )
             return Path(base).resolve()
@@ -635,9 +692,16 @@ class Permisos:
             "investigar_programacion",
             "investigar_y_abrir",
             "research_and_open",
+            "gmail_buscar",
+            "gmail_leer",
+            "gmail_enviar",
         } and not self.config.internet_habilitado:
             raise PermissionDenied("internet esta deshabilitado en la configuracion")
-        elif accion == "instalar_software" and not self.config.instalar_software_habilitado:
+        elif (
+            accion == "instalar_software"
+            and not self.config.instalar_software_habilitado
+            and proyecto_autorizado_actual() is None
+        ):
             raise PermissionDenied("instalar software esta deshabilitado en la configuracion")
         elif accion == "ejecutar_terminal":
             if not self.config.terminal_habilitada:
@@ -677,12 +741,14 @@ class Permisos:
             "ejecutar_autorreparacion",
             "instalar_skill",
             "ejecutar_skill",
+            "instalar_software",
             "instalar_paquete",
             "aplicar_cambios_proyecto",
             "ejecutar_pruebas_proyecto",
             "revertir_cambios_proyecto",
             "guardar_aprendizaje_programacion",
             "verificar_aprendizaje_programacion",
+            "gmail_enviar",
         }:
             return True
         # Modo desarrollador (N3, con caducidad): no pide confirmación, pero

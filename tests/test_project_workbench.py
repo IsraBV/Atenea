@@ -10,7 +10,13 @@ from api.local_server import crear_app
 from core import progreso, project_workspace
 from core.audit_log import RegistroAuditoria
 from core.orchestrator import Orquestador
-from core.permissions import Config, Permisos
+from core.permissions import (
+    Config,
+    Permisos,
+    PermissionDenied,
+    autorizar_proyecto_temporalmente,
+    proyecto_autorizado_actual,
+)
 from core.schemas import ACCIONES, Nivel, Propuesta, validar
 from memory import programming_knowledge
 from skills import REGISTRO
@@ -168,6 +174,273 @@ def test_rechaza_rutas_fuera_de_proyecto_y_campos_de_ruta_absoluta():
     assert ACCIONES["ejecutar_pruebas_proyecto"] == Nivel.N3
 
 
+def test_autorizacion_temporal_limita_rutas_y_se_limpia_al_salir(tmp_path):
+    root = tmp_path / "solicitado"
+    root.mkdir()
+    otra = tmp_path / "otra"
+    otra.mkdir()
+    permisos = _permisos(tmp_path / "preautorizado")
+    (tmp_path / "preautorizado").mkdir()
+
+    with autorizar_proyecto_temporalmente(root):
+        assert proyecto_autorizado_actual() == root.resolve()
+        assert permisos.validar_ruta("src/main.py") == (root / "src" / "main.py").resolve()
+        with pytest.raises(PermissionDenied, match="sale de la carpeta"):
+            permisos.validar_ruta(otra / "secret.py")
+
+    assert proyecto_autorizado_actual() is None
+    with pytest.raises(PermissionDenied):
+        project_workspace.resolver_proyecto(permisos, str(root))
+
+
+def test_analisis_detecta_toolchain_rust_faltante_y_propone_paquetes(
+    tmp_path, monkeypatch
+):
+    root = tmp_path / "rust"
+    root.mkdir()
+    (root / "Cargo.toml").write_text("[package]\nname='demo'\n", encoding="utf-8")
+    monkeypatch.setattr(
+        project_workspace.shutil,
+        "which",
+        lambda nombre: "winget.exe" if nombre == "winget" else None,
+    )
+    monkeypatch.setattr(project_workspace, "_msvc_instalado", lambda: False)
+
+    resultado = project_workspace.diagnosticar_herramientas(root)
+
+    assert resultado["faltantes"] == [
+        "Rust / Cargo",
+        "Rust compiler",
+        "MSVC build tools",
+    ]
+    assert resultado["planes_instalacion"] == [
+        {
+            "accion": "instalar_software",
+            "id_winget": "Rustlang.Rustup",
+            "alcance": "usuario",
+        },
+        {
+            "accion": "instalar_software",
+            "id_winget": "Microsoft.VisualStudio.2022.BuildTools",
+            "alcance": "sistema",
+            "componente": "vc_tools",
+        },
+    ]
+
+
+def test_diagnostico_cpp_propone_build_tools_con_workload_y_uac(
+    tmp_path, monkeypatch
+):
+    root = tmp_path / "cpp"
+    root.mkdir()
+    (root / "main.cpp").write_text("int main() { return 0; }\n", encoding="utf-8")
+    (root / "CMakeLists.txt").write_text("project(demo)\n", encoding="utf-8")
+    monkeypatch.setattr(
+        project_workspace.shutil,
+        "which",
+        lambda nombre: "winget.exe" if nombre == "winget" else None,
+    )
+    monkeypatch.setattr(project_workspace, "_msvc_instalado", lambda: False)
+
+    resultado = project_workspace.diagnosticar_herramientas(root)
+
+    assert resultado["faltantes"] == ["CMake", "Compilador C/C++"]
+    assert resultado["planes_instalacion"] == [
+        {
+            "accion": "instalar_software",
+            "id_winget": "CMake.CMake",
+            "alcance": "usuario",
+        },
+        {
+            "accion": "instalar_software",
+            "id_winget": "Microsoft.VisualStudio.2022.BuildTools",
+            "alcance": "sistema",
+            "componente": "vc_tools",
+        },
+    ]
+
+
+def test_chat_solicita_acceso_temporal_y_denegacion_no_ejecuta_agente(
+    tmp_path, monkeypatch
+):
+    from core import permissions
+
+    proyecto = tmp_path / "proyecto-uno"
+    proyecto.mkdir()
+    denegado = tmp_path / "proyecto-dos"
+    denegado.mkdir()
+    autorizado = tmp_path / "preautorizado"
+    autorizado.mkdir()
+    permisos = _permisos(autorizado)
+    orquestador = Orquestador(
+        permisos=permisos,
+        auditoria=RegistroAuditoria(tmp_path / "audit.jsonl"),
+        cerebro=SimpleNamespace(),
+        origen="api",
+    )
+    client = TestClient(crear_app(
+        orquestador=orquestador,
+        token="project-permission-test",
+        dir_config=tmp_path / "api-config",
+    ))
+    llamadas = []
+
+    def agente(texto, **_kwargs):
+        llamadas.append((texto, permissions.proyecto_autorizado_actual()))
+        assert permissions.proyecto_autorizado_actual() == proyecto.resolve()
+        assert permisos.validar_ruta(proyecto / "main.py") == (
+            proyecto / "main.py"
+        ).resolve()
+        with pytest.raises(PermissionDenied):
+            permisos.validar_ruta(denegado / "secret.py")
+        progreso.registrar_actividad(
+            "archivo_leido",
+            "Leyó archivos del proyecto",
+            recurso=str(proyecto / "main.py"),
+        )
+        return {
+            "ok": True,
+            "estado": "completado",
+            "respuesta": "Revisé el proyecto.",
+            "pasos": [],
+        }
+
+    monkeypatch.setattr(orquestador, "ejecutar_agente", agente)
+    headers = {"X-Atenea-Token": "project-permission-test"}
+    inicio = client.post(
+        "/chat",
+        json={"texto": f"Analiza el código del proyecto en {proyecto}"},
+        headers=headers,
+    ).json()
+    assert inicio["decision"] == "pendiente_autorizacion_carpeta"
+    assert llamadas == []
+
+    aprobado = client.post(
+        "/chat",
+        json={"texto": "sí", "chat_id": inicio["chat_id"]},
+        headers=headers,
+    ).json()
+    assert aprobado["mensaje"] == "Revisé el proyecto."
+    assert len(llamadas) == 1
+    assert proyecto_autorizado_actual() is None
+    assert permisos.config.carpetas == [autorizado]
+
+    segundo = client.post(
+        "/chat",
+        json={"texto": f"Analiza el código del proyecto en {denegado}"},
+        headers=headers,
+    ).json()
+    assert segundo["decision"] == "pendiente_autorizacion_carpeta"
+    rechazo = client.post(
+        "/chat",
+        json={"texto": "no", "chat_id": segundo["chat_id"]},
+        headers=headers,
+    ).json()
+    assert rechazo["decision"] == "denegada"
+    assert len(llamadas) == 1
+    assert proyecto_autorizado_actual() is None
+
+
+def test_instalacion_aprobada_reanuda_tarea_con_alcance_temporal(
+    tmp_path, monkeypatch
+):
+    from core import permissions
+    from skills import screen_capture
+
+    proyecto = tmp_path / "proyecto"
+    proyecto.mkdir()
+    autorizado = tmp_path / "preautorizado"
+    autorizado.mkdir()
+    permisos = _permisos(autorizado, terminal=False)
+    orquestador = Orquestador(
+        permisos=permisos,
+        auditoria=RegistroAuditoria(tmp_path / "audit.jsonl"),
+        cerebro=SimpleNamespace(),
+        origen="api",
+    )
+    client = TestClient(crear_app(
+        orquestador=orquestador,
+        token="project-install-test",
+        dir_config=tmp_path / "api-config",
+    ))
+    llamadas = []
+
+    def agente(texto, **_kwargs):
+        llamadas.append((texto, permissions.proyecto_autorizado_actual()))
+        if len(llamadas) == 1:
+            return {
+                "ok": False,
+                "estado": "pendiente_confirmacion",
+                "propuesta": Propuesta(
+                    accion="instalar_software",
+                    parametros={
+                        "id_winget": "Git.Git",
+                        "alcance": "sistema",
+                    },
+                ),
+                "nivel": 3,
+                "pasos": [],
+                "plan": [
+                    "Instalar Git con alcance de sistema",
+                    "Continuar con el análisis del proyecto",
+                ],
+            }
+        assert permissions.proyecto_autorizado_actual() == proyecto.resolve()
+        progreso.registrar_actividad(
+            "archivo_leido",
+            "Verificó el proyecto después de instalar",
+            recurso=str(proyecto / "main.py"),
+        )
+        return {
+            "ok": True,
+            "estado": "completado",
+            "respuesta": "La herramienta quedó instalada y continué con el proyecto.",
+            "pasos": [],
+        }
+
+    monkeypatch.setattr(orquestador, "ejecutar_agente", agente)
+    monkeypatch.setattr(screen_capture.shutil, "which", lambda _nombre: "winget.exe")
+    ejecutar_instalador = SimpleNamespace(returncode=0, stdout="", stderr="")
+    llamadas_instalador = []
+
+    def run_instalador(argv, **kwargs):
+        llamadas_instalador.append((argv, kwargs))
+        return ejecutar_instalador
+
+    monkeypatch.setattr(screen_capture.subprocess, "run", run_instalador)
+    headers = {"X-Atenea-Token": "project-install-test"}
+    inicio = client.post(
+        "/chat",
+        json={"texto": f"Analiza y ejecuta el proyecto en {proyecto}"},
+        headers=headers,
+    ).json()
+    assert inicio["decision"] == "pendiente_autorizacion_carpeta"
+
+    plan = client.post(
+        "/chat",
+        json={"texto": "sí", "chat_id": inicio["chat_id"]},
+        headers=headers,
+    ).json()
+    assert plan["decision"] == "pendiente_confirmacion"
+    assert "Git.Git" in plan["mensaje"]
+    assert "alcance sistema" in plan["mensaje"]
+    assert "Pasos previstos:" in plan["mensaje"]
+    assert "Instalar Git con alcance de sistema" in plan["mensaje"]
+    assert "Continuar con el análisis del proyecto" in plan["mensaje"]
+    assert llamadas_instalador == []
+
+    resultado = client.post(
+        "/chat",
+        json={"texto": "sí", "chat_id": inicio["chat_id"]},
+        headers=headers,
+    ).json()
+    assert "continué con el proyecto" in resultado["mensaje"]
+    assert len(llamadas) == 2
+    assert all(alcance == proyecto.resolve() for _, alcance in llamadas)
+    assert llamadas_instalador[0][0][-2:] == ["--scope", "machine"]
+    assert proyecto_autorizado_actual() is None
+
+
 def test_ejecucion_de_pruebas_es_sin_shell_y_con_terminal_habilitado(
     tmp_path, monkeypatch
 ):
@@ -197,6 +470,13 @@ def test_ejecucion_de_pruebas_es_sin_shell_y_con_terminal_habilitado(
     )
     assert sin_terminal["status"] == "error"
     assert len(llamadas) == 1
+    with autorizar_proyecto_temporalmente(root):
+        temporal = ejecutar_pruebas_proyecto(
+            {"carpeta": str(root), "runner": "pytest"},
+            _permisos(root, terminal=False),
+        )
+    assert temporal["status"] == "ok"
+    assert len(llamadas) == 2
 
 
 def test_aprendizaje_se_reutiliza_solo_tras_dos_fuentes_y_prueba_exitosa(

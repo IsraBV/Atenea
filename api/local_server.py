@@ -20,6 +20,7 @@ import time
 import unicodedata
 import uuid
 import webbrowser
+from contextlib import nullcontext
 from html import escape
 from pathlib import Path
 from typing import Annotated, Any
@@ -42,7 +43,13 @@ from core import config_panel, evidencia_visual, progreso, visual_grounding
 from core.ack import acuse_para
 from core.adjuntos_chat import MAX_ADJUNTO_CHAT_BYTES, generar_informe_estatico
 from core.orchestrator import AccionInexistente, Orquestador, ParametrosInvalidos
-from core.permissions import DIR_CONFIG, PermissionDenied, cargar_config
+from core.permissions import (
+    DIR_CONFIG,
+    PermissionDenied,
+    autorizar_proyecto_temporalmente,
+    cargar_config,
+)
+from skills import gmail as gmail_skill
 from skills import spotify as spotify_skill
 from skills.memory import memoria_actual
 
@@ -175,9 +182,19 @@ def _es_confirmacion_pendiente(texto: str) -> bool:
     return frase in {
         "si",
         "confirmo",
+        "te confirmo",
+        "si confirmo",
+        "si te confirmo",
+        "confirmado",
+        "autorizo",
+        "te autorizo",
+        "si autorizo",
+        "de acuerdo",
         "adelante",
+        "si adelante",
         "hazlo",
         "dale",
+        "si dale",
         "claro",
         "ok",
         "vale",
@@ -373,6 +390,15 @@ def historial_dentro_del_contexto(
     except Exception:
         logger.warning("No se pudo comprimir el historial para el contexto", exc_info=True)
         return historial, False
+
+
+def _preview_gmail_enviar(parametros: dict[str, Any]) -> str:
+    return (
+        f"Voy a enviar un correo a: {parametros.get('destinatario', '')}\n"
+        f"Asunto: {parametros.get('asunto', '')}\n\n"
+        f"Cuerpo:\n{parametros.get('cuerpo', '')}\n\n"
+        "¿Confirmas el envío?"
+    )
 
 
 def crear_app(
@@ -671,11 +697,14 @@ def crear_app(
                 "recibidas": 0,
                 "creado": time.time(),
             }
+            mensaje_pendiente = resultado.mensaje
+            if propuesta.accion == "gmail_enviar":
+                mensaje_pendiente = _preview_gmail_enviar(propuesta.parametros or {})
             return {
                 "ok": False,
                 "decision": "pendiente_confirmacion",
                 "id": pendiente_id,
-                "mensaje": resultado.mensaje,
+                "mensaje": mensaje_pendiente,
                 "accion": resultado.accion,
                 "nivel": resultado.nivel,
                 "confirmaciones_requeridas": requeridas,
@@ -811,6 +840,7 @@ def crear_app(
         """Estado vigente del orbe (color, habla, posición y tamaño flotante)."""
         from core import estado_orbe
 
+        estado_orbe.avanzar_deriva_orbe()
         est = estado_orbe.estado_para_panel()
         hablando = False
         try:
@@ -1614,22 +1644,31 @@ def crear_app(
 
     def _resolver_chat(peticion: PeticionTexto) -> dict[str, Any]:
         cid = str(peticion.chat_id or "").strip()
-        if not cid and ultimo_chat_activo[0]:
-            cid = str(ultimo_chat_activo[0]).strip()
+        pid = str(peticion.proyecto_id or "").strip() or None
 
-        chat_obj = chats.obtener_chat(cid) if cid else None
-        if chat_obj is None:
-            pid = str(peticion.proyecto_id or "").strip() or None
-            existentes = chats.listar_chats(proyecto_id=pid)
-            if existentes:
-                chat_obj = existentes[0]
-                ultimo_chat_activo[0] = chat_obj["id"]
-            else:
-                titulo = (str(peticion.texto or "").strip()[:60] or "Nuevo chat")
-                chat_obj = chats.crear_chat(proyecto_id=pid, titulo=titulo)
-                ultimo_chat_activo[0] = chat_obj["id"]
-        else:
+        # Si el usuario escribió en la app sin ningún chat abierto (chat_id vacío
+        # y no viene de voz/overlay), crear SIEMPRE un chat nuevo en vez de
+        # reabrir un chat viejo o de otro proyecto.
+        if not cid and not peticion.origen_voz:
+            titulo = (str(peticion.texto or "").strip()[:60] or "Nuevo chat")
+            chat_obj = chats.crear_chat(proyecto_id=pid, titulo=titulo)
             ultimo_chat_activo[0] = chat_obj["id"]
+        else:
+            if not cid and ultimo_chat_activo[0]:
+                cid = str(ultimo_chat_activo[0]).strip()
+
+            chat_obj = chats.obtener_chat(cid) if cid else None
+            if chat_obj is None:
+                existentes = chats.listar_chats(proyecto_id=pid) if peticion.origen_voz else []
+                if existentes:
+                    chat_obj = existentes[0]
+                    ultimo_chat_activo[0] = chat_obj["id"]
+                else:
+                    titulo = (str(peticion.texto or "").strip()[:60] or "Nuevo chat")
+                    chat_obj = chats.crear_chat(proyecto_id=pid, titulo=titulo)
+                    ultimo_chat_activo[0] = chat_obj["id"]
+            else:
+                ultimo_chat_activo[0] = chat_obj["id"]
 
         # Modo proyecto: si el proyecto aún no tiene carpeta, se toma de la
         # ruta que el usuario indicó al crear el primer chat.
@@ -1641,6 +1680,26 @@ def crear_app(
                 if detectada:
                     chats.actualizar_carpeta_proyecto(pid_chat, detectada)
         return chat_obj
+
+    def _raiz_tarea_proyecto(texto: str, proyecto: dict[str, Any] | None) -> Path | None:
+        from core import intencion_agente, project_workspace
+
+        ruta = intencion_agente.ruta_proyecto(texto) or str(
+            (proyecto or {}).get("carpeta") or ""
+        )
+        if not ruta:
+            carpetas = getattr(orch.permisos.config, "carpetas", []) or []
+            ruta = str(carpetas[0]) if carpetas else ""
+        return project_workspace.resolver_raiz_solicitada(ruta) if ruta else None
+
+    def _proyecto_autorizado_permanentemente(raiz: Path) -> bool:
+        from core import project_workspace
+
+        try:
+            project_workspace.resolver_proyecto(orch.permisos, str(raiz))
+        except PermissionDenied:
+            return False
+        return True
 
     @app.get("/auditoria", dependencies=dependencia)
     def leer_auditoria(limite: int = 100) -> dict[str, Any]:
@@ -1744,6 +1803,8 @@ def crear_app(
         ok = chats.borrar_chat(chat_id)
         if not ok:
             raise HTTPException(status_code=404, detail="chat no encontrado")
+        if ultimo_chat_activo[0] == chat_id:
+            ultimo_chat_activo[0] = None
         return {"ok": True, "chat_id": chat_id}
 
     @app.delete("/chats/{chat_id}/mensajes/{mensaje_id}", dependencies=dependencia)
@@ -2112,7 +2173,13 @@ def crear_app(
             if pid and pid not in _audio_diferido:
                 progreso.finalizar(pid)
 
-    def _chat_interno(peticion: PeticionTexto, pid: str | None) -> dict[str, Any]:
+    def _chat_interno(
+        peticion: PeticionTexto,
+        pid: str | None,
+        *,
+        carpeta_autorizada_temporalmente: Path | None = None,
+        mensaje_usuario_reanudado: str = "",
+    ) -> dict[str, Any]:
         """Chat con el cerebro propio: N0 responde, N1+ espera confirmacion."""
         if peticion.origen_voz:
             ultimo_evento_voz[0] = time.time()
@@ -2339,7 +2406,7 @@ def crear_app(
         # listo" sin ejecutar nada.
         seguimiento_agente = intencion_agente.es_confirmacion_de_agente(
             texto, ultimo_asistente
-        )
+        ) or intencion_agente.es_seguimiento_modificacion_app(texto, historial)
         texto_normalizado = "".join(
             c for c in unicodedata.normalize("NFD", texto.strip().lower())
             if not unicodedata.combining(c)
@@ -2372,6 +2439,106 @@ def crear_app(
         cancela_pendiente = bool(
             re.match(r"^\s*(?:no|cancela(?:lo)?|mejor\s+no|dejalo|detenlo)\b", texto_normalizado)
         )
+        permiso_carpeta_meta = ultimo_asistente_meta.get("autorizacion_carpeta")
+        permiso_carpeta_id = (
+            str(permiso_carpeta_meta.get("id") or "")
+            if isinstance(permiso_carpeta_meta, dict)
+            and permiso_carpeta_meta.get("chat_id") == chat_id
+            else ""
+        )
+        permiso_carpeta_pendiente = pendientes.get(permiso_carpeta_id)
+        if not (
+            permiso_carpeta_pendiente
+            and permiso_carpeta_pendiente.get("origen") == "autorizacion_carpeta"
+            and permiso_carpeta_pendiente.get("chat_id") == chat_id
+        ):
+            permiso_carpeta_pendiente = None
+
+        if permiso_carpeta_pendiente and (confirma_pendiente or cancela_pendiente):
+            registro_carpeta = permiso_carpeta_pendiente
+            mensaje_usuario_permiso = chats.agregar_mensaje(
+                chat_id, "user", texto, meta={"texto_usuario": texto}
+            )
+            msg_u_permiso_id = (
+                str(mensaje_usuario_permiso.get("id") or "")
+                if isinstance(mensaje_usuario_permiso, dict)
+                else ""
+            )
+            from core import snapshots
+
+            snapshots.fijar_mensaje_activo(msg_u_permiso_id)
+            caducada = (
+                time.time() - float(registro_carpeta.get("creado", time.time()))
+                > 900
+            )
+            if caducada:
+                pendientes.pop(permiso_carpeta_id, None)
+                decision_permiso = "expirada"
+                mensaje_permiso = (
+                    "La solicitud de acceso expiró; no abrí ni leí esa carpeta. "
+                    "Pídeme que inicie la tarea de nuevo si todavía quieres hacerlo."
+                )
+            elif cancela_pendiente and not confirma_pendiente:
+                pendientes.pop(permiso_carpeta_id, None)
+                decision_permiso = "denegada"
+                mensaje_permiso = (
+                    "Entendido, no daré acceso a esa carpeta ni ejecutaré la tarea."
+                )
+                orch.auditar(
+                    accion="autorizar_carpeta_proyecto",
+                    parametros={"carpeta": registro_carpeta.get("carpeta", "")},
+                    nivel=1,
+                    decision="denegada_usuario",
+                    resultado="no se concedió acceso temporal",
+                )
+            else:
+                pendientes.pop(permiso_carpeta_id, None)
+                raiz_autorizada = Path(registro_carpeta["carpeta"]).resolve()
+                peticion_original = registro_carpeta["peticion"].model_copy(
+                    update={"chat_id": chat_id, "progreso_id": pid}
+                )
+                orch.auditar(
+                    accion="autorizar_carpeta_proyecto",
+                    parametros={"carpeta": str(raiz_autorizada)},
+                    nivel=1,
+                    decision="aceptada_usuario",
+                    resultado="acceso temporal limitado a una tarea",
+                )
+                return _chat_interno(
+                    peticion_original,
+                    pid,
+                    carpeta_autorizada_temporalmente=raiz_autorizada,
+                    mensaje_usuario_reanudado=msg_u_permiso_id,
+                )
+
+            mensaje_permiso = str(mensaje_permiso)
+            m_permiso = chats.agregar_mensaje(
+                chat_id,
+                "assistant",
+                mensaje_permiso,
+                meta={
+                    "decision": decision_permiso,
+                    "pasos": progreso.obtener_pasos(pid),
+                },
+            )
+            return {
+                "ok": decision_permiso == "aceptada",
+                "decision": decision_permiso,
+                "mensaje": mensaje_permiso,
+                "chat_id": chat_id,
+                "mensaje_id": str(m_permiso.get("id") or ""),
+                "user_mensaje_id": msg_u_permiso_id,
+            }
+        elif permiso_carpeta_pendiente:
+            pendientes.pop(permiso_carpeta_id, None)
+            orch.auditar(
+                accion="autorizar_carpeta_proyecto",
+                parametros={"carpeta": permiso_carpeta_pendiente.get("carpeta", "")},
+                nivel=1,
+                decision="solicitud_reemplazada",
+                resultado="la nueva petición reemplazó la solicitud de acceso pendiente",
+            )
+
         pregunta_propuesta = bool(
             re.search(
                 r"\b(?:que|cual)\b.{0,80}\b(?:propuesta|comando|accion)\b",
@@ -2421,14 +2588,65 @@ def crear_app(
                 decision_pendiente = "pendiente_confirmacion"
             else:
                 pendientes.pop(ident, None)
+                continuacion_instalacion: tuple[PeticionTexto, Path] | None = None
                 try:
-                    resultado_pendiente = orch.ejecutar_propuesta(
-                        registro.get("datos") or {},
-                        confirmador=lambda *_: "si",
-                        origen_voz=bool(peticion.origen_voz),
+                    alcance_pendiente = (
+                        autorizar_proyecto_temporalmente(
+                            registro["carpeta_autorizada_temporalmente"]
+                        )
+                        if registro.get("carpeta_autorizada_temporalmente")
+                        else nullcontext()
                     )
+                    with alcance_pendiente:
+                        resultado_pendiente = orch.ejecutar_propuesta(
+                            registro.get("datos") or {},
+                            confirmador=lambda *_: "si",
+                            origen_voz=bool(peticion.origen_voz),
+                        )
                     mensaje_pendiente = resultado_pendiente.mensaje
                     decision_pendiente = resultado_pendiente.decision
+                    accion_instalada = str(
+                        (registro.get("datos") or {}).get("accion") or ""
+                    )
+                    resultado_instalacion = str(
+                        getattr(resultado_pendiente, "mensaje", "") or ""
+                    )
+                    instalacion_completada = bool(
+                        resultado_pendiente.ok
+                        and (
+                            accion_instalada == "instalar_software"
+                            or (
+                                accion_instalada == "instalar_paquete"
+                                and "codigo 0" in resultado_instalacion.lower()
+                            )
+                        )
+                    )
+                    peticion_original = registro.get("peticion_original")
+                    carpeta_tarea = str(
+                        registro.get("carpeta_autorizada_temporalmente") or ""
+                    )
+                    if (
+                        instalacion_completada
+                        and isinstance(peticion_original, PeticionTexto)
+                        and carpeta_tarea
+                    ):
+                        texto_continuacion = (
+                            f"{peticion_original.texto}\n\n"
+                            "[Continuación autorizada: la instalación propuesta "
+                            f"terminó correctamente ({resultado_instalacion}). "
+                            "Continúa con la tarea original y comprueba el resultado.]"
+                        )
+                        peticion_continuacion = peticion_original.model_copy(
+                            update={
+                                "texto": texto_continuacion,
+                                "chat_id": chat_id,
+                                "progreso_id": pid,
+                            }
+                        )
+                        continuacion_instalacion = (
+                            peticion_continuacion,
+                            Path(carpeta_tarea),
+                        )
                 except Exception as exc:
                     logger.exception("No se pudo ejecutar la acción confirmada del agente")
                     mensaje_pendiente = (
@@ -2436,6 +2654,16 @@ def crear_app(
                         f"{str(exc)[:240]}). No afirmaré que se completó."
                     )
                     decision_pendiente = "error"
+                if continuacion_instalacion is not None:
+                    peticion_continuacion, carpeta_continuacion = (
+                        continuacion_instalacion
+                    )
+                    return _chat_interno(
+                        peticion_continuacion,
+                        pid,
+                        carpeta_autorizada_temporalmente=carpeta_continuacion,
+                        mensaje_usuario_reanudado=msg_u_pendiente_id,
+                    )
             mensaje_pendiente = str(mensaje_pendiente or "La acción terminó sin mensaje.")
             m_pendiente = chats.agregar_mensaje(
                 chat_id,
@@ -2676,12 +2904,118 @@ def crear_app(
             meta_u["texto_usuario"] = peticion.texto_usuario
         elif texto:
             meta_u["texto_usuario"] = texto
-        m_u = chats.agregar_mensaje(chat_id, "user", texto or ("[imagen]" if imagenes else ""), meta=meta_u)
-        msg_u_id = str(m_u.get("id") or "") if isinstance(m_u, dict) else ""
+        if mensaje_usuario_reanudado:
+            msg_u_id = mensaje_usuario_reanudado
+        else:
+            m_u = chats.agregar_mensaje(
+                chat_id,
+                "user",
+                texto or ("[imagen]" if imagenes else ""),
+                meta=meta_u,
+            )
+            msg_u_id = str(m_u.get("id") or "") if isinstance(m_u, dict) else ""
         from core import snapshots
         snapshots.fijar_mensaje_activo(msg_u_id)
         if chat_obj.get("titulo") in {"Nuevo chat", "", None} and texto:
             chats.tocar_chat(chat_id, titulo=texto[:60])
+
+        if usar_agente and intencion_agente.es_tarea_proyecto(texto):
+            try:
+                raiz_tarea = _raiz_tarea_proyecto(texto, proyecto)
+            except (OSError, ValueError, PermissionDenied) as exc:
+                respuesta_ruta = (
+                    "No puedo iniciar esa tarea porque no pude validar la carpeta "
+                    f"solicitada ({type(exc).__name__}: {str(exc)[:240]}). "
+                    "No abrí ni modifiqué archivos."
+                )
+                m_ruta = chats.agregar_mensaje(
+                    chat_id,
+                    "assistant",
+                    respuesta_ruta,
+                    meta={"decision": "ruta_proyecto_rechazada"},
+                )
+                return {
+                    "ok": False,
+                    "decision": "ruta_proyecto_rechazada",
+                    "mensaje": respuesta_ruta,
+                    "chat_id": chat_id,
+                    "mensaje_id": str(m_ruta.get("id") or ""),
+                    "user_mensaje_id": msg_u_id,
+                }
+
+            if carpeta_autorizada_temporalmente is not None:
+                raiz_temporal = Path(carpeta_autorizada_temporalmente).resolve()
+                if raiz_tarea is not None and os.path.normcase(
+                    str(raiz_tarea)
+                ) != os.path.normcase(str(raiz_temporal)):
+                    respuesta_ruta = (
+                        "La carpeta solicitada no coincide con la autorización "
+                        "temporal de esta tarea. No accedí a archivos."
+                    )
+                    m_ruta = chats.agregar_mensaje(
+                        chat_id,
+                        "assistant",
+                        respuesta_ruta,
+                        meta={"decision": "alcance_temporal_no_coincide"},
+                    )
+                    return {
+                        "ok": False,
+                        "decision": "alcance_temporal_no_coincide",
+                        "mensaje": respuesta_ruta,
+                        "chat_id": chat_id,
+                        "mensaje_id": str(m_ruta.get("id") or ""),
+                        "user_mensaje_id": msg_u_id,
+                    }
+                raiz_tarea = raiz_temporal
+
+            if raiz_tarea is not None and not _proyecto_autorizado_permanentemente(
+                raiz_tarea
+            ) and carpeta_autorizada_temporalmente is None:
+                permiso_id = uuid.uuid4().hex
+                pendientes[permiso_id] = {
+                    "origen": "autorizacion_carpeta",
+                    "chat_id": chat_id,
+                    "carpeta": str(raiz_tarea),
+                    "peticion": peticion.model_copy(deep=True),
+                    "creado": time.time(),
+                }
+                respuesta_permiso = (
+                    "Para esta tarea necesito permiso temporal para acceder a:\n"
+                    f"`{raiz_tarea}`\n"
+                    "El permiso se limita a esta carpeta y a esta tarea; no se "
+                    "guardará en la lista de carpetas autorizadas. Los cambios y "
+                    "las pruebas seguirán pidiendo tu confirmación por separado. "
+                    "¿Autorizas el acceso? Responde «sí» o «no»."
+                )
+                m_permiso = chats.agregar_mensaje(
+                    chat_id,
+                    "assistant",
+                    respuesta_permiso,
+                    meta={
+                        "decision": "pendiente_autorizacion_carpeta",
+                        "autorizacion_carpeta": {
+                            "id": permiso_id,
+                            "chat_id": chat_id,
+                        },
+                    },
+                )
+                orch.auditar(
+                    accion="autorizar_carpeta_proyecto",
+                    parametros={"carpeta": str(raiz_tarea)},
+                    nivel=1,
+                    decision="pendiente_confirmacion_usuario",
+                    resultado="no se concedió acceso antes de la confirmación",
+                )
+                return {
+                    "ok": True,
+                    "decision": "pendiente_autorizacion_carpeta",
+                    "mensaje": respuesta_permiso,
+                    "chat_id": chat_id,
+                    "mensaje_id": str(m_permiso.get("id") or ""),
+                    "user_mensaje_id": msg_u_id,
+                }
+            if carpeta_autorizada_temporalmente is None:
+                carpeta_autorizada_temporalmente = raiz_tarea
 
         pendiente_para_consultar = pendiente_agente
         if not pendiente_para_consultar and pendiente_chat:
@@ -3346,22 +3680,32 @@ def crear_app(
                             if archivos_rep:
                                 respuesta += " El overlay se reinició con el cambio."
                         else:
-                            res_ag = orch.ejecutar_agente(
-                                texto,
-                                historial=hist_filtrado,
-                                imagenes=imagenes,
-                                archivos=[
-                                    str(f.get("nombre", ""))
-                                    for f in peticion.archivos_info
-                                    if isinstance(f, dict) and f.get("nombre")
-                                ],
-                                max_pasos=4,
-                                origen_voz=bool(peticion.origen_voz),
-                                seguimiento_agente=seguimiento_agente,
-                                en_progreso=lambda etapa, estado, detalle: progreso.registrar_paso(
-                                    pid, etapa, estado, detalle
-                                ),
+                            alcance = (
+                                autorizar_proyecto_temporalmente(
+                                    carpeta_autorizada_temporalmente
+                                )
+                                if carpeta_autorizada_temporalmente is not None
+                                else nullcontext()
                             )
+                            with alcance:
+                                from core import perfiles_qwen as _pq_ag
+
+                                res_ag = orch.ejecutar_agente(
+                                    texto,
+                                    historial=hist_filtrado,
+                                    imagenes=imagenes,
+                                    archivos=[
+                                        str(f.get("nombre", ""))
+                                        for f in peticion.archivos_info
+                                        if isinstance(f, dict) and f.get("nombre")
+                                    ],
+                                    max_pasos=8 if _pq_ag.es_razonamiento_maximo() else 4,
+                                    origen_voz=bool(peticion.origen_voz),
+                                    seguimiento_agente=seguimiento_agente,
+                                    en_progreso=lambda etapa, estado, detalle: progreso.registrar_paso(
+                                        pid, etapa, estado, detalle
+                                    ),
+                                )
                             datos_agente = res_ag
                             for paso_ag in (res_ag.get("pasos") or []):
                                 if pid and isinstance(paso_ag, dict):
@@ -3393,16 +3737,24 @@ def crear_app(
                                     try:
                                         from core import project_workspace
 
-                                        raiz_ag = project_workspace.resolver_proyecto(
-                                            orch.permisos,
-                                            str(params_ag.get("carpeta") or ""),
-                                            escritura=True,
-                                        )
-                                        diff_ag, precondiciones_ag = (
-                                            project_workspace.preparar_revision(
-                                                raiz_ag, cambios_ag
+                                        alcance_revision = (
+                                            autorizar_proyecto_temporalmente(
+                                                carpeta_autorizada_temporalmente
                                             )
+                                            if carpeta_autorizada_temporalmente is not None
+                                            else nullcontext()
                                         )
+                                        with alcance_revision:
+                                            raiz_ag = project_workspace.resolver_proyecto(
+                                                orch.permisos,
+                                                str(params_ag.get("carpeta") or ""),
+                                                escritura=True,
+                                            )
+                                            diff_ag, precondiciones_ag = (
+                                                project_workspace.preparar_revision(
+                                                    raiz_ag, cambios_ag
+                                                )
+                                            )
                                         for cambio, precondicion in zip(
                                             cambios_ag, precondiciones_ag
                                         ):
@@ -3451,6 +3803,47 @@ def crear_app(
                                             f"no pude validar la propuesta ({error_revision}). "
                                             "No ejecuté nada."
                                         )
+                                elif nombre_ag == "instalar_software":
+                                    alcance_instalacion = str(
+                                        params_ag.get("alcance") or "usuario"
+                                    )
+                                    pasos_plan = [
+                                        str(paso).strip()[:240]
+                                        for paso in (res_ag.get("plan") or [])
+                                        if str(paso).strip()
+                                    ][:6]
+                                    detalle_plan = (
+                                        "\nPasos previstos:\n- "
+                                        + "\n- ".join(pasos_plan)
+                                        if pasos_plan
+                                        else ""
+                                    )
+                                    detalle_alcance = (
+                                        "sistema; Windows puede solicitar una confirmación UAC"
+                                        if alcance_instalacion == "sistema"
+                                        else "solo usuario"
+                                    )
+                                    componente = (
+                                        " con el componente de herramientas C++"
+                                        if params_ag.get("componente") == "vc_tools"
+                                        else ""
+                                    )
+                                    respuesta = (
+                                        "Plan de instalación: instalar el ID exacto "
+                                        f"`{params_ag.get('id_winget', '')}` desde winget, "
+                                        f"en alcance {detalle_alcance}{componente}. "
+                                        f"{detalle_plan}\n"
+                                        "No instalé nada todavía. Responde «sí» para "
+                                        "autorizarlo o «no» para cancelarlo."
+                                    )
+                                elif nombre_ag == "instalar_paquete":
+                                    respuesta = (
+                                        "Plan de instalación: instalar el paquete "
+                                        f"`{params_ag.get('paquete', '')}` con "
+                                        f"`{params_ag.get('gestor', 'pip')}`. "
+                                        "No instalé nada todavía. Responde «sí» para "
+                                        "autorizarlo o «no» para cancelarlo."
+                                    )
                                 else:
                                     respuesta = (
                                         "Tengo una propuesta que necesita tu permiso explícito "
@@ -3474,6 +3867,20 @@ def crear_app(
                                         "origen": "agente",
                                         "chat_id": chat_id,
                                         "creado": time.time(),
+                                        "carpeta_autorizada_temporalmente": (
+                                            str(carpeta_autorizada_temporalmente)
+                                            if carpeta_autorizada_temporalmente is not None
+                                            else ""
+                                        ),
+                                        "peticion_original": (
+                                            peticion.model_copy(deep=True)
+                                            if (
+                                                carpeta_autorizada_temporalmente is not None
+                                                and nombre_ag
+                                                in {"instalar_software", "instalar_paquete"}
+                                            )
+                                            else None
+                                        ),
                                     }
                                     if resumen_propuesta:
                                         pendientes[pendiente_id].update({
@@ -3836,6 +4243,8 @@ def crear_app(
             elif propuesta.accion == "spotify_reproducir":
                 c = str((propuesta.parametros or {}).get("cancion", "") or (propuesta.parametros or {}).get("playlist", ""))
                 msg_conf = f"Voy a reproducir {c} en Spotify. ¿Confirmas?" if c else "Voy a reproducir música en Spotify. ¿Confirmas?"
+            elif propuesta.accion == "gmail_enviar":
+                msg_conf = _preview_gmail_enviar(propuesta.parametros or {})
             elif propuesta.accion in {"investigar_y_abrir", "research_and_open"}:
                 q = str((propuesta.parametros or {}).get("query", "el tema"))
                 msg_conf = f"Voy a investigar {q} y abrir las pestañas en el navegador. ¿Confirmas?"
@@ -4191,6 +4600,7 @@ def crear_app(
                 "client_id_configurado": bool(config.spotify_client_id),
                 **spotify_skill.estado(config.spotify_client_id),
             },
+            "gmail": gmail_skill.estado(),
             "voz": voz_estado,
             "sistema": config_panel.leer_sistema(base_config),
             "cerebro": config_panel.leer_llm(base_config),
@@ -5101,6 +5511,76 @@ def crear_app(
                 "nivel": int(nivel),
             }
         return orch.ejecutar_propuesta(propuesta).to_dict()
+
+    def _comprobar_gmail_habilitado() -> None:
+        config = cargar_config(base_config)
+        if not config.internet_habilitado:
+            raise HTTPException(status_code=423, detail="internet esta deshabilitado")
+
+    @app.post("/gmail/autorizar", dependencies=dependencia)
+    def gmail_autorizar() -> dict[str, Any]:
+        _comprobar_gmail_habilitado()
+        try:
+            url = gmail_skill.url_autorizacion()
+        except gmail_skill.ErrorGmail as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        try:
+            abierto = bool(webbrowser.open(url))
+        except (OSError, webbrowser.Error) as exc:
+            logger.warning("No se pudo abrir el navegador para autorizar Gmail: %s", exc)
+            abierto = False
+        return {"url": url, "abierto": abierto}
+
+    @app.post("/gmail/desvincular", dependencies=dependencia)
+    def gmail_desvincular() -> dict[str, bool]:
+        try:
+            eliminado = gmail_skill.desvincular()
+        except gmail_skill.ErrorGmail as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        return {"ok": True, "eliminado": eliminado}
+
+    @app.get("/gmail/callback", response_class=HTMLResponse, include_in_schema=False)
+    def gmail_retorno(code: str = "", state: str = "", error: str = "") -> HTMLResponse:
+        ok = False
+        mensaje = "No se pudo autorizar Gmail."
+        try:
+            _comprobar_gmail_habilitado()
+            if error:
+                raise gmail_skill.ErrorGmail("La autorización de Gmail fue cancelada.")
+            mensaje = gmail_skill.intercambiar_codigo(code, state)
+            ok = True
+            orch.auditar(
+                accion="_gmail_autorizacion",
+                parametros={"origen": "callback"},
+                nivel=1,
+                decision="aceptada",
+                resultado="Gmail autorizado",
+            )
+        except (gmail_skill.ErrorGmail, HTTPException) as exc:
+            mensaje = str(exc.detail) if isinstance(exc, HTTPException) else str(exc)
+        color = "#61d6a3" if ok else "#ff7d94"
+        titulo = "Gmail conectado" if ok else "No se pudo conectar Gmail"
+        detalle = (
+            "Ya puedes cerrar esta pestaña y volver a Atenea."
+            if ok
+            else "Vuelve a Atenea, revisa la configuración e intenta de nuevo."
+        )
+        seguro_mensaje = escape(mensaje, quote=True)
+        js_ok = "true" if ok else "false"
+        html = (
+            "<!doctype html><html lang='es'><head><meta charset='utf-8'>"
+            "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+            "<title>Atenea - Gmail</title></head>"
+            "<body style='background:#0d0b14;color:#ece7f5;font-family:Segoe UI,sans-serif;max-width:560px;margin:60px auto;padding:20px'>"
+            f"<h2 style='color:{color};margin-top:0'>{titulo}</h2>"
+            f"<p>{seguro_mensaje}</p>"
+            f"<p style='color:#a99fc0'>{detalle}</p>"
+            "<script>"
+            f"try{{localStorage.setItem('atenea_gmail_auth', JSON.stringify({{ts:Date.now(),ok:{js_ok}}}));}}catch(e){{}}"
+            "</script>"
+            "</body></html>"
+        )
+        return HTMLResponse(html)
 
     @app.post("/servidor/salir", dependencies=dependencia)
     def salir_servidor(request: Request) -> dict[str, str]:

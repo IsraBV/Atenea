@@ -11,6 +11,14 @@
 # Paquetes aprobados para instalación. Añadir solo software esencial.
 # Si la lista está vacía, la instalación se rechaza por falta de autorización.
 #
+"CMake.CMake" = "winget"
+"GoLang.Go" = "winget"
+"Git.Git" = "winget"
+"Microsoft.DotNet.SDK.8" = "winget"
+"Microsoft.VisualStudio.2022.BuildTools" = "winget"
+"OpenJS.NodeJS.LTS" = "winget"
+"Python.Python.3.12" = "winget"
+"Rustlang.Rustup" = "winget"
 # Ejemplos actuales del dataset H3/H6 (mantener sincronizado con generator.py):
 # "Git.Git" = "winget"
 # "Python.Python.3.12" = "winget"

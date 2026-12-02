@@ -7,7 +7,13 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from app.interfaz.terminal import _resumen_confirmacion
-from core.permissions import RAIZ, Config, Permisos, PermissionDenied
+from core.permissions import (
+    RAIZ,
+    Config,
+    Permisos,
+    PermissionDenied,
+    autorizar_proyecto_temporalmente,
+)
 from core.schemas import Nivel, nivel_de
 from skills import screen_capture
 
@@ -42,7 +48,8 @@ def _lista_blanca(tmp_path, monkeypatch):
     carpeta_config = tmp_path / "config"
     carpeta_config.mkdir()
     (carpeta_config / "allowed_winget.toml").write_text(
-        '[winget]\n"Git.Git" = "winget"\n"Python.Python.3.12" = "winget"\n',
+        '[winget]\n"Git.Git" = "winget"\n"Python.Python.3.12" = "winget"\n'
+        '"Microsoft.VisualStudio.2022.BuildTools" = "winget"\n',
         encoding="utf-8",
     )
     monkeypatch.setattr(screen_capture, "DIR_CONFIG", carpeta_config)
@@ -388,6 +395,57 @@ class TestInstalarSoftware:
             resultado = screen_capture.instalar_software(parametros, permisos)
         assert "Python.Python.3.12" in resultado and "winget" in resultado
 
+    def test_instalar_en_alcance_sistema_muestra_uac(self, permisos, _lista_blanca):
+        parametros = SimpleNamespace(id_winget="Git.Git", alcance="sistema")
+        mock_run = MagicMock(return_value=MagicMock(returncode=0, stdout="", stderr=""))
+        with (
+            patch.object(subprocess, "run", mock_run),
+            patch.object(screen_capture.shutil, "which", return_value="winget.exe"),
+        ):
+            resultado = screen_capture.instalar_software(parametros, permisos)
+        assert "alcance de sistema" in resultado
+        assert "UAC" in resultado
+        assert mock_run.call_args.args[0][-2:] == ["--scope", "machine"]
+
+    def test_vs_build_tools_solo_instala_componente_cpp_fijo(
+        self, permisos, _lista_blanca
+    ):
+        parametros = SimpleNamespace(
+            id_winget="Microsoft.VisualStudio.2022.BuildTools",
+            alcance="sistema",
+            componente="vc_tools",
+        )
+        mock_run = MagicMock(return_value=MagicMock(returncode=0, stdout="", stderr=""))
+        with (
+            patch.object(subprocess, "run", mock_run),
+            patch.object(screen_capture.shutil, "which", return_value="winget.exe"),
+        ):
+            resultado = screen_capture.instalar_software(parametros, permisos)
+        argumentos = mock_run.call_args.args[0]
+        assert argumentos[-2:] == [
+            "--override",
+            "--wait --quiet --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended",
+        ]
+        assert mock_run.call_args.kwargs["timeout"] == 1800
+        assert "herramientas C++" in resultado
+
+    def test_instalacion_temporal_no_habilita_fuera_de_la_tarea(
+        self, carpeta_autorizada, _lista_blanca, monkeypatch
+    ):
+        permisos = Permisos(
+            Config(carpetas=[carpeta_autorizada], instalar_software_habilitado=False)
+        )
+        parametros = SimpleNamespace(id_winget="Git.Git")
+        mock_run = MagicMock(return_value=MagicMock(returncode=0, stdout="", stderr=""))
+        monkeypatch.setattr(screen_capture.shutil, "which", lambda _nombre: "winget.exe")
+        monkeypatch.setattr(subprocess, "run", mock_run)
+
+        with pytest.raises(PermissionDenied, match="deshabilitado"):
+            screen_capture.instalar_software(parametros, permisos)
+        with autorizar_proyecto_temporalmente(carpeta_autorizada):
+            screen_capture.instalar_software(parametros, permisos)
+        assert mock_run.call_count == 1
+
     def test_instalar_falla_sin_whitelist(self, permisos, tmp_path, monkeypatch):
         parametros = SimpleNamespace(id_winget="Git.Git")
         monkeypatch.setattr(screen_capture, "DIR_CONFIG", tmp_path / "inexistente")
@@ -460,3 +518,25 @@ class TestPermisosH7:
             "instalar_software", {"id_winget": "Git.Git"}
         )
         assert resumen == "instalar Git.Git desde winget (alcance solo usuario)"
+
+    def test_instalacion_siempre_exige_confirmacion_incluso_en_modo_desarrollador(
+        self, monkeypatch
+    ):
+        permisos = Permisos(Config(modo_estricto=False))
+        monkeypatch.setattr(
+            "core.permissions._modo_desarrollador_activo", lambda: True
+        )
+        assert permisos.exige_confirmacion(Nivel.N3, "instalar_software")
+
+    def test_confirmacion_sistema_advierte_de_uac(self):
+        resumen = _resumen_confirmacion(
+            "instalar_software",
+            {
+                "id_winget": "Microsoft.VisualStudio.2022.BuildTools",
+                "alcance": "sistema",
+                "componente": "vc_tools",
+            },
+        )
+        assert "alcance sistema" in resumen
+        assert "UAC" in resumen
+        assert "herramientas C++" in resumen

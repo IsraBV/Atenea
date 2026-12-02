@@ -50,6 +50,9 @@ from skills.files import (
     listar_archivos,
     sobrescribir_archivo,
 )
+from skills.gmail import buscar_correos as gmail_buscar
+from skills.gmail import enviar_correo as gmail_enviar
+from skills.gmail import leer_correo as gmail_leer
 from skills.game_mode import modo_juego
 from skills.hardware import apagar, control_luz, esp32_comando, suspender, wol
 from skills.ingenieria_inversa import analizar_ingenieria_inversa
@@ -122,6 +125,8 @@ REGISTRO: dict[str, Skill] = {
     "research_and_open": investigar_y_abrir,
     "guardar_nota": guardar_nota,
     "save_note": guardar_nota,
+    "gmail_buscar": gmail_buscar,
+    "gmail_leer": gmail_leer,
     "abrir_pestanas": abrir_pestanas_skill,
     "open_tabs": abrir_pestanas_skill,
     "navegar_navegador": navegar_navegador,
@@ -144,6 +149,7 @@ REGISTRO: dict[str, Skill] = {
     "instalar_skill": instalar_skill,
     "ejecutar_skill": ejecutar_skill,
     # N3
+    "gmail_enviar": gmail_enviar,
     "eliminar_archivo": eliminar_archivo,
     "sobrescribir_archivo": sobrescribir_archivo,
     "apagar": apagar,

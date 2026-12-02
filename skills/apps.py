@@ -170,7 +170,7 @@ def sanitizar_texto_salida(texto: str) -> str:
         return ""
     # Retirar etiquetas de control interno: [emocion: alegre], [orbe: ...], [orbe_pos: ...]
     t_limpio = re.sub(
-        r"\[(?:emocion|orbe(?:_(?:pos|mover|tamano|esfera))?):\s*[^\]]+\]",
+        r"\[(?:emocion|orbe(?:_(?:pos|mover|tamano|esfera|deriva))?):\s*[^\]]+\]",
         "",
         texto,
         flags=re.IGNORECASE,

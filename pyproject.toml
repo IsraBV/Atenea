@@ -10,7 +10,7 @@ markers = [
   "h8: pruebas de personalidad y conversación",
   "h9: pruebas del clasificador Transformer de intenciones",
   "h10: pruebas de deteccion de juego/stream del modo gaming",
-  "interfaz: panel web local, multimedia y Spotify opt-in",
+  "interfaz: panel local, multimedia, Spotify y Gmail opt-in",
 ]
 
 [tool.ruff]

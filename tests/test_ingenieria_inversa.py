@@ -16,6 +16,7 @@ from pydantic import ValidationError
 
 from brain.rules import CerebroReglas
 from core.schemas import ParamAnalizarIngenieriaInversa, validar
+from core.tool_registry import listar_herramientas_disponibles
 from skills.ingenieria_inversa import (
     _bdecode,
     analizar_binario,
@@ -114,6 +115,18 @@ def test_schema_analizar_ingenieria_inversa_valido():
     assert isinstance(param, ParamAnalizarIngenieriaInversa)
     assert param.accion == "analizar_binario"
     assert param.escanear_defender is True
+
+
+def test_catalogo_expone_acciones_validas_de_ingenieria_inversa():
+    herramienta = next(
+        h
+        for h in listar_herramientas_disponibles(incluir_skills_dinamicas=False)
+        if h["nombre"] == "analizar_ingenieria_inversa"
+    )
+
+    assert "'analizar_binario'" in herramienta["parametros"]
+    assert "'desensamblar_binario'" in herramienta["parametros"]
+    assert "accion='analizar_binario'" in herramienta["descripcion"]
 
 
 def test_schema_estado_motor_sin_objetivo():

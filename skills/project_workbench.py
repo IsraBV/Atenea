@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from core import project_workspace
-from core.permissions import PermissionDenied
+from core.permissions import PermissionDenied, proyecto_autorizado_actual
 
 
 def _get(params: Any, key: str, default: Any = None) -> Any:
@@ -51,7 +51,10 @@ def aplicar_cambios_proyecto(parametros: Any = None, permisos: Any = None) -> di
 
 
 def ejecutar_pruebas_proyecto(parametros: Any = None, permisos: Any = None) -> dict[str, Any]:
-    if permisos is None or not bool(getattr(permisos.config, "terminal_habilitada", False)):
+    if permisos is None or (
+        not bool(getattr(permisos.config, "terminal_habilitada", False))
+        and proyecto_autorizado_actual() is None
+    ):
         return {
             "status": "error",
             "error": "la ejecución de pruebas requiere permisos de terminal habilitados",

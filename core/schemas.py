@@ -72,6 +72,9 @@ ACCIONES: dict[str, Nivel] = {
     "desambiguar": Nivel.N0,
     "mcp_listar_herramientas": Nivel.N0,
     "mcp_ejecutar_herramienta": Nivel.N2,
+    "gmail_buscar": Nivel.N1,
+    "gmail_leer": Nivel.N1,
+    "gmail_enviar": Nivel.N3,
     "eliminar_archivo": Nivel.N3,
     "sobrescribir_archivo": Nivel.N3,
     "suspender": Nivel.N3,
@@ -340,6 +343,8 @@ class ParamEnergia(_Parametros):
 
 class ParamInstalarSoftware(_Parametros):
     id_winget: str = Field(min_length=1)
+    alcance: Literal["usuario", "sistema"] = "usuario"
+    componente: Literal["", "vc_tools"] = ""
 
 
 class ParamEjecutarTerminal(_Parametros):
@@ -437,6 +442,57 @@ class ParamInvestigarYAbrir(_Parametros):
 class ParamGuardarNota(_Parametros):
     titulo: str = Field(min_length=1, max_length=200)
     contenido: str = Field(min_length=1, max_length=5000)
+
+
+class ParamGmailBuscar(_Parametros):
+    consulta: str = Field(default="", max_length=500)
+    max_resultados: int = Field(default=10, ge=1, le=10)
+
+    @field_validator("consulta")
+    @classmethod
+    def _validar_consulta_gmail(cls, valor: str) -> str:
+        consulta = str(valor or "").strip()
+        if any(ord(caracter) < 32 for caracter in consulta):
+            raise ValueError("La búsqueda de Gmail contiene caracteres no permitidos.")
+        return consulta
+
+
+class ParamGmailLeer(_Parametros):
+    mensaje_id: str = Field(min_length=1, max_length=256, pattern=r"^[A-Za-z0-9_-]+$")
+
+
+class ParamGmailEnviar(_Parametros):
+    destinatario: str = Field(min_length=3, max_length=254)
+    asunto: str = Field(min_length=1, max_length=200)
+    cuerpo: str = Field(min_length=1, max_length=8000)
+
+    @field_validator("destinatario")
+    @classmethod
+    def _validar_destinatario_gmail(cls, valor: str) -> str:
+        destinatario = str(valor or "").strip()
+        if not re.fullmatch(
+            r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*@"
+            r"(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}",
+            destinatario,
+        ):
+            raise ValueError("Indica una sola dirección de correo válida.")
+        return destinatario
+
+    @field_validator("asunto")
+    @classmethod
+    def _validar_asunto_gmail(cls, valor: str) -> str:
+        asunto = str(valor or "").strip()
+        if any(caracter in asunto for caracter in "\r\n"):
+            raise ValueError("El asunto no puede contener saltos de línea.")
+        return asunto
+
+    @field_validator("cuerpo")
+    @classmethod
+    def _validar_cuerpo_gmail(cls, valor: str) -> str:
+        cuerpo = str(valor or "")
+        if not cuerpo.strip():
+            raise ValueError("El cuerpo del correo no puede estar vacío.")
+        return cuerpo
 
 
 class ParamAbrirPestanas(_Parametros):
@@ -771,6 +827,9 @@ MODELOS: dict[str, type[_Parametros]] = {
     "research_and_open": ParamInvestigarYAbrir,
     "guardar_nota": ParamGuardarNota,
     "save_note": ParamGuardarNota,
+    "gmail_buscar": ParamGmailBuscar,
+    "gmail_leer": ParamGmailLeer,
+    "gmail_enviar": ParamGmailEnviar,
     "abrir_pestanas": ParamAbrirPestanas,
     "open_tabs": ParamAbrirPestanas,
     "navegar_navegador": ParamNavegarNavegador,

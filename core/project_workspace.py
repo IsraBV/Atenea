@@ -2,12 +2,10 @@
 from __future__ import annotations
 
 import ast
-from datetime import UTC, datetime
 import difflib
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import sqlite3
@@ -16,10 +14,13 @@ import sys
 import tempfile
 import time
 import uuid
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from core.descubrimiento import EXTENSIONES_CODIGO
-from core.permissions import PermissionDenied
+from core.permissions import RAIZ as RAIZ_ATENEA
+from core.permissions import PermissionDenied, proyecto_autorizado_actual
 
 _BASE_DATOS = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Atenea"
 RUTA_INDICE = _BASE_DATOS / "project_workspace.db"
@@ -120,6 +121,41 @@ def _dentro_de(ruta: Path, raiz: Path) -> bool:
         return False
 
 
+def resolver_raiz_solicitada(ruta: str | Path) -> Path:
+    """Canonicaliza una carpeta local solicitada sin concederle acceso."""
+    texto = str(ruta or "").strip()
+    if not texto or texto.startswith(("\\\\", "//")):
+        raise PermissionDenied("indica una ruta local absoluta del proyecto")
+    candidata = Path(texto).expanduser()
+    if not candidata.is_absolute() or ".." in candidata.parts:
+        raise PermissionDenied("la carpeta del proyecto debe ser una ruta absoluta local")
+    if candidata.is_symlink():
+        raise PermissionDenied("no se autorizan enlaces simbólicos como carpeta de proyecto")
+    destino = candidata.resolve()
+    if not destino.exists():
+        raise PermissionDenied(f"la ruta del proyecto no existe: {destino}")
+    raiz = destino if destino.is_dir() else destino.parent
+    if not raiz.is_dir():
+        raise PermissionDenied(f"la carpeta del proyecto no existe: {raiz}")
+
+    estado = Path(
+        os.environ.get(
+            "LOCALAPPDATA",
+            str(Path.home() / "AppData" / "Local"),
+        )
+    ) / "Atenea"
+    if (
+        _dentro_de(raiz, RAIZ_ATENEA)
+        or _dentro_de(RAIZ_ATENEA, raiz)
+        or _dentro_de(raiz, estado)
+        or _dentro_de(estado, raiz)
+    ):
+        raise PermissionDenied(
+            "el código y estado de Atenea solo se modifican mediante Modo Seguro"
+        )
+    return raiz.resolve()
+
+
 def resolver_proyecto(
     permisos: Any,
     ruta: str | Path = "",
@@ -129,16 +165,21 @@ def resolver_proyecto(
     """Resuelve un proyecto bajo una de las carpetas autorizadas."""
     if permisos is None:
         raise PermissionDenied("se requieren permisos para acceder al proyecto")
-    autorizadas = [
-        Path(permisos.validar_ruta(c)).resolve()
-        for c in (getattr(permisos.config, "carpetas", []) or [])
-    ]
+    alcance_temporal = proyecto_autorizado_actual()
+    autorizadas = (
+        [alcance_temporal]
+        if alcance_temporal is not None
+        else [
+            Path(permisos.validar_ruta(c)).resolve()
+            for c in (getattr(permisos.config, "carpetas", []) or [])
+        ]
+    )
     if not autorizadas:
         raise PermissionDenied("no hay carpetas autorizadas")
     destino = (
         Path(permisos.validar_ruta(ruta, escritura=escritura)).resolve()
         if str(ruta or "").strip()
-        else autorizadas[0]
+        else alcance_temporal or autorizadas[0]
     )
     raiz = destino if destino.is_dir() else destino.parent
     if not raiz.is_dir():
@@ -250,6 +291,171 @@ def _detectar_runners(root: Path) -> list[str]:
     if any(root.glob("*.sln")) or any(root.glob("*.csproj")):
         runners.append("dotnet_test")
     return runners
+
+
+def _msvc_instalado() -> bool:
+    if shutil.which("cl"):
+        return True
+    if os.name != "nt":
+        return False
+    vswhere = (
+        Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"))
+        / "Microsoft Visual Studio"
+        / "Installer"
+        / "vswhere.exe"
+    )
+    if not vswhere.is_file():
+        return False
+    resultado = subprocess.run(
+        [
+            str(vswhere),
+            "-latest",
+            "-products",
+            "*",
+            "-requires",
+            "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+            "-property",
+            "installationPath",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        shell=False,
+        check=False,
+    )
+    return resultado.returncode == 0 and bool(resultado.stdout.strip())
+
+
+def diagnosticar_herramientas(root: str | Path) -> dict[str, Any]:
+    """Compara los manifiestos del proyecto con las herramientas del sistema."""
+    base = Path(root).resolve()
+    if not base.is_dir():
+        raise ValueError(f"no existe el directorio del proyecto: {base}")
+
+    herramientas: list[dict[str, Any]] = []
+    winget_disponible = shutil.which("winget") is not None
+    extensiones: set[str] = set()
+    nombres_archivo: set[str] = set()
+    for actual, directorios, nombres in os.walk(base, followlinks=False):
+        directorios[:] = [
+            d for d in directorios
+            if d.lower() not in _IGNORAR_DIRS and not (Path(actual) / d).is_symlink()
+        ]
+        for nombre in nombres:
+            nombres_archivo.add(nombre.lower())
+            extensiones.add(Path(nombre).suffix.lower())
+
+    def comprobar(
+        nombre: str,
+        comando: str,
+        instalador: str = "",
+        alcance: str = "usuario",
+        componente: str = "",
+    ) -> None:
+        disponible = shutil.which(comando) is not None
+        if nombre == "Python":
+            disponible = Path(sys.executable).is_file()
+        item: dict[str, Any] = {
+            "nombre": nombre,
+            "comando": comando,
+            "disponible": disponible,
+        }
+        if not disponible:
+            if instalador and winget_disponible:
+                item["plan_instalacion"] = {
+                    "accion": "instalar_software",
+                    "id_winget": instalador,
+                    "alcance": alcance,
+                    **({"componente": componente} if componente else {}),
+                }
+            else:
+                item["plan_instalacion"] = {
+                    "accion": "manual",
+                    "motivo": (
+                        "winget no está disponible"
+                        if instalador
+                        else "sin instalador seguro configurado"
+                    ),
+                }
+        herramientas.append(item)
+
+    if ".py" in extensiones or {"pyproject.toml", "requirements.txt"} & nombres_archivo:
+        comprobar("Python", "python")
+    if "cargo.toml" in nombres_archivo:
+        comprobar("Rust / Cargo", "cargo", "Rustlang.Rustup")
+        comprobar("Rust compiler", "rustc", "Rustlang.Rustup")
+        if os.name == "nt":
+            tiene_msvc = _msvc_instalado()
+            herramienta_msvc: dict[str, Any] = {
+                "nombre": "MSVC build tools",
+                "comando": "link.exe / cl.exe",
+                "disponible": tiene_msvc,
+            }
+            if not tiene_msvc:
+                herramienta_msvc["plan_instalacion"] = (
+                    {
+                        "accion": "instalar_software",
+                        "id_winget": "Microsoft.VisualStudio.2022.BuildTools",
+                        "alcance": "sistema",
+                        "componente": "vc_tools",
+                    }
+                    if winget_disponible
+                    else {
+                        "accion": "manual",
+                        "motivo": "winget no está disponible",
+                    }
+                )
+            herramientas.append(herramienta_msvc)
+    if "package.json" in nombres_archivo:
+        comprobar("Node.js", "node", "OpenJS.NodeJS.LTS")
+        comprobar("npm", "npm", "OpenJS.NodeJS.LTS")
+    if "go.mod" in nombres_archivo:
+        comprobar("Go", "go", "GoLang.Go", "sistema")
+    if any(nombre.endswith((".sln", ".csproj")) for nombre in nombres_archivo):
+        comprobar(".NET SDK", "dotnet", "Microsoft.DotNet.SDK.8")
+    if "cmakelists.txt" in nombres_archivo:
+        comprobar("CMake", "cmake", "CMake.CMake")
+    extensiones_cpp = {".c", ".cc", ".cpp", ".cxx", ".vcxproj"}
+    tiene_cpp = bool(extensiones & extensiones_cpp)
+    if tiene_cpp:
+        compilador = any(
+            shutil.which(nombre) for nombre in ("cl", "gcc", "clang")
+        ) or _msvc_instalado()
+        item = {
+            "nombre": "Compilador C/C++",
+            "comando": "cl / gcc / clang",
+            "disponible": compilador,
+        }
+        if not compilador:
+            item["plan_instalacion"] = {
+                "accion": "instalar_software",
+                "id_winget": "Microsoft.VisualStudio.2022.BuildTools",
+                "alcance": "sistema",
+                "componente": "vc_tools",
+            }
+        herramientas.append(item)
+
+    planes: list[dict[str, Any]] = []
+    planes_vistos: set[tuple[str, str, str]] = set()
+    for herramienta in herramientas:
+        plan = herramienta.get("plan_instalacion")
+        if not isinstance(plan, dict) or plan.get("accion") != "instalar_software":
+            continue
+        clave = (
+            str(plan.get("id_winget") or ""),
+            str(plan.get("alcance") or ""),
+            str(plan.get("componente") or ""),
+        )
+        if clave not in planes_vistos:
+            planes_vistos.add(clave)
+            planes.append(plan)
+
+    return {
+        "requeridas": herramientas,
+        "faltantes": [h["nombre"] for h in herramientas if not h["disponible"]],
+        "planes_instalacion": planes,
+        "winget_disponible": winget_disponible,
+    }
 
 
 def indexar_proyecto(root: str | Path, *, forzar: bool = False) -> dict[str, Any]:
@@ -365,6 +571,7 @@ def indexar_proyecto(root: str | Path, *, forzar: bool = False) -> dict[str, Any
             "bytes": total_bytes,
             "lenguajes": dict(sorted(lenguajes.items(), key=lambda p: (-p[1], p[0]))),
             "runners_pruebas": runners,
+            "diagnostico_herramientas": diagnosticar_herramientas(base),
             "indexados_o_actualizados": indexados,
             "reutilizados": reutilizados,
             "eliminados_del_indice": len(obsoletos),

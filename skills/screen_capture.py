@@ -21,7 +21,12 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from core.permissions import DIR_CONFIG, RAIZ, PermissionDenied
+from core.permissions import (
+    DIR_CONFIG,
+    RAIZ,
+    PermissionDenied,
+    proyecto_autorizado_actual,
+)
 
 
 def _buscar_ffmpeg() -> str | None:
@@ -506,6 +511,44 @@ def _grabar_con_obs(parametros: Any, permisos: Any) -> str:
     raise ValueError(f"Accion de grabacion desconocida: {parametros.accion}")
 
 
+def _refrescar_path_instalado(id_winget: str) -> None:
+    local = Path(
+        os.environ.get(
+            "LOCALAPPDATA",
+            str(Path.home() / "AppData" / "Local"),
+        )
+    )
+    programas = Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
+    rutas = {
+        "Rustlang.Rustup": [Path.home() / ".cargo" / "bin"],
+        "OpenJS.NodeJS.LTS": [
+            local / "Programs" / "nodejs",
+            programas / "nodejs",
+        ],
+        "GoLang.Go": [programas / "Go" / "bin"],
+        "CMake.CMake": [programas / "CMake" / "bin"],
+        "Microsoft.DotNet.SDK.8": [
+            programas / "dotnet",
+            local / "Microsoft" / "dotnet",
+        ],
+        "Python.Python.3.12": [
+            local / "Programs" / "Python" / "Python312",
+            local / "Programs" / "Python" / "Python312" / "Scripts",
+        ],
+    }.get(id_winget, [])
+    existentes = [
+        str(ruta)
+        for ruta in rutas
+        if ruta.is_dir()
+        and os.path.normcase(str(ruta))
+        not in {os.path.normcase(p) for p in os.environ.get("PATH", "").split(os.pathsep)}
+    ]
+    if existentes:
+        os.environ["PATH"] = os.pathsep.join(
+            [*existentes, os.environ.get("PATH", "")]
+        )
+
+
 def _detener_obs_de_emergencia() -> str | None:
     """Detiene la grabacion de OBS iniciada por Atenea, sin bloquear mucho."""
     global _obs_conexion, _obs_iniciado_por_atenea
@@ -655,8 +698,11 @@ atexit.register(_detener_al_salir)
 
 
 def instalar_software(parametros: Any, permisos: Any) -> str:
-    """Instala solo IDs autorizados, en alcance de usuario y sin shell."""
-    if not permisos.config.instalar_software_habilitado:
+    """Instala un ID aprobado de winget sin shell; machine puede activar UAC."""
+    if (
+        not permisos.config.instalar_software_habilitado
+        and proyecto_autorizado_actual() is None
+    ):
         raise PermissionDenied(
             "instalar software está deshabilitado en la configuración"
         )
@@ -689,27 +735,57 @@ def instalar_software(parametros: Any, permisos: Any) -> str:
             f"Origen no permitido para {id_winget}: {origen}. Sólo 'winget'."
         )
 
+    alcance = str(getattr(parametros, "alcance", "usuario") or "usuario")
+    if alcance not in {"usuario", "sistema"}:
+        raise PermissionDenied("el alcance de instalación debe ser usuario o sistema")
+    componente = str(getattr(parametros, "componente", "") or "")
+    if componente not in {"", "vc_tools"}:
+        raise PermissionDenied("componente de instalación no permitido")
+    id_build_tools = "Microsoft.VisualStudio.2022.BuildTools"
+    if componente == "vc_tools" and (
+        id_winget != id_build_tools or alcance != "sistema"
+    ):
+        raise PermissionDenied(
+            "el componente C++ solo se admite para VS Build Tools en alcance de sistema"
+        )
+    if id_winget == id_build_tools and componente != "vc_tools":
+        raise PermissionDenied(
+            "VS Build Tools requiere el componente C++ aprobado explícitamente"
+        )
+
     ejecutable = shutil.which("winget")
     if ejecutable is None:
         raise FileNotFoundError(
             "winget no está disponible; instala Microsoft App Installer"
         )
 
+    argumentos = [
+        ejecutable,
+        "install",
+        "--id",
+        id_winget,
+        "--exact",
+        "--source",
+        origen,
+        "--accept-source-agreements",
+        "--accept-package-agreements",
+        "--silent",
+        "--scope",
+        "machine" if alcance == "sistema" else "user",
+    ]
+    timeout = 300
+    if componente == "vc_tools":
+        argumentos.extend([
+            "--override",
+            "--wait --quiet --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended",
+        ])
+        timeout = 1800
+
     resultado = subprocess.run(
-        [
-            ejecutable,
-            "install",
-            "--id",
-            id_winget,
-            "--exact",
-            "--source",
-            origen,
-            "--scope",
-            "user",
-        ],
+        argumentos,
         capture_output=True,
         text=True,
-        timeout=300,
+        timeout=timeout,
         shell=False,  # nosec B603 - id y origen validados por lista blanca, sin shell
         check=False,
     )
@@ -717,4 +793,10 @@ def instalar_software(parametros: Any, permisos: Any) -> str:
         detalle = (resultado.stderr or resultado.stdout)[-500:]
         raise RuntimeError(f"Error al instalar {id_winget}: {detalle}")
 
-    return f"Software instalado: {id_winget} desde origen '{origen}' en alcance de usuario."
+    _refrescar_path_instalado(id_winget)
+    detalle_alcance = "sistema (puede requerir confirmación de Windows/UAC)" if alcance == "sistema" else "usuario"
+    detalle_componente = " con herramientas C++" if componente == "vc_tools" else ""
+    return (
+        f"Software instalado: {id_winget} desde origen '{origen}' en "
+        f"alcance de {detalle_alcance}{detalle_componente}."
+    )
