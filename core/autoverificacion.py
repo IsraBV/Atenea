@@ -118,11 +118,32 @@ def _texto(datos: Any) -> str:
     if isinstance(datos, str):
         return datos
     if isinstance(datos, dict):
-        for clave in ("mensaje", "error", "detalle", "razon"):
+        for clave in ("mensaje", "resumen_atenea", "resumen", "informe", "error", "detalle", "razon"):
             valor = datos.get(clave)
             if isinstance(valor, str) and valor.strip():
                 return valor
+        return resumir_datos_legible(datos)
+    if isinstance(datos, (list, tuple)):
+        return f"Obtuve {len(datos)} resultado(s)." if datos else ""
     return str(datos or "")
+
+
+def resumir_datos_legible(datos: dict[str, Any]) -> str:
+    """Resume un resultado estructurado en una frase humana (nunca un dict crudo)."""
+    ruta = str(datos.get("ruta_relativa") or datos.get("ruta") or datos.get("archivo") or "").strip()
+    if ruta and ("contenido" in datos or "total_lineas" in datos):
+        ini, fin = datos.get("inicio"), datos.get("fin")
+        rango = f" (líneas {ini}–{fin})" if ini and fin else ""
+        coinc = datos.get("coincidencias")
+        extra = f"; {len(coinc)} coincidencia(s)" if isinstance(coinc, list) and coinc else ""
+        return f"Revisé el código de `{ruta}`{rango}{extra}."
+    resultados = datos.get("resultados") or datos.get("archivos") or datos.get("items")
+    if isinstance(resultados, list):
+        return f"Encontré {len(resultados)} resultado(s)." if resultados else "No encontré resultados."
+    estado = str(datos.get("status") or datos.get("estado") or "").strip()
+    if estado and estado.lower() not in {"ok", "completado"}:
+        return f"Operación terminada con estado: {estado}."
+    return "Operación completada."
 
 
 def _parece_ruta(valor: str) -> bool:

@@ -487,6 +487,30 @@ class Orquestador:
         decision: str,
         resultado: str,
     ) -> dict[str, Any]:
+        if accion in {"gmail_buscar", "gmail_leer", "gmail_enviar"}:
+            datos = dict(parametros or {})
+            if accion == "gmail_buscar":
+                consulta = str(datos.get("consulta") or "")
+                parametros = {
+                    "consulta": "[redactada]",
+                    "longitud_consulta": len(consulta),
+                    "max_resultados": datos.get("max_resultados", 10),
+                }
+            elif accion == "gmail_leer":
+                parametros = {"mensaje_id": "[redactado]"}
+            else:
+                destinatario = str(datos.get("destinatario") or "")
+                local, separador, dominio = destinatario.partition("@")
+                parametros = {
+                    "destinatario": (
+                        f"{local[:1]}***@{dominio}" if separador else "[redactado]"
+                    ),
+                    "asunto": "[redactado]",
+                    "longitud_asunto": len(str(datos.get("asunto") or "")),
+                    "cuerpo": "[redactado]",
+                    "longitud_cuerpo": len(str(datos.get("cuerpo") or "")),
+                }
+            resultado = "Detalles de Gmail omitidos por privacidad."
         return self.auditoria.registrar(
             origen=self.origen,
             accion=accion,
@@ -1349,15 +1373,18 @@ class Orquestador:
             return None
 
         terminos = intencion_agente.terminos_busqueda(texto)
-        if intencion_agente.es_modificacion_app(texto):
+        encontrado = Orquestador._bloque_visible(ruta, terminos)
+        if not encontrado and intencion_agente.es_modificacion_app(texto):
             plausibles = [
                 candidata
                 for candidata in Orquestador._rutas_descubiertas(texto, limite=4)
                 if Orquestador._coincide_contexto(candidata, texto)
             ]
-            if plausibles:
-                ruta = plausibles[0]
-        encontrado = Orquestador._bloque_visible(ruta, terminos)
+            for cand in plausibles:
+                encontrado = Orquestador._bloque_visible(cand, terminos)
+                if encontrado:
+                    ruta = cand
+                    break
         if not encontrado:
             return None
         bloque, termino_usado = encontrado
@@ -1375,6 +1402,8 @@ class Orquestador:
         if intencion_agente.es_modificacion_app(texto):
             for candidata in Orquestador._rutas_descubiertas(texto, limite=4):
                 if candidata == ruta or len(cambios) >= 3:
+                    continue
+                if not candidata.startswith("app/"):
                     continue
                 if not Orquestador._coincide_contexto(candidata, texto):
                     continue
@@ -1524,6 +1553,62 @@ class Orquestador:
             for observacion in (observaciones_iniciales or [])[-4:]
             if isinstance(observacion, dict)
         ]
+        # Pre-búsqueda local instantánea (<20 ms) para pedidos de edición de la app:
+        # ahorra 2-3 llamadas lentas al LLM entregándole el fragmento exacto en el Paso 1.
+        if (
+            not observaciones
+            and self.ejecutor is _ejecutor_por_defecto
+            and intencion_agente.es_modificacion_app(texto)
+        ):
+            try:
+                from core import autoreparacion
+
+                literales: list[str] = []
+                # 1. Textos entre comillas o IPs explícitas
+                for m_lit in re.findall(r'["«“]([^"»”]{2,40})["»”]', texto):
+                    literales.append(m_lit.strip())
+                for m_ip in re.findall(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", texto):
+                    literales.append(m_ip)
+                # 2. Pistas frecuentes de UI mencionadas en lenguaje natural
+                low_t = texto.lower()
+                if "local" in low_t and ("numero" in low_t or "número" in low_t or "127" in low_t or "ip" in low_t):
+                    literales.append("Local ·")
+                    literales.append("127.0.0.1")
+                if "chat vac" in low_t or "primer mensaje" in low_t:
+                    literales.append("Chat vacío")
+
+                mejor_leido: dict[str, Any] | None = None
+                for lit in dict.fromkeys(literales):
+                    busq = autoreparacion.buscar_en_codigo_app(lit, max_resultados=12)
+                    resultados = busq.get("archivos") if isinstance(busq, dict) else None
+                    if not isinstance(resultados, list) or not resultados:
+                        continue
+                    # Priorizar archivos de UI (app/ui/*.py)
+                    elegido = next(
+                        (r for r in resultados if str(r.get("ruta_relativa") or "").startswith("app/ui/")),
+                        resultados[0],
+                    )
+                    ruta_el = str(elegido.get("ruta_relativa") or "")
+                    linea_el = int(elegido.get("mejor_linea") or 1)
+                    if ruta_el:
+                        mejor_leido = autoreparacion.leer_codigo_app(
+                            ruta_el,
+                            inicio=max(1, linea_el - 15),
+                            fin=linea_el + 25,
+                        )
+                        break
+                if mejor_leido and mejor_leido.get("contenido"):
+                    observaciones.append({
+                        "paso": 0,
+                        "accion": "leer_codigo_app",
+                        "ok": True,
+                        "decision": "aceptada",
+                        "mensaje": f"Pre-búsqueda local instantánea: {mejor_leido.get('ruta_relativa')}",
+                        "datos": mejor_leido,
+                    })
+            except Exception:
+                logger.debug("Pre-búsqueda local omitida", exc_info=True)
+
         pasos_traza: list[dict[str, Any]] = []
         ultimo_resultado: Resultado | None = None
         forzar_plan = False
@@ -1792,6 +1877,28 @@ class Orquestador:
 
             if decision.get("tipo") == "respuesta":
                 respuesta_final = str(decision.get("respuesta") or "").strip()
+                # Si ya tenemos código leído de la app y el modelo devolvió respuesta
+                # vacía/evasiva en un pedido de modificación, construimos el plan real
+                # en Modo Seguro ahora mismo (en lugar de responder una frase genérica
+                # sin guardar ningún plan).
+                if (
+                    observaciones
+                    and not solo_diagnostico
+                    and (
+                        intencion_agente.es_modificacion_app(texto)
+                        or seguimiento_agente
+                    )
+                    and (
+                        intencion_agente.es_evasiva(respuesta_final)
+                        or not respuesta_final
+                    )
+                ):
+                    propuesta_det = self._plan_desde_evidencia(texto, observaciones)
+                    if propuesta_det is not None:
+                        decision = propuesta_det
+
+            if decision.get("tipo") == "respuesta":
+                respuesta_final = str(decision.get("respuesta") or "").strip()
                 # Si ya leimos codigo local y el modelo vuelve a la evasiva, no
                 # devolvemos esa evasiva como si fuera un analisis: resumimos la
                 # evidencia real obtenida en el paso anterior.
@@ -1891,10 +1998,15 @@ class Orquestador:
             ultimo_resultado = res
             self._registrar_bitacora(texto, accion, res.decision, res.nivel)
 
+            from core import perfiles_qwen
+
+            razonamiento_max = perfiles_qwen.es_razonamiento_maximo()
+            limite_campo = 6000 if razonamiento_max else 600
+            limite_msg = 1500 if razonamiento_max else 500
             resumen_datos: Any = res.datos
             if isinstance(resumen_datos, dict):
                 resumen_datos = {
-                    k: (str(v)[:600] if isinstance(v, str) else v)
+                    k: (str(v)[:limite_campo] if isinstance(v, str) else v)
                     for k, v in list(resumen_datos.items())[:12]
                 }
 
@@ -1903,7 +2015,7 @@ class Orquestador:
                 "accion": accion,
                 "ok": res.ok,
                 "decision": res.decision,
-                "mensaje": res.mensaje[:500],
+                "mensaje": res.mensaje[:limite_msg],
                 "datos": resumen_datos,
             }
             observaciones.append(obs)
@@ -1921,11 +2033,12 @@ class Orquestador:
                     accion, str(params)[:300], res.decision, res.mensaje[:300],
                 )
 
-            # Después de leer (incluso si la lectura del modelo falló), la
-            # siguiente decisión debe derivarse de la evidencia local, no de
-            # otra llamada ciega a leer_codigo_app.
+            # En perfiles ligeros, tras leer una vez forzamos el plan local para no
+            # repetir lecturas ciegas. En Razonamiento Máximo dejamos que Qwen 3.6
+            # lea varios archivos y razone libremente antes de proponer el parche.
             if (
-                accion == "leer_codigo_app"
+                not razonamiento_max
+                and accion == "leer_codigo_app"
                 and (
                     intencion_agente.es_modificacion_app(texto)
                     or seguimiento_agente
@@ -1955,8 +2068,20 @@ class Orquestador:
                     "resultado_ultimo": res,
                 }
 
-        # Límite de pasos alcanzado: resumir el último resultado
-        resp_final = ultimo_resultado.mensaje if ultimo_resultado is not None else "Completé los pasos posibles."
+        # Límite de pasos alcanzado: redactar una respuesta natural con lo investigado
+        # (antes se devolvía el resultado crudo de la última herramienta, p. ej. un dict).
+        resp_final = ""
+        if observaciones and hasattr(cerebro, "sintetizar_respuesta_agente"):
+            try:
+                resp_final = cerebro.sintetizar_respuesta_agente(
+                    texto, historial=historial, observaciones=observaciones
+                )
+            except Exception as exc:
+                logger.warning("No se pudo sintetizar la respuesta final del agente: %s", exc)
+        if not resp_final:
+            resp_final = (
+                ultimo_resultado.mensaje if ultimo_resultado is not None else "Completé los pasos posibles."
+            )
         return {
             "ok": bool(ultimo_resultado.ok) if ultimo_resultado is not None else True,
             "estado": "limite_pasos",

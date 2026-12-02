@@ -144,6 +144,33 @@ def estado() -> dict[str, Any]:
         }
 
 
+def es_razonamiento_maximo() -> bool:
+    """True si el perfil activo es 'Razonamiento Máximo' (o thinking profundo configurado)."""
+    with _bloqueo:
+        visible = (_perfil_visible or "").strip().lower()
+        en_juego = _en_juego
+    if visible in {"razonamiento máximo", "razonamiento maximo"}:
+        return True
+    if en_juego:
+        return False
+    # Si el perfil aún no se sincronizó en memoria, leer el override local de disco
+    try:
+        from pathlib import Path
+        import tomllib
+
+        ruta = Path(__file__).resolve().parent.parent / "config" / "qwen.local.toml"
+        if ruta.is_file():
+            data = tomllib.loads(ruta.read_text(encoding="utf-8")).get("llm_local", {})
+            perfil_cfg = str(data.get("perfil") or "").strip().lower()
+            if perfil_cfg in {"razonamiento máximo", "razonamiento maximo"}:
+                return True
+            if bool(data.get("thinking_habilitado")) and int(data.get("reasoning_budget") or 0) >= 2048:
+                return True
+    except Exception:
+        pass
+    return False
+
+
 def _modelo_en_uso() -> bool:
     """True mientras llama-server está atendiendo una petición de chat."""
     try:

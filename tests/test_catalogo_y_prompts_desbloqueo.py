@@ -42,6 +42,21 @@ class _ClienteFalso:
         }
 
 
+class _ClienteAgenteFalso:
+    class _Config:
+        habilitado = True
+        modelo = "qwen-falso"
+
+    config = _Config()
+
+    def __init__(self) -> None:
+        self.sistema = ""
+
+    def responder(self, mensajes: list[dict[str, Any]]) -> str:
+        self.sistema = str(mensajes[0]["content"])
+        return '{"tipo":"respuesta","respuesta":"ok"}'
+
+
 def test_catalogo_vivo_solo_se_inyecta_en_diagnostico():
     qwen._CACHE_CATALOGO_VIVO = None
     assert qwen.catalogo_adicional("Hola Atenea, ¿cómo estás?") == ""
@@ -103,3 +118,17 @@ def test_prompt_compacto_no_crece_en_charla_normal():
     assert charla == base
     assert "DIAGNÓSTICO DE ATENEA" in diagnostico
     assert len(diagnostico) < 3000
+
+
+def test_agente_incluye_flujos_bugfix_y_sdd_nativos():
+    cliente = _ClienteAgenteFalso()
+    cerebro = qwen.CerebroQwen(cliente=cliente)  # type: ignore[arg-type]
+
+    resultado = cerebro.decidir_paso_agente("Quiero entender un fallo de proyecto")
+
+    assert resultado["respuesta"] == "ok"
+    assert "causa confirmada e hipótesis" in cliente.sistema
+    assert "Si Israel solo pregunta qué pasó" in cliente.sistema
+    assert "specs/<slug>/spec.md" in cliente.sistema
+    assert "confirmación N3" in cliente.sistema
+    assert "no instales `specify-cli`" in cliente.sistema

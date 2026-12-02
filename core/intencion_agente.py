@@ -61,20 +61,22 @@ _ACCION = re.compile(
 # y el modelo contestaba "ya casi está... listo" sin tocar un solo archivo.
 _MODIFICAR = re.compile(
     r"(?:"
-    r"quita(?:r|le|lo|la|los|las)?|elimina(?:r|le|lo|la|los|las)?|"
-    r"borra(?:r|le|lo|la|los|las)?|remueve|remover|"
-    r"cambia(?:r|le|lo|la|los|las)?|modifica(?:r|le)?|"
-    r"oculta(?:r|lo|la)?|esconde(?:r|lo|la)?|muestra(?:r|lo|la)?|"
-    r"pon(?:er|le|lo|la)?|deja(?:r|lo|la)?|mueve|mover|"
-    r"agranda(?:r)?|achica(?:r)?|reduce|reducir|ajusta(?:r)?|"
-    r"renombra(?:r)?|reemplaza(?:r)?"
+    r"quita(?:r|le|lo|la|los|las|s)?|quites|elimina(?:r|le|lo|la|los|las)?|elimines|"
+    r"borra(?:r|le|lo|la|los|las)?|borres|remueve|remover|remuevas|"
+    r"cambia(?:r|le|lo|la|los|las)?|cambies|modifica(?:r|le)?|modifiques|"
+    r"oculta(?:r|lo|la)?|ocultes|esconde(?:r|lo|la)?|muestra(?:r|lo|la)?|"
+    r"pon(?:er|le|lo|la)?|pongas|deja(?:r|lo|la)?|dejes|mueve|mover|muevas|"
+    r"agranda(?:r)?|achica(?:r)?|reduce|reducir|ajusta(?:r)?|ajustes|"
+    r"acomoda(?:r|lo|la)?|acomodes|centra(?:r|lo|la)?|corrige|corregir|corrijas|"
+    r"arregla(?:r|lo|la)?|arregles|quepa|no\s+cabe|se\s+corta|cortad[oa]|recortad[oa]|"
+    r"renombra(?:r)?|reemplaza(?:r)?|reemplaces"
     r")\b",
     re.IGNORECASE,
 )
 
 _OBJETO_UI = re.compile(
     r"\b(?:overlay|barra|dock|esfera|orbe|ventana|botones?|etiqueta|"
-    r"icono|interfaz|apariencia|diseno)\b",
+    r"icono|interfaz|apariencia|diseno|chat|tarjeta|cuadro|altura|ancho|margen)\b",
     re.IGNORECASE,
 )
 
@@ -158,7 +160,10 @@ def es_modificacion_app(texto: Any) -> bool:
 _CONFIRMAR_AGENTE = re.compile(
     r"^\s*(?:"
     r"si|claro|dale|hazlo|haz\s+eso|procede|adelante|aplica(?:lo|la)?|"
-    r"quita(?:lo|la)?|cambia(?:lo|la)?|ok|vale|va|por\s+favor"
+    r"te\s+confirmo|confirmo|confirmado|autorizo|te\s+autorizo|de\s+acuerdo|"
+    r"quita(?:lo|la)?|cambia(?:lo|la)?|arregla(?:lo|la)?|retoma(?:lo|la)?|"
+    r"continua(?:lo|la)?|intenta(?:lo|la)?|es\s+tu\s+app|en\s+tu\s+app|tu\s+app|"
+    r"ok|vale|va|por\s+favor"
     r")\b",
     re.IGNORECASE,
 )
@@ -167,6 +172,7 @@ _OFERTA_AGENTE = re.compile(
     r"(?:"
     r"overlay|barra|esfera|orbe|interfaz|apariencia|codigo|autorreparacion|"
     r"modo\s+seguro|plan|permiso|editar|modificar|ajustar|cambiar|"
+    r"retomar|herramientas|carpeta|proyecto|programa|entorno|archivo|"
     r"visual\s+studio|cli|script|"
     r"archivos?\s+del?\s+overlay"
     r")",
@@ -177,20 +183,48 @@ _OFERTA_AGENTE = re.compile(
 def es_confirmacion_de_agente(texto: Any, ultimo_asistente: Any = "") -> bool:
     """¿El usuario está confirmando una edición que Atenea ofreció antes?
 
-    Sin esto, un "hazlo" después de "puedo editar la configuración del
-    overlay" volvía a caer en la charla normal y el modelo inventaba que ya
-    había aplicado el cambio.
+    Sin esto, un "hazlo", "retómalo" o "es tu app" después de una oferta o
+    pregunta previa volvía a caer en la charla normal y el modelo inventaba
+    que ya había aplicado el cambio.
     """
     t = _normalizar(texto).strip()
     # Un pedido completo ("quita el texto ATENEA del overlay y deja solo la
     # esfera") empieza con "quita" y antes se confundía con un "quítalo" de
     # confirmación. Las confirmaciones son frases cortas; los pedidos van al
     # agente por su propia intención, no como aprobación de un plan cualquiera.
-    if not t or len(t) > 30 or es_modificacion_app(t):
+    if not t or len(t) > 40 or es_modificacion_app(t):
         return False
     if not _CONFIRMAR_AGENTE.match(t):
         return False
     return bool(_OFERTA_AGENTE.search(_normalizar(ultimo_asistente)))
+
+
+def es_seguimiento_modificacion_app(
+    texto: Any,
+    historial: list[dict[str, Any]] | None = None,
+) -> bool:
+    """Detecta aclaraciones multiturno como 'Es tu app' o 'tu carpeta está en el escritorio'.
+
+    Si el turno actual señala la app/carpeta de Atenea y un turno reciente del
+    usuario ya contenía un verbo de modificación ('quita', 'arregla', 'cambia'),
+    se debe entrar al bucle agente en vez de caer en conversación.
+    """
+    t = _normalizar(texto).strip()
+    if not t or not historial:
+        return False
+    senala_atenea = bool(
+        _OBJETO_APP.search(t)
+        or re.search(r"\batenea\b", t)
+        or _OBJETO_UI.search(t)
+    )
+    if not senala_atenea:
+        return False
+    for turno in reversed(historial[-4:]):
+        if turno.get("role") == "user":
+            prev = _normalizar(turno.get("content") or "")
+            if _MODIFICAR.search(prev) or _ACCION.search(prev):
+                return True
+    return False
 
 
 def requiere_agente(
@@ -216,6 +250,14 @@ def requiere_agente(
     # una captura o se diga "en mi pantalla".
     if es_modificacion_app(t):
         return True
+    # Una orden explícita de autorreparación/código/proyecto (ej. "haz esta
+    # autoreparacion" con captura adjunta del bug) tampoco debe bloquearse por
+    # traer imagen.
+    if not _EXCLUIR.search(t):
+        if es_tarea_proyecto(texto):
+            return True
+        if _OBJETO.search(t) and _ACCION.search(t):
+            return True
     if (
         imagenes
         or correccion_visual
@@ -225,12 +267,9 @@ def requiere_agente(
         return False
     if _EXCLUIR.search(t):
         return False
-    # Proyectos del usuario: se exploran con herramientas de solo lectura.
-    if es_tarea_proyecto(texto):
-        return True
     if es_consulta_programacion(texto):
         return True
-    return bool(_OBJETO.search(t) and _ACCION.search(t))
+    return False
 
 
 def requiere_agente_operativo(
@@ -481,6 +520,8 @@ def terminos_busqueda(texto: Any) -> list[str]:
     candidatos += [m.strip() for m in _RE_MAYUSCULAS.findall(bruto)]
     candidatos += [m.strip() for m in _RE_IP.findall(bruto)]
     candidatos += [m.strip() for m in _RE_LITERAL_MARCADO.findall(bruto)]
+    for m_lo in re.findall(r"\blo\s+de\s+([A-Za-z0-9_.\-]{3,30})\b", bruto, re.IGNORECASE):
+        candidatos.append(m_lo.strip())
     salida: list[str] = []
     for termino in candidatos:
         if (
