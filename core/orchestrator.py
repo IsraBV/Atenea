@@ -1294,6 +1294,10 @@ class Orquestador:
                     candidata = linea.strip()
                     if candidata.startswith(("#", '"""', "'''", "*")):
                         continue
+                    # Evitar falsos positivos donde el término solo aparece en el nombre
+                    # de una función/variable (ej. `leer_token_local`), no en un literal visible.
+                    if not re.search(rf'["\'][^"\']*{re.escape(termino)}[^"\']*["\']', linea, re.IGNORECASE):
+                        continue
                     if autoreparacion._puntaje_coincidencia(linea, patron, ruta) < 5:
                         continue
                     indice = i
@@ -1339,9 +1343,19 @@ class Orquestador:
                             ultimo = j
                         j += 1
                     bloque_lineas = lineas[indice:ultimo + 1]
+                    # Conservar cualquier línea intermedia que NO use la variable eliminada
+                    # (ej. `u_col.addWidget(u_nom)` entre `u_sub.setStyleSheet(...)` y `u_col.addWidget(u_sub)`).
+                    conservar = [
+                        ln for idx_ln, ln in enumerate(bloque_lineas)
+                        if idx_ln > 0 and not re.search(uso, ln)
+                    ]
+                    bloque = "\n".join(bloque_lineas).strip("\n")
+                    reemplazo_limpio = "\n".join(conservar)
+                    if bloque.strip():
+                        return bloque, termino, reemplazo_limpio
                 bloque = "\n".join(bloque_lineas).strip("\n")
                 if bloque.strip():
-                    return bloque, termino
+                    return bloque, termino, ""
         return None
 
     @staticmethod
@@ -1387,23 +1401,22 @@ class Orquestador:
                     break
         if not encontrado:
             return None
-        bloque, termino_usado = encontrado
+        bloque, termino_usado, reemplazo_limpio = encontrado
 
         cambios: list[dict[str, Any]] = [{
             "ruta_relativa": ruta,
             "operacion": "editar",
             "descripcion": f"Eliminar la etiqueta {termino_usado}",
             "buscar": bloque,
-            "reemplazo": "",
+            "reemplazo": reemplazo_limpio,
         }]
-        # Si el mismo componente existe en varias implementaciones (dock
-        # PySide6 y fallback Tkinter), se propone un único plan multi-archivo
-        # para que el usuario apruebe TODO de una vez.
+        # Si el mismo componente existe en varias implementaciones de UI,
+        # solo revisar archivos de app/ui/ (nunca lógica de backend ni overlay_local).
         if intencion_agente.es_modificacion_app(texto):
             for candidata in Orquestador._rutas_descubiertas(texto, limite=4):
                 if candidata == ruta or len(cambios) >= 3:
                     continue
-                if not candidata.startswith("app/"):
+                if not candidata.startswith("app/ui/"):
                     continue
                 if not Orquestador._coincide_contexto(candidata, texto):
                     continue
@@ -1415,7 +1428,7 @@ class Orquestador:
                     "operacion": "editar",
                     "descripcion": f"Eliminar la etiqueta {otro[1]} en {candidata}",
                     "buscar": otro[0],
-                    "reemplazo": "",
+                    "reemplazo": otro[2],
                 })
 
         return {
@@ -1632,29 +1645,13 @@ class Orquestador:
             reportar_progreso(etapa_analisis, "en_curso")
 
             try:
-                if forzar_plan:
-                    # El modelo ya intentó leer (con éxito o no). No le damos otra
-                    # oportunidad de repetir la misma herramienta: el plan se deriva
-                    # de la evidencia local y sigue pendiente de permiso explícito.
-                    forzar_plan = False
-                    decision = self._plan_desde_evidencia(texto, observaciones)
-                    if decision is None:
-                        decision = {
-                            "tipo": "respuesta",
-                            "razonamiento": "Sin bloque local util para preparar un plan.",
-                            "respuesta": (
-                                "Leí el código relevante de Atenea pero no encontré el bloque "
-                                "exacto para proponer el cambio. No modifiqué nada."
-                            ),
-                        }
-                else:
-                    decision = cerebro.decidir_paso_agente(
-                        texto,
-                        historial=historial,
-                        observaciones=observaciones,
-                        imagenes=imagenes,
-                        archivos=archivos,
-                    )
+                decision = cerebro.decidir_paso_agente(
+                    texto,
+                    historial=historial,
+                    observaciones=observaciones,
+                    imagenes=imagenes,
+                    archivos=archivos,
+                )
             except Exception as exc:
                 reportar_progreso(
                     etapa_analisis, "error", str(exc)[:160]
@@ -1841,94 +1838,10 @@ class Orquestador:
                         },
                     }
 
-            # Red de seguridad 2: si ya leímos el código y el pedido era cambiar
-            # algo visible de Atenea, el modelo no puede cerrar en prosa sin más.
-            # Se convierte esa lectura en una propuesta (nunca en una ejecución).
-            if (
-                decision.get("tipo") == "respuesta"
-                and observaciones
-                and (
-                    intencion_agente.es_modificacion_app(texto)
-                    or seguimiento_agente
-                )
-            ):
-                propuesta_determinista = self._plan_desde_evidencia(
-                    texto, observaciones
-                )
-                if propuesta_determinista is not None:
-                    decision = propuesta_determinista
-
-            # El modelo insiste en leer otra vez aunque ya hayamos leído (o
-            # intentado leer). Cortamos el bucle y pasamos directamente al plan.
-            if (
-                decision.get("tipo") == "accion"
-                and str(decision.get("accion") or "").strip() == "leer_codigo_app"
-                and observaciones
-                and (
-                    intencion_agente.es_modificacion_app(texto)
-                    or seguimiento_agente
-                )
-            ):
-                propuesta_determinista = self._plan_desde_evidencia(
-                    texto, observaciones
-                )
-                if propuesta_determinista is not None:
-                    decision = propuesta_determinista
-
+            # Dejar que Qwen responda directamente sin secuestrarle la respuesta
+            # con heurísticas deterministas ni plantillas fijas.
             if decision.get("tipo") == "respuesta":
                 respuesta_final = str(decision.get("respuesta") or "").strip()
-                # Si ya tenemos código leído de la app y el modelo devolvió respuesta
-                # vacía/evasiva en un pedido de modificación, construimos el plan real
-                # en Modo Seguro ahora mismo (en lugar de responder una frase genérica
-                # sin guardar ningún plan).
-                if (
-                    observaciones
-                    and not solo_diagnostico
-                    and (
-                        intencion_agente.es_modificacion_app(texto)
-                        or seguimiento_agente
-                    )
-                    and (
-                        intencion_agente.es_evasiva(respuesta_final)
-                        or not respuesta_final
-                    )
-                ):
-                    propuesta_det = self._plan_desde_evidencia(texto, observaciones)
-                    if propuesta_det is not None:
-                        decision = propuesta_det
-
-            if decision.get("tipo") == "respuesta":
-                respuesta_final = str(decision.get("respuesta") or "").strip()
-                # Si ya leimos codigo local y el modelo vuelve a la evasiva, no
-                # devolvemos esa evasiva como si fuera un analisis: resumimos la
-                # evidencia real obtenida en el paso anterior.
-                if (
-                    observaciones
-                    and not solo_diagnostico
-                    and (
-                        intencion_agente.requiere_agente(texto)
-                        or seguimiento_agente
-                    )
-                    and (
-                        intencion_agente.es_evasiva(respuesta_final)
-                        or not respuesta_final
-                    )
-                ):
-                    ultima = observaciones[-1]
-                    datos_ultima = ultima.get("datos") if isinstance(ultima, dict) else None
-                    ruta_leida = ""
-                    if isinstance(datos_ultima, dict):
-                        ruta_leida = str(
-                            datos_ultima.get("ruta_relativa")
-                            or datos_ultima.get("ruta")
-                            or ""
-                        )
-                    tramo = f" ({ruta_leida})" if ruta_leida else ""
-                    respuesta_final = (
-                        f"Ya leí el código relevante de Atenea{tramo}. "
-                        "Con esa evidencia puedo proponer el arreglo en Modo Seguro "
-                        "si me confirmas; todavía no modifiqué nada."
-                    )
                 return {
                     "ok": True,
                     "estado": "completado",

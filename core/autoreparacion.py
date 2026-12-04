@@ -362,7 +362,23 @@ def _simular_cambio(cambio: CambioArchivo, *, raiz: Path) -> tuple[str, str]:
             )
         final = cambio.contenido_nuevo
     elif op == "reemplazar":
-        final = cambio.contenido_nuevo
+        # Si el modelo escribió "reemplazar" pensando en search-and-replace de un bloque
+        # (pasando `buscar` y sin `contenido_nuevo`), tratarlo de forma segura como "editar".
+        if cambio.buscar and not cambio.contenido_nuevo:
+            if not ruta.is_file():
+                raise ErrorAutorreparacion(f"No existe el archivo a editar: {cambio.ruta_relativa}")
+            if cambio.buscar not in actual:
+                raise ErrorAutorreparacion(
+                    f"No se encontró el bloque exacto a reemplazar en {cambio.ruta_relativa}."
+                )
+            final = actual.replace(cambio.buscar, cambio.reemplazo, 1)
+        else:
+            if not cambio.contenido_nuevo.strip() and actual.strip():
+                raise ErrorAutorreparacion(
+                    f"Bloqueado por Modo Seguro: 'reemplazar' con contenido vacío borraría todo "
+                    f"{cambio.ruta_relativa}. Usa operacion='editar' con 'buscar' y 'reemplazo'."
+                )
+            final = cambio.contenido_nuevo
     elif op == "eliminar":
         if not ruta.is_file():
             raise ErrorAutorreparacion(f"No existe el archivo a eliminar: {cambio.ruta_relativa}")

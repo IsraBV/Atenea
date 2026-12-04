@@ -110,7 +110,9 @@ _EXCLUIR = re.compile(
 _ACCION_HERRAMIENTA = re.compile(
     r"\b(?:abre|abrir|abrirme|abreme|inicia|iniciar|lanza|lanzar|"
     r"ejecuta|ejecutar|corre|correr|usa|usar|utiliza|utilizar|"
-    r"prueba|probar|instala|instalar|busca|buscar|investiga|investigar|"
+    r"prueba|probar|instala|instalar|"
+    r"busca(?:r|me|melo|mela|lo|la)?|investiga(?:r|me|melo|mela|lo|la)?|"
+    r"encuentra(?:me|lo|la)?|checa(?:me|melo|lo|la)?|"
     r"crea|crear|genera|generar|edita|editar|lee|leer|graba|grabar|"
     r"captura|capturar|controla|controlar|activa|activar|desactiva|"
     r"desactivar|reproduce|reproducir|pausa|pausar|reanuda|reanudar|"
@@ -125,11 +127,51 @@ _OBJETO_HERRAMIENTA = re.compile(
     r"aplicaci[oó]n|app|programa|navegador|chrome|edge|firefox|"
     r"calculadora|spotify|obs|discord|steam|vscode|notepad|paint|"
     r"terminal|powershell|cmd|software|paquete|archivo|carpeta|documento|internet|web|"
+    r"repositorio|repo|github|url|enlace|link|p[aá]gina|"
     r"skill|habilidad|herramienta|modelo\s*3d|luz|esp32|wol|memoria|"
     r"ram|cpu|gpu|volumen|m[uú]sica|nota|stream|mcp|word|excel|"
     r"powerpoint|explorador|bloc\s+de\s+notas)\b",
     re.IGNORECASE,
 )
+
+# Verbos operativos con pronombre clitico ("buscamelo", "investigalo",
+# "abrelo", "instalalo", "verificalo", "checamelo", "guardalo", "mandalo"):
+# el objeto ya viene implicito en el pronombre (anaforico al turno anterior)
+# y no hace falta repetir el sustantivo.
+_ACCION_CLITICA_BUSQUEDA = re.compile(
+    r"\b(?:busca|investiga|encuentra|checa|averigua|verifica|"
+    r"abre|cierra|instala|guarda|manda|envia|corrige|arregla|ejecuta|pon|quita)"
+    r"(?:me(?:lo|la|los|las)?|lo|la|los|las)\b",
+    re.IGNORECASE,
+)
+
+_AFIRMACION_OFERTA = re.compile(
+    r"^\s*(?:si|sip|simon|claro|dale|va|vale|ok|okay|porfa|por\s+favor|"
+    r"hazlo|hazmelo|procede|adelante|orale|venga|de\s+una|por\s+supuesto)\b",
+    re.IGNORECASE,
+)
+
+_OFERTA_OPERATIVA_ASISTENTE = re.compile(
+    r"(?:quieres\s+que|te\s+gustaria\s+que|gustas\s+que|puedo|deseas\s+que|"
+    r"lo\s+busco|lo\s+abro|lo\s+reviso|lo\s+instalo|lo\s+verifico|lo\s+guardo)"
+    r".{0,120}\b(?:busquemos|buscar|busque|investigar|investigue|verificar|verifique|"
+    r"abrir|abra|revisar|revise|instalar|instale|ejecutar|ejecute|arreglar|arregle|"
+    r"enviar|envie|mandar|mande|guardar|guarde|crear|cree|generar|genere|"
+    r"reproducir|reproduzca|poner|ponga|escanear|escanee|inspeccionar|inspeccione|"
+    r"descargar|descargue|abrirlo|abrirla|buscarlo|buscarla|revisarlo|instalarlo)\b",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def es_aceptacion_de_oferta_operativa(texto: Any, ultimo_asistente: Any = "") -> bool:
+    """True si el usuario acepta una accion concreta que Atenea ofrecio en el turno previo."""
+    t = _normalizar(texto).strip()
+    prev = _normalizar(ultimo_asistente).strip()
+    if not t or not prev or len(t) > 160:
+        return False
+    if not _AFIRMACION_OFERTA.search(t):
+        return False
+    return bool(_OFERTA_OPERATIVA_ASISTENTE.search(prev))
 
 _PREGUNTA_ACCESO = re.compile(
     r"\b(?:tienes|tiene|cuentas\s+con|est[aá]s\s+conectad[oa])\b"
@@ -279,6 +321,7 @@ def requiere_agente_operativo(
     correccion_visual: bool = False,
     seguimiento_visual: bool = False,
     es_consulta_pantalla: bool = False,
+    ultimo_asistente: Any = "",
 ) -> bool:
     """Detecta peticiones operativas que el clasificador ordinario no reconoció."""
     t = _normalizar(texto).strip()
@@ -290,6 +333,10 @@ def requiere_agente_operativo(
         return False
     if _PREGUNTA_ACCESO.search(t):
         return False
+    if _ACCION_CLITICA_BUSQUEDA.search(t):
+        return True
+    if ultimo_asistente and es_aceptacion_de_oferta_operativa(t, ultimo_asistente):
+        return True
     if not _OBJETO_HERRAMIENTA.search(t):
         return False
     return bool(_ACCION_HERRAMIENTA.search(t))

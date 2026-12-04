@@ -39,6 +39,10 @@ _EXCLUSIONES = (
         r"\b(?:sabes|sabe|sabias|sabía)\s+"
         r"(?:que|qué|cual|cuál|quien|quién|donde|dónde|como|cómo)\b"
     ),
+    re.compile(
+        r"\b(?:cuando\s+no\s+(?:estoy|ando)|no\s+(?:estoy|ando)|sin\s+estar)\s+"
+        r"(?:jugando|trabajando)\b"
+    ),
 )
 
 # Limpieza: cualquier marca interna se va, aunque el valor sea desconocido.
@@ -49,7 +53,7 @@ _ACCION = re.compile(
     r"\b(?:activa(?:r|me)?|activate|enable|switch|pon(?:er|ga|gas|gale)?|"
     r"cambia(?:r|le)?|usa(?:r)?|entr(?:a|ar|ando)|met(?:e|erse)|"
     r"prende(?:r)?|enciende(?:r)?|abre(?:r)?|configura(?:r)?|set|"
-    r"haz(?:lo|le)?|hacer|hac|dale|dame|vamos|vayamos|voy|me\s+voy|"
+    r"haz(?:lo|le)?|hacer|hac|dale|dame|vamos\s+a|vayamos\s+a|voy\s+a|me\s+voy\s+a|"
     r"sab(?:es|er|e)|"
     r"quiero|necesito|ocupo|pasa(?:r)?|mueve|sube(?:r)?|baja(?:r)?|"
     r"sal(?:ir|go|te)?|termin(?:e|é|o|ar|ando)?|acab(?:e|é|o|ar)|"

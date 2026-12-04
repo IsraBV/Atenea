@@ -898,11 +898,19 @@ def interpretar_medios(texto: str) -> Propuesta | None:
     m_cola = _COLA_SPOTIFY.search(t) or _COLA_SPOTIFY_INVERTIDA.search(t)
     if m_cola:
         raw = m_cola.group(1).strip(" .!?")
+        # Limpiar prefijos/sufijos de relleno como "en spotify la cancion de ..."
+        raw = re.sub(
+            r"^(?:(?:en|a|de)\s+spotify\s+)?(?:(?:la\s+)?cancion\s+(?:de\s+)?|(?:el\s+)?tema\s+(?:de\s+)?|(?:la\s+)?rola\s+(?:de\s+)?|la\s+de\s+)+",
+            "",
+            raw,
+            flags=re.IGNORECASE,
+        ).strip(" .!?")
+        raw = re.sub(r"\s+(?:en|de)\s+spotify$", "", raw, flags=re.IGNORECASE).strip(" .!?")
         cancion, artista = "", ""
-        if " de " in raw:
-            partes = raw.split(" de ", 1)
-            cancion = partes[0].strip()
-            artista = partes[1].strip()
+        m_art = re.match(r"^(.+?)\s+(?:de|del)\s+(.+)$", raw, flags=re.IGNORECASE)
+        if m_art:
+            cancion = m_art.group(1).strip(" .!?")
+            artista = m_art.group(2).strip(" .!?")
         else:
             cancion = raw
         if cancion:
@@ -1362,17 +1370,27 @@ def interpretar_seguridad_antivirus(
             confianza=0.95,
         )
 
-    # 5. Ingenieria inversa defensiva (binarios, torrents, ZIP): solo lectura.
+    # 5. Ingenieria inversa defensiva (binarios, torrents, ZIP, GGUF/Safetensors, SQLite, ASAR, APK/JAR): solo lectura.
     if any(k in t for k in ("ingenieria inversa", "ingeniería inversa", "reverse engineering")) or re.search(
         r"\b(?:analiza|analizar|inspecciona|inspeccionar|revisa|revisar)\s+(?:el\s+|este\s+|la\s+)?"
-        r"(?:binario|ejecutable|exe|dll|pe|torrent|archivo\s+comprimido|zip)\b",
+        r"(?:binario|ejecutable|exe|dll|pe|torrent|archivo\s+comprimido|zip|gguf|safetensors|sqlite|asar|apk|jar|modelo\s+gguf)\b",
         t,
     ) or re.search(r"\b(?:desensambla|desensamblar|desensamblado|disassemble|disassembly)\b", t):
         obj = _extraer_ruta_seguridad(texto, carpeta_base)
+        if not obj:
+            return None
         if ".torrent" in t or "torrent" in t:
             accion_ir = "inventariar_torrent"
+        elif ".apk" in t or ".jar" in t or re.search(r"\b(?:apk|jar)\b", t):
+            accion_ir = "inspeccionar_apk_jar"
         elif ".zip" in t or "comprimido" in t:
             accion_ir = "inventariar_zip"
+        elif ".gguf" in t or ".safetensors" in t or "gguf" in t or "safetensors" in t:
+            accion_ir = "inspeccionar_modelo"
+        elif ".sqlite" in t or ".db" in t or "sqlite" in t:
+            accion_ir = "inspeccionar_sqlite"
+        elif ".asar" in t or "asar" in t:
+            accion_ir = "inspeccionar_asar"
         elif re.search(
             r"\b(?:desensambla|desensamblar|desensamblado|disassemble|disassembly)\b",
             t,

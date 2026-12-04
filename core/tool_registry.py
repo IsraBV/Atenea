@@ -81,8 +81,12 @@ _DESCRIPCIONES: dict[str, str] = {
     "wol": "Envía paquete Wake-on-LAN a un equipo permitido.",
     "escanear_seguridad": "Escanea seguridad/antivirus o auditoría local.",
     "analizar_ingenieria_inversa": (
-        "Inspecciona binarios sin ejecutarlos: metadatos PE, imports/exports, indicadores, "
-        "inventario de torrents/ZIP y desensamblado estático x86/x64 acotado. Para el análisis "
+        "Inspecciona binarios, paquetes y sitios web sin ejecutarlos: metadatos PE, imports/exports, indicadores, "
+        "inventario de torrents/ZIP, modelos IA GGUF/Safetensors (accion='inspeccionar_modelo'), "
+        "esquemas SQLite en solo lectura (accion='inspeccionar_sqlite'), paquetes Electron ASAR "
+        "(accion='inspeccionar_asar'), paquetes Android APK / Java JAR (accion='inspeccionar_apk_jar'), "
+        "estudio clean-room de sitios web públicos —DOM, stack, colores y fuentes— (accion='inspeccionar_web', "
+        "objetivo con URL https://...) y desensamblado estático x86/x64 acotado. Para el análisis "
         "general de un binario usa accion='analizar_binario'; para desensamblar estáticamente "
         "un PE usa accion='desensamblar_binario', objetivo con su ruta, rva_inicio opcional "
         "y max_instrucciones opcional. También audita la portabilidad "
@@ -123,7 +127,13 @@ _DESCRIPCIONES: dict[str, str] = {
     "consultar_capacidades_app": "Consulta qué visores UI (3D, PDF, audio, video, HTML, imagen), runtimes y hardware tiene realmente implementados la app Atenea, y el mapa de componentes de su código.",
     "buscar_en_codigo_app": "BUSCA AUTÓNOMAMENTE en todo el código de la app Atenea (solo lectura) sin que nadie te diga la ruta. Pasa consulta='ATENEA' o varios literales separados por '|'. Devuelve archivos ordenados por probabilidad (widgets/literales de código primero, comentarios después) con ruta_relativa, línea y fragmento. Úsalo ANTES de leer_codigo_app cuando no sepas dónde está el código.",
     "leer_codigo_app": "Lee código fuente dentro de la propia app Atenea (solo lectura). Pasa buscar='texto exacto' para localizar un literal (ej. 'ATENEA'); devuelve contenido crudo que se puede copiar tal cual en el campo 'buscar' de proponer_autorreparacion.",
-    "proponer_autorreparacion": "Crea un plan completo de autorreparación o mejora interna de la app Atenea en Modo Seguro (qué falló, qué hará, cómo lo hará, diff) y pide permiso explícito al usuario sin modificar nada todavía.",
+    "proponer_autorreparacion": (
+        "Crea un plan de autorreparación o mejora de la app Atenea en Modo Seguro y pide permiso. "
+        "FORMATO OBLIGATORIO: `cambios` DEBE ser una LISTA JSON de objetos, ej.: "
+        '[{"ruta_relativa": "app/ui/main_window.py", "operacion": "editar", "descripcion": "...", '
+        '"buscar": "<texto literal exacto copiado del archivo>", "reemplazo": "<texto nuevo>"}]. '
+        "`como_lo_hara` y `pruebas_validar` son LISTAS de strings (pueden ser [])."
+    ),
     "ejecutar_autorreparacion": "Aplica en Modo Seguro (respaldo persistente, validación AST/pytest y rollback automático) un plan de autorreparación YA aprobado explícitamente por el usuario (N3).",
 }
 

@@ -131,6 +131,8 @@ def _http_json(
     try:
         resultado = json.loads(cuerpo)
     except ValueError as exc:
+        if permitir_vacio:
+            return {}
         raise ErrorSpotify("no pude leer la respuesta de Spotify") from exc
     return resultado if isinstance(resultado, dict) else {}
 
@@ -688,9 +690,46 @@ def buscar_canciones(consulta: str, client_id: str, limite: int = 3) -> list[dic
     return out
 
 
-def buscar_cancion(consulta: str, client_id: str) -> dict[str, str]:
-    """Compatibilidad: devuelve la mejor coincidencia."""
-    return buscar_canciones(consulta, client_id, limite=1)[0]
+def _elegir_mejor_track(
+    candidatos: list[dict[str, str]], cancion: str, artista: str = ""
+) -> dict[str, str]:
+    """Elige entre varios resultados el track cuyo título/artista realmente coincida."""
+    if len(candidatos) <= 1 or not cancion:
+        return candidatos[0]
+    c_norm = _normalizar(cancion)
+    a_norm = _normalizar(artista)
+    palabras_c = set(c_norm.split())
+
+    def puntaje(t: dict[str, str]) -> tuple[int, int]:
+        nom = _normalizar(t.get("nombre", ""))
+        art = _normalizar(t.get("artista", ""))
+        score = 0
+        if nom == c_norm:
+            score += 100
+        elif c_norm and c_norm in nom:
+            score += 60
+        elif palabras_c:
+            score += 20 * len(palabras_c & set(nom.split()))
+        if a_norm and a_norm in art:
+            score += 25
+        return (score, -len(nom))
+
+    return max(candidatos, key=puntaje)
+
+
+def buscar_cancion(consulta: str, client_id: str, *, cancion: str = "", artista: str = "") -> dict[str, str]:
+    """Devuelve la coincidencia más precisa para una canción y artista."""
+    if cancion and artista:
+        try:
+            estructurada = buscar_canciones(
+                f"track:{cancion} artist:{artista}", client_id, limite=5
+            )
+            if estructurada:
+                return _elegir_mejor_track(estructurada, cancion, artista)
+        except ErrorSpotify:
+            pass
+    candidatos = buscar_canciones(consulta, client_id, limite=5)
+    return _elegir_mejor_track(candidatos, cancion or consulta, artista)
 
 
 def reproducir_cancion(cancion: str, artista: str, client_id: str) -> str:
@@ -698,7 +737,7 @@ def reproducir_cancion(cancion: str, artista: str, client_id: str) -> str:
     cancion = _limpiar_termino(cancion)
     artista = _limpiar_termino(artista)
     consulta = f"{cancion} {artista}".strip()
-    track = buscar_cancion(consulta, client_id)
+    track = buscar_cancion(consulta, client_id, cancion=cancion, artista=artista)
     try:
         _http_json(
             f"{_API}/me/player/play",
@@ -721,11 +760,12 @@ def agregar_cola(cancion: str, artista: str, client_id: str) -> str:
     cancion = _limpiar_termino(cancion)
     artista = _limpiar_termino(artista)
     consulta = f"{cancion} {artista}".strip()
-    track = buscar_cancion(consulta, client_id)
+    track = buscar_cancion(consulta, client_id, cancion=cancion, artista=artista)
     uri_param = quote(track["uri"])
     _http_json(
         f"{_API}/me/player/queue?uri={uri_param}",
         metodo="POST",
+        datos=b"",
         cabeceras={"Authorization": f"Bearer {_token(client_id)}"},
         permitir_vacio=True,
     )

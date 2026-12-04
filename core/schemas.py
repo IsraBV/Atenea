@@ -438,6 +438,13 @@ class ParamInvestigarYAbrir(_Parametros):
     max_results: int = Field(default=3, ge=1, le=10)
     tipo: Literal["auto", "github", "web"] = "auto"
 
+    @field_validator("open_results", mode="before")
+    @classmethod
+    def _coercer_open_results(cls, v: Any) -> Any:
+        if isinstance(v, int) and not isinstance(v, bool):
+            return v > 0
+        return v
+
 
 class ParamGuardarNota(_Parametros):
     titulo: str = Field(min_length=1, max_length=200)
@@ -606,6 +613,11 @@ class ParamAnalizarIngenieriaInversa(_Parametros):
         "indicadores",
         "inventariar_torrent",
         "inventariar_zip",
+        "inspeccionar_modelo",
+        "inspeccionar_sqlite",
+        "inspeccionar_asar",
+        "inspeccionar_apk_jar",
+        "inspeccionar_web",
         "cuarentena",
         "auditar_proyecto_portabilidad",
         "estado_motor",
@@ -624,7 +636,10 @@ class ParamAnalizarIngenieriaInversa(_Parametros):
 
     @model_validator(mode="after")
     def _objetivo_obligatorio(self) -> ParamAnalizarIngenieriaInversa:
-        if self.accion != "estado_motor" and not self.objetivo.strip():
+        sin_objetivo = {"estado_motor"}
+        if self.accion == "rea_cli" and self.comando_rea.strip() in {"providers", "capabilities", "doctor"}:
+            return self
+        if self.accion not in sin_objetivo and not self.objetivo.strip():
             raise ValueError(f"La accion '{self.accion}' necesita una ruta en 'objetivo'.")
         return self
 
@@ -753,6 +768,31 @@ class ParamProponerAutorreparacion(_Parametros):
     como_lo_hara: list[str] = Field(default_factory=list)
     pruebas_validar: list[str] = Field(default_factory=list)
     tipo: Literal["reparacion", "mejora_app"] = "reparacion"
+
+    @field_validator("cambios", mode="before")
+    @classmethod
+    def _normalizar_cambios(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            s = v.strip()
+            if s.startswith(("[", "{")):
+                try:
+                    import json
+
+                    v = json.loads(s)
+                except Exception:
+                    pass
+        if isinstance(v, dict):
+            return [v]
+        return v
+
+    @field_validator("como_lo_hara", "pruebas_validar", mode="before")
+    @classmethod
+    def _normalizar_lista_str(cls, v: Any) -> Any:
+        if v is None or v == "":
+            return []
+        if isinstance(v, str):
+            return [v.strip()] if v.strip() else []
+        return v
 
 
 class ParamEjecutarAutorreparacion(_Parametros):

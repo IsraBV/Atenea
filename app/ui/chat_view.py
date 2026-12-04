@@ -361,18 +361,26 @@ class PasoReasoningAccordion(QFrame):
         self._btn_toggle.clicked.connect(self._alternar)
         lay.addWidget(self._btn_toggle)
 
+        self._cuerpo_scroll = QScrollArea()
+        self._cuerpo_scroll.setWidgetResizable(True)
+        self._cuerpo_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._cuerpo_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._cuerpo_scroll.setMaximumHeight(165)
+        self._cuerpo_scroll.setStyleSheet("background: transparent; border: none;")
+
         self._cuerpo = QWidget()
         self._cuerpo.setStyleSheet("background: transparent;")
         self._cuerpo_lay = QVBoxLayout(self._cuerpo)
         self._cuerpo_lay.setContentsMargins(6, 2, 4, 4)
-        self._cuerpo_lay.setSpacing(4)
-        self._cuerpo.setVisible(abierto)
-        lay.addWidget(self._cuerpo)
+        self._cuerpo_lay.setSpacing(6)
+        self._cuerpo_scroll.setWidget(self._cuerpo)
+        self._cuerpo_scroll.setVisible(abierto)
+        lay.addWidget(self._cuerpo_scroll)
         self.actualizar_pasos(pasos)
 
     def _alternar(self) -> None:
         self._abierto = not self._abierto
-        self._cuerpo.setVisible(self._abierto)
+        self._cuerpo_scroll.setVisible(self._abierto)
         self._btn_toggle.setIcon(
             svg_icon("chevron_down" if self._abierto else "chevron_right", ACCENT_BRIGHT, 14)
         )
@@ -439,6 +447,8 @@ class PasoReasoningAccordion(QFrame):
             lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             lbl.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11.5px; background: transparent;")
             w = QWidget()
+            w.setMinimumHeight(20)
+            w.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
             w.setStyleSheet("background: transparent;")
             fila.addWidget(dot, 0, Qt.AlignmentFlag.AlignTop)
             fila.addWidget(lbl, 1)
@@ -2353,6 +2363,9 @@ class VistaChat(QWidget):
                             pid,
                         )
                         return
+                    # Iniciar el sondeo DESPUÉS de retroceder para que `progreso.cancelar_todo()`
+                    # en el servidor nunca cancele el nuevo `pid` del mensaje editado.
+                    self._puente.publicar(self._sondear_progreso, pid)
                 resp = self.api.enviar(
                     texto,
                     chat_id,
@@ -2368,7 +2381,8 @@ class VistaChat(QWidget):
                 self._puente.publicar(self._respuesta_error, str(exc), pid)
 
         self._en_hilo(tarea, "atenea-enviar")
-        self._sondear_progreso(pid)
+        if not (mid_edicion and chat_id):
+            self._sondear_progreso(pid)
 
     def _sondear_progreso(self, pid: str) -> None:
         if not self._enviando or pid != self._pid_actual or self._sondeando_progreso:

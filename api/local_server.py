@@ -2325,7 +2325,8 @@ def crear_app(
             visibles_activos = []
 
         _re_palabras_pantalla = re.compile(
-            r"\b(?:que\s+ves|qué\s+ves|ves|mira|mirar|viendo|video|vídeo|pantalla|monitor|abierto)\b",
+            r"\b(?:qu[eé]\s+ves|ves\s+(?:mi|la|esto|eso|ah[ií])|mira\s+(?:mi|la|esto|eso|lo\s+que)|"
+            r"estoy\s+viendo|qu[eé]\s+(?:tengo|hay)\s+abierto|pantalla|monitor)\b",
             re.IGNORECASE,
         )
         es_consulta_pantalla = (
@@ -2399,14 +2400,17 @@ def crear_app(
         # al agente. No se enumeran componentes ni frases: la decisión la toma
         # la intención (verbo de cambio + referencia a Atenea / su interfaz) y
         # el archivo lo descubre el propio código después.
-        pedido_modificacion_app = intencion_agente.es_modificacion_app(texto)
+        pedido_modificacion_app = (
+            intencion_agente.es_modificacion_app(texto)
+            or intencion_agente.es_seguimiento_modificacion_app(texto, historial)
+        )
 
         # Confirmación corta de una edición que Atenea ofreció en el turno anterior
         # ("hazlo", "sí, procede"). Sin esto, el modelo respondía "ya casi está...
         # listo" sin ejecutar nada.
         seguimiento_agente = intencion_agente.es_confirmacion_de_agente(
             texto, ultimo_asistente
-        ) or intencion_agente.es_seguimiento_modificacion_app(texto, historial)
+        )
         texto_normalizado = "".join(
             c for c in unicodedata.normalize("NFD", texto.strip().lower())
             if not unicodedata.combining(c)
@@ -3427,7 +3431,8 @@ def crear_app(
                     # con el LLM ni riesgo de interpretarla como una orden.
                     es_orden_accion = False
                 else:
-                    # Intento ultrarrápido con reglas deterministas antes de llamar al LLM
+                    # Nivel 1 (0 ms, sin LLM ni carga de CPU): reglas deterministas
+                    # rápidas (Spotify, apps, multimedia, OBS, notas, modos, etc.).
                     cerebro = getattr(orch, "_cerebro", None)
                     r_rapido = getattr(cerebro, "_respaldo", None)
                     if r_rapido is not None:
@@ -3440,13 +3445,9 @@ def crear_app(
                                 es_orden_accion = True
                         except Exception:
                             logger.warning(
-                                "Falló el clasificador determinista; se continuará con el principal.",
+                                "Falló el clasificador determinista; se continuará con el enrutamiento agéntico.",
                                 exc_info=True,
                             )
-                    if not es_orden_accion:
-                        p_cand, _, nivel_cand = orch.preparar_texto(texto, contexto=ctx_clasificador)
-                        if p_cand.accion not in ("conversacion", "desconocido", "desambiguar"):
-                            es_orden_accion = True
                     if not es_orden_accion:
                         from core.skill_router import enrutar_intencion_skill
                         prop_skill = enrutar_intencion_skill(
@@ -3463,7 +3464,7 @@ def crear_app(
                             es_orden_accion = True
             except Exception:
                 logger.warning(
-                    "No se pudo clasificar la petición operativa; se evaluará el enrutamiento agéntico.",
+                    "No se pudo evaluar el atajo operativo; se continuará con el agente.",
                     exc_info=True,
                 )
                 es_orden_accion = False
@@ -3500,24 +3501,42 @@ def crear_app(
             except Exception:
                 pass
 
+        # Nivel 2 (Agente con herramientas): entra SOLO cuando hay intención
+        # operativa real (verbo+objeto, clíticos como "búscamelo"/"ábrelo",
+        # aceptación de una oferta previa de Atenea, datos actuales o investigación).
+        # La charla normal y despedidas van al Nivel 3 compacto (~900 tokens, rápido)
+        # sin pagar el prefill de ~4000 tokens del catálogo de herramientas.
         if (
             not es_orden_accion
             and not usar_agente
-            and intencion_agente.requiere_agente_operativo(
-                texto,
-                es_chat_seguidores=bool(peticion.es_chat_seguidores),
-                correccion_visual=bool(correccion_visual),
-                seguimiento_visual=bool(seguimiento_visual),
-                es_consulta_pantalla=bool(es_consulta_pantalla),
-            )
+            and not peticion.es_chat_seguidores
+            and not correccion_visual
+            and not seguimiento_visual
+            and not es_consulta_pantalla
+            and texto
         ):
-            usar_agente = True
-            if pid:
-                progreso.registrar_paso(
-                    pid,
-                    "Reintentando la petición con el catálogo vivo de herramientas",
-                    "think",
+            from brain.qwen import es_pedido_investigacion as _es_inv_q
+            from core import prompt_rapido as _pr_q
+
+            if (
+                intencion_agente.requiere_agente_operativo(
+                    texto,
+                    es_chat_seguidores=bool(peticion.es_chat_seguidores),
+                    correccion_visual=bool(correccion_visual),
+                    seguimiento_visual=bool(seguimiento_visual),
+                    es_consulta_pantalla=bool(es_consulta_pantalla),
+                    ultimo_asistente=ultimo_asistente,
                 )
+                or _pr_q.requiere_datos_actuales(texto)
+                or _es_inv_q(texto)
+            ):
+                usar_agente = True
+                if pid:
+                    progreso.registrar_paso(
+                        pid,
+                        "Activando agente con catálogo vivo de herramientas",
+                        "think",
+                    )
 
         if pid and progreso.cancelado(pid):
             return {"ok": False, "cancelado": True, "mensaje": "Generación cancelada."}

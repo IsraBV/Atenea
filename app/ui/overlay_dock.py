@@ -93,7 +93,11 @@ class OndaVozQt(QWidget):
         self._evaluar_timer()
 
     def _evaluar_timer(self) -> None:
-        correr = self.isVisible() and not self._modo_juego
+        # En modo juego pausamos la onda en reposo para no gastar GPU/CPU, pero
+        # si Atenea está escuchando o hablando SIEMPRE debe animarse.
+        correr = self.isVisible() and (
+            self._activa or self._grabando or not self._modo_juego
+        )
         if correr:
             # En reposo bajar a ~8 FPS para no saturar UpdateLayeredWindow en Windows;
             # al hablar/grabar subir a ~30 FPS fluidos.
