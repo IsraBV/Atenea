@@ -26,6 +26,24 @@
       ],
       "description": "Extracción y conversión de páginas web a markdown",
       "enabled": false
+    },
+    "rea": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "rea-agents@latest",
+        "mcp"
+      ],
+      "description": "REA (Reverse Engineer Anything): inspección estática opcional vía Node/npx",
+      "enabled": false
+    },
+    "craft_anything": {
+      "command": "craft-anything-cli",
+      "args": [
+        "mcp"
+      ],
+      "description": "Craft Anything (Rust): estudio clean-room e inspección multi-dominio vía MCP",
+      "enabled": false
     }
   }
 }

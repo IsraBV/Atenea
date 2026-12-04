@@ -519,3 +519,221 @@ def test_rea_rechaza_comandos_fuera_de_allowlist(comando: str):
     res = ejecutar_rea(comando, "C:\\Windows\\System32\\calc.exe")
     assert res["exito"] is False
     assert "no permitido" in res["error"]
+
+
+# --------------------------------------------------------------------------- #
+# Inspectores nativos portados de REA (GGUF, Safetensors, SQLite, ASAR)
+# --------------------------------------------------------------------------- #
+def _gguf_str(texto: str) -> bytes:
+    raw = texto.encode("utf-8")
+    return struct.pack("<Q", len(raw)) + raw
+
+
+def test_inspeccionar_modelo_gguf_v3(tmp_path: Path):
+    from skills.ingenieria_inversa import detectar_formato, inspeccionar_modelo_ia
+
+    ruta = tmp_path / "mini.gguf"
+    # 4 metadatos: architecture (str), name (str), context_length (u32), chat_template (str)
+    kv = bytearray()
+    kv += _gguf_str("general.architecture") + struct.pack("<I", 8) + _gguf_str("qwen3")
+    kv += _gguf_str("general.name") + struct.pack("<I", 8) + _gguf_str("Qwen3-Test")
+    kv += _gguf_str("qwen3.context_length") + struct.pack("<I", 4) + struct.pack("<I", 32768)
+    kv += _gguf_str("tokenizer.chat_template") + struct.pack("<I", 8) + _gguf_str("{{ messages }}")
+    contenido = b"GGUF" + struct.pack("<IQQ", 3, 128, 4) + bytes(kv)
+    ruta.write_bytes(contenido)
+
+    fmt = detectar_formato(ruta)
+    assert fmt["formato"] == "Modelo IA GGUF"
+
+    res = inspeccionar_modelo_ia(ruta)
+    assert res["exito"] is True
+    assert res["formato"] == "GGUF v3"
+    assert res["num_tensores"] == 128
+    assert res["arquitectura"] == "qwen3"
+    assert res["nombre_modelo"] == "Qwen3-Test"
+    assert res["tiene_chat_template"] is True
+    assert res["metadatos"]["qwen3.context_length"] == 32768
+
+
+def test_inspeccionar_modelo_safetensors(tmp_path: Path):
+    import json
+    from skills.ingenieria_inversa import detectar_formato, inspeccionar_modelo_ia
+
+    ruta = tmp_path / "pesos.safetensors"
+    hdr = json.dumps(
+        {
+            "__metadata__": {"format": "pt"},
+            "w1": {"dtype": "BF16", "shape": [4, 4], "data_offsets": [0, 32]},
+            "w2": {"dtype": "F32", "shape": [4], "data_offsets": [32, 48]},
+        }
+    ).encode("utf-8")
+    ruta.write_bytes(struct.pack("<Q", len(hdr)) + hdr + b"\x00" * 48)
+
+    fmt = detectar_formato(ruta)
+    assert fmt["formato"] == "Modelo IA Safetensors"
+
+    res = inspeccionar_modelo_ia(ruta)
+    assert res["exito"] is True
+    assert res["formato"] == "Safetensors"
+    assert res["num_tensores"] == 2
+    assert res["dtypes"] == {"BF16": 1, "F32": 1}
+    assert res["bytes_tensores"] == 48
+    assert res["metadatos"]["format"] == "pt"
+
+
+def test_inspeccionar_sqlite_solo_lectura(tmp_path: Path):
+    import sqlite3
+    from skills.ingenieria_inversa import detectar_formato, inspeccionar_sqlite
+
+    ruta = tmp_path / "app.sqlite"
+    con = sqlite3.connect(ruta)
+    con.execute("CREATE TABLE usuarios (id INTEGER PRIMARY KEY, nombre TEXT)")
+    con.execute("INSERT INTO usuarios (nombre) VALUES ('Israel'), ('Atenea')")
+    con.execute("CREATE TRIGGER tr_audit AFTER INSERT ON usuarios BEGIN SELECT 1; END;")
+    con.commit()
+    con.close()
+
+    fmt = detectar_formato(ruta)
+    assert fmt["formato"] == "Base de datos SQLite 3"
+
+    res = inspeccionar_sqlite(ruta)
+    assert res["exito"] is True
+    assert res["total_tablas"] == 1
+    assert res["tablas"][0]["nombre"] == "usuarios"
+    assert res["tablas"][0]["filas"] == 2
+    assert len(res["triggers"]) == 1
+    assert res["triggers"][0]["nombre"] == "tr_audit"
+
+
+def test_inspeccionar_asar_electron_sin_extraer(tmp_path: Path):
+    import json
+    from skills.ingenieria_inversa import detectar_formato, inspeccionar_asar
+
+    ruta = tmp_path / "app.asar"
+    pkg_bytes = json.dumps(
+        {"name": "demo-electron", "version": "1.2.3", "main": "main.js", "dependencies": {"ws": "^8"}}
+    ).encode("utf-8")
+    arbol = {
+        "files": {
+            "package.json": {"size": len(pkg_bytes), "offset": "0"},
+            "main.js": {"size": 10, "offset": str(len(pkg_bytes))},
+            "preload.js": {"size": 5, "offset": str(len(pkg_bytes) + 10)},
+            "native": {
+                "files": {
+                    "addon.node": {"size": 100, "unpacked": True},
+                }
+            },
+        }
+    }
+    json_bytes = json.dumps(arbol).encode("utf-8")
+    pad = (4 - (len(json_bytes) % 4)) % 4
+    payload_sz = 4 + len(json_bytes) + pad
+    header_sz = payload_sz + 4
+    cab = struct.pack("<IIII", 4, header_sz, payload_sz, len(json_bytes))
+    ruta.write_bytes(cab + json_bytes + b"\x00" * pad + pkg_bytes + b"console.lo" + b"12345")
+
+    fmt = detectar_formato(ruta)
+    assert fmt["formato"] == "Paquete Electron ASAR"
+
+    res = inspeccionar_asar(ruta)
+    assert res["exito"] is True
+    assert res["total_archivos"] == 4
+    assert res["total_directorios"] == 1
+    assert res["package_json"]["name"] == "demo-electron"
+    assert res["package_json"]["version"] == "1.2.3"
+    assert res["package_json"]["num_dependencies"] == 1
+    assert "native/addon.node" in res["modulos_nativos"]
+    assert "native/addon.node" in res["archivos_unpacked"]
+    assert "preload.js" in res["scripts_clave"]
+
+
+def test_schema_rea_cli_sin_objetivo_para_doctor():
+    from core.schemas import ParamAnalizarIngenieriaInversa
+
+    p = ParamAnalizarIngenieriaInversa(accion="rea_cli", comando_rea="doctor", objetivo="")
+    assert p.accion == "rea_cli"
+    assert p.comando_rea == "doctor"
+
+
+# --------------------------------------------------------------------------- #
+# Utilidades inspiradas en Craft Anything (APK/JAR, Web Clean-Room, Masking)
+# --------------------------------------------------------------------------- #
+def test_enmascarar_secretos_y_rutas():
+    from skills.ingenieria_inversa import enmascarar_secretos
+
+    bruto = (
+        "Token ghp_1234567890abcdefghijklmnop y Bearer abc.def.ghi "
+        "en C:\\Users\\ifgom\\Desktop\\Atenea"
+    )
+    limpio = enmascarar_secretos(bruto)
+    assert "ghp_1234567890" not in limpio
+    assert "[REDACTADO_GITHUB_TOKEN]" in limpio
+    assert "[REDACTADO_TOKEN]" in limpio
+    assert "C:\\Users\\<USER>\\Desktop\\Atenea" in limpio
+
+
+def test_inspeccionar_apk_y_jar(tmp_path: Path):
+    from skills.ingenieria_inversa import inspeccionar_apk_jar
+
+    apk = tmp_path / "demo.apk"
+    with zipfile.ZipFile(apk, "w") as z:
+        z.writestr(
+            "AndroidManifest.xml",
+            b"\x03\x00\x08\x00android.permission.INTERNET\x00android.permission.CAMERA",
+        )
+        z.writestr("classes.dex", b"dex\n035\x00")
+        z.writestr("lib/arm64-v8a/libnative.so", b"\x7fELF")
+        z.writestr("META-INF/CERT.RSA", b"firma")
+
+    res_apk = inspeccionar_apk_jar(apk)
+    assert res_apk["exito"] is True
+    assert res_apk["tipo"] == "APK (Android)"
+    assert res_apk["firmado_meta_inf"] is True
+    assert "arm64-v8a" in res_apk["abis_nativas"]
+    assert "android.permission.INTERNET" in res_apk["permisos_android"]
+    assert "classes.dex" in res_apk["archivos_dex"]
+
+    jar = tmp_path / "app.jar"
+    with zipfile.ZipFile(jar, "w") as z:
+        z.writestr(
+            "META-INF/MANIFEST.MF",
+            "Manifest-Version: 1.0\nMain-Class: com.demo.Main\nImplementation-Version: 2.1\n",
+        )
+        z.writestr("com/demo/Main.class", b"\xca\xfe\xba\xbe")
+
+    res_jar = inspeccionar_apk_jar(jar)
+    assert res_jar["exito"] is True
+    assert res_jar["tipo"] == "JAR (Java)"
+    assert res_jar["manifest_jar"]["Main-Class"] == "com.demo.Main"
+    assert res_jar["total_clases_java"] == 1
+
+
+def test_inspeccionar_web_cleanroom_y_proteccion_ssrf():
+    from skills.ingenieria_inversa import inspeccionar_web_cleanroom
+
+    html = """
+    <html><head>
+      <title>Demo App</title>
+      <meta name="description" content="Ejemplo clean-room">
+      <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter">
+      <style>:root { --bg: #0f172a; --accent: #38bdf8; } body { font-family: 'Inter', sans-serif; color: #38bdf8; }</style>
+      <script src="/_next/static/app.js"></script>
+    </head><body>
+      <header><nav><a href="/">Inicio</a></nav></header>
+      <main><h1>Hola Mundo</h1><button class="flex items-center bg-slate-900">Entrar</button></main>
+    </body></html>
+    """
+    res = inspeccionar_web_cleanroom("https://ejemplo.com", html_directo=html)
+    assert res["exito"] is True
+    assert res["titulo"] == "Demo App"
+    assert "Next.js" in res["stack_detectado"]
+    assert "Tailwind CSS" in res["stack_detectado"]
+    assert "#38bdf8" in res["design_tokens"]["colores_principales"]
+    assert res["design_tokens"]["variables_css"]["--bg"] == "#0f172a"
+    assert "Inter" in res["design_tokens"]["fuentes"]
+    assert res["landmarks"]["main"] == 1
+
+    # SSRF bloqueado en URLs locales/privadas
+    bloqueo = inspeccionar_web_cleanroom("http://127.0.0.1:8765/estado")
+    assert bloqueo["exito"] is False
+    assert "bloque" in bloqueo["error"].lower()
