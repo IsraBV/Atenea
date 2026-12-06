@@ -100,15 +100,21 @@ def desde_adjuntas(imagenes: list[str] | None, *, origen: str = "adjunta") -> Ev
 
 
 def desde_captura(b64: str | None) -> EvidenciaVisual:
-    """Construye evidencia a partir de una captura local recién tomada."""
-    if not isinstance(b64, str) or not b64.startswith("data:image/"):
+    """Construye evidencia a partir de una captura local recién tomada.
+
+    Acepta tanto data URLs (``data:image/...``) como base64 crudo devuelto por
+    ``vision_local.capturar_b64``.
+    """
+    if not isinstance(b64, str) or not b64.strip():
         return EvidenciaVisual()
+    limpio = b64.strip()
+    data_url = limpio if limpio.startswith("data:image/") else f"data:image/jpeg;base64,{limpio}"
     # Se leen los monitores DESPUÉS de capturar para no usar un permiso caducado.
     visibles = _monitores_visibles()
     if not visibles:
         return EvidenciaVisual()
     return EvidenciaVisual(
-        b64=b64,
+        b64=data_url,
         timestamp=time.time(),
         monitores_autorizados=visibles,
         origen="captura",

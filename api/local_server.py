@@ -2365,9 +2365,9 @@ def crear_app(
                     progreso.registrar_paso(pid, "Reading screen capture and active windows...", "reading")
                 b64 = vision_local.capturar_b64(voz_cfg)
                 captura = evidencia_visual.desde_captura(b64)
-                if captura.estado_actual_autorizado and isinstance(b64, str):
+                if captura.estado_actual_autorizado and captura.b64:
                     evidencia = captura
-                    imagenes = [f"data:image/jpeg;base64,{b64}"]
+                    imagenes = [captura.b64]
                     contexto_pantallas = vision_local.obtener_contexto_pantallas(pregunta_usuario=texto, b64=b64)
                 if contexto_pantallas and (usuario_confirma_pantalla or atenea_pregunto_pantalla):
                     contexto_pantallas += (
