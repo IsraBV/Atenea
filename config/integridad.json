@@ -28,7 +28,7 @@
     "app/voz/ocr_local.py": "88d960dc9371bf2313caa1df4ebd2db0aa50dce7bbdcdd2b803c626a9fa571ad",
     "app/voz/overlay_local.py": "d7823340334aa309958007b11a96287eb6ed1a4e11e15d1d9ab86b12750a39a6",
     "app/voz/stt_local.py": "258e9468d905d21d4945ee76eb21d13c27885e5ea81242d74f73b4db18792eca",
-    "app/voz/tts_local.py": "d51ffc29407cffcb2168f2e7c6c60d2ab7a243a9c66bd0f68b61041369a48781",
+    "app/voz/tts_local.py": "73afdf789255f7c5fe33b324045f43d4aa4ebec5491d378c76925ba53f738df3",
     "app/voz/vision_local.py": "818a2e59e4011d546683c27a208dda9b03f9452aa42c3df7922961772c903552",
     "brain/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "brain/base.py": "260900cc1d03e973ec6a23f7fdc41352ad3ce378427768fa8ccfb76884f1a077",
@@ -139,7 +139,7 @@
     "skills/youtube.py": "67addbe6d1e538db9360d0fa111fec03686d744916b3fba0d877ab2519213234",
     "tests/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "tests/conftest.py": "f6256909aeeabd7fb77e7ee5a0aa59ae8dd65e5fae0596d40659179995ffb5fd",
-    "tests/test_agente_capacidades_avanzadas.py": "f6c935c80e801c5dc277c691ae5fa481a6d22ec6eaa94f4c4ce0a641b60e3eff",
+    "tests/test_agente_capacidades_avanzadas.py": "728e27acdc41a25f5a24ab516cdb3017d6997235837cb28c6cd9ff84b995c5e4",
     "tests/test_at_01_hora.py": "4670903b6fe284b9e9edc32a6d365a748290db1fea47ce32fd92ec849a34f4dc",
     "tests/test_at_02_abrir_app_confirma.py": "60e13857330f954e4cde4848b7427e8dca09d895e4f522c7355ba1004ada5b19",
     "tests/test_at_03_app_no_permitida.py": "9cbadbd171b6e9296912a1b61e3df9590fdaa4a9dfb72b4023715b994327c05c",
@@ -248,6 +248,6 @@
     "tools/piloto_massive.py": "9442ccbec296740f8d689588241b61fa5bf38740829a755fa63fd502b70d8025",
     "tools/redactar_con_llm.py": "dcd40fefb0e262abd922c0ba96e88e3536e5f1b46e9fc24145d8c23924e39902"
   },
-  "generado": "2026-12-06T03:01:43.547706+00:00",
+  "generado": "2026-12-06T03:08:09.307239+00:00",
   "version": 1
 }

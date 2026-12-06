@@ -260,10 +260,8 @@ def preprocesar_prosodia_expresiva(texto: str, backend: str = "chatterbox", emoc
 
     # Modelado de pausas y entonación por emoción
     if emo == "serena":
-        # Entonación serena y calmada: suavizar signos de exclamación para evitar agitación
+        # Entonación cálida y natural: evitar exagerar signos múltiples sin aplanar la expresividad
         t = re.sub(r"!{2,}", "!", t)
-        t = re.sub(r"¡\s*", "", t)
-        t = re.sub(r"\s*!", ".", t)
     elif emo == "triste":
         # Entonación melancólica: pausas más lentas con puntos suspensivos
         t = re.sub(r"[!¡]", "", t)
@@ -802,23 +800,29 @@ def _sintetizar_xtts(
 
 
 def _obtener_modelo_chatterbox() -> Any:
-    """Obtiene el singleton de Chatterbox TTS acelerado por GPU CUDA (o CPU de respaldo)."""
+    """Obtiene el singleton de ChatterboxMultilingualTTS (español/bilingüe) acelerado por GPU CUDA."""
     global _chatterbox_model
     with _chatterbox_lock:
         if _chatterbox_model is None:
             _aplicar_parche_soundfile()
             import torch
-            from chatterbox.tts import ChatterboxTTS
 
             disp = "cuda" if torch.cuda.is_available() else "cpu"
-            _chatterbox_model = ChatterboxTTS.from_pretrained(disp)
+            try:
+                from chatterbox.mtl_tts import ChatterboxMultilingualTTS
+
+                _chatterbox_model = ChatterboxMultilingualTTS.from_pretrained(device=disp)
+            except Exception:
+                from chatterbox.tts import ChatterboxTTS
+
+                _chatterbox_model = ChatterboxTTS.from_pretrained(disp)
         return _chatterbox_model
 
 
 def _sintetizar_chatterbox(
     texto: str, voz_solicitada: str = "", velocidad: int = 0, emocion: str | None = None
 ) -> tuple[bytes, str]:
-    """Sintetiza audio con Chatterbox Turbo ultra-expresivo con clonación de voz y eventos emocionales."""
+    """Sintetiza audio con Chatterbox Multilingual (es/en) con clonación de voz y eventos emocionales."""
     vcs = voces_clonadas()
     if not vcs:
         raise ErrorTTS("No hay audios de referencia en app/voz/voces_personalizadas")
@@ -842,26 +846,49 @@ def _sintetizar_chatterbox(
 
     ref_audio = elegida["archivo_wav"]
     perfil = obtener_perfil_emocional(emocion or texto)
+    emo = perfil["emocion"]
     texto_expresivo = preprocesar_prosodia_expresiva(texto, backend="chatterbox", emocion=emocion)
     if not texto_expresivo:
         texto_expresivo = texto
 
     model = _obtener_modelo_chatterbox()
-    temperatura = float(perfil.get("temperatura", 0.8))
-    energia = float(perfil.get("energia", 0.6))
+    # Parámetros calibrados para español natural (cfg_weight ~0.45 evita tono mecánico)
+    mapa_exag = {
+        "alegre": 0.75,
+        "sorpresa": 0.80,
+        "orgullosa": 0.72,
+        "enojada": 0.75,
+        "tierna": 0.62,
+        "curiosa": 0.65,
+        "nerviosa": 0.68,
+        "triste": 0.45,
+        "pensativa": 0.48,
+        "serena": 0.55,
+    }
+    exaggeration = mapa_exag.get(emo, float(perfil.get("energia", 0.55)))
+    temperatura = float(perfil.get("temperatura", 0.80))
+    idioma = detectar_idioma(texto_expresivo)
+    lang_id = "en" if idioma == "en" else "es"
 
     with _chatterbox_lock:
+        import inspect
         import io
         import soundfile as sf
         import torch
 
-        wav = model.generate(
-            texto_expresivo,
-            audio_prompt_path=ref_audio,
-            exaggeration=energia,
-            temperature=temperatura,
-            repetition_penalty=1.2,
-        )
+        sig = inspect.signature(model.generate)
+        kwargs_gen: dict[str, Any] = {
+            "audio_prompt_path": ref_audio,
+            "exaggeration": exaggeration,
+            "temperature": temperatura,
+            "repetition_penalty": 1.6,
+        }
+        if "language_id" in sig.parameters:
+            kwargs_gen["language_id"] = lang_id
+        if "cfg_weight" in sig.parameters:
+            kwargs_gen["cfg_weight"] = 0.45
+
+        wav = model.generate(texto_expresivo, **kwargs_gen)
 
         if hasattr(wav, "squeeze"):
             wav_np = wav.squeeze().cpu().numpy()
@@ -883,19 +910,28 @@ def _sintetizar_chatterbox(
 def _sintetizar_clonada(
     texto: str, voz_solicitada: str = "", velocidad: int = 0, emocion: str | None = None
 ) -> tuple[bytes, str]:
-    """Sintetiza voz clonada ultra-rápida (XTTS-v2 / F5-TTS) sin saturar la GPU, adaptando prosodia emocional."""
-    # Solo invocar Chatterbox si el usuario configuró explícitamente la voz 'chatterbox'
-    if "chatterbox" in (voz_solicitada or "").lower():
+    """Sintetiza voz clonada: prioriza Chatterbox Multilingual (es) fuera de Modo Juego, con respaldo XTTS-v2/F5."""
+    en_juego = False
+    try:
+        from core import perfiles_qwen
+
+        en_juego = bool(perfiles_qwen.es_modo_juego())
+    except Exception:
+        en_juego = False
+
+    # 1. Priorizar Chatterbox Multilingual (mucho más expresivo y soporta [laugh]/[chuckle]/[sigh])
+    # salvo en Modo Juego (donde XTTS-v2 usa menos VRAM) a menos que pidan 'chatterbox' explícito.
+    if (not en_juego) or ("chatterbox" in (voz_solicitada or "").lower()):
         try:
             return _sintetizar_chatterbox(texto, voz_solicitada, velocidad=velocidad, emocion=emocion)
         except Exception:
             pass
 
-    # 1. Intentar XTTS-v2 nativo bilingüe ultra-rápido (~1.5s) con latentes cacheados sin bloqueo de GPU
+    # 2. Respaldo XTTS-v2 nativo bilingüe
     try:
         return _sintetizar_xtts(texto, voz_solicitada, velocidad=velocidad, emocion=emocion)
     except Exception as exc_xtts:
-        # 2. Fallback a F5-TTS si XTTS no está disponible
+        # 3. Fallback a F5-TTS si XTTS no está disponible
         try:
             return _sintetizar_f5_tts_cpu(texto, voz_solicitada, velocidad=velocidad, emocion=emocion)
         except Exception as exc_f5:

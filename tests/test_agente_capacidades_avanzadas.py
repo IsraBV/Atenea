@@ -524,3 +524,20 @@ def test_sanitizar_filtra_etiquetas_voz_en_chat_y_las_conserva_para_tts():
     assert "[laugh]" in para_tts
     assert "[chuckle]" in para_tts
     assert "[sigh]" in para_tts
+
+
+def test_sintetizar_clonada_prioriza_chatterbox_fuera_de_modo_juego(monkeypatch: pytest.MonkeyPatch):
+    from app.voz import tts_local
+
+    llamadas: list[str] = []
+    monkeypatch.setattr(tts_local, "_sintetizar_chatterbox", lambda *a, **k: (llamadas.append("chatterbox") or b"WAV", "atenea2.0"))
+    monkeypatch.setattr(tts_local, "_sintetizar_xtts", lambda *a, **k: (llamadas.append("xtts") or b"WAV", "atenea2.0"))
+
+    monkeypatch.setattr(perfiles_qwen, "es_modo_juego", lambda: False)
+    tts_local._sintetizar_clonada("¡Qué buena jugada!", "atenea2.0", emocion="alegre")
+    assert llamadas == ["chatterbox"]
+
+    llamadas.clear()
+    monkeypatch.setattr(perfiles_qwen, "es_modo_juego", lambda: True)
+    tts_local._sintetizar_clonada("¡Qué buena jugada!", "atenea2.0", emocion="alegre")
+    assert llamadas == ["xtts"]
