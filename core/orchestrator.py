@@ -1632,6 +1632,27 @@ class Orquestador:
             "proponer_autorreparacion",
         }
 
+        import json
+
+        _ACCIONES_FINALES_UN_PASO = frozenset(
+            {
+                "spotify_reproducir",
+                "obs_cambiar_escena",
+                "obs_control",
+                "modo_stream",
+                "modo_juego",
+                "control_multimedia",
+                "abrir_aplicacion",
+                "control_orbe",
+                "captura_pantalla",
+                "grabar_pantalla",
+                "guardar_nota",
+                "save_note",
+            }
+        )
+        acciones_exitosas: set[tuple[str, str]] = set()
+        fallos_por_clave: dict[tuple[str, str], int] = {}
+
         for paso in range(1, max(1, int(max_pasos)) + 1):
             if self.parada_activa():
                 return {
@@ -1851,8 +1872,121 @@ class Orquestador:
                     "resultado_ultimo": ultimo_resultado,
                 }
 
+            # Ejecución en paralelo de múltiples herramientas de solo lectura (N0/N1)
+            # propuestas en un solo turno por native tool_calls o JSON `tipo: "acciones"`.
+            if decision.get("tipo") == "acciones" and isinstance(decision.get("acciones"), list):
+                lote_raw = [a for a in decision["acciones"] if isinstance(a, dict) and a.get("accion")]
+                if lote_raw:
+                    from concurrent.futures import ThreadPoolExecutor
+                    from core import perfiles_qwen
+
+                    raz_max_lote = perfiles_qwen.es_razonamiento_maximo()
+                    modo_juego_lote = perfiles_qwen.es_modo_juego()
+                    lim_campo_lote = 6000 if raz_max_lote else (600 if modo_juego_lote else 3000)
+                    lim_msg_lote = 2000 if raz_max_lote else (500 if modo_juego_lote else 1000)
+
+                    preparadas: list[tuple[str, dict[str, Any], Propuesta, Nivel]] = []
+                    todas_lectura = True
+                    for item in lote_raw[:6]:
+                        acc_i = str(item.get("accion") or "").strip()
+                        par_i = item.get("parametros") if isinstance(item.get("parametros"), dict) else {}
+                        if solo_diagnostico and acc_i not in acciones_diagnostico:
+                            continue
+                        prop_i = Propuesta(accion=acc_i, parametros=par_i, confianza=0.9)
+                        try:
+                            _, _, niv_i = self.preparar(prop_i)
+                        except (AccionInexistente, ParametrosInvalidos) as exc:
+                            obs_err = {"paso": paso, "accion": acc_i, "ok": False, "error": str(exc)}
+                            observaciones.append(obs_err)
+                            pasos_traza.append(obs_err)
+                            continue
+                        if confirmador is None and self.permisos.exige_confirmacion(
+                            niv_i, acc_i, origen_voz=origen_voz
+                        ):
+                            return {
+                                "ok": True,
+                                "estado": "pendiente_confirmacion",
+                                "propuesta": prop_i,
+                                "nivel": niv_i,
+                                "razonamiento": str(decision.get("razonamiento") or ""),
+                                "plan": list(decision.get("plan") or []),
+                                "pasos": pasos_traza,
+                            }
+                        if int(niv_i) > int(Nivel.N1):
+                            todas_lectura = False
+                        preparadas.append((acc_i, par_i, prop_i, niv_i))
+
+                    def _correr_una(tupla: tuple[str, dict[str, Any], Propuesta, Nivel]) -> tuple[str, dict[str, Any], Resultado]:
+                        acc_i, par_i, prop_i, _ = tupla
+                        res_i = self.ejecutar_propuesta(
+                            prop_i,
+                            confirmador=confirmador,
+                            origen_voz=origen_voz,
+                            es_chat_seguidores=es_chat_seguidores,
+                        )
+                        return acc_i, par_i, res_i
+
+                    resultados_lote: list[tuple[str, dict[str, Any], Resultado]] = []
+                    if preparadas:
+                        if todas_lectura and len(preparadas) > 1:
+                            with ThreadPoolExecutor(max_workers=min(4, len(preparadas))) as pool:
+                                resultados_lote = list(pool.map(_correr_una, preparadas))
+                        else:
+                            resultados_lote = [_correr_una(t) for t in preparadas]
+
+                    for acc_i, par_i, res_i in resultados_lote:
+                        ultimo_resultado = res_i
+                        self._registrar_bitacora(texto, acc_i, res_i.decision, res_i.nivel)
+                        resumen_i: Any = res_i.datos
+                        if isinstance(resumen_i, dict):
+                            resumen_i = {
+                                k: (str(v)[:lim_campo_lote] if isinstance(v, str) else v)
+                                for k, v in list(resumen_i.items())[:12]
+                            }
+                        obs_i = {
+                            "paso": paso,
+                            "accion": acc_i,
+                            "parametros": par_i,
+                            "ok": res_i.ok,
+                            "decision": res_i.decision,
+                            "mensaje": res_i.mensaje[:lim_msg_lote],
+                            "datos": resumen_i,
+                        }
+                        observaciones.append(obs_i)
+                        pasos_traza.append({
+                            "paso": paso,
+                            "accion": acc_i,
+                            "razonamiento": str(decision.get("razonamiento") or ""),
+                            "plan": list(decision.get("plan") or []),
+                            "ok": res_i.ok,
+                            "mensaje": res_i.mensaje,
+                        })
+                        clave_i = (acc_i, json.dumps(par_i, sort_keys=True, ensure_ascii=False, default=str))
+                        if res_i.ok and res_i.decision == "aceptada":
+                            acciones_exitosas.add(clave_i)
+                    continue
+
             accion = str(decision.get("accion") or "").strip()
             params = decision.get("parametros") or {}
+            clave_accion = (
+                accion,
+                json.dumps(params, sort_keys=True, ensure_ascii=False, default=str),
+            )
+            # Anti-repetición: nunca volver a ejecutar la misma acción con los mismos
+            # parámetros si ya terminó con éxito en este mismo turno.
+            if clave_accion in acciones_exitosas:
+                return {
+                    "ok": True,
+                    "estado": "completado",
+                    "respuesta": (
+                        ultimo_resultado.mensaje
+                        if ultimo_resultado is not None
+                        else f"Listo, ya ejecuté {accion}."
+                    ),
+                    "razonamiento": str(decision.get("razonamiento") or ""),
+                    "pasos": pasos_traza,
+                    "resultado_ultimo": ultimo_resultado,
+                }
             propuesta = Propuesta(accion=accion, parametros=params, confianza=0.9)
 
             try:
@@ -1914,8 +2048,9 @@ class Orquestador:
             from core import perfiles_qwen
 
             razonamiento_max = perfiles_qwen.es_razonamiento_maximo()
-            limite_campo = 6000 if razonamiento_max else 600
-            limite_msg = 1500 if razonamiento_max else 500
+            modo_juego = perfiles_qwen.es_modo_juego()
+            limite_campo = 6000 if razonamiento_max else (600 if modo_juego else 3000)
+            limite_msg = 2000 if razonamiento_max else (500 if modo_juego else 1000)
             resumen_datos: Any = res.datos
             if isinstance(resumen_datos, dict):
                 resumen_datos = {
@@ -1923,14 +2058,57 @@ class Orquestador:
                     for k, v in list(resumen_datos.items())[:12]
                 }
 
+            nota_sistema = ""
+            if not res.ok:
+                n_fallos = fallos_por_clave.get(clave_accion, 0) + 1
+                fallos_por_clave[clave_accion] = n_fallos
+                if n_fallos >= 2:
+                    nota_sistema = (
+                        f"[ALERTA ANTI-BUCLE: `{accion}` falló {n_fallos} veces con los mismos parámetros. "
+                        "NO repitas esta llamada; cambia de estrategia o explica el bloqueo a Israel.]"
+                    )
+                if n_fallos >= 3:
+                    pasos_traza.append({
+                        "paso": paso,
+                        "accion": accion,
+                        "razonamiento": str(decision.get("razonamiento") or ""),
+                        "plan": list(decision.get("plan") or []),
+                        "ok": res.ok,
+                        "mensaje": res.mensaje,
+                    })
+                    return {
+                        "ok": False,
+                        "estado": "bucle_detenido",
+                        "respuesta": (
+                            f"Detuve el ciclo porque `{accion}` falló {n_fallos} veces seguidas con el mismo error: "
+                            f"{res.mensaje[:300]}"
+                        ),
+                        "pasos": pasos_traza,
+                        "resultado_ultimo": res,
+                    }
+            elif (
+                res.ok
+                and res.decision == "aceptada"
+                and accion == "aplicar_cambios_proyecto"
+                and not modo_juego
+                and paso < max_pasos
+            ):
+                nota_sistema = (
+                    "[VERIFICACIÓN AUTOMÁTICA RECOMENDADA: los cambios se aplicaron; "
+                    "ejecuta `ejecutar_pruebas_proyecto` para confirmar que todo pasa antes de cerrar.]"
+                )
+
             obs = {
                 "paso": paso,
                 "accion": accion,
+                "parametros": params if isinstance(params, dict) else {},
                 "ok": res.ok,
                 "decision": res.decision,
                 "mensaje": res.mensaje[:limite_msg],
                 "datos": resumen_datos,
             }
+            if nota_sistema:
+                obs["nota_sistema"] = nota_sistema
             observaciones.append(obs)
             pasos_traza.append({
                 "paso": paso,
@@ -1980,6 +2158,21 @@ class Orquestador:
                     "pasos": pasos_traza,
                     "resultado_ultimo": res,
                 }
+
+            if res.ok and res.decision == "aceptada":
+                acciones_exitosas.add(clave_accion)
+                # Las acciones operativas directas (Spotify, OBS, modo stream/juego,
+                # abrir app, volumen, etc.) terminan al ejecutarse con éxito: no
+                # tiene sentido volver al LLM para repetirlas.
+                if accion in _ACCIONES_FINALES_UN_PASO:
+                    return {
+                        "ok": True,
+                        "estado": "completado",
+                        "respuesta": res.mensaje,
+                        "razonamiento": str(decision.get("razonamiento") or ""),
+                        "pasos": pasos_traza,
+                        "resultado_ultimo": res,
+                    }
 
         # Límite de pasos alcanzado: redactar una respuesta natural con lo investigado
         # (antes se devolvía el resultado crudo de la última herramienta, p. ej. un dict).

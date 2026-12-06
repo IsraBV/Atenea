@@ -3433,21 +3433,28 @@ def crear_app(
                 else:
                     # Nivel 1 (0 ms, sin LLM ni carga de CPU): reglas deterministas
                     # rápidas (Spotify, apps, multimedia, OBS, notas, modos, etc.).
-                    cerebro = getattr(orch, "_cerebro", None)
+                    from brain.rules import CerebroReglas
+
+                    cerebro = (
+                        orch._obtener_cerebro()
+                        if hasattr(orch, "_obtener_cerebro")
+                        else getattr(orch, "cerebro", None)
+                    )
                     r_rapido = getattr(cerebro, "_respaldo", None)
-                    if r_rapido is not None:
-                        try:
-                            p_regla = r_rapido.interpretar(texto, contexto=ctx_clasificador)
-                            if getattr(p_regla, "accion", "desconocido") not in ("conversacion", "desconocido", "desambiguar"):
-                                p_cand = p_regla
-                                if getattr(p_cand, "accion", "") == "generar_modelo_3d" and peticion.imagenes:
-                                    p_cand.parametros["imagen"] = peticion.imagenes[0]
-                                es_orden_accion = True
-                        except Exception:
-                            logger.warning(
-                                "Falló el clasificador determinista; se continuará con el enrutamiento agéntico.",
-                                exc_info=True,
-                            )
+                    if r_rapido is None:
+                        r_rapido = CerebroReglas()
+                    try:
+                        p_regla = r_rapido.interpretar(texto, contexto=ctx_clasificador)
+                        if getattr(p_regla, "accion", "desconocido") not in ("conversacion", "desconocido", "desambiguar"):
+                            p_cand = p_regla
+                            if getattr(p_cand, "accion", "") == "generar_modelo_3d" and peticion.imagenes:
+                                p_cand.parametros["imagen"] = peticion.imagenes[0]
+                            es_orden_accion = True
+                    except Exception:
+                        logger.warning(
+                            "Falló el clasificador determinista; se continuará con el enrutamiento agéntico.",
+                            exc_info=True,
+                        )
                     if not es_orden_accion:
                         from core.skill_router import enrutar_intencion_skill
                         prop_skill = enrutar_intencion_skill(
@@ -3516,10 +3523,21 @@ def crear_app(
             and texto
         ):
             from brain.qwen import es_pedido_investigacion as _es_inv_q
+            from core import perfiles_qwen as _pq_route
             from core import prompt_rapido as _pr_q
 
+            # En Razonamiento Máximo (texto, no voz), el propio Qwen con native tool calling
+            # decide si responder directo o invocar herramientas, evitando falsos negativos de regex.
+            _enrutamiento_libre_raz = (
+                _pq_route.es_razonamiento_maximo()
+                and not bool(peticion.origen_voz)
+                and len(texto.strip()) >= 24
+                and not intencion_agente._EXCLUIR.search(texto)
+            )
+
             if (
-                intencion_agente.requiere_agente_operativo(
+                _enrutamiento_libre_raz
+                or intencion_agente.requiere_agente_operativo(
                     texto,
                     es_chat_seguidores=bool(peticion.es_chat_seguidores),
                     correccion_visual=bool(correccion_visual),
@@ -3718,7 +3736,11 @@ def crear_app(
                                         for f in peticion.archivos_info
                                         if isinstance(f, dict) and f.get("nombre")
                                     ],
-                                    max_pasos=8 if _pq_ag.es_razonamiento_maximo() else 4,
+                                    max_pasos=(
+                                        20
+                                        if _pq_ag.es_razonamiento_maximo()
+                                        else (4 if _pq_ag.es_modo_juego() else 10)
+                                    ),
                                     origen_voz=bool(peticion.origen_voz),
                                     seguimiento_agente=seguimiento_agente,
                                     en_progreso=lambda etapa, estado, detalle: progreso.registrar_paso(

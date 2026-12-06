@@ -1299,8 +1299,11 @@ class CerebroQwen(Brain):
         evidencia: list[str] = []
         from core import perfiles_qwen
 
-        max_ev = 4500 if perfiles_qwen.es_razonamiento_maximo() else 1800
-        for obs in observaciones[-6:]:
+        raz_max = perfiles_qwen.es_razonamiento_maximo()
+        modo_juego = perfiles_qwen.es_modo_juego()
+        max_ev = 6000 if raz_max else (1800 if modo_juego else 3000)
+        n_obs_sint = 10 if raz_max else (6 if not modo_juego else 6)
+        for obs in observaciones[-n_obs_sint:]:
             datos = obs.get("datos")
             if isinstance(datos, dict):
                 cuerpo = str(datos.get("contenido_numerado") or datos.get("contenido") or "")
@@ -1369,9 +1372,11 @@ class CerebroQwen(Brain):
         from core import intencion_agente, perfiles_qwen
 
         razonamiento_max = perfiles_qwen.es_razonamiento_maximo()
-        solo_codigo = razonamiento_max and (
+        modo_juego = perfiles_qwen.es_modo_juego()
+        solo_codigo = (not modo_juego) and (
             intencion_agente.es_consulta_programacion(texto)
             or intencion_agente.es_modificacion_app(texto)
+            or intencion_agente.es_tarea_proyecto(texto)
         )
         catalogo = tool_registry.generar_catalogo_texto(
             incluir_capacidades=True, solo_codigo=solo_codigo
@@ -1459,16 +1464,19 @@ class CerebroQwen(Brain):
             f"{catalogo}\n\n"
             f"{contexto_aprendizaje}\n\n"
             "RESPONDE ÚNICAMENTE CON UN OBJETO JSON VÁLIDO (sin texto fuera del JSON):\n"
-            '- Para usar una herramienta:\n'
+            "- Para usar una herramienta:\n"
             '  {"tipo": "accion", "razonamiento": "por qué elegiste esta herramienta", '
             '"plan": ["paso 1", "paso 2"], "accion": "nombre_exacto", "parametros": {...}}\n'
-            '- Para responder al usuario (cuando ya terminaste o es charla):\n'
+            "- Para ejecutar varias lecturas/búsquedas independientes en paralelo en un solo paso:\n"
+            '  {"tipo": "acciones", "razonamiento": "por qué en paralelo", '
+            '"acciones": [{"accion": "leer_archivo", "parametros": {...}}, ...]}\n'
+            "- Para responder al usuario (cuando ya terminaste o es charla):\n"
             '  {"tipo": "respuesta", "razonamiento": "breve análisis", "respuesta": "texto natural para Israel"}'
         )
 
         mensajes: list[dict[str, Any]] = [{"role": "system", "content": sistema_agente}]
-        n_hist = 8 if razonamiento_max else 6
-        max_hist_chars = 1800 if razonamiento_max else 600
+        n_hist = 10 if razonamiento_max else (6 if modo_juego else 8)
+        max_hist_chars = 2400 if razonamiento_max else (600 if modo_juego else 1200)
         for turno in (historial or [])[-n_hist:]:
             rol = turno.get("role")
             cont = str(turno.get("content") or "").strip()
@@ -1494,12 +1502,33 @@ class CerebroQwen(Brain):
         else:
             mensajes.append({"role": "user", "content": cuerpo_usuario})
 
+        mensajes_nativos: list[dict[str, Any]] = list(mensajes)
         if observaciones:
-            n_obs = 5 if razonamiento_max else 4
-            max_campo_obs = 2800 if razonamiento_max else 1200
-            for obs in observaciones[-n_obs:]:
+            n_obs = 12 if razonamiento_max else (4 if modo_juego else 8)
+            max_campo_obs = 6000 if razonamiento_max else (1200 if modo_juego else 3000)
+            ventana = observaciones[-n_obs:]
+            # Compactación de contexto: si hay más de 5 observaciones, las más viejas
+            # se resumen en 1 línea para conservar trazabilidad sin inflar el prefill.
+            recientes_inicio = max(0, len(ventana) - 5) if not modo_juego else 0
+            if recientes_inicio > 0:
+                resumen_viejas: list[str] = []
+                for obs_v in ventana[:recientes_inicio]:
+                    acc_v = str(obs_v.get("accion") or "herramienta")
+                    ok_v = obs_v.get("ok")
+                    msg_v = str(obs_v.get("mensaje") or obs_v.get("error") or "").replace("\n", " ")[:180]
+                    resumen_viejas.append(f"- Paso {obs_v.get('paso', 0)} `{acc_v}` (ok={ok_v}): {msg_v}")
+                bloque_resumen = "[Resumen de pasos anteriores]:\n" + "\n".join(resumen_viejas)
+                mensajes.append({
+                    "role": "assistant",
+                    "content": f"Pasos previos compactados ({recientes_inicio} herramientas ejecutadas).",
+                })
+                mensajes.append({"role": "user", "content": bloque_resumen})
+                mensajes_nativos.append({"role": "user", "content": bloque_resumen})
+
+            for idx_obs, obs in enumerate(ventana[recientes_inicio:], 1):
                 acc_o = str(obs.get("accion") or "herramienta")
                 paso_o = obs.get("paso", 0)
+                params_o = obs.get("parametros") if isinstance(obs.get("parametros"), dict) else {}
                 datos_o = obs.get("datos")
                 cuerpo_o = ""
                 if isinstance(datos_o, dict):
@@ -1510,29 +1539,119 @@ class CerebroQwen(Brain):
                             f"{str(datos_o.get('contenido') or '')[:max_campo_obs]}"
                         )
                     elif isinstance(datos_o.get("archivos"), list):
-                        top = datos_o["archivos"][:6]
+                        top = datos_o["archivos"][:10 if razonamiento_max else 6]
                         cuerpo_o = json.dumps(top, ensure_ascii=False)[:max_campo_obs]
                     elif isinstance(datos_o.get("resultados"), list):
-                        top = datos_o["resultados"][:6]
+                        top = datos_o["resultados"][:10 if razonamiento_max else 6]
                         cuerpo_o = json.dumps(top, ensure_ascii=False)[:max_campo_obs]
                     else:
                         cuerpo_o = json.dumps(datos_o, ensure_ascii=False)[:max_campo_obs]
                 else:
-                    cuerpo_o = str(obs.get("mensaje") or "")[:max_campo_obs]
+                    cuerpo_o = str(obs.get("mensaje") or obs.get("error") or "")[:max_campo_obs]
+                nota_extra = str(obs.get("nota_sistema") or "").strip()
+                if nota_extra:
+                    cuerpo_o = f"{cuerpo_o}\n{nota_extra}"
                 mensajes.append({"role": "assistant", "content": f"Paso {paso_o}: ejecuté `{acc_o}`."})
                 mensajes.append({
                     "role": "user",
                     "content": f"[Resultado de `{acc_o}` (ok={obs.get('ok')})]:\n{cuerpo_o}",
                 })
+                call_id = f"call_{paso_o}_{idx_obs}"
+                mensajes_nativos.append({
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [{
+                        "id": call_id,
+                        "type": "function",
+                        "function": {
+                            "name": acc_o,
+                            "arguments": json.dumps(params_o, ensure_ascii=False, default=str),
+                        },
+                    }],
+                })
+                mensajes_nativos.append({
+                    "role": "tool",
+                    "tool_call_id": call_id,
+                    "name": acc_o,
+                    "content": f"(ok={obs.get('ok')})\n{cuerpo_o}",
+                })
 
-        try:
-            # ClienteLLMLocal.responder solo acepta los mensajes: la temperatura
-            # y el tamaño se toman de su propia configuración. Pasar kwargs aquí
-            # tumbaba el bucle agente antes de que el modelo pudiera proponer.
-            bruto = cliente.responder(mensajes)
-        except Exception as exc:
-            logger.warning("Fallo decidir_paso_agente en LLM: %s", exc)
-            bruto = ""
+        # Intento 1: Native Tool Calling (llama-server OpenAI tools) con presence_penalty=0.0
+        bruto = ""
+        razonamiento_nativo = ""
+        tool_calls_nativos: list[dict[str, Any]] = []
+        uso_responder_agente = False
+        if hasattr(cliente, "responder_agente"):
+            try:
+                tools_openai = tool_registry.generar_tools_openai(solo_codigo=solo_codigo)
+                resp_ag = cliente.responder_agente(
+                    mensajes_nativos,
+                    tools=tools_openai,
+                    temperatura=0.20 if razonamiento_max else 0.15,
+                    presence_penalty=0.0,
+                )
+                if isinstance(resp_ag, dict):
+                    uso_responder_agente = True
+                    bruto = str(resp_ag.get("content") or "")
+                    razonamiento_nativo = str(resp_ag.get("reasoning") or "")
+                    raw_tc = resp_ag.get("tool_calls") or []
+                    if isinstance(raw_tc, list):
+                        tool_calls_nativos = [c for c in raw_tc if isinstance(c, dict) and c.get("name")]
+            except Exception as exc:
+                logger.warning("Fallo responder_agente (respaldo a responder texto): %s", exc)
+                bruto = ""
+                tool_calls_nativos = []
+
+        if tool_calls_nativos:
+            acciones_norm: list[dict[str, Any]] = []
+            for tc in tool_calls_nativos[:6]:
+                acc_tc = str(tc.get("name") or "").strip()
+                params_tc = tc.get("arguments")
+                if not isinstance(params_tc, dict):
+                    params_tc = {}
+                if acc_tc == "generar_modelo_3d" and not params_tc.get("imagen") and imagenes:
+                    params_tc["imagen"] = imagenes[0]
+                if acc_tc:
+                    acciones_norm.append({"accion": acc_tc, "parametros": params_tc})
+            if len(acciones_norm) == 1:
+                return {
+                    "tipo": "accion",
+                    "razonamiento": razonamiento_nativo or f"Invocación nativa de `{acciones_norm[0]['accion']}`.",
+                    "plan": [f"Ejecutar {acciones_norm[0]['accion']}"],
+                    "accion": acciones_norm[0]["accion"],
+                    "parametros": acciones_norm[0]["parametros"],
+                }
+            if len(acciones_norm) > 1:
+                return {
+                    "tipo": "acciones",
+                    "razonamiento": razonamiento_nativo or f"Invocación nativa en paralelo ({len(acciones_norm)} herramientas).",
+                    "plan": [f"Ejecutar {a['accion']}" for a in acciones_norm],
+                    "acciones": acciones_norm,
+                }
+
+        # Si el modelo recibió native tools y decidió responder en texto natural (sin tool_calls ni JSON)
+        if uso_responder_agente and bruto.strip() and not bruto.lstrip().startswith("{"):
+            limpio_nat = re.sub(r"<think>.*?</think>", "", bruto, flags=re.DOTALL).strip()
+            if limpio_nat:
+                return {
+                    "tipo": "respuesta",
+                    "razonamiento": razonamiento_nativo,
+                    "respuesta": limpio_nat,
+                }
+
+        # Respaldo: ClienteLLMLocal.responder() (o mocks en tests que solo implementan responder)
+        if not bruto and not hasattr(cliente, "responder_agente"):
+            try:
+                bruto = cliente.responder(mensajes)
+            except Exception as exc:
+                logger.warning("Fallo decidir_paso_agente en LLM: %s", exc)
+                bruto = ""
+        elif not bruto:
+            try:
+                bruto = cliente.responder(mensajes)
+            except Exception as exc:
+                logger.warning("Fallo respaldo decidir_paso_agente en LLM: %s", exc)
+                bruto = ""
 
         # Extraer JSON del output
         datos: dict[str, Any] | None = None
@@ -1547,6 +1666,31 @@ class CerebroQwen(Brain):
                 except Exception:
                     datos = None
 
+        if datos and datos.get("tipo") == "acciones" and isinstance(datos.get("acciones"), list):
+            acciones_lista: list[dict[str, Any]] = []
+            for item in datos["acciones"][:6]:
+                if isinstance(item, dict) and item.get("accion"):
+                    p_item = item.get("parametros")
+                    acciones_lista.append({
+                        "accion": str(item["accion"]).strip(),
+                        "parametros": p_item if isinstance(p_item, dict) else {},
+                    })
+            if len(acciones_lista) == 1:
+                return {
+                    "tipo": "accion",
+                    "razonamiento": str(datos.get("razonamiento") or razonamiento_nativo).strip(),
+                    "plan": list(datos.get("plan") or []),
+                    "accion": acciones_lista[0]["accion"],
+                    "parametros": acciones_lista[0]["parametros"],
+                }
+            if len(acciones_lista) > 1:
+                return {
+                    "tipo": "acciones",
+                    "razonamiento": str(datos.get("razonamiento") or razonamiento_nativo).strip(),
+                    "plan": list(datos.get("plan") or []),
+                    "acciones": acciones_lista,
+                }
+
         if datos and datos.get("tipo") == "accion" and datos.get("accion"):
             accion = str(datos["accion"]).strip()
             params = datos.get("parametros")
@@ -1557,7 +1701,7 @@ class CerebroQwen(Brain):
                 params["imagen"] = imagenes[0]
             return {
                 "tipo": "accion",
-                "razonamiento": str(datos.get("razonamiento") or "").strip(),
+                "razonamiento": str(datos.get("razonamiento") or razonamiento_nativo).strip(),
                 "plan": list(datos.get("plan") or []),
                 "accion": accion,
                 "parametros": params,
@@ -1566,7 +1710,7 @@ class CerebroQwen(Brain):
         if datos and datos.get("tipo") == "respuesta":
             return {
                 "tipo": "respuesta",
-                "razonamiento": str(datos.get("razonamiento") or "").strip(),
+                "razonamiento": str(datos.get("razonamiento") or razonamiento_nativo).strip(),
                 "respuesta": str(datos.get("respuesta") or "").strip(),
             }
 

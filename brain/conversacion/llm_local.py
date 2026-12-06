@@ -713,6 +713,98 @@ class ClienteLLMLocal:
             raise ErrorLLM("respuesta vacia del LLM local")
         return contenido[:MAX_CARACTERES_SALIDA]
 
+    @_contar_peticion
+    def responder_agente(
+        self,
+        mensajes: list[dict[str, Any]],
+        *,
+        tools: list[dict[str, Any]] | None = None,
+        temperatura: float | None = None,
+        presence_penalty: float | None = None,
+        max_tokens: int | None = None,
+    ) -> dict[str, Any]:
+        """Petición estructurada para el bucle agéntico con native ``tools`` en llama-server.
+
+        Mantiene la arquitectura D5/R4: el modelo SOLO propone ``tool_calls``
+        en JSON; el Orquestador valida con Pydantic, Permisos, N0-N3 y auditoría.
+        """
+        modelo = self.config.modelo
+        if not modelo:
+            disponibles = self.modelos()
+            if not disponibles:
+                raise ErrorLLM("el servidor local no anuncia ningun modelo")
+            modelo = disponibles[0]
+
+        temp = float(temperatura) if temperatura is not None else 0.15
+        pres_pen = float(presence_penalty) if presence_penalty is not None else 0.0
+        mtok = int(max_tokens) if max_tokens is not None else int(self.config.max_tokens)
+        thinking = bool(getattr(self.config, "thinking_habilitado", True))
+
+        cuerpo: dict[str, Any] = {
+            "model": modelo,
+            "messages": mensajes,
+            "temperature": temp,
+            "top_p": float(getattr(self.config, "top_p", 0.9)),
+            "presence_penalty": pres_pen,
+            "max_tokens": mtok,
+            "stream": False,
+            "chat_template_kwargs": {"enable_thinking": thinking},
+            "extra_body": {"chat_template_kwargs": {"enable_thinking": thinking}},
+        }
+        if tools:
+            cuerpo["tools"] = tools
+            cuerpo["tool_choice"] = "auto"
+
+        datos = self._peticion("/chat/completions", cuerpo)
+        opciones = datos.get("choices")
+        if not isinstance(opciones, list) or not opciones or not isinstance(opciones[0], dict):
+            raise ErrorLLM("respuesta sin choices del LLM local")
+        mensaje = opciones[0].get("message", {})
+        if not isinstance(mensaje, dict):
+            raise ErrorLLM("respuesta sin mensaje del LLM local")
+
+        razonamiento = str(
+            mensaje.get("reasoning_content") or mensaje.get("reasoning") or ""
+        ).strip()
+
+        raw_calls = mensaje.get("tool_calls") or []
+        tool_calls: list[dict[str, Any]] = []
+        if isinstance(raw_calls, list):
+            for call in raw_calls:
+                if not isinstance(call, dict):
+                    continue
+                fn = call.get("function")
+                if not isinstance(fn, dict):
+                    continue
+                nombre = str(fn.get("name") or "").strip()
+                if not nombre:
+                    continue
+                raw_args = fn.get("arguments")
+                if isinstance(raw_args, dict):
+                    args_dict = raw_args
+                elif isinstance(raw_args, str) and raw_args.strip():
+                    try:
+                        parsed = json.loads(raw_args)
+                        args_dict = parsed if isinstance(parsed, dict) else {}
+                    except Exception:
+                        args_dict = {}
+                else:
+                    args_dict = {}
+                tool_calls.append({"name": nombre, "arguments": args_dict})
+
+        contenido = mensaje.get("content")
+        if isinstance(contenido, list):
+            contenido = "".join(
+                p.get("text", "") if isinstance(p, dict) else str(p) for p in contenido
+            )
+        texto = _limpiar_canales_gemma(str(contenido or "")) if isinstance(contenido, str) else ""
+
+        return {
+            "content": texto[:MAX_CARACTERES_SALIDA],
+            "tool_calls": tool_calls,
+            "reasoning": razonamiento[:4000],
+        }
+
 
 class ProveedorTexto(Protocol):
     """Contrato minimo de la voz. Ningun proveedor puede ejecutar acciones."""
