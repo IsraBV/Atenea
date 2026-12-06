@@ -31,20 +31,34 @@ def aplicar_cambios_proyecto(parametros: Any = None, permisos: Any = None) -> di
             permisos, str(_get(parametros, "carpeta", "") or ""), escritura=True
         )
         cambios = _get(parametros, "cambios", []) or []
-        normalizados: list[dict[str, str]] = []
+        normalizados: list[dict[str, Any]] = []
         for cambio in cambios:
             relativo = str(_get(cambio, "ruta_relativa", "") or "")
-            contenido = str(_get(cambio, "contenido", "") or "")
+            contenido = _get(cambio, "contenido")
+            ediciones_raw = _get(cambio, "ediciones")
+            ediciones_norm: list[dict[str, str]] | None = None
+            if isinstance(ediciones_raw, list) and ediciones_raw:
+                ediciones_norm = [
+                    {
+                        "buscar": str(_get(ed, "buscar", "") or ""),
+                        "reemplazar": str(_get(ed, "reemplazar", "") or ""),
+                    }
+                    for ed in ediciones_raw
+                ]
             existe_esperado = _get(cambio, "existe_esperado")
             sha256_esperado = str(_get(cambio, "sha256_esperado", "") or "")
             if permisos is not None:
                 permisos.validar_ruta(root / relativo, escritura=True)
-            normalizados.append({
+            item_norm: dict[str, Any] = {
                 "ruta_relativa": relativo,
-                "contenido": contenido,
                 "existe_esperado": existe_esperado,
                 "sha256_esperado": sha256_esperado,
-            })
+            }
+            if ediciones_norm:
+                item_norm["ediciones"] = ediciones_norm
+            else:
+                item_norm["contenido"] = str(contenido or "")
+            normalizados.append(item_norm)
         return project_workspace.aplicar_cambios(root, normalizados)
     except (OSError, ValueError, PermissionDenied) as exc:
         return {"status": "error", "error": str(exc)}

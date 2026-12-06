@@ -565,6 +565,8 @@ def indexar_proyecto(root: str | Path, *, forzar: bool = False) -> dict[str, Any
                 recurso=str(base),
                 detalle=detalle_archivos,
             )
+        from skills.dev_tools import leer_guia_proyecto
+
         return {
             "raiz": str(base),
             "archivos": len(vistos),
@@ -572,6 +574,7 @@ def indexar_proyecto(root: str | Path, *, forzar: bool = False) -> dict[str, Any
             "lenguajes": dict(sorted(lenguajes.items(), key=lambda p: (-p[1], p[0]))),
             "runners_pruebas": runners,
             "diagnostico_herramientas": diagnosticar_herramientas(base),
+            "guia_proyecto": leer_guia_proyecto(base),
             "indexados_o_actualizados": indexados,
             "reutilizados": reutilizados,
             "eliminados_del_indice": len(obsoletos),
@@ -611,11 +614,37 @@ def buscar_candidatos(root: str | Path, consulta: str, *, max_resultados: int = 
     return [rel for _, rel in resultados[:max(1, min(int(max_resultados), 500))]]
 
 
+def _resolver_contenido_cambio(destino: Path, relativo: str, cambio: dict[str, Any]) -> str:
+    """Resuelve el texto final de un cambio, ya sea por contenido completo o parches buscar/reemplazar."""
+    ediciones = cambio.get("ediciones")
+    if isinstance(ediciones, list) and ediciones:
+        if not destino.is_file():
+            raise ValueError(f"no se pueden aplicar ediciones parciales a un archivo inexistente: {relativo}")
+        try:
+            texto = destino.read_bytes().decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ValueError(f"el archivo no es texto UTF-8: {relativo}") from exc
+        for idx, ed in enumerate(ediciones, 1):
+            if not isinstance(ed, dict):
+                raise ValueError(f"edición #{idx} inválida en {relativo}")
+            buscar = str(ed.get("buscar") or "")
+            reemplazar = str(ed.get("reemplazar") or "")
+            if not buscar:
+                raise ValueError(f"edición #{idx} sin texto 'buscar' en {relativo}")
+            if buscar not in texto:
+                raise ValueError(
+                    f"no se encontró el bloque a reemplazar (#{idx}) en {relativo}: {buscar[:80]!r}"
+                )
+            texto = texto.replace(buscar, reemplazar, 1)
+        return texto
+    return str(cambio.get("contenido") or "")
+
+
 def aplicar_cambios(
     root: str | Path,
-    cambios: list[dict[str, str]],
+    cambios: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    """Guarda respaldo externo y aplica reemplazos con rollback si una escritura falla."""
+    """Guarda respaldo externo y aplica reemplazos (completos o por parches) con rollback."""
     base = Path(root).resolve()
     if not cambios or len(cambios) > MAX_ARCHIVOS_CAMBIO:
         raise ValueError(f"se requieren entre 1 y {MAX_ARCHIVOS_CAMBIO} cambios")
@@ -624,8 +653,8 @@ def aplicar_cambios(
     bytes_total = 0
     for cambio in cambios:
         relativo = str(cambio.get("ruta_relativa") or "").strip()
-        contenido = str(cambio.get("contenido") or "")
         destino = _ruta_segura(base, relativo, escritura=True)
+        contenido = _resolver_contenido_cambio(destino, relativo, cambio)
         existe_esperado = cambio.get("existe_esperado")
         sha256_esperado = str(cambio.get("sha256_esperado") or "")
         if existe_esperado is not None:
@@ -761,10 +790,11 @@ def preparar_revision(
         if clave in vistos:
             raise ValueError(f"cambio duplicado para {relativo}")
         vistos.add(clave)
-        bytes_total += len(str(cambio.get("contenido") or "").encode("utf-8"))
+        destino = _ruta_segura(base, relativo, escritura=True)
+        nuevo_texto = _resolver_contenido_cambio(destino, relativo, cambio)
+        bytes_total += len(nuevo_texto.encode("utf-8"))
         if bytes_total > MAX_TAMANO_CAMBIOS:
             raise ValueError("el conjunto de cambios excede 5 MB")
-        destino = _ruta_segura(base, relativo, escritura=True)
         existe = destino.is_file()
         contenido_anterior = destino.read_bytes() if existe else b""
         if len(contenido_anterior) > MAX_TAMANO_ARCHIVO:
@@ -773,7 +803,7 @@ def preparar_revision(
             anterior = contenido_anterior.decode("utf-8").splitlines(keepends=True)
         except UnicodeDecodeError as exc:
             raise ValueError(f"el archivo no es texto UTF-8: {relativo}") from exc
-        nuevo = str(cambio.get("contenido") or "").splitlines(keepends=True)
+        nuevo = nuevo_texto.splitlines(keepends=True)
         precondiciones.append({
             "existe_esperado": existe,
             "sha256_esperado": (
