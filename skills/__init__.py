@@ -35,6 +35,7 @@ from skills.programming_learning import (
 )
 from skills.clipboard import copiar_portapapeles, leer_portapapeles
 from skills.dev_tools import (
+    abrir_en_vscode,
     actualizar_plan,
     delegar_subtarea,
     explorar_repositorio,
@@ -132,6 +133,7 @@ REGISTRO: dict[str, Skill] = {
     "git_inspeccionar": git_inspeccionar,
     "verificar_codigo_proyecto": verificar_codigo_proyecto,
     "explorar_repositorio": explorar_repositorio,
+    "abrir_en_vscode": abrir_en_vscode,
     "delegar_subtarea": delegar_subtarea,
     "buscar_memoria_profunda": buscar_memoria_profunda,
     "cancelar_tarea_programada": cancelar_tarea_programada,

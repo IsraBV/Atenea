@@ -531,3 +531,71 @@ def delegar_subtarea(parametros: Any, permisos: Any) -> dict[str, Any]:
         "dictamen": dictamen,
         "mensaje": dictamen,
     }
+
+
+def _localizar_vscode() -> str | None:
+    """Encuentra el ejecutable CLI de VS Code en PATH o rutas estándar de Windows."""
+    import os
+
+    for nombre in ("code.cmd", "code", "code.exe"):
+        encontrado = shutil.which(nombre)
+        if encontrado:
+            return encontrado
+    candidatos = [
+        Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Microsoft VS Code" / "bin" / "code.cmd",
+        Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "Microsoft VS Code" / "bin" / "code.cmd",
+    ]
+    for cand in candidatos:
+        if cand.is_file():
+            return str(cand)
+    return None
+
+
+def abrir_en_vscode(parametros: Any, permisos: Any) -> dict[str, Any]:
+    """Abre un archivo (en una línea/columna exacta) o carpeta en VS Code usando `code -g`."""
+    from core import progreso
+
+    ruta_raw = str(_get(parametros, "ruta", "") or "").strip()
+    linea = _get(parametros, "linea", None)
+    columna = _get(parametros, "columna", None)
+
+    ruta = permisos.validar_ruta(ruta_raw)
+    if not ruta.exists():
+        return {"status": "error", "error": f"No existe la ruta: {ruta}", "mensaje": f"No existe la ruta: {ruta}"}
+
+    vscode_bin = _localizar_vscode()
+    if vscode_bin is None:
+        return {
+            "status": "error",
+            "error": "No se encontró VS Code (`code`) en el PATH ni en las rutas estándar.",
+            "mensaje": "No encontré VS Code instalado (`code`).",
+        }
+
+    objetivo = str(ruta)
+    if ruta.is_file() and linea is not None and int(linea) >= 1:
+        objetivo = f"{objetivo}:{int(linea)}"
+        if columna is not None and int(columna) >= 1:
+            objetivo = f"{objetivo}:{int(columna)}"
+        cmd = [vscode_bin, "--reuse-window", "-g", objetivo]
+    else:
+        cmd = [vscode_bin, "--reuse-window", objetivo]
+
+    with progreso.Etapa("Abriendo en VS Code", detalle=ruta.name):
+        try:
+            subprocess.Popen(
+                cmd,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0,
+            )
+        except OSError as exc:
+            return {"status": "error", "error": str(exc), "mensaje": f"No se pudo abrir VS Code: {exc}"}
+
+    progreso.registrar_actividad("vscode", f"Abrió {ruta.name} en VS Code", recurso=objetivo)
+    return {
+        "status": "ok",
+        "ruta": str(ruta),
+        "objetivo": objetivo,
+        "mensaje": f"Abierto en VS Code: {objetivo}",
+    }

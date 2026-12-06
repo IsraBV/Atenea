@@ -466,3 +466,31 @@ def test_portapapeles_win32_y_delegar_subtarea(tmp_path: Path, monkeypatch: pyte
     assert res_sub["status"] == "ok"
     assert "main.py" in res_sub["dictamen"]
     assert "return token == 'ok'" in res_sub["dictamen"]
+
+
+def test_abrir_en_vscode_con_linea_y_columna(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from skills import dev_tools
+
+    archivo = tmp_path / "modulo.py"
+    archivo.write_text("x = 1\ny = 2\n", encoding="utf-8")
+    lanzados: list[list[str]] = []
+
+    monkeypatch.setattr(dev_tools, "_localizar_vscode", lambda: "C:/VSCode/bin/code.cmd")
+
+    class _ProcFalso:
+        pass
+
+    def _falso_popen(cmd, **_kw):
+        lanzados.append(list(cmd))
+        return _ProcFalso()
+
+    monkeypatch.setattr(dev_tools.subprocess, "Popen", _falso_popen)
+    permisos = Permisos(Config(carpetas=(tmp_path,)))
+    res = dev_tools.abrir_en_vscode(
+        schemas.ParamAbrirEnVscode(ruta=str(archivo), linea=2, columna=5),
+        permisos,
+    )
+    assert res["status"] == "ok"
+    assert lanzados[0][0] == "C:/VSCode/bin/code.cmd"
+    assert "-g" in lanzados[0]
+    assert lanzados[0][-1].endswith("modulo.py:2:5")

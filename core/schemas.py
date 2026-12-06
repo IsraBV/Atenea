@@ -45,6 +45,7 @@ ACCIONES: dict[str, Nivel] = {
     "git_operar": Nivel.N2,
     "verificar_codigo_proyecto": Nivel.N1,
     "explorar_repositorio": Nivel.N1,
+    "abrir_en_vscode": Nivel.N1,
     "delegar_subtarea": Nivel.N1,
     "actualizar_plan": Nivel.N0,
     "buscar_memoria_profunda": Nivel.N1,
@@ -418,6 +419,12 @@ class ParamCancelarTarea(_Parametros):
 
 class ParamCopiarPortapapeles(_Parametros):
     texto: str = Field(min_length=1, max_length=50_000)
+
+
+class ParamAbrirEnVscode(_Parametros):
+    ruta: str = Field(min_length=1, max_length=500)
+    linea: int | None = Field(default=None, ge=1)
+    columna: int | None = Field(default=None, ge=1)
 
 
 class ParamCrearDocumento(_Parametros):
@@ -967,6 +974,7 @@ MODELOS: dict[str, type[_Parametros]] = {
     "git_operar": ParamGitOperar,
     "verificar_codigo_proyecto": ParamVerificarCodigoProyecto,
     "explorar_repositorio": ParamExplorarRepositorio,
+    "abrir_en_vscode": ParamAbrirEnVscode,
     "delegar_subtarea": ParamDelegarSubtarea,
     "actualizar_plan": ParamActualizarPlan,
     "buscar_memoria_profunda": ParamBuscarMemoriaProfunda,
