@@ -50,3 +50,27 @@ def olvidar(parametros: Any, permisos: Any = None) -> str:
     if memoria_actual().olvidar(parametros.clave):
         return f"Olvidado: {parametros.clave}"
     return f"No habia nada que olvidar sobre: {parametros.clave}"
+
+
+def buscar_memoria_profunda(parametros: Any, permisos: Any = None) -> dict[str, Any]:
+    """Busca con FTS5 (BM25) en recuerdos, notas locales e historial de chats."""
+    from memory.fts_search import buscar_fts5
+
+    consulta = str(getattr(parametros, "consulta", "") or "").strip()
+    limite = int(getattr(parametros, "limite", 10) or 10)
+    resultados = buscar_fts5(consulta, limite=limite)
+    if not resultados:
+        return {
+            "status": "ok",
+            "resultados": [],
+            "mensaje": f"No encontré recuerdos, notas ni chats relacionados con '{consulta}'.",
+        }
+    lineas = [
+        f"- [{r['fuente']}] {r['titulo']}: {r['fragmento']}"
+        for r in resultados
+    ]
+    return {
+        "status": "ok",
+        "resultados": resultados,
+        "mensaje": f"Resultados de memoria profunda para '{consulta}':\n" + "\n".join(lineas),
+    }

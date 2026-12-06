@@ -5094,6 +5094,14 @@ def crear_app(
             target=_gestionar_perfiles_qwen, daemon=True, name="atenea-perfiles-qwen-api"
         ).start()
 
+        if not os.environ.get("PYTEST_CURRENT_TEST"):
+            try:
+                from core.scheduler import obtener_planificador
+
+                obtener_planificador().iniciar_daemon(intervalo_segundos=15.0)
+            except Exception:
+                pass
+
         def _auto_lanzar_overlay() -> None:
             time.sleep(1.0)
             try:
