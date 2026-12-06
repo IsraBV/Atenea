@@ -296,3 +296,173 @@ def test_procesos_en_segundo_plano(tmp_path: Path):
     finally:
         res_det = detener_proceso_fondo(schemas.ParamDetenerProcesoFondo(id_proceso=id_proc), permisos)
         assert res_det["status"] == "ok"
+
+
+def test_actualizar_plan_emite_eventos_progreso():
+    from core import progreso
+    from skills.dev_tools import actualizar_plan
+
+    pid = progreso.iniciar("test-plan-live")
+    try:
+        res = actualizar_plan(
+            schemas.ParamActualizarPlan(
+                pasos=[
+                    schemas.ParamPasoPlan(titulo="Leer código", estado="listo"),
+                    schemas.ParamPasoPlan(titulo="Aplicar parche", estado="en_curso"),
+                    schemas.ParamPasoPlan(titulo="Correr tests", estado="pendiente"),
+                ]
+            )
+        )
+        assert res["status"] == "ok"
+        assert len(res["pasos"]) == 3
+        assert "✅ Leer código" in res["mensaje"]
+        assert "🔄 Aplicar parche" in res["mensaje"]
+        ev = progreso.leer(pid)
+        tipos = [e["tipo"] for e in ev["eventos"]]
+        assert "plan" in tipos
+        assert "plan_paso" in tipos
+    finally:
+        progreso.usar(None)
+
+
+def test_git_operar_commit_y_ramas(tmp_path: Path):
+    import shutil
+    import subprocess
+    from skills.dev_tools import git_operar
+
+    if shutil.which("git") is None:
+        pytest.skip("git no instalado")
+
+    subprocess.run(["git", "init"], cwd=str(tmp_path), capture_output=True, check=True)
+    subprocess.run(["git", "config", "user.email", "test@atenea.local"], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "config", "user.name", "Atenea Test"], cwd=str(tmp_path), check=True)
+    (tmp_path / "hola.txt").write_text("v1\n", encoding="utf-8")
+
+    permisos = Permisos(Config(carpetas=(tmp_path,)))
+    res_commit = git_operar(
+        schemas.ParamGitOperar(
+            carpeta=str(tmp_path),
+            accion="commit",
+            mensaje="feat: archivo inicial",
+            archivos=["hola.txt"],
+        ),
+        permisos,
+    )
+    assert res_commit["status"] == "ok"
+
+    res_rama = git_operar(
+        schemas.ParamGitOperar(carpeta=str(tmp_path), accion="crear_rama", rama="feat/prueba"),
+        permisos,
+    )
+    assert res_rama["status"] == "ok"
+
+
+def test_fts5_busqueda_memoria_profunda(tmp_path: Path):
+    import sqlite3
+    from memory.fts_search import buscar_fts5
+
+    db_mem = tmp_path / "memoria.db"
+    conn = sqlite3.connect(str(db_mem))
+    conn.execute("CREATE TABLE recuerdos (clave TEXT, valor TEXT)")
+    conn.execute(
+        "INSERT INTO recuerdos VALUES (?, ?)",
+        ("exposicion_ingles", "Guion de Causatives U12 sobre Makeover Plan para clase de inglés"),
+    )
+    conn.commit()
+    conn.close()
+
+    notas = tmp_path / "notas"
+    notas.mkdir()
+    (notas / "proyecto_darner.md").write_text(
+        "Darner usa Vulkan/D3D12 con Shader Model 6.6 y DLSS Frame Generation.", encoding="utf-8"
+    )
+
+    hits1 = buscar_fts5("guion ingles causatives", rutas_db=[(db_mem, "memoria")], carpetas_notas=[notas])
+    assert len(hits1) == 1
+    assert "exposicion_ingles" in hits1[0]["titulo"]
+
+    hits2 = buscar_fts5("shader model dlss", rutas_db=[(db_mem, "memoria")], carpetas_notas=[notas])
+    assert len(hits2) == 1
+    assert hits2[0]["titulo"] == "proyecto_darner.md"
+
+
+def test_scheduler_persistente_y_skills(tmp_path: Path):
+    from datetime import datetime, timedelta
+    from core.scheduler import PlanificadorLocal, configurar_planificador
+    from skills.scheduler_skill import (
+        cancelar_tarea_programada,
+        listar_tareas_programadas,
+        programar_tarea,
+    )
+
+    disparadas: list[dict[str, Any]] = []
+    plan = PlanificadorLocal(tmp_path / "scheduler.db", on_disparo=lambda t: disparadas.append(t))
+    configurar_planificador(plan)
+    try:
+        res_prog = programar_tarea(
+            schemas.ParamProgramarTarea(
+                titulo="Revisar build",
+                instruccion="Avisar a Israel que revise el build",
+                en_minutos=10,
+            )
+        )
+        assert res_prog["status"] == "ok"
+        tid = res_prog["tarea"]["id"]
+
+        res_list = listar_tareas_programadas()
+        assert any(t["id"] == tid for t in res_list["tareas"])
+
+        # Simular avance de 15 minutos -> debe disparar y desactivar la tarea única
+        futuro = datetime.now() + timedelta(minutes=15)
+        ejec = plan.tick(ahora=futuro)
+        assert len(ejec) == 1
+        assert len(disparadas) == 1
+        assert listar_tareas_programadas()["tareas"] == []
+
+        # Programar una diaria y cancelarla
+        res_d = programar_tarea(
+            schemas.ParamProgramarTarea(
+                titulo="Resumen Gmail",
+                instruccion="Resumir correos urgentes",
+                hora_diaria="09:00",
+            )
+        )
+        assert res_d["status"] == "ok"
+        assert cancelar_tarea_programada(schemas.ParamCancelarTarea(id_tarea=res_d["tarea"]["id"]))["status"] == "ok"
+    finally:
+        configurar_planificador(None)
+
+
+def test_portapapeles_win32_y_delegar_subtarea(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    import sys
+    from brain.conversacion import llm_local
+    from skills.clipboard import copiar_portapapeles, leer_portapapeles
+    from skills.dev_tools import delegar_subtarea
+
+    if sys.platform == "win32":
+        prev = leer_portapapeles().get("texto", "")
+        try:
+            marca = "ATENEA_CLIPBOARD_TEST_OK_2026"
+            assert copiar_portapapeles(schemas.ParamCopiarPortapapeles(texto=marca))["status"] == "ok"
+            leido = leer_portapapeles()
+            assert leido["status"] == "ok"
+            assert leido["texto"] == marca
+        finally:
+            if prev:
+                copiar_portapapeles(schemas.ParamCopiarPortapapeles(texto=prev))
+
+    # Evitar llamada real al servidor local durante pytest
+    monkeypatch.setattr(
+        llm_local,
+        "config_desde_entorno",
+        lambda: type("_Cfg", (), {"habilitado": False})(),
+    )
+    (tmp_path / "main.py").write_text("def autenticar(token):\n    return token == 'ok'\n", encoding="utf-8")
+    permisos = Permisos(Config(carpetas=(tmp_path,)))
+    res_sub = delegar_subtarea(
+        schemas.ParamDelegarSubtarea(objetivo="revisar autenticar", carpeta=str(tmp_path)),
+        permisos,
+    )
+    assert res_sub["status"] == "ok"
+    assert "main.py" in res_sub["dictamen"]
+    assert "return token == 'ok'" in res_sub["dictamen"]
