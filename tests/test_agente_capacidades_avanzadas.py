@@ -646,3 +646,18 @@ def test_limpiar_muletillas_sirviente_y_deteccion_repeticion_multiturno():
         previas,
     )
     assert not _es_respuesta_repetida("Va, aquí andamos cuando quieras seguir.", previas)
+
+
+def test_reglas_stream_mode_y_game_mode_con_puntuacion_whisper():
+    from brain.rules import CerebroReglas
+
+    reglas = CerebroReglas()
+    for frase in ("Stream mode.", "Atenea, modo stream.", "Oye, stream mode!", "modo stream por favor."):
+        p = reglas.interpretar(frase)
+        assert p.accion == "modo_stream", f"Falló en {frase!r}: {p.accion}"
+        assert p.parametros.get("accion") == "ejecutar"
+
+    for frase in ("Game Mode.", "Modo juego.", "Atenea, modo juego.", "Oye, game mode!"):
+        p = reglas.interpretar(frase)
+        assert p.accion == "modo_juego", f"Falló en {frase!r}: {p.accion}"
+        assert p.parametros.get("accion") == "activar"

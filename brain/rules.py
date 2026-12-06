@@ -1666,7 +1666,7 @@ class CerebroReglas(Brain):
             )
         if re.search(
             r"\b(?:activa(?:r)?|inicia(?:r)?|pon(?:er)?|ejecuta(?:r)?|arranca(?:r)?|cambia(?:r)?\s+(?:al?|en))\s+(?:el\s+)?(?:modo\s+(?:de\s+)?juego|game\s*mode|modo\s+gamer|perfil\s+(?:de\s+)?juego)\b|"
-            r"^(?:modo\s+(?:de\s+)?juego|game\s*mode|modo\s+gamer|perfil\s+juego)$",
+            r"^(?:(?:atenea|oye|hey|hola)[\s,!.:-]*)*(?:modo\s+(?:de\s+)?juego|game\s*mode|modo\s+gamer|perfil\s+(?:de\s+)?juego)(?:[\s,!.:-]*(?:por\s+favor|porfa))?[\s.!?¡¿]*$",
             t,
         ):
             return Propuesta(
@@ -1697,7 +1697,7 @@ class CerebroReglas(Brain):
                 )
             if re.search(
                 r"\b(?:activa(?:r)?|inicia(?:r)?|pon(?:er)?|ejecuta(?:r)?|arranca(?:r)?)\s+(?:el\s+)?(?:modo\s+stream|stream\s*mode)\b|"
-                r"^(?:(?:atenea|oye|hola)\s+)*(?:modo\s+stream|stream\s*mode)$",
+                r"^(?:(?:atenea|oye|hey|hola)[\s,!.:-]*)*(?:modo\s+stream|stream\s*mode)(?:[\s,!.:-]*(?:por\s+favor|porfa))?[\s.!?¡¿]*$",
                 t,
             ):
                 return Propuesta(
