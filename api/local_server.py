@@ -3401,6 +3401,7 @@ def crear_app(
 
         # Comprobar si el mensaje contiene una orden de acción ejecutable (abrir app/juego, multimedia, etc.)
         es_orden_accion = False
+        usa_cerebro_inyectado = False
         p_cand = None
         nivel_cand = None
         if usar_agente:
@@ -3441,10 +3442,20 @@ def crear_app(
                         else getattr(orch, "cerebro", None)
                     )
                     r_rapido = getattr(cerebro, "_respaldo", None)
-                    if r_rapido is None:
+                    usa_cerebro_inyectado = (
+                        r_rapido is None
+                        and cerebro is not None
+                        and not hasattr(cerebro, "decidir_paso_agente")
+                        and hasattr(cerebro, "interpretar")
+                    )
+                    if r_rapido is None and not usa_cerebro_inyectado:
                         r_rapido = CerebroReglas()
                     try:
-                        p_regla = r_rapido.interpretar(texto, contexto=ctx_clasificador)
+                        p_regla = (
+                            cerebro.interpretar(texto)
+                            if usa_cerebro_inyectado
+                            else r_rapido.interpretar(texto, contexto=ctx_clasificador)
+                        )
                         if getattr(p_regla, "accion", "desconocido") not in ("conversacion", "desconocido", "desambiguar"):
                             p_cand = p_regla
                             if getattr(p_cand, "accion", "") == "generar_modelo_3d" and peticion.imagenes:
@@ -3516,6 +3527,7 @@ def crear_app(
         if (
             not es_orden_accion
             and not usar_agente
+            and not usa_cerebro_inyectado
             and not peticion.es_chat_seguidores
             and not correccion_visual
             and not seguimiento_visual
@@ -5071,6 +5083,13 @@ def crear_app(
             "hablando": hablando,
         }
 
+    from collections import deque as _deque_sched
+    _AVISOS_SCHEDULER: _deque_sched[dict[str, Any]] = _deque_sched(maxlen=30)
+
+    @app.get("/scheduler/avisos")
+    def scheduler_avisos(_: None = Depends(verificar_token)) -> dict[str, Any]:
+        return {"ok": True, "avisos": list(_AVISOS_SCHEDULER)}
+
     @app.on_event("startup")
     def al_iniciar() -> None:
         # Convertir la marca `running` de la sesión anterior en aviso pendiente.
@@ -5098,7 +5117,23 @@ def crear_app(
             try:
                 from core.scheduler import obtener_planificador
 
-                obtener_planificador().iniciar_daemon(intervalo_segundos=15.0)
+                plan = obtener_planificador()
+
+                def _al_disparar_tarea(tarea: dict[str, Any]) -> None:
+                    aviso = {
+                        "id": tarea.get("id", ""),
+                        "titulo": tarea.get("titulo", "Recordatorio"),
+                        "instruccion": tarea.get("instruccion", ""),
+                        "disparado_en": datetime.now(timezone.utc).isoformat(),
+                    }
+                    _AVISOS_SCHEDULER.append(aviso)
+                    try:
+                        orch._ultimo_mensaje_overlay = f"⏰ {aviso['titulo']}: {aviso['instruccion'][:120]}"
+                    except Exception:
+                        pass
+
+                plan.on_disparo = _al_disparar_tarea
+                plan.iniciar_daemon(intervalo_segundos=15.0)
             except Exception:
                 pass
 

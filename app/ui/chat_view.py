@@ -182,6 +182,34 @@ def _fragmento_markdown_a_html(texto: str) -> str:
     return "".join(lineas_html)
 
 
+def _es_bloque_diff(lenguaje: str, codigo: str) -> bool:
+    if (lenguaje or "").strip().lower() == "diff":
+        return True
+    return ("--- a/" in codigo and "+++ b/" in codigo) or ("\n@@ " in codigo) or codigo.startswith("@@ ")
+
+
+def _diff_a_html(codigo: str) -> str:
+    """Resalta líneas de un unified diff en verde (+), rojo (-) y cian (@@)."""
+    lineas_html: list[str] = []
+    for lin in codigo.rstrip("\n").splitlines():
+        esc = html.escape(lin).replace(" ", "&nbsp;")
+        if lin.startswith("+++") or lin.startswith("---"):
+            lineas_html.append(f'<div style="color:{TEXT_MUTED}; font-weight:600;">{esc}</div>')
+        elif lin.startswith("@@"):
+            lineas_html.append(f'<div style="color:{CYAN}; font-weight:600;">{esc}</div>')
+        elif lin.startswith("+"):
+            lineas_html.append(
+                f'<div style="color:{SUCCESS}; background:rgba(46, 204, 113, 0.12);">{esc}</div>'
+            )
+        elif lin.startswith("-"):
+            lineas_html.append(
+                f'<div style="color:{DANGER}; background:rgba(231, 76, 60, 0.14);">{esc}</div>'
+            )
+        else:
+            lineas_html.append(f'<div style="color:#C8BFFF;">{esc or "&nbsp;"}</div>')
+    return "".join(lineas_html)
+
+
 class CodeBlockCard(QFrame):
     """Tarjeta de bloque de código con etiqueta de lenguaje y botón copiar inline."""
 
@@ -233,7 +261,11 @@ class CodeBlockCard(QFrame):
         h_lay.addWidget(self._btn_copy)
         lay.addWidget(head)
 
-        lbl_code = QLabel(codigo.rstrip("\n"))
+        if _es_bloque_diff(lenguaje, codigo):
+            lbl_code = QLabel(_diff_a_html(codigo))
+            lbl_code.setTextFormat(Qt.TextFormat.RichText)
+        else:
+            lbl_code = QLabel(codigo.rstrip("\n"))
         lbl_code.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         lbl_code.setWordWrap(True)
         lbl_code.setStyleSheet(
@@ -429,8 +461,25 @@ class PasoReasoningAccordion(QFrame):
             )
             fila = QHBoxLayout()
             fila.setSpacing(6)
-            dot = QLabel("●")
-            dot.setStyleSheet(f"color: {color}; font-size: 9px; background: transparent;")
+            tipo_p = str(paso.get("tipo") or "")
+            if tipo_p == "plan_paso":
+                simbolo = (
+                    "✓" if estado == "listo"
+                    else "◐" if estado == "en_curso"
+                    else "✕" if estado == "error"
+                    else "○"
+                )
+                color_plan = (
+                    SUCCESS if estado == "listo"
+                    else CYAN if estado == "en_curso"
+                    else DANGER if estado == "error"
+                    else TEXT_MUTED
+                )
+                dot = QLabel(simbolo)
+                dot.setStyleSheet(f"color: {color_plan}; font-size: 11px; font-weight: 700; background: transparent;")
+            else:
+                dot = QLabel("●")
+                dot.setStyleSheet(f"color: {color}; font-size: 9px; background: transparent;")
             if paso.get("tipo") == "actividad":
                 partes = [texto]
                 if recurso:
@@ -2428,6 +2477,38 @@ class VistaChat(QWidget):
                         "estado": "ack",
                         "detalle": "",
                     })
+                elif tipo == "plan_paso" and ev.get("texto"):
+                    titulo_p = str(ev.get("texto"))
+                    est_p = str(ev.get("estado") or "pendiente")
+                    actualizado_p = False
+                    for existente_p in self._pasos_vivos:
+                        if existente_p.get("tipo") == "plan_paso" and existente_p.get("texto") == titulo_p:
+                            existente_p["estado"] = est_p
+                            actualizado_p = True
+                            break
+                    if not actualizado_p:
+                        self._pasos_vivos.append({
+                            "tipo": "plan_paso",
+                            "texto": titulo_p,
+                            "estado": est_p,
+                            "detalle": "",
+                        })
+                elif tipo == "think" and ev.get("texto"):
+                    txt_th = str(ev.get("texto"))
+                    actualizado_th = False
+                    for existente_th in self._pasos_vivos:
+                        if existente_th.get("tipo") == "think_vivo":
+                            existente_th["texto"] = txt_th
+                            existente_th["estado"] = "think"
+                            actualizado_th = True
+                            break
+                    if not actualizado_th:
+                        self._pasos_vivos.append({
+                            "tipo": "think_vivo",
+                            "texto": txt_th,
+                            "estado": "think",
+                            "detalle": "",
+                        })
                 elif tipo == "audio" and ev.get("audio_b64"):
                     self._audio_streaming_visto = True
                     self._encolar_audio(str(ev["audio_b64"]))
