@@ -567,12 +567,12 @@ def test_parametros_velocidad_chatterbox():
     p_alegre = _pausa_oracion_segundos("¡Qué buena!", 0.20, 1.0)
     assert p_triste > p_alegre
 
-    # Ajuste de tempo preservando pitch (más lento = más muestras)
+    # El audio se conserva limpio sin phase-vocoder (sin eco ni artefactos metálicos)
     sr = 24000
     t = np.linspace(0, 0.5, sr // 2, dtype=np.float32)
     onda = np.sin(2 * np.pi * 220.0 * t).astype(np.float32)
-    lenta = _ajustar_ritmo_audio(onda, sr, 0.88)
-    assert lenta.size > onda.size
+    limpia = _ajustar_ritmo_audio(onda, sr, 0.88)
+    assert limpia.size == onda.size
 
 
 def test_voz_no_secuestra_chat_de_proyecto_y_nuevo_chat_queda_activo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

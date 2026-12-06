@@ -865,19 +865,10 @@ def _parametros_velocidad_chatterbox(
 
 
 def _ajustar_ritmo_audio(wav_np: Any, sr: int, rate: float) -> Any:
-    """Ajusta suavemente el tempo del audio preservando el tono (pitch) si ``rate`` difiere de 1.0."""
+    """Devuelve el audio limpio en float32 sin phase-vocoder (evita eco/tono metálico en voz)."""
     import numpy as np
 
-    arr = np.asarray(wav_np, dtype=np.float32).reshape(-1)
-    if arr.size < max(512, sr // 10) or abs(rate - 1.0) <= 0.02:
-        return arr
-    try:
-        import librosa
-
-        estirado = librosa.effects.time_stretch(arr, rate=float(rate))
-        return np.asarray(estirado, dtype=np.float32)
-    except Exception:
-        return arr
+    return np.asarray(wav_np, dtype=np.float32).reshape(-1)
 
 
 def _suavizar_bordes_audio(arr: Any, sr: int, ms: float = 6.0) -> Any:
