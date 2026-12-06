@@ -722,11 +722,13 @@ class ClienteLLMLocal:
         temperatura: float | None = None,
         presence_penalty: float | None = None,
         max_tokens: int | None = None,
+        on_reasoning: Callable[[str], None] | None = None,
     ) -> dict[str, Any]:
         """Petición estructurada para el bucle agéntico con native ``tools`` en llama-server.
 
-        Mantiene la arquitectura D5/R4: el modelo SOLO propone ``tool_calls``
-        en JSON; el Orquestador valida con Pydantic, Permisos, N0-N3 y auditoría.
+        Si ``on_reasoning`` está definido, usa SSE (``stream: true``) para emitir
+        el pensamiento ``<think>`` / ``reasoning_content`` en vivo mientras ensambla
+        ``content`` y ``tool_calls``. Mantiene la arquitectura D5/R4 intacta.
         """
         modelo = self.config.modelo
         if not modelo:
@@ -739,6 +741,7 @@ class ClienteLLMLocal:
         pres_pen = float(presence_penalty) if presence_penalty is not None else 0.0
         mtok = int(max_tokens) if max_tokens is not None else int(self.config.max_tokens)
         thinking = bool(getattr(self.config, "thinking_habilitado", True))
+        usar_stream = callable(on_reasoning)
 
         cuerpo: dict[str, Any] = {
             "model": modelo,
@@ -747,13 +750,106 @@ class ClienteLLMLocal:
             "top_p": float(getattr(self.config, "top_p", 0.9)),
             "presence_penalty": pres_pen,
             "max_tokens": mtok,
-            "stream": False,
+            "stream": usar_stream,
             "chat_template_kwargs": {"enable_thinking": thinking},
             "extra_body": {"chat_template_kwargs": {"enable_thinking": thinking}},
         }
         if tools:
             cuerpo["tools"] = tools
             cuerpo["tool_choice"] = "auto"
+
+        if usar_stream:
+            partes = urlsplit(self._url)
+            ruta = f"{partes.path.rstrip('/')}/chat/completions"
+            datos_bytes = json.dumps(cuerpo, ensure_ascii=False).encode("utf-8")
+            cabeceras = {
+                "Content-Type": "application/json",
+                "Accept": "text/event-stream",
+            }
+            chunks_texto: list[str] = []
+            chunks_raz: list[str] = []
+            calls_by_idx: dict[int, dict[str, str]] = {}
+            conexion = HTTPConnection(
+                partes.hostname or "127.0.0.1",
+                partes.port or 1234,
+                timeout=max(float(self.config.timeout_segundos), 120.0),
+            )
+            try:
+                conexion.request("POST", ruta, body=datos_bytes, headers=cabeceras)
+                respuesta = conexion.getresponse()
+                if respuesta.status >= 400:
+                    raise ErrorLLM(f"el LLM local respondio HTTP {respuesta.status}")
+                while True:
+                    linea = respuesta.readline()
+                    if not linea:
+                        break
+                    linea_str = linea.decode("utf-8", errors="replace").strip()
+                    if not linea_str or not linea_str.startswith("data: "):
+                        continue
+                    crudo = linea_str[6:].strip()
+                    if crudo == "[DONE]":
+                        break
+                    try:
+                        d = json.loads(crudo)
+                    except Exception:
+                        continue
+                    choices = d.get("choices") or []
+                    if not choices or not isinstance(choices[0], dict):
+                        continue
+                    delta = choices[0].get("delta") or {}
+                    if not isinstance(delta, dict):
+                        continue
+                    rc = delta.get("reasoning_content") or delta.get("reasoning")
+                    if isinstance(rc, str) and rc:
+                        chunks_raz.append(rc)
+                        try:
+                            on_reasoning(rc)  # type: ignore[misc]
+                        except Exception:
+                            pass
+                    ct = delta.get("content")
+                    if isinstance(ct, str) and ct:
+                        chunks_texto.append(ct)
+                    tc_deltas = delta.get("tool_calls")
+                    if isinstance(tc_deltas, list):
+                        for tc in tc_deltas:
+                            if not isinstance(tc, dict):
+                                continue
+                            idx = int(tc.get("index", 0) or 0)
+                            slot = calls_by_idx.setdefault(idx, {"name": "", "arguments": ""})
+                            fn = tc.get("function")
+                            if isinstance(fn, dict):
+                                if isinstance(fn.get("name"), str):
+                                    slot["name"] += fn["name"]
+                                if isinstance(fn.get("arguments"), str):
+                                    slot["arguments"] += fn["arguments"]
+            except (OSError, HTTPException) as exc:
+                raise ErrorLLM(f"sin respuesta del LLM local en stream agente: {exc}") from exc
+            finally:
+                conexion.close()
+
+            tool_calls_stream: list[dict[str, Any]] = []
+            for idx in sorted(calls_by_idx):
+                slot = calls_by_idx[idx]
+                nombre = slot["name"].strip()
+                if not nombre:
+                    continue
+                args_dict: dict[str, Any] = {}
+                raw_a = slot["arguments"].strip()
+                if raw_a:
+                    try:
+                        parsed = json.loads(raw_a)
+                        if isinstance(parsed, dict):
+                            args_dict = parsed
+                    except Exception:
+                        args_dict = {}
+                tool_calls_stream.append({"name": nombre, "arguments": args_dict})
+
+            texto_s = _limpiar_canales_gemma("".join(chunks_texto))
+            return {
+                "content": texto_s[:MAX_CARACTERES_SALIDA],
+                "tool_calls": tool_calls_stream,
+                "reasoning": "".join(chunks_raz).strip()[:4000],
+            }
 
         datos = self._peticion("/chat/completions", cuerpo)
         opciones = datos.get("choices")

@@ -1335,6 +1335,7 @@ class CerebroQwen(Brain):
         observaciones: list[dict[str, Any]] | None = None,
         imagenes: list[str] | None = None,
         archivos: list[str] | None = None,
+        en_razonamiento: Callable[[str], None] | None = None,
     ) -> dict[str, Any]:
         """Paso cognitivo ReAct (Pensar -> Planear -> Actuar o Responder).
 
@@ -1584,12 +1585,14 @@ class CerebroQwen(Brain):
         if hasattr(cliente, "responder_agente"):
             try:
                 tools_openai = tool_registry.generar_tools_openai(solo_codigo=solo_codigo)
-                resp_ag = cliente.responder_agente(
-                    mensajes_nativos,
-                    tools=tools_openai,
-                    temperatura=0.20 if razonamiento_max else 0.15,
-                    presence_penalty=0.0,
-                )
+                kwargs_ag: dict[str, Any] = {
+                    "tools": tools_openai,
+                    "temperatura": 0.20 if razonamiento_max else 0.15,
+                    "presence_penalty": 0.0,
+                }
+                if callable(en_razonamiento):
+                    kwargs_ag["on_reasoning"] = en_razonamiento
+                resp_ag = cliente.responder_agente(mensajes_nativos, **kwargs_ag)
                 if isinstance(resp_ag, dict):
                     uso_responder_agente = True
                     bruto = str(resp_ag.get("content") or "")

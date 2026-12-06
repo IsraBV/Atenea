@@ -1665,14 +1665,37 @@ class Orquestador:
             etapa_analisis = f"Analizando paso {paso}…"
             reportar_progreso(etapa_analisis, "en_curso")
 
+            buf_raz: list[str] = []
+            ultimo_emit = [0.0]
+
+            def _emitir_razonamiento_vivo(chunk: str) -> None:
+                buf_raz.append(chunk)
+                ahora_m = time.monotonic()
+                if ahora_m - ultimo_emit[0] >= 0.35:
+                    ultimo_emit[0] = ahora_m
+                    resumen_vivo = "".join(buf_raz).strip()[-180:]
+                    if resumen_vivo:
+                        progreso.emitir("think", f"Paso {paso}: {resumen_vivo}", estado="en_curso")
+
             try:
-                decision = cerebro.decidir_paso_agente(
-                    texto,
-                    historial=historial,
-                    observaciones=observaciones,
-                    imagenes=imagenes,
-                    archivos=archivos,
-                )
+                try:
+                    decision = cerebro.decidir_paso_agente(
+                        texto,
+                        historial=historial,
+                        observaciones=observaciones,
+                        imagenes=imagenes,
+                        archivos=archivos,
+                        en_razonamiento=_emitir_razonamiento_vivo if progreso.actual() else None,
+                    )
+                except TypeError:
+                    # Compatibilidad con mocks en tests que no aceptan en_razonamiento
+                    decision = cerebro.decidir_paso_agente(
+                        texto,
+                        historial=historial,
+                        observaciones=observaciones,
+                        imagenes=imagenes,
+                        archivos=archivos,
+                    )
             except Exception as exc:
                 reportar_progreso(
                     etapa_analisis, "error", str(exc)[:160]
