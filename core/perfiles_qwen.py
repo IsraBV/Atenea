@@ -144,6 +144,29 @@ def estado() -> dict[str, Any]:
         }
 
 
+def es_modo_juego() -> bool:
+    """True si el perfil activo es de juego / VRAM acotada."""
+    with _bloqueo:
+        if _iniciado:
+            return _en_juego
+        visible = (_perfil_visible or "").strip().lower()
+    if visible in {"ram 64gb + juegos", "ultra mínima vram", "ultra minima vram", "juego"}:
+        return True
+    try:
+        from pathlib import Path
+        import tomllib
+
+        ruta = Path(__file__).resolve().parent.parent / "config" / "qwen.local.toml"
+        if ruta.is_file():
+            data = tomllib.loads(ruta.read_text(encoding="utf-8")).get("llm_local", {})
+            perfil_cfg = str(data.get("perfil") or "").strip().lower()
+            if perfil_cfg in {"ram 64gb + juegos", "ultra mínima vram", "ultra minima vram", "juego"}:
+                return True
+    except Exception:
+        pass
+    return False
+
+
 def es_razonamiento_maximo() -> bool:
     """True si el perfil activo es 'Razonamiento Máximo' (o thinking profundo configurado)."""
     with _bloqueo:
