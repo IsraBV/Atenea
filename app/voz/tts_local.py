@@ -529,9 +529,22 @@ def _asegurar_xtts_en_cuda() -> str:
     return "cpu"
 
 
-def _programar_aparcado_xtts(segundos: float = 20.0) -> None:
-    """Programa el traslado de XTTS-v2 a RAM tras un periodo sin hablar."""
+def _programar_aparcado_xtts(segundos: float | None = None) -> None:
+    """Programa el traslado de XTTS-v2 a RAM tras un periodo sin hablar.
+
+    En Modo Juego libera rápido (20 s) para dejar VRAM libre; en conversación
+    normal espera 120 s para evitar recargas frías PCIe entre turnos.
+    """
     global _xtts_idle_timer
+    if segundos is None:
+        en_juego = False
+        try:
+            from core import perfiles_qwen
+
+            en_juego = bool(perfiles_qwen.estado().get("en_juego", False))
+        except Exception:
+            en_juego = False
+        segundos = 20.0 if en_juego else 120.0
     if _xtts_idle_timer is not None:
         try:
             _xtts_idle_timer.cancel()
@@ -751,10 +764,7 @@ def _sintetizar_xtts(
             sf.write(buf, wav_arr, 24000, format="WAV")
             audio_bytes = buf.getvalue()
 
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
-
-        _programar_aparcado_xtts(20.0)
+        _programar_aparcado_xtts()
         return audio_bytes, elegida["id"]
     except Exception:
         import tempfile
@@ -786,7 +796,7 @@ def _sintetizar_xtts(
                 Path(tmp_path).unlink(missing_ok=True)
             except Exception:
                 pass
-            _programar_aparcado_xtts(20.0)
+            _programar_aparcado_xtts()
 
         return audio_bytes, elegida["id"]
 

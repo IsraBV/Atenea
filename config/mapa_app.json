@@ -35,11 +35,11 @@
         "ejecutar",
         "confirmar",
         "multimedia",
-        "spotify",
-        "detectar",
-        "emocion",
-        "duracion",
-        "respuesta"
+        "formatear",
+        "propuesta",
+        "terminal",
+        "confirmacion",
+        "pendiente"
       ],
       "ruta": "api/local_server.py",
       "simbolos": [
@@ -51,10 +51,10 @@
         "PeticionConfirmar",
         "PeticionApp",
         "PeticionMultimedia",
+        "_formatear_propuesta_terminal",
+        "_es_confirmacion_pendiente",
         "PeticionSpotify",
-        "detectar_emocion_texto",
-        "emocion_y_duracion_respuesta",
-        "aplicar_marca_orbe_respuesta"
+        "detectar_emocion_texto"
       ]
     },
     {
@@ -156,16 +156,16 @@
       "literales": [
         "instalar_software",
         "grabar_pantalla",
+        "alcance sistema; Windows puede solicitar confirmación UAC",
+        "alcance solo usuario",
+        "con herramientas C++",
         "instalar",
-        "desde winget (alcance solo usuario)",
+        "desde winget (",
         "iniciar",
         "detener",
         "obs",
-        "motor",
-        "ffmpeg",
-        "id_winget",
-        "accion",
-        "Atenea 0.1 - escribe 'salir' para terminar."
+        "usuario",
+        "sistema"
       ],
       "palabras": [
         "interfaz",
@@ -308,9 +308,9 @@
         "block",
         "card",
         "paso",
-        "reasoning",
-        "accordion",
-        "message"
+        "interno",
+        "pasos",
+        "visibles"
       ],
       "ruta": "app/ui/chat_view.py",
       "simbolos": [
@@ -319,13 +319,13 @@
         "_inline_markdown_html",
         "_fragmento_markdown_a_html",
         "CodeBlockCard",
+        "_paso_interno",
+        "_pasos_visibles",
+        "_titulo_proceso",
         "PasoReasoningAccordion",
+        "_texto_visible_usuario",
         "MessageBubbleWidget",
-        "ComposerTextEdit",
-        "NuevoProyectoModal",
-        "VisorImagenModal",
-        "_SilentItemDelegate",
-        "VistaChat"
+        "ComposerTextEdit"
       ]
     },
     {
@@ -371,8 +371,8 @@
         "configuracion",
         "menu_collapse",
         "send",
-        "stop",
-        "mic"
+        "mail",
+        "stop"
       ],
       "palabras": [
         "icons",
@@ -441,7 +441,9 @@
         "splash",
         "modo",
         "esfera",
-        "dialog"
+        "dialog",
+        "modal",
+        "cambio"
       ],
       "ruta": "app/ui/orb_widget.py",
       "simbolos": [
@@ -449,7 +451,8 @@
         "AteneaOrbWidget",
         "_HardwareChip",
         "SplashAtenea",
-        "ModoEsferaDialog"
+        "ModoEsferaDialog",
+        "ModalCambioModoQt"
       ]
     },
     {
@@ -466,7 +469,7 @@
         "serena",
         "Click: sacar esfera flotante · Clic derecho: cambiar color",
         "Atenea lista",
-        "DockVolBox"
+        "Expandir controles"
       ],
       "palabras": [
         "overlay",
@@ -730,8 +733,8 @@
         "cursor",
         "dimensiones",
         "pantalla",
-        "cargar",
-        "tecla"
+        "bajo",
+        "geometria"
       ],
       "ruta": "app/voz/overlay_local.py",
       "simbolos": [
@@ -743,10 +746,10 @@
         "_ease_out_cubic",
         "_obtener_cursor",
         "_obtener_dimensiones_pantalla",
-        "_cargar_config_local",
-        "_tecla_str_a_vk",
-        "_combo_str_a_vks",
-        "_combo_esta_presionado"
+        "_obtener_pantalla_bajo_cursor",
+        "_obtener_cursor_ui",
+        "_geometria_dock",
+        "_normalizar_dispositivo_monitor"
       ]
     },
     {
@@ -831,7 +834,7 @@
         "asegurar",
         "desktop",
         "interactivo",
-        "capturar"
+        "obtener"
       ],
       "ruta": "app/voz/vision_local.py",
       "simbolos": [
@@ -842,11 +845,11 @@
         "disponible",
         "_bbox",
         "_asegurar_desktop_interactivo",
+        "obtener_dispositivos_monitores",
         "capturar_imagen",
         "capturar_b64",
         "obtener_telemetria",
-        "asegurar_vision_server",
-        "analizar_pantalla_multimodal"
+        "asegurar_vision_server"
       ]
     },
     {
@@ -1319,6 +1322,34 @@
       ]
     },
     {
+      "descripcion": "core: generar_informe_estatico",
+      "literales": [
+        "adjunto",
+        ".bin",
+        "...[informe recortado por límite de salida]",
+        "[^a-z0-9]",
+        "Informe de análisis estático de Atenea.",
+        "El archivo no se ejecutó ni se cargó como código.",
+        "indicadores",
+        "El adjunto supera el límite de",
+        "MiB.",
+        "atenea-adjunto-",
+        "muestra",
+        "exito"
+      ],
+      "palabras": [
+        "adjuntos",
+        "chat",
+        "generar",
+        "informe",
+        "estatico"
+      ],
+      "ruta": "core/adjuntos_chat.py",
+      "simbolos": [
+        "generar_informe_estatico"
+      ]
+    },
+    {
       "descripcion": "core: _norm, _slug, es_objetivo_app_valido",
       "literales": [
         "calculadora",
@@ -1461,6 +1492,8 @@
         "ruta",
         "datos",
         "texto",
+        "resumir",
+        "legible",
         "parece",
         "rutas",
         "extraer",
@@ -1468,9 +1501,7 @@
         "apertura",
         "valida",
         "esperar",
-        "verificar",
-        "ultimas",
-        "lineas"
+        "verificar"
       ],
       "ruta": "core/autoverificacion.py",
       "simbolos": [
@@ -1478,14 +1509,14 @@
         "Informe",
         "_ruta_datos",
         "_texto",
+        "resumir_datos_legible",
         "_parece_ruta",
         "_rutas_en_texto",
         "_extraer_rutas",
         "_fallo_ruta",
         "_apertura_valida",
         "_esperar_apertura",
-        "verificar",
-        "_ultimas_lineas"
+        "verificar"
       ]
     },
     {
@@ -1940,15 +1971,15 @@
         "\\b(?:(?:tu|mi|nuestra|la)\\s+app|app\\s+de\\s+atenea)\\b",
         "NFD",
         "\\batenea\\b",
+        "user",
+        "role",
+        "content",
         "^(?:hola|buenos|buenas|qu[eé]\\s+tal|gracias)\\b",
         "Detecta la respuesta tipica de un LLM sin herramientas.",
         "¿La respuesta afirma en pretérito que ya editó/archivó algo?",
-        "(?:[A-Za-z]:[\\\\/]|\\\\\\\\[^\\\\\\s]+[\\\\/]|~[\\\\/])[^\\s\\\"'“”]+",
-        ".,;:",
-        "api/local_server.py",
-        "app/voz/overlay_local.py",
-        "app/ui/overlay_dock.py",
-        "app/ui/chat_view.py"
+        "herramienta",
+        "escritura",
+        "terminal"
       ],
       "palabras": [
         "intencion",
@@ -1956,32 +1987,32 @@
         "normalizar",
         "modificacion",
         "confirmacion",
+        "seguimiento",
         "requiere",
         "operativo",
         "evasiva",
         "afirmacion",
         "edicion",
-        "tarea",
-        "proyecto",
-        "consulta",
-        "programacion",
-        "ruta",
-        "sugerida"
+        "inicio",
+        "trabajo",
+        "categoria",
+        "afirmado",
+        "tarea"
       ],
       "ruta": "core/intencion_agente.py",
       "simbolos": [
         "_normalizar",
         "es_modificacion_app",
         "es_confirmacion_de_agente",
+        "es_seguimiento_modificacion_app",
         "requiere_agente",
         "requiere_agente_operativo",
         "es_evasiva",
         "es_afirmacion_edicion",
-        "es_tarea_proyecto",
-        "es_consulta_programacion",
-        "ruta_proyecto",
-        "ruta_sugerida",
-        "terminos_busqueda"
+        "es_afirmacion_inicio_trabajo",
+        "categoria_inicio_trabajo",
+        "categoria_trabajo_afirmado",
+        "es_tarea_proyecto"
       ]
     },
     {
@@ -2186,12 +2217,12 @@
         "visible",
         "sincronizar",
         "estado",
+        "razonamiento",
+        "maximo",
         "modelo",
         "programar",
         "reinicio",
-        "diferido",
-        "aplicar",
-        "notar"
+        "diferido"
       ],
       "ruta": "core/perfiles_qwen.py",
       "simbolos": [
@@ -2201,32 +2232,39 @@
         "nombre_visible",
         "sincronizar",
         "estado",
+        "es_razonamiento_maximo",
         "_modelo_en_uso",
         "_programar_reinicio_diferido",
         "aplicar",
         "notar_muestra",
-        "_evaluar_telemetria",
-        "_ciclo"
+        "_evaluar_telemetria"
       ]
     },
     {
-      "descripcion": "core: _leer_spotify_client_id_guardado, _flag_env, PermissionDenied",
+      "descripcion": "core: proyecto_autorizado_actual, _ruta_dentro_de, autorizar_proyecto_temporalmente",
       "literales": [
         "config",
+        "atenea_proyecto_autorizado_temporal",
+        "Atenea",
+        "la carpeta autorizada debe ser una ruta local absoluta",
+        "el código y estado de Atenea no admiten acceso de proyecto",
+        "la carpeta autorizada no existe:",
+        "LOCALAPPDATA",
+        "Local",
+        "AppData",
         "spotify.env",
         "spotify_token.json",
-        "Atenea",
-        "data",
-        "ATENEA_SPOTIFY_CLIENT_ID=",
-        "client_id",
-        "LOCALAPPDATA",
-        "utf-8",
-        "true",
-        "false",
-        "La accion no esta permitida. Se registra y no se ejecuta."
+        "data"
       ],
       "palabras": [
         "permissions",
+        "proyecto",
+        "autorizado",
+        "actual",
+        "ruta",
+        "dentro",
+        "autorizar",
+        "temporalmente",
         "leer",
         "spotify",
         "client",
@@ -2234,15 +2272,13 @@
         "flag",
         "permission",
         "denied",
-        "dispositivo",
-        "hardware",
-        "toml",
-        "cargar",
-        "permisos",
-        "validar"
+        "dispositivo"
       ],
       "ruta": "core/permissions.py",
       "simbolos": [
+        "proyecto_autorizado_actual",
+        "_ruta_dentro_de",
+        "autorizar_proyecto_temporalmente",
         "_leer_spotify_client_id_guardado",
         "_flag_env",
         "PermissionDenied",
@@ -2251,14 +2287,14 @@
         "_leer_toml",
         "cargar_config",
         "Permisos",
-        "validar_mac_wol",
-        "validar_config_wol"
+        "validar_mac_wol"
       ]
     },
     {
       "descripcion": "core: _limpiar, iniciar, actual",
       "literales": [
         "atenea_progreso_id",
+        "(?i)\\bBearer\\s+[A-Za-z0-9._~+/=-]+",
         "Abre el canal y lo deja como actual para este contexto.",
         "eventos",
         "fin",
@@ -2268,8 +2304,7 @@
         "texto",
         "estado",
         "detalle",
-        "audio",
-        "Etapa"
+        "audio"
       ],
       "palabras": [
         "progreso",
@@ -2281,11 +2316,12 @@
         "etapa",
         "registrar",
         "paso",
+        "actividad",
+        "redactar",
+        "detalle",
         "marcar",
         "respondida",
-        "finalizar",
-        "cancelar",
-        "todo"
+        "finalizar"
       ],
       "ruta": "core/progreso.py",
       "simbolos": [
@@ -2296,15 +2332,15 @@
         "emitir",
         "Etapa",
         "registrar_paso",
+        "registrar_actividad",
+        "redactar_detalle",
         "marcar_respondida",
         "respondida",
-        "finalizar",
-        "cancelar_todo",
-        "cancelar"
+        "finalizar"
       ]
     },
     {
-      "descripcion": "core: _conectar, _dentro_de, resolver_proyecto",
+      "descripcion": "core: _conectar, _dentro_de, resolver_raiz_solicitada",
       "literales": [
         "Atenea",
         "LOCALAPPDATA",
@@ -2325,6 +2361,8 @@
         "conectar",
         "dentro",
         "resolver",
+        "raiz",
+        "solicitada",
         "proyecto",
         "ruta",
         "segura",
@@ -2333,24 +2371,22 @@
         "indexable",
         "extraer",
         "simbolos",
-        "detectar",
-        "runners",
-        "indexar"
+        "detectar"
       ],
       "ruta": "core/project_workspace.py",
       "simbolos": [
         "_conectar",
         "_dentro_de",
+        "resolver_raiz_solicitada",
         "resolver_proyecto",
         "_ruta_segura",
         "precondicion_cambio",
         "_es_indexable",
         "_extraer_simbolos",
         "_detectar_runners",
-        "indexar_proyecto",
-        "buscar_candidatos",
-        "aplicar_cambios",
-        "preparar_revision"
+        "_msvc_instalado",
+        "diagnosticar_herramientas",
+        "indexar_proyecto"
       ]
     },
     {
@@ -3315,6 +3351,56 @@
       ]
     },
     {
+      "descripcion": "skills: ErrorGmail, _TextoHTML, _directorio_local",
+      "literales": [
+        "https://accounts.google.com/o/oauth2/v2/auth",
+        "https://oauth2.googleapis.com/token",
+        "https://gmail.googleapis.com/gmail/v1/users/me",
+        "http://127.0.0.1:8765/gmail/callback",
+        "https://www.googleapis.com/auth/gmail.readonly",
+        "https://www.googleapis.com/auth/gmail.send",
+        "^[A-Za-z0-9_-]{1,256}$",
+        "head",
+        "script",
+        "style",
+        "LOCALAPPDATA",
+        "Atenea"
+      ],
+      "palabras": [
+        "gmail",
+        "error",
+        "texto",
+        "html",
+        "directorio",
+        "local",
+        "ruta",
+        "tokens",
+        "pendiente",
+        "leer",
+        "credenciales",
+        "cliente",
+        "json",
+        "escribir",
+        "expiracion",
+        "autorizacion"
+      ],
+      "ruta": "skills/gmail.py",
+      "simbolos": [
+        "ErrorGmail",
+        "_TextoHTML",
+        "_directorio_local",
+        "_ruta_tokens",
+        "_ruta_pendiente",
+        "_leer_archivo_env",
+        "credenciales_cliente",
+        "_leer_json",
+        "_escribir_json",
+        "_expiracion",
+        "url_autorizacion",
+        "_post_form"
+      ]
+    },
+    {
       "descripcion": "skills: _conectar_websocket, _validar_mensaje, _enviar_mensaje",
       "literales": [
         "display",
@@ -3850,6 +3936,7 @@
     {
       "descripcion": "skills: _get, buscar_en_proyecto",
       "literales": [
+        "busqueda_codigo",
         "status",
         "mapa",
         "indice",
@@ -3857,11 +3944,10 @@
         "error",
         "Sin permisos para explorar proyectos.",
         "rutas_sugeridas",
+        "Buscó en proyecto:",
         "archivos",
         "indexados_o_actualizados",
-        "reutilizados",
-        "duracion_ms",
-        "candidatos_preseleccionados"
+        "reutilizados"
       ],
       "palabras": [
         "proyectos",
@@ -4178,11 +4264,11 @@
         "cwd:",
         "...[recortado]",
         "en_curso",
+        "terminal",
+        "Ejecutando comando en terminal",
+        "codigo",
         "listo",
-        "Comando ejecutado en",
-        "(codigo",
-        "utf-8",
-        "replace"
+        "Ejecutó comando de terminal"
       ],
       "palabras": [
         "terminal",
@@ -4809,7 +4895,7 @@
       ]
     }
   ],
-  "generado": "2026-12-01T15:46:11.706258+00:00",
+  "generado": "2026-12-02T20:53:49.161677+00:00",
   "indice": {
     "_a_texto": [
       "skills/ingenieria_inversa.py"
@@ -4909,9 +4995,6 @@
     "_capturadorerrorvoz": [
       "app/voz/discord_voz.py"
     ],
-    "_cargar_config_local": [
-      "app/voz/overlay_local.py"
-    ],
     "_cargar_existentes": [
       "tools/curar_massive.py"
     ],
@@ -4931,9 +5014,6 @@
     "_cerrar_indicador_obs": [
       "skills/screen_capture.py"
     ],
-    "_ciclo": [
-      "core/perfiles_qwen.py"
-    ],
     "_clasificar": [
       "tools/analizar_massive.py",
       "tools/evaluar_massive_limpio.py"
@@ -4952,12 +5032,6 @@
     ],
     "_color_dot_icon": [
       "app/ui/overlay_dock.py"
-    ],
-    "_combo_esta_presionado": [
-      "app/voz/overlay_local.py"
-    ],
-    "_combo_str_a_vks": [
-      "app/voz/overlay_local.py"
     ],
     "_comprobar_sensible": [
       "memory/sqlite_store.py"
@@ -5035,6 +5109,9 @@
     "_directorio": [
       "skills/spotify.py"
     ],
+    "_directorio_local": [
+      "skills/gmail.py"
+    ],
     "_directorio_perfiles": [
       "core/browser_session.py"
     ],
@@ -5071,6 +5148,9 @@
     "_enviar_tecla": [
       "skills/multimedia.py"
     ],
+    "_es_confirmacion_pendiente": [
+      "api/local_server.py"
+    ],
     "_es_indexable": [
       "core/project_workspace.py"
     ],
@@ -5096,6 +5176,9 @@
     "_escribir_atomico": [
       "core/config_panel.py"
     ],
+    "_escribir_json": [
+      "skills/gmail.py"
+    ],
     "_escuchar_twitch_ws": [
       "skills/stream_chat.py"
     ],
@@ -5104,6 +5187,9 @@
     ],
     "_evaluar_telemetria": [
       "core/perfiles_qwen.py"
+    ],
+    "_expiracion": [
+      "skills/gmail.py"
     ],
     "_extraer_identificador_repo": [
       "skills/installer.py"
@@ -5145,6 +5231,9 @@
     "_foreground_hwnd": [
       "skills/multimedia.py"
     ],
+    "_formatear_propuesta_terminal": [
+      "api/local_server.py"
+    ],
     "_fragmento_markdown_a_html": [
       "app/ui/chat_view.py"
     ],
@@ -5159,6 +5248,9 @@
     ],
     "_generar_html_visor": [
       "app/ui/visor_3d.py"
+    ],
+    "_geometria_dock": [
+      "app/voz/overlay_local.py"
     ],
     "_get": [
       "skills/autoreparacion_skill.py",
@@ -5212,6 +5304,9 @@
       "core/cierre_estado.py",
       "skills/spotify.py"
     ],
+    "_leer_archivo_env": [
+      "skills/gmail.py"
+    ],
     "_leer_bytes": [
       "skills/ingenieria_inversa.py"
     ],
@@ -5223,6 +5318,9 @@
     ],
     "_leer_gpu_smi": [
       "monitoring/resource_guard.py"
+    ],
+    "_leer_json": [
+      "skills/gmail.py"
     ],
     "_leer_jsonl": [
       "tools/evaluar_massive_limpio.py"
@@ -5296,6 +5394,9 @@
     "_monitores_visibles": [
       "core/evidencia_visual.py"
     ],
+    "_msvc_instalado": [
+      "core/project_workspace.py"
+    ],
     "_nivel": [
       "tools/piloto_massive.py"
     ],
@@ -5312,6 +5413,9 @@
       "memory/sqlite_store.py",
       "skills/obs.py",
       "tools/evaluar_massive_limpio.py"
+    ],
+    "_normalizar_dispositivo_monitor": [
+      "app/voz/overlay_local.py"
     ],
     "_obs_auth": [
       "skills/screen_capture.py"
@@ -5337,7 +5441,13 @@
     "_obtener_cursor": [
       "app/voz/overlay_local.py"
     ],
+    "_obtener_cursor_ui": [
+      "app/voz/overlay_local.py"
+    ],
     "_obtener_dimensiones_pantalla": [
+      "app/voz/overlay_local.py"
+    ],
+    "_obtener_pantalla_bajo_cursor": [
       "app/voz/overlay_local.py"
     ],
     "_obtener_skills_instaladas": [
@@ -5364,11 +5474,20 @@
     "_paso_comando": [
       "skills/terminal.py"
     ],
+    "_paso_interno": [
+      "app/ui/chat_view.py"
+    ],
+    "_pasos_visibles": [
+      "app/ui/chat_view.py"
+    ],
     "_peticion": [
       "tools/redactar_con_llm.py"
     ],
     "_positivo_coherente": [
       "tools/curar_massive.py"
+    ],
+    "_post_form": [
+      "skills/gmail.py"
     ],
     "_preparar_benchmark": [
       "tools/evaluar_massive_limpio.py"
@@ -5419,7 +5538,11 @@
       "core/autoverificacion.py",
       "core/visor_solicitud.py"
     ],
+    "_ruta_dentro_de": [
+      "core/permissions.py"
+    ],
     "_ruta_pendiente": [
+      "skills/gmail.py",
       "skills/spotify.py"
     ],
     "_ruta_respaldo_tokens": [
@@ -5429,6 +5552,7 @@
       "core/project_workspace.py"
     ],
     "_ruta_tokens": [
+      "skills/gmail.py",
       "skills/spotify.py"
     ],
     "_rutas_en_texto": [
@@ -5457,9 +5581,6 @@
     "_sha256_archivo": [
       "skills/ingenieria_inversa.py"
     ],
-    "_silentitemdelegate": [
-      "app/ui/chat_view.py"
-    ],
     "_similitud": [
       "core/app_resolver.py"
     ],
@@ -5486,14 +5607,17 @@
     "_tecla_en_ventana": [
       "skills/multimedia.py"
     ],
-    "_tecla_str_a_vk": [
-      "app/voz/overlay_local.py"
-    ],
     "_terminar": [
       "core/validacion_temporal.py"
     ],
     "_texto": [
       "core/autoverificacion.py"
+    ],
+    "_texto_visible_usuario": [
+      "app/ui/chat_view.py"
+    ],
+    "_textohtml": [
+      "skills/gmail.py"
     ],
     "_tiene": [
       "app/voz/tts_local.py",
@@ -5504,6 +5628,9 @@
     ],
     "_tiene_modulo": [
       "core/capabilities.py"
+    ],
+    "_titulo_proceso": [
+      "app/ui/chat_view.py"
     ],
     "_toastbanner": [
       "app/ui/widgets.py"
@@ -5519,9 +5646,6 @@
     ],
     "_u64": [
       "skills/ingenieria_inversa.py"
-    ],
-    "_ultimas_lineas": [
-      "core/autoverificacion.py"
     ],
     "_validar_extra": [
       "skills/terminal.py"
@@ -5572,9 +5696,6 @@
     "accioninexistente": [
       "core/orchestrator.py"
     ],
-    "accordion": [
-      "app/ui/chat_view.py"
-    ],
     "acentos": [
       "core/estado_orbe.py"
     ],
@@ -5587,6 +5708,9 @@
     "activas": [
       "brain/conversacion/llm_local.py"
     ],
+    "actividad": [
+      "core/progreso.py"
+    ],
     "activo": [
       "core/modo_confirmacion.py",
       "core/perfiles_qwen.py",
@@ -5597,6 +5721,7 @@
       "monitoring/resource_guard.py"
     ],
     "actual": [
+      "core/permissions.py",
       "core/progreso.py",
       "skills/memory.py",
       "skills/orbe.py"
@@ -5629,12 +5754,18 @@
     "adjuntas": [
       "core/evidencia_visual.py"
     ],
+    "adjuntos": [
+      "core/adjuntos_chat.py"
+    ],
     "adversario": [
       "tools/ia_redactar_refuerzo.py"
     ],
     "afirmacion": [
       "core/intencion_agente.py",
       "core/visual_grounding.py"
+    ],
+    "afirmado": [
+      "core/intencion_agente.py"
     ],
     "agente": [
       "core/intencion_agente.py"
@@ -5667,9 +5798,6 @@
     ],
     "analizar_heuristicas": [
       "skills/antivirus.py"
-    ],
-    "analizar_pantalla_multimodal": [
-      "app/voz/vision_local.py"
     ],
     "analizar_proyecto": [
       "skills/project_workbench.py"
@@ -5714,9 +5842,6 @@
       "core/perfiles_qwen.py",
       "skills/project_workbench.py"
     ],
-    "aplicar_cambios": [
-      "core/project_workspace.py"
-    ],
     "aplicar_cambios_proyecto": [
       "skills/project_workbench.py"
     ],
@@ -5725,9 +5850,6 @@
     ],
     "aplicar_marca_orbe": [
       "core/estado_orbe.py"
-    ],
-    "aplicar_marca_orbe_respuesta": [
-      "api/local_server.py"
     ],
     "appcommand": [
       "skills/multimedia.py"
@@ -5803,7 +5925,17 @@
       "skills/autoreparacion_skill.py"
     ],
     "autorizacion": [
+      "skills/gmail.py",
       "skills/spotify.py"
+    ],
+    "autorizado": [
+      "core/permissions.py"
+    ],
+    "autorizar": [
+      "core/permissions.py"
+    ],
+    "autorizar_proyecto_temporalmente": [
+      "core/permissions.py"
     ],
     "autorreparacion": [
       "core/autoreparacion.py",
@@ -5817,6 +5949,9 @@
     ],
     "badge": [
       "app/ui/widgets.py"
+    ],
+    "bajo": [
+      "app/voz/overlay_local.py"
     ],
     "bandera": [
       "tools/redactar_con_llm.py"
@@ -5885,9 +6020,6 @@
       "skills/autoreparacion_skill.py",
       "skills/obs.py"
     ],
-    "buscar_candidatos": [
-      "core/project_workspace.py"
-    ],
     "buscar_en_codigo_app": [
       "core/autoreparacion.py",
       "skills/autoreparacion_skill.py"
@@ -5935,6 +6067,7 @@
       "skills/obs.py"
     ],
     "cambio": [
+      "app/ui/orb_widget.py",
       "core/project_workspace.py"
     ],
     "cambioarchivo": [
@@ -5946,12 +6079,6 @@
     "canales": [
       "brain/conversacion/llm_local.py",
       "brain/qwen.py"
-    ],
-    "cancelar": [
-      "core/progreso.py"
-    ],
-    "cancelar_todo": [
-      "core/progreso.py"
     ],
     "capabilities": [
       "core/capabilities.py"
@@ -5974,9 +6101,6 @@
     "capturador": [
       "app/voz/discord_voz.py"
     ],
-    "capturar": [
-      "app/voz/vision_local.py"
-    ],
     "capturar_b64": [
       "app/voz/vision_local.py"
     ],
@@ -5993,12 +6117,12 @@
       "app/ui/chat_view.py"
     ],
     "cargar": [
-      "app/voz/overlay_local.py",
       "app/voz/vision_local.py",
       "core/env_local.py",
       "core/integrity.py",
       "core/mapa_app.py",
-      "core/permissions.py"
+      "monitoring/resource_guard.py",
+      "skills/__init__.py"
     ],
     "cargar_adversario": [
       "tools/ia_redactar_refuerzo.py"
@@ -6058,13 +6182,20 @@
     ],
     "categoria": [
       "brain/persona/respuestas.py",
+      "core/intencion_agente.py",
       "memory/grounding.py"
     ],
     "categoria_de": [
       "brain/persona/respuestas.py"
     ],
+    "categoria_inicio_trabajo": [
+      "core/intencion_agente.py"
+    ],
     "categoria_para": [
       "brain/persona/respuestas.py"
+    ],
+    "categoria_trabajo_afirmado": [
+      "core/intencion_agente.py"
     ],
     "cerebro": [
       "core/orchestrator.py"
@@ -6080,8 +6211,8 @@
       "app/interfaz/laguna_chat.py",
       "app/ui/chat_view.py",
       "brain/conversacion/compresion_chat.py",
-      "memory/chat_store.py",
-      "skills/stream_chat.py"
+      "core/adjuntos_chat.py",
+      "memory/chat_store.py"
     ],
     "chatlaguna": [
       "app/interfaz/laguna_chat.py"
@@ -6123,6 +6254,7 @@
       "core/permissions.py"
     ],
     "cliente": [
+      "skills/gmail.py",
       "skills/research_and_open.py"
     ],
     "clientellmlocal": [
@@ -6236,6 +6368,7 @@
       "app/ui/widgets.py"
     ],
     "confirmacion": [
+      "api/local_server.py",
       "app/interfaz/terminal.py",
       "core/intencion_agente.py",
       "core/modo_confirmacion.py",
@@ -6267,9 +6400,6 @@
     ],
     "construir_restricciones": [
       "tools/generar_dataset_v3.py"
-    ],
-    "consulta": [
-      "core/intencion_agente.py"
     ],
     "consultar": [
       "core/browser_automation.py",
@@ -6417,6 +6547,12 @@
     "crear_token_local": [
       "core/config_panel.py"
     ],
+    "credenciales": [
+      "skills/gmail.py"
+    ],
+    "credenciales_cliente": [
+      "skills/gmail.py"
+    ],
     "cstring": [
       "skills/ingenieria_inversa.py"
     ],
@@ -6476,6 +6612,7 @@
       "core/permissions.py"
     ],
     "dentro": [
+      "core/permissions.py",
       "core/project_workspace.py"
     ],
     "descargar": [
@@ -6519,15 +6656,16 @@
       "skills/discord_desktop.py"
     ],
     "detalle": [
+      "core/progreso.py",
       "skills/terminal.py"
     ],
     "detectar": [
-      "api/local_server.py",
       "app/voz/tts_local.py",
       "brain/persona/respuestas.py",
       "core/cierre_estado.py",
       "core/intencion_perfil.py",
-      "core/project_workspace.py"
+      "core/project_workspace.py",
+      "core/visual_grounding.py"
     ],
     "detectar_al_arranque": [
       "core/cierre_estado.py"
@@ -6566,6 +6704,9 @@
     "dflotante": [
       "app/ui/visor_3d.py"
     ],
+    "diagnosticar_herramientas": [
+      "core/project_workspace.py"
+    ],
     "dialog": [
       "app/ui/orb_widget.py"
     ],
@@ -6580,6 +6721,7 @@
     ],
     "directorio": [
       "core/browser_session.py",
+      "skills/gmail.py",
       "skills/installer.py",
       "skills/spotify.py"
     ],
@@ -6630,7 +6772,6 @@
       "app/desktop_app.py"
     ],
     "duracion": [
-      "api/local_server.py",
       "core/estado_orbe.py"
     ],
     "duracion_en_texto": [
@@ -6699,15 +6840,11 @@
       "core/progreso.py"
     ],
     "emocion": [
-      "api/local_server.py",
       "app/ui/theme.py",
       "core/estado_orbe.py"
     ],
     "emocion_en_texto": [
       "core/estado_orbe.py"
-    ],
-    "emocion_y_duracion_respuesta": [
-      "api/local_server.py"
     ],
     "emocional": [
       "app/voz/tts_local.py"
@@ -6753,13 +6890,16 @@
       "app/voz/tts_local.py",
       "brain/conversacion/llm_local.py",
       "core/autoreparacion.py",
-      "skills/spotify.py"
+      "skills/gmail.py"
     ],
     "errorautorreparacion": [
       "core/autoreparacion.py"
     ],
     "errorchatlaguna": [
       "app/interfaz/laguna_chat.py"
+    ],
+    "errorgmail": [
+      "skills/gmail.py"
     ],
     "errorllm": [
       "brain/conversacion/llm_local.py"
@@ -6773,6 +6913,9 @@
     "es_afirmacion_edicion": [
       "core/intencion_agente.py"
     ],
+    "es_afirmacion_inicio_trabajo": [
+      "core/intencion_agente.py"
+    ],
     "es_afirmacion_visual": [
       "core/visual_grounding.py"
     ],
@@ -6783,9 +6926,6 @@
       "brain/qwen.py"
     ],
     "es_confirmacion_de_agente": [
-      "core/intencion_agente.py"
-    ],
-    "es_consulta_programacion": [
       "core/intencion_agente.py"
     ],
     "es_conversacion_segura": [
@@ -6803,8 +6943,14 @@
     "es_pedido_investigacion": [
       "brain/rules.py"
     ],
+    "es_razonamiento_maximo": [
+      "core/perfiles_qwen.py"
+    ],
     "es_saludo_corto": [
       "core/prompt_rapido.py"
+    ],
+    "es_seguimiento_modificacion_app": [
+      "core/intencion_agente.py"
     ],
     "es_seguimiento_sin_captura": [
       "core/visual_grounding.py"
@@ -6837,6 +6983,7 @@
       "core/cierre_estado.py",
       "core/config_panel.py",
       "skills/files.py",
+      "skills/gmail.py",
       "skills/spotify.py"
     ],
     "escribir_texto": [
@@ -6901,6 +7048,9 @@
     "estadotono": [
       "brain/persona/tono.py"
     ],
+    "estatico": [
+      "core/adjuntos_chat.py"
+    ],
     "estimar": [
       "brain/conversacion/compresion_chat.py"
     ],
@@ -6938,6 +7088,9 @@
     ],
     "existentes": [
       "tools/curar_massive.py"
+    ],
+    "expiracion": [
+      "skills/gmail.py"
     ],
     "expresiones": [
       "app/voz/tts_local.py"
@@ -7042,6 +7195,9 @@
     "foreground": [
       "skills/multimedia.py"
     ],
+    "formatear": [
+      "api/local_server.py"
+    ],
     "formato": [
       "skills/ingenieria_inversa.py"
     ],
@@ -7077,6 +7233,7 @@
     ],
     "generar": [
       "app/ui/visor_3d.py",
+      "core/adjuntos_chat.py",
       "core/mapa_app.py",
       "core/tool_registry.py",
       "skills/modelo_3d.py",
@@ -7084,6 +7241,9 @@
     ],
     "generar_catalogo_texto": [
       "core/tool_registry.py"
+    ],
+    "generar_informe_estatico": [
+      "core/adjuntos_chat.py"
     ],
     "generar_mapa": [
       "core/mapa_app.py"
@@ -7096,6 +7256,9 @@
     ],
     "generate": [
       "skills/instaladas/triposr/scripts/gradio_app.py"
+    ],
+    "geometria": [
+      "app/voz/overlay_local.py"
     ],
     "gestor": [
       "app/voz/discord_voz.py",
@@ -7113,6 +7276,9 @@
     ],
     "github": [
       "core/browser_automation.py"
+    ],
+    "gmail": [
+      "skills/gmail.py"
     ],
     "grabacion": [
       "skills/screen_capture.py"
@@ -7189,7 +7355,6 @@
     ],
     "hardware": [
       "app/ui/orb_widget.py",
-      "core/permissions.py",
       "skills/hardware.py"
     ],
     "hash": [
@@ -7234,7 +7399,8 @@
     ],
     "html": [
       "app/ui/chat_view.py",
-      "app/ui/visor_3d.py"
+      "app/ui/visor_3d.py",
+      "skills/gmail.py"
     ],
     "http": [
       "skills/spotify.py"
@@ -7268,9 +7434,6 @@
     "indexable": [
       "core/project_workspace.py"
     ],
-    "indexar": [
-      "core/project_workspace.py"
-    ],
     "indexar_proyecto": [
       "core/project_workspace.py"
     ],
@@ -7291,6 +7454,7 @@
       "core/estado_orbe.py"
     ],
     "informe": [
+      "core/adjuntos_chat.py",
       "core/autoverificacion.py",
       "core/integrity.py"
     ],
@@ -7312,6 +7476,7 @@
     ],
     "inicio": [
       "core/cierre_estado.py",
+      "core/intencion_agente.py",
       "skills/__init__.py"
     ],
     "inline": [
@@ -7378,6 +7543,9 @@
       "app/interfaz/laguna_chat.py",
       "app/interfaz/terminal.py"
     ],
+    "interno": [
+      "app/ui/chat_view.py"
+    ],
     "interpretar": [
       "brain/rules.py"
     ],
@@ -7417,6 +7585,7 @@
     ],
     "json": [
       "brain/qwen.py",
+      "skills/gmail.py",
       "skills/spotify.py",
       "tools/ia_auditar_v3.py"
     ],
@@ -7488,6 +7657,9 @@
     "leer_token_local": [
       "core/config_panel.py"
     ],
+    "legible": [
+      "core/autoverificacion.py"
+    ],
     "lerp": [
       "app/ui/orb_widget.py"
     ],
@@ -7523,9 +7695,6 @@
     "limpio": [
       "core/cierre_estado.py",
       "tools/evaluar_massive_limpio.py"
-    ],
-    "lineas": [
-      "core/autoverificacion.py"
     ],
     "lista": [
       "app/ui/api_client.py",
@@ -7648,6 +7817,9 @@
     "matar_procesos_servidor": [
       "app/desktop_app.py"
     ],
+    "maximo": [
+      "core/perfiles_qwen.py"
+    ],
     "mcp_ejecutar_herramienta": [
       "skills/mcp_bridge.py"
     ],
@@ -7708,9 +7880,6 @@
     "menu": [
       "core/app_resolver.py"
     ],
-    "message": [
-      "app/ui/chat_view.py"
-    ],
     "messagebubblewidget": [
       "app/ui/chat_view.py"
     ],
@@ -7719,7 +7888,11 @@
     ],
     "modal": [
       "app/ui/config_panel.py",
+      "app/ui/orb_widget.py",
       "app/ui/widgets.py"
+    ],
+    "modalcambiomodoqt": [
+      "app/ui/orb_widget.py"
     ],
     "mode": [
       "skills/game_mode.py",
@@ -7866,9 +8039,6 @@
     "nota": [
       "skills/notes.py"
     ],
-    "notar": [
-      "core/perfiles_qwen.py"
-    ],
     "notar_muestra": [
       "core/perfiles_qwen.py"
     ],
@@ -7883,9 +8053,6 @@
     ],
     "nuevo": [
       "api/local_server.py"
-    ],
-    "nuevoproyectomodal": [
-      "app/ui/chat_view.py"
     ],
     "nvml": [
       "monitoring/resource_guard.py"
@@ -7903,8 +8070,8 @@
       "app/voz/discord_voz.py",
       "app/voz/overlay_local.py",
       "app/voz/tts_local.py",
-      "brain/programacion/__init__.py",
-      "brain/qwen.py"
+      "app/voz/vision_local.py",
+      "brain/programacion/__init__.py"
     ],
     "obtener_archivos_modificados": [
       "core/snapshots.py"
@@ -7917,6 +8084,9 @@
     ],
     "obtener_contexto_temporal": [
       "brain/qwen.py"
+    ],
+    "obtener_dispositivos_monitores": [
+      "app/voz/vision_local.py"
     ],
     "obtener_gestor": [
       "app/voz/discord_voz.py"
@@ -8080,6 +8250,9 @@
     "pasoreasoningaccordion": [
       "app/ui/chat_view.py"
     ],
+    "pasos": [
+      "app/ui/chat_view.py"
+    ],
     "paths": [
       "core/app_resolver.py"
     ],
@@ -8087,6 +8260,8 @@
       "app/voz/discord_voz.py"
     ],
     "pendiente": [
+      "api/local_server.py",
+      "skills/gmail.py",
       "skills/spotify.py"
     ],
     "perfil": [
@@ -8203,9 +8378,6 @@
     "preparar": [
       "tools/evaluar_massive_limpio.py"
     ],
-    "preparar_revision": [
-      "core/project_workspace.py"
-    ],
     "preprocesar": [
       "app/voz/tts_local.py"
     ],
@@ -8234,7 +8406,7 @@
       "brain/programacion/gamedev_skills.py",
       "brain/programacion/gsap_skills.py",
       "brain/programacion/reality_checker.py",
-      "core/intencion_agente.py"
+      "skills/programming_learning.py"
     ],
     "programar": [
       "core/perfiles_qwen.py"
@@ -8268,6 +8440,9 @@
     "proponer_autorreparacion": [
       "skills/autoreparacion_skill.py"
     ],
+    "propuesta": [
+      "api/local_server.py"
+    ],
     "prosodia": [
       "app/voz/tts_local.py"
     ],
@@ -8276,10 +8451,13 @@
     ],
     "proyecto": [
       "api/local_server.py",
-      "core/intencion_agente.py",
+      "core/permissions.py",
       "core/project_workspace.py",
       "skills/project_workbench.py",
       "skills/proyectos.py"
+    ],
+    "proyecto_autorizado_actual": [
+      "core/permissions.py"
     ],
     "proyectos": [
       "skills/proyectos.py"
@@ -8322,6 +8500,9 @@
     "raices": [
       "memory/grounding.py"
     ],
+    "raiz": [
+      "core/project_workspace.py"
+    ],
     "rapida": [
       "core/prompt_rapido.py"
     ],
@@ -8329,11 +8510,11 @@
       "core/prompt_rapido.py",
       "scripts/run_pytest_rapido.py"
     ],
+    "razonamiento": [
+      "core/perfiles_qwen.py"
+    ],
     "reality": [
       "brain/programacion/reality_checker.py"
-    ],
-    "reasoning": [
-      "app/ui/chat_view.py"
     ],
     "recientes": [
       "skills/stream_chat.py"
@@ -8358,10 +8539,14 @@
       "skills/system_info.py"
     ],
     "redactar": [
+      "core/progreso.py",
       "memory/bitacora.py",
       "tools/ia_redactar_docs.py",
       "tools/ia_redactar_refuerzo.py",
       "tools/redactar_con_llm.py"
+    ],
+    "redactar_detalle": [
+      "core/progreso.py"
     ],
     "reemplazar": [
       "skills/apps.py"
@@ -8380,6 +8565,9 @@
       "core/visor_solicitud.py",
       "memory/grounding.py",
       "skills/stream_chat.py"
+    ],
+    "registrar_actividad": [
+      "core/progreso.py"
     ],
     "registrar_apertura": [
       "core/visor_solicitud.py"
@@ -8475,6 +8663,9 @@
     "resolver_proyecto": [
       "core/project_workspace.py"
     ],
+    "resolver_raiz_solicitada": [
+      "core/project_workspace.py"
+    ],
     "resolver_url": [
       "skills/apps.py"
     ],
@@ -8494,7 +8685,6 @@
       "core/progreso.py"
     ],
     "respuesta": [
-      "api/local_server.py",
       "core/validacion_temporal.py",
       "core/visual_grounding.py"
     ],
@@ -8536,8 +8726,12 @@
     ],
     "resumir": [
       "brain/conversacion/compresion_chat.py",
+      "core/autoverificacion.py",
       "memory/grounding.py",
       "skills/research_and_open.py"
+    ],
+    "resumir_datos_legible": [
+      "core/autoverificacion.py"
     ],
     "resumir_descartados": [
       "brain/conversacion/compresion_chat.py"
@@ -8583,14 +8777,11 @@
     "runner": [
       "skills/dynamic_runner.py"
     ],
-    "runners": [
-      "core/project_workspace.py"
-    ],
     "ruta": [
       "core/autoreparacion.py",
       "core/autoverificacion.py",
       "core/config_panel.py",
-      "core/intencion_agente.py",
+      "core/permissions.py",
       "core/project_workspace.py",
       "core/visor_solicitud.py"
     ],
@@ -8600,14 +8791,8 @@
     "ruta_bitacora": [
       "memory/bitacora.py"
     ],
-    "ruta_proyecto": [
-      "core/intencion_agente.py"
-    ],
     "ruta_solicitud": [
       "core/visor_solicitud.py"
-    ],
-    "ruta_sugerida": [
-      "core/intencion_agente.py"
     ],
     "ruta_token_local": [
       "core/config_panel.py"
@@ -8657,6 +8842,7 @@
     ],
     "seguimiento": [
       "brain/persona/respuestas.py",
+      "core/intencion_agente.py",
       "core/visual_grounding.py"
     ],
     "segura": [
@@ -8756,6 +8942,9 @@
     "sobrescribir_archivo": [
       "skills/files.py"
     ],
+    "solicitada": [
+      "core/project_workspace.py"
+    ],
     "solicitar": [
       "app/ui/visor_3d.py",
       "core/visor_solicitud.py",
@@ -8787,7 +8976,6 @@
       "tools/anclar_splits.py"
     ],
     "spotify": [
-      "api/local_server.py",
       "brain/rules.py",
       "core/permissions.py",
       "core/schemas.py",
@@ -8814,9 +9002,6 @@
       "skills/stream_chat.py",
       "skills/stream_mode.py"
     ],
-    "sugerida": [
-      "core/intencion_agente.py"
-    ],
     "suspender": [
       "skills/hardware.py"
     ],
@@ -8839,7 +9024,6 @@
       "core/intencion_agente.py"
     ],
     "tecla": [
-      "app/voz/overlay_local.py",
       "skills/multimedia.py"
     ],
     "tecnico": [
@@ -8850,7 +9034,11 @@
       "core/prompt_rapido.py",
       "core/validacion_temporal.py"
     ],
+    "temporalmente": [
+      "core/permissions.py"
+    ],
     "terminal": [
+      "api/local_server.py",
       "app/interfaz/terminal.py",
       "skills/terminal.py"
     ],
@@ -8860,9 +9048,6 @@
     "termino": [
       "brain/rules.py",
       "skills/spotify.py"
-    ],
-    "terminos_busqueda": [
-      "core/intencion_agente.py"
     ],
     "texto": [
       "api/local_server.py",
@@ -8889,9 +9074,6 @@
     "toastmanager": [
       "app/ui/widgets.py"
     ],
-    "todo": [
-      "core/progreso.py"
-    ],
     "toggle": [
       "app/ui/widgets.py",
       "app/voz/vision_local.py"
@@ -8910,13 +9092,11 @@
     ],
     "tokens": [
       "brain/conversacion/compresion_chat.py",
+      "skills/gmail.py",
       "skills/spotify.py"
     ],
     "tokens_de": [
       "brain/conversacion/compresion_chat.py"
-    ],
-    "toml": [
-      "core/permissions.py"
     ],
     "tono": [
       "brain/persona/tono.py"
@@ -8934,6 +9114,9 @@
     ],
     "total": [
       "skills/system_info.py"
+    ],
+    "trabajo": [
+      "core/intencion_agente.py"
     ],
     "transacciones": [
       "core/autoreparacion.py"
@@ -8958,13 +9141,11 @@
     "ultima_apertura": [
       "core/visor_solicitud.py"
     ],
-    "ultimas": [
-      "core/autoverificacion.py"
-    ],
     "unico": [
       "app/desktop_app.py"
     ],
     "url_autorizacion": [
+      "skills/gmail.py",
       "skills/spotify.py"
     ],
     "url_busqueda_youtube": [
@@ -8994,14 +9175,11 @@
       "core/autoreparacion.py",
       "core/browser_session.py",
       "core/config_panel.py",
-      "core/permissions.py",
-      "core/validacion_temporal.py"
+      "core/validacion_temporal.py",
+      "skills/hardware.py"
     ],
     "validar_app": [
       "core/config_panel.py"
-    ],
-    "validar_config_wol": [
-      "core/permissions.py"
     ],
     "validar_mac_wol": [
       "core/permissions.py"
@@ -9069,6 +9247,7 @@
       "core/perfiles_qwen.py"
     ],
     "visibles": [
+      "app/ui/chat_view.py",
       "app/voz/vision_local.py",
       "core/evidencia_visual.py"
     ],
@@ -9085,15 +9264,9 @@
     "visor3dflotante": [
       "app/ui/visor_3d.py"
     ],
-    "visorimagenmodal": [
-      "app/ui/chat_view.py"
-    ],
     "vista": [
       "app/ui/views_panel.py",
       "skills/ingenieria_inversa.py"
-    ],
-    "vistachat": [
-      "app/ui/chat_view.py"
     ],
     "vistaintegraciones": [
       "app/ui/views_panel.py"
@@ -9171,6 +9344,6 @@
       "skills/youtube.py"
     ]
   },
-  "total_archivos": 143,
+  "total_archivos": 145,
   "version": 1
 }

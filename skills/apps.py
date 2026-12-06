@@ -168,9 +168,10 @@ def sanitizar_texto_salida(texto: str) -> str:
     """Sanitiza todo texto devuelto por Atenea: reemplaza URLs por nombres limpios y elimina jerga prohibida."""
     if not isinstance(texto, str) or not texto:
         return ""
-    # Retirar etiquetas de control interno: [emocion: alegre], [orbe: ...], [orbe_pos: ...]
+    # Retirar etiquetas de control interno: [emocion: alegre], [orbe: ...], [CAPTURA ANTERIOR ...]
     t_limpio = re.sub(
-        r"\[(?:emocion|orbe(?:_(?:pos|mover|tamano|esfera|deriva))?):\s*[^\]]+\]",
+        r"\[(?:emocion|orbe(?:_(?:pos|mover|tamano|esfera|deriva))?):\s*[^\]]+\]"
+        r"|\[CAPTURA\s+(?:ANTERIOR|FRESCA)[^\]]*\]",
         "",
         texto,
         flags=re.IGNORECASE,

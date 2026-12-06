@@ -39,12 +39,13 @@ _VOL_BAJAR = re.compile(r"\b(?:baja|bajar|bajame|abajo)\s+(?:el\s+)?volumen\b|\b
 _VOL_NUMERO = re.compile(r"\b(?:pon(?:e|es|me|lo|la)?|poner|fija(?:r|me|lo|la)?|ajusta(?:r|me|lo|la)?|cambia(?:r|me|lo|la)?|coloca(?:r|me|lo|la)?|deja(?:r|me|lo|la)?|sube|subir|subeme|subelo|subi|baja|bajar|bajame|bajalo)\s+(?:(?:el\s+)?volumen\s+)?(?:a|al|en|de)?\s*(?:un\s+)?(\d{1,3})\s*(?:%|por\s*ciento)?\b|\b(?:volumen)\s+(?:a|al|en|de)?\s*(?:un\s+)?(\d{1,3})\s*(?:%|por\s*ciento)?\b")
 _SILENCIAR = re.compile(r"\b(?:silencia|silenciar|mutea|mutear|mute|sin sonido)\b")
 _PAUSAR = re.compile(
-    r"\b(?:pausa|pausar|pausame|pausarme|pause)\b"
+    r"\b(?:pausa(?:r|me|mela|melo|la|lo)?|pausarme|pause)\b"
     r"|\b(?:para|parar|deten|detener)\s+(?:la\s+)?(?:musica|música|reproduccion|reproducción|cancion|canción)\b",
     re.IGNORECASE,
 )
 _REANUDAR = re.compile(
-    r"\b(?:reanuda|reanudar|despausa|despausar|despause|desposa|desposar)\b"
+    r"\b(?:reanuda(?:r|me|mela|melo|la|lo)?|des\s*pausa(?:r|me|mela|melo|la|lo)?|des\s*pauses?|desposa(?:r|la|lo)?)\b"
+    r"|\b(?:quita(?:r|me|le)?|quitar)\s+(?:la\s+)?pausa\b"
     r"|\b(?:dale\s+play|pon\s+play|ponle\s+play|dar\s+play|play\s+a\s+la)\b"
     r"|\b(?:continuar|seguir|dale|reanudar|reanuda)\s+(?:la\s+)?(?:musica|música|reproduccion|reproducción|play|cancion|canción)\b"
     r"|\bplay\b",
@@ -1094,16 +1095,16 @@ def interpretar_medios(texto: str) -> Propuesta | None:
         )
     # "play/pausa/para" con OBS o grabación es control de grabación, no multimedia.
     contexto_grabacion = bool(re.search(r"\bobs\b", t) or re.search(r"\bgrab", t))
-    if _PAUSAR.search(t):
-        if not contexto_grabacion:
-            return Propuesta(
-                accion="control_multimedia", parametros=_params_medios("pausar", texto), confianza=0.9
-            )
-        return None
     if _REANUDAR.search(t):
         if not contexto_grabacion:
             return Propuesta(
                 accion="control_multimedia", parametros=_params_medios("reanudar", texto), confianza=0.9
+            )
+        return None
+    if _PAUSAR.search(t):
+        if not contexto_grabacion:
+            return Propuesta(
+                accion="control_multimedia", parametros=_params_medios("pausar", texto), confianza=0.9
             )
         return None
     return None
