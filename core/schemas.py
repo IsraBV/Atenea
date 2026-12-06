@@ -39,6 +39,14 @@ ACCIONES: dict[str, Nivel] = {
     "proponer_app": Nivel.N0,
     "listar_archivos": Nivel.N1,
     "leer_archivo": Nivel.N1,
+    "buscar_en_archivos": Nivel.N1,
+    "buscar_archivos": Nivel.N1,
+    "git_inspeccionar": Nivel.N1,
+    "verificar_codigo_proyecto": Nivel.N1,
+    "explorar_repositorio": Nivel.N1,
+    "ver_proceso_fondo": Nivel.N1,
+    "detener_proceso_fondo": Nivel.N2,
+    "iniciar_proceso_fondo": Nivel.N3,
     "buscar_en_proyecto": Nivel.N1,
     "analizar_proyecto": Nivel.N1,
     "consultar_aprendizaje_programacion": Nivel.N0,
@@ -306,6 +314,57 @@ class ParamCarpeta(_Parametros):
 
 class ParamRuta(_Parametros):
     ruta: str = Field(min_length=1)
+
+
+class ParamLeerArchivo(_Parametros):
+    ruta: str = Field(min_length=1)
+    inicio_linea: int | None = Field(default=None, ge=1)
+    fin_linea: int | None = Field(default=None, ge=1)
+
+
+class ParamBuscarEnArchivos(_Parametros):
+    carpeta: str = Field(min_length=1)
+    patron: str = Field(min_length=1, max_length=200)
+    glob: str = Field(default="", max_length=80)
+    max_resultados: int = Field(default=30, ge=1, le=100)
+
+
+class ParamBuscarArchivos(_Parametros):
+    carpeta: str = Field(min_length=1)
+    patron: str = Field(default="*", min_length=1, max_length=120)
+    max_resultados: int = Field(default=50, ge=1, le=200)
+
+
+class ParamGitInspeccionar(_Parametros):
+    carpeta: str = Field(min_length=1, max_length=500)
+    accion: Literal["status", "diff", "diff_completo", "log", "branches"] = "status"
+    archivo: str = Field(default="", max_length=300)
+    limite: int = Field(default=15, ge=1, le=50)
+
+
+class ParamVerificarCodigoProyecto(_Parametros):
+    carpeta: str = Field(min_length=1, max_length=500)
+    herramienta: Literal["auto", "ruff", "mypy", "pyright", "tsc", "eslint", "cargo_check", "py_compile"] = "auto"
+
+
+class ParamExplorarRepositorio(_Parametros):
+    carpeta: str = Field(min_length=1, max_length=500)
+    objetivo: str = Field(default="", max_length=400)
+    max_archivos: int = Field(default=8, ge=1, le=15)
+
+
+class ParamIniciarProcesoFondo(_Parametros):
+    comando: str = Field(min_length=1, max_length=1000)
+    cwd: str = Field(default="", max_length=500)
+
+
+class ParamVerProcesoFondo(_Parametros):
+    id_proceso: str = Field(default="", max_length=32)
+    lineas: int = Field(default=60, ge=1, le=300)
+
+
+class ParamDetenerProcesoFondo(_Parametros):
+    id_proceso: str = Field(min_length=1, max_length=32)
 
 
 class ParamCrearDocumento(_Parametros):
@@ -675,9 +734,15 @@ class ParamAnalizarProyecto(_Parametros):
     forzar_reindexado: bool = False
 
 
+class ParamEdicionBloque(_Parametros):
+    buscar: str = Field(min_length=1, max_length=200_000)
+    reemplazar: str = Field(default="", max_length=200_000)
+
+
 class ParamCambioProyecto(_Parametros):
     ruta_relativa: str = Field(min_length=1, max_length=500)
-    contenido: str = Field(max_length=1_000_000)
+    contenido: str | None = Field(default=None, max_length=1_000_000)
+    ediciones: list[ParamEdicionBloque] | None = Field(default=None, max_length=50)
     existe_esperado: bool | None = None
     sha256_esperado: str = Field(default="", pattern=r"^[a-fA-F0-9]{0,64}$")
 
@@ -688,6 +753,12 @@ class ParamCambioProyecto(_Parametros):
         if ruta.startswith("/") or re.match(r"^[A-Za-z]:", ruta) or ".." in ruta.split("/"):
             raise ValueError("la ruta del cambio debe ser relativa al proyecto")
         return valor
+
+    @model_validator(mode="after")
+    def _contenido_o_ediciones(self) -> ParamCambioProyecto:
+        if self.contenido is None and not self.ediciones:
+            raise ValueError("indica contenido completo o una lista de ediciones [{buscar, reemplazar}]")
+        return self
 
 
 class ParamAplicarCambiosProyecto(_Parametros):
@@ -836,7 +907,15 @@ MODELOS: dict[str, type[_Parametros]] = {
     "control_orbe": ParamControlOrbe,
     "proponer_app": ParamProponerApp,
     "listar_archivos": ParamCarpeta,
-    "leer_archivo": ParamRuta,
+    "leer_archivo": ParamLeerArchivo,
+    "buscar_en_archivos": ParamBuscarEnArchivos,
+    "buscar_archivos": ParamBuscarArchivos,
+    "git_inspeccionar": ParamGitInspeccionar,
+    "verificar_codigo_proyecto": ParamVerificarCodigoProyecto,
+    "explorar_repositorio": ParamExplorarRepositorio,
+    "iniciar_proceso_fondo": ParamIniciarProcesoFondo,
+    "ver_proceso_fondo": ParamVerProcesoFondo,
+    "detener_proceso_fondo": ParamDetenerProcesoFondo,
     "buscar_en_proyecto": ParamBuscarEnProyecto,
     "analizar_proyecto": ParamAnalizarProyecto,
     "aplicar_cambios_proyecto": ParamAplicarCambiosProyecto,

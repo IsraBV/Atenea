@@ -96,6 +96,8 @@ def leer_archivo(parametros: Any, permisos: Any) -> str:
 
     ruta = permisos.validar_ruta(parametros.ruta)
     _bloquear_codigo(ruta, accion="escarbar o leer dentro de")
+    inicio_linea = getattr(parametros, "inicio_linea", None)
+    fin_linea = getattr(parametros, "fin_linea", None)
     with progreso.Etapa("Leyendo archivo", detalle=str(ruta.name or ruta)):
         if not ruta.is_file():
             return f"No existe el archivo: {ruta}"
@@ -114,10 +116,137 @@ def leer_archivo(parametros: Any, permisos: Any) -> str:
                 return f"No se pudo extraer texto del documento: {exc}"
         else:
             texto = ruta.read_text(encoding="utf-8", errors="replace")
+        if inicio_linea is not None or fin_linea is not None:
+            lineas = texto.splitlines()
+            total = len(lineas)
+            ini = max(1, int(inicio_linea or 1))
+            fin = min(total, int(fin_linea or (ini + 200)))
+            if ini > total:
+                texto = f"[Archivo con {total} líneas; inicio_linea={ini} fuera de rango]"
+            else:
+                bloque = [f"L{idx}: {lineas[idx - 1]}" for idx in range(ini, fin + 1)]
+                texto = (
+                    f"[Líneas {ini}-{fin} de {total} en {ruta.name}]\n"
+                    + "\n".join(bloque)
+                )
         progreso.registrar_actividad(
             "archivo_leido", "Leyó archivo", recurso=str(ruta)
         )
         return texto
+
+
+_IGNORAR_BUSQUEDA = frozenset({
+    ".git", "__pycache__", ".venv", "venv", "node_modules",
+    ".mypy_cache", ".pytest_cache", ".ruff_cache", "dist", "build",
+})
+
+
+def buscar_en_archivos(parametros: Any, permisos: Any) -> str:
+    """Busca texto o regex dentro de una carpeta permitida (usa ripgrep si está disponible)."""
+    from core import progreso
+
+    carpeta = permisos.validar_ruta(parametros.carpeta)
+    _bloquear_codigo(carpeta, accion="buscar dentro de")
+    patron = str(getattr(parametros, "patron", "") or "").strip()
+    glob_filtro = str(getattr(parametros, "glob", "") or "").strip()
+    max_res = max(1, min(100, int(getattr(parametros, "max_resultados", 30) or 30)))
+
+    with progreso.Etapa("Buscando en archivos", detalle=f"{patron} en {carpeta.name or carpeta}"):
+        if not carpeta.exists() or not carpeta.is_dir():
+            return f"No existe la carpeta: {carpeta}"
+
+        rg = shutil.which("rg")
+        if rg is not None:
+            cmd = [
+                rg, "--line-number", "--no-heading", "--color=never",
+                "--smart-case", "--max-count", "5", "--max-filesize", "1M",
+            ]
+            if glob_filtro:
+                cmd.extend(["--glob", glob_filtro])
+            cmd.extend(["--", patron, str(carpeta)])
+            try:
+                proc = subprocess.run(
+                    cmd, capture_output=True, text=True,
+                    encoding="utf-8", errors="replace", timeout=15, check=False,
+                )
+                lineas = [l for l in (proc.stdout or "").splitlines() if l.strip()]
+                if not lineas:
+                    return f"Sin coincidencias para '{patron}' en {carpeta}"
+                recortadas = lineas[:max_res]
+                pie = f"\n...(+{len(lineas) - max_res} más)" if len(lineas) > max_res else ""
+                progreso.registrar_actividad(
+                    "busqueda_archivos", f"{len(lineas)} coincidencia(s)", recurso=str(carpeta)
+                )
+                return "\n".join(recortadas) + pie
+            except Exception:
+                pass
+
+        # Respaldo puro Python si no hay rg
+        try:
+            rx = re.compile(patron, re.IGNORECASE)
+        except re.error:
+            rx = re.compile(re.escape(patron), re.IGNORECASE)
+
+        coincidencias: list[str] = []
+        for ruta in carpeta.rglob(glob_filtro or "*"):
+            if len(coincidencias) >= max_res:
+                break
+            try:
+                rel = ruta.relative_to(carpeta)
+                if any(p in _IGNORAR_BUSQUEDA for p in rel.parts):
+                    continue
+                if not ruta.is_file() or ruta.stat().st_size > 512_000:
+                    continue
+                texto = ruta.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            por_archivo = 0
+            for num, lin in enumerate(texto.splitlines(), 1):
+                if rx.search(lin):
+                    coincidencias.append(f"{rel.as_posix()}:{num}: {lin.strip()[:160]}")
+                    por_archivo += 1
+                    if por_archivo >= 5 or len(coincidencias) >= max_res:
+                        break
+
+        progreso.registrar_actividad(
+            "busqueda_archivos", f"{len(coincidencias)} coincidencia(s)", recurso=str(carpeta)
+        )
+        if not coincidencias:
+            return f"Sin coincidencias para '{patron}' en {carpeta}"
+        return "\n".join(coincidencias)
+
+
+def buscar_archivos(parametros: Any, permisos: Any) -> str:
+    """Busca archivos por patrón glob dentro de una carpeta permitida."""
+    from core import progreso
+
+    carpeta = permisos.validar_ruta(parametros.carpeta)
+    _bloquear_codigo(carpeta, accion="listar o explorar en")
+    patron = str(getattr(parametros, "patron", "*") or "*").strip()
+    max_res = max(1, min(200, int(getattr(parametros, "max_resultados", 50) or 50)))
+
+    with progreso.Etapa("Buscando archivos", detalle=f"{patron} en {carpeta.name or carpeta}"):
+        if not carpeta.exists() or not carpeta.is_dir():
+            return f"No existe la carpeta: {carpeta}"
+        encontrados: list[str] = []
+        for ruta in carpeta.rglob(patron):
+            try:
+                rel = ruta.relative_to(carpeta)
+                if any(p in _IGNORAR_BUSQUEDA for p in rel.parts):
+                    continue
+                if ruta.is_file():
+                    encontrados.append(rel.as_posix())
+                    if len(encontrados) >= max_res:
+                        break
+            except OSError:
+                continue
+        encontrados.sort()
+        progreso.registrar_actividad(
+            "busqueda_archivos", f"{len(encontrados)} archivo(s)", recurso=str(carpeta)
+        )
+        if not encontrados:
+            return f"No se encontraron archivos con '{patron}' en {carpeta}"
+        return f"Archivos en {carpeta} ({len(encontrados)}):\n" + "\n".join(encontrados)
 
 
 def crear_documento(parametros: Any, permisos: Any) -> str:

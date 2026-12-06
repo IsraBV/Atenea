@@ -33,6 +33,11 @@ from skills.programming_learning import (
     investigar_programacion,
     verificar_aprendizaje_programacion,
 )
+from skills.dev_tools import (
+    explorar_repositorio,
+    git_inspeccionar,
+    verificar_codigo_proyecto,
+)
 from skills.dynamic_runner import ejecutar_skill
 from skills.apps import abrir_aplicacion, abrir_pestanas_skill
 from skills.browser_control import (
@@ -43,6 +48,8 @@ from skills.browser_control import (
 from skills.discord_desktop import controlar_discord_escritorio
 from skills.configuracion import proponer_app
 from skills.files import (
+    buscar_archivos,
+    buscar_en_archivos,
     crear_documento,
     editar_archivo,
     eliminar_archivo,
@@ -75,7 +82,13 @@ from skills.spotify import reproducir as spotify_reproducir
 from skills.stream_chat import leer_chat_stream
 from skills.stream_mode import modo_stream
 from skills.system_info import consultar_hora, consultar_ram, consultar_recursos
-from skills.terminal import ejecutar_terminal, instalar_paquete
+from skills.terminal import (
+    detener_proceso_fondo,
+    ejecutar_terminal,
+    iniciar_proceso_fondo,
+    instalar_paquete,
+    ver_proceso_fondo,
+)
 from skills.web_research import buscar_internet
 from skills.youtube import control_youtube
 
@@ -103,6 +116,12 @@ REGISTRO: dict[str, Skill] = {
     "control_orbe": control_orbe,
     "listar_archivos": listar_archivos,
     "leer_archivo": leer_archivo,
+    "buscar_en_archivos": buscar_en_archivos,
+    "buscar_archivos": buscar_archivos,
+    "git_inspeccionar": git_inspeccionar,
+    "verificar_codigo_proyecto": verificar_codigo_proyecto,
+    "explorar_repositorio": explorar_repositorio,
+    "ver_proceso_fondo": ver_proceso_fondo,
     "buscar_en_proyecto": buscar_en_proyecto,
     "analizar_proyecto": analizar_proyecto,
     "aplicar_cambios_proyecto": aplicar_cambios_proyecto,
@@ -148,6 +167,7 @@ REGISTRO: dict[str, Skill] = {
     "convertir_documentos": convertir_documentos,
     "instalar_skill": instalar_skill,
     "ejecutar_skill": ejecutar_skill,
+    "detener_proceso_fondo": detener_proceso_fondo,
     # N3
     "gmail_enviar": gmail_enviar,
     "eliminar_archivo": eliminar_archivo,
@@ -156,6 +176,7 @@ REGISTRO: dict[str, Skill] = {
     "suspender": suspender,
     "instalar_software": instalar_software,
     "ejecutar_terminal": ejecutar_terminal,
+    "iniciar_proceso_fondo": iniciar_proceso_fondo,
     "instalar_paquete": instalar_paquete,
     "configurar_confirmacion": configurar_confirmacion,
     "ejecutar_autorreparacion": ejecutar_autorreparacion,
