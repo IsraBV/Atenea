@@ -2,7 +2,7 @@
   "algoritmo": "sha256",
   "archivos": {
     "api/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "api/local_server.py": "64215095b4501c6840c3e5dcc508a9e1027e878e2a00a96ff51bc9dca421f1c9",
+    "api/local_server.py": "f3acd5c4625d67da332415c60a60f9185b8329ee700bf6e2ab7704c6b4c13498",
     "app/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "app/desktop_app.py": "7e878c6654317df1a151ca3ab956f63586f14e7edeb145ce885b546d1bb4d1ec",
     "app/interfaz/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -76,7 +76,7 @@
     "core/progreso.py": "0119e749f8c38f3321dd7019e39227ce5726236d27ac6a69961a7d5e4514eceb",
     "core/project_workspace.py": "55f179f8ff04688ea0a6a3ee8add04442b6251c12ce90553ba17b861d255d773",
     "core/prompt_rapido.py": "09a950cfd97c1282fafd4ba87b6358bc37d7171509f58d014beb25b0af487f7f",
-    "core/scheduler.py": "001e3ecf43037cef29b209f275d49b0b00f938205c85c9c4b807eadb1193755b",
+    "core/scheduler.py": "6284e98e89d771db070287c7be2b2169ff49b737cd4c7afc8682a18835707178",
     "core/schemas.py": "1bcab3e907dc78a7df40d1d951011a26f0e8e4be5830ccffc125c70c1add1739",
     "core/skill_router.py": "e7e9429f62deddc8d42e7847e4734987147b7deba43a1ba144b6696e55c508cd",
     "core/snapshots.py": "78c46d0bae734e490122f628793d69c85aec73779305a8e39e70e2e44d8f4ca3",
@@ -139,7 +139,7 @@
     "skills/youtube.py": "67addbe6d1e538db9360d0fa111fec03686d744916b3fba0d877ab2519213234",
     "tests/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "tests/conftest.py": "f6256909aeeabd7fb77e7ee5a0aa59ae8dd65e5fae0596d40659179995ffb5fd",
-    "tests/test_agente_capacidades_avanzadas.py": "944895ceb77825c9a36957c50103bb6db61e49e895bae5c120fb2f6515bea8c7",
+    "tests/test_agente_capacidades_avanzadas.py": "2a785a21bab3684a179fd1451b64dc890479ecf0505eb8d20ac85cf65665ef12",
     "tests/test_at_01_hora.py": "4670903b6fe284b9e9edc32a6d365a748290db1fea47ce32fd92ec849a34f4dc",
     "tests/test_at_02_abrir_app_confirma.py": "60e13857330f954e4cde4848b7427e8dca09d895e4f522c7355ba1004ada5b19",
     "tests/test_at_03_app_no_permitida.py": "9cbadbd171b6e9296912a1b61e3df9590fdaa4a9dfb72b4023715b994327c05c",
@@ -248,6 +248,6 @@
     "tools/piloto_massive.py": "9442ccbec296740f8d689588241b61fa5bf38740829a755fa63fd502b70d8025",
     "tools/redactar_con_llm.py": "dcd40fefb0e262abd922c0ba96e88e3536e5f1b46e9fc24145d8c23924e39902"
   },
-  "generado": "2026-12-06T02:01:53.193387+00:00",
+  "generado": "2026-12-06T02:06:01.048651+00:00",
   "version": 1
 }

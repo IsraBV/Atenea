@@ -494,3 +494,13 @@ def test_abrir_en_vscode_con_linea_y_columna(tmp_path: Path, monkeypatch: pytest
     assert lanzados[0][0] == "C:/VSCode/bin/code.cmd"
     assert "-g" in lanzados[0]
     assert lanzados[0][-1].endswith("modulo.py:2:5")
+
+
+def test_construir_xml_toast_escapa_caracteres():
+    from core.scheduler import construir_xml_toast
+
+    xml = construir_xml_toast("Build <test> & deploy", "Revisar 'logs' > 0")
+    assert "&lt;test&gt;" in xml
+    assert "&amp;" in xml
+    assert "<toast>" in xml
+    assert "Atenea — Build" in xml

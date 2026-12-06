@@ -5087,8 +5087,14 @@ def crear_app(
     _AVISOS_SCHEDULER: _deque_sched[dict[str, Any]] = _deque_sched(maxlen=30)
 
     @app.get("/scheduler/avisos")
-    def scheduler_avisos(_: None = Depends(verificar_token)) -> dict[str, Any]:
-        return {"ok": True, "avisos": list(_AVISOS_SCHEDULER)}
+    def scheduler_avisos(
+        consumir: bool = False,
+        _: None = Depends(verificar_token),
+    ) -> dict[str, Any]:
+        avisos = list(_AVISOS_SCHEDULER)
+        if consumir:
+            _AVISOS_SCHEDULER.clear()
+        return {"ok": True, "avisos": avisos}
 
     @app.on_event("startup")
     def al_iniciar() -> None:
@@ -5120,17 +5126,69 @@ def crear_app(
                 plan = obtener_planificador()
 
                 def _al_disparar_tarea(tarea: dict[str, Any]) -> None:
-                    aviso = {
+                    titulo_t = str(tarea.get("titulo") or "Recordatorio")
+                    inst_t = str(tarea.get("instruccion") or "")
+                    aviso: dict[str, Any] = {
                         "id": tarea.get("id", ""),
-                        "titulo": tarea.get("titulo", "Recordatorio"),
-                        "instruccion": tarea.get("instruccion", ""),
+                        "titulo": titulo_t,
+                        "instruccion": inst_t,
                         "disparado_en": datetime.now(timezone.utc).isoformat(),
+                        "resultado": "",
                     }
                     _AVISOS_SCHEDULER.append(aviso)
                     try:
-                        orch._ultimo_mensaje_overlay = f"⏰ {aviso['titulo']}: {aviso['instruccion'][:120]}"
+                        orch._ultimo_mensaje_overlay = f"⏰ {titulo_t}: {inst_t[:120]}"
                     except Exception:
                         pass
+
+                    def _notificar_en_fondo() -> None:
+                        from core import perfiles_qwen as _pq_not
+                        from core.scheduler import notificar_windows
+
+                        en_juego_ahora = False
+                        try:
+                            en_juego_ahora = bool(_pq_not.es_modo_juego())
+                        except Exception:
+                            en_juego_ahora = False
+
+                        cuerpo_aviso = inst_t
+                        # Si es una automatización accionable de solo lectura, ejecutarla en segundo plano
+                        low_inst = inst_t.lower()
+                        es_auto = any(
+                            k in low_inst
+                            for k in ("revisa", "consulta", "busca", "resumen", "gmail", "correo", "git", "escanea")
+                        )
+                        if es_auto and not en_juego_ahora:
+                            try:
+                                res_auto = orch.ejecutar_agente(
+                                    inst_t, max_pasos=6, origen_voz=False
+                                )
+                                txt_res = str(res_auto.get("respuesta") or "").strip()
+                                if txt_res:
+                                    aviso["resultado"] = txt_res[:1200]
+                                    cuerpo_aviso = txt_res[:240]
+                                    orch._ultimo_mensaje_overlay = f"⏰ {titulo_t}: {txt_res[:140]}"
+                            except Exception:
+                                logger.debug("Automatización programada omitida", exc_info=True)
+
+                        # En Modo Juego nunca interrumpir con toast ni voz
+                        if en_juego_ahora:
+                            return
+
+                        notificar_windows(titulo_t, cuerpo_aviso)
+
+                        try:
+                            voz_cfg = config_panel.leer_voz(base_config)
+                            if bool(voz_cfg.get("tts_habilitado", False)):
+                                from app.voz.tts_local import hablar_texto_async
+
+                                hablar_texto_async(f"Recordatorio: {titulo_t}. {cuerpo_aviso[:160]}")
+                        except Exception:
+                            pass
+
+                    threading.Thread(
+                        target=_notificar_en_fondo, daemon=True, name="atenea-scheduler-notify"
+                    ).start()
 
                 plan.on_disparo = _al_disparar_tarea
                 plan.iniciar_daemon(intervalo_segundos=15.0)

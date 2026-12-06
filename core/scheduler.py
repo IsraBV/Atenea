@@ -259,3 +259,50 @@ def obtener_planificador() -> PlanificadorLocal:
 def configurar_planificador(instancia: PlanificadorLocal | None) -> None:
     global _INSTANCIA
     _INSTANCIA = instancia
+
+
+def construir_xml_toast(titulo: str, mensaje: str) -> str:
+    """Construye el XML seguro para una notificación Toast nativa de Windows."""
+    import html
+
+    t = html.escape(str(titulo or "Atenea")[:120])
+    m = html.escape(str(mensaje or "")[:280])
+    return (
+        "<toast><visual><binding template='ToastGeneric'>"
+        f"<text>Atenea — {t}</text><text>{m}</text>"
+        "</binding></visual></toast>"
+    )
+
+
+def notificar_windows(titulo: str, mensaje: str) -> bool:
+    """Muestra una notificación Toast nativa en Windows 10/11 sin dependencias externas."""
+    import subprocess
+    import sys
+
+    if sys.platform != "win32":
+        return False
+    xml_toast = construir_xml_toast(titulo, mensaje)
+    # Pasar el XML por variable de entorno evita cualquier problema de escapado en PowerShell
+    ps_script = (
+        "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null; "
+        "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] > $null; "
+        "$xml = New-Object Windows.Data.Xml.Dom.XmlDocument; "
+        "$xml.LoadXml($env:ATENEA_TOAST_XML); "
+        "$toast = [Windows.UI.Notifications.ToastNotification]::new($xml); "
+        "$appId = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe'; "
+        "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($appId).Show($toast)"
+    )
+    env = dict(os.environ)
+    env["ATENEA_TOAST_XML"] = xml_toast
+    try:
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_script],
+            env=env,
+            capture_output=True,
+            timeout=6,
+            check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
+        )
+        return proc.returncode == 0
+    except Exception:
+        return False
