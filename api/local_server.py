@@ -3603,7 +3603,9 @@ def crear_app(
                 prompt_img = f"Contexto del proyecto:\n{contexto_proyecto}\n\n{prompt_img}"
             if evidencia.fresca_y_autorizada and not contexto_pantallas:
                 prompt_img = f"[{evidencia.etiqueta()}]\n\n{prompt_img}"
-            if sin_captura_nueva and not correccion_visual:
+            if sin_captura_nueva and not correccion_visual and (
+                bool(imagenes) or es_consulta_pantalla or seguimiento_visual
+            ):
                 prompt_img += "\n\n" + visual_grounding.instruccion_sin_captura(
                     con_imagen_adjunta=bool(imagenes)
                 )

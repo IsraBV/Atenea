@@ -2,7 +2,7 @@
   "algoritmo": "sha256",
   "archivos": {
     "api/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "api/local_server.py": "305a06b1e9b4b97c9f4c3a80728c2d7bc533f94f86c3e89640c2d0716d8f1c39",
+    "api/local_server.py": "5657b259d467b940c5226196316df6901f64c969dadb4dbe7e1884701b43184d",
     "app/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "app/desktop_app.py": "7e878c6654317df1a151ca3ab956f63586f14e7edeb145ce885b546d1bb4d1ec",
     "app/interfaz/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -28,7 +28,7 @@
     "app/voz/ocr_local.py": "88d960dc9371bf2313caa1df4ebd2db0aa50dce7bbdcdd2b803c626a9fa571ad",
     "app/voz/overlay_local.py": "d7823340334aa309958007b11a96287eb6ed1a4e11e15d1d9ab86b12750a39a6",
     "app/voz/stt_local.py": "258e9468d905d21d4945ee76eb21d13c27885e5ea81242d74f73b4db18792eca",
-    "app/voz/tts_local.py": "73afdf789255f7c5fe33b324045f43d4aa4ebec5491d378c76925ba53f738df3",
+    "app/voz/tts_local.py": "e4968f576d8b36a1609a8e4b3934949a21193625a55fe5d7c05bd5feec5e697e",
     "app/voz/vision_local.py": "818a2e59e4011d546683c27a208dda9b03f9452aa42c3df7922961772c903552",
     "brain/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "brain/base.py": "260900cc1d03e973ec6a23f7fdc41352ad3ce378427768fa8ccfb76884f1a077",
@@ -248,6 +248,6 @@
     "tools/piloto_massive.py": "9442ccbec296740f8d689588241b61fa5bf38740829a755fa63fd502b70d8025",
     "tools/redactar_con_llm.py": "dcd40fefb0e262abd922c0ba96e88e3536e5f1b46e9fc24145d8c23924e39902"
   },
-  "generado": "2026-12-06T03:08:09.307239+00:00",
+  "generado": "2026-12-06T03:21:12.710051+00:00",
   "version": 1
 }

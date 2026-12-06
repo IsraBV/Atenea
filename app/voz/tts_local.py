@@ -852,21 +852,21 @@ def _sintetizar_chatterbox(
         texto_expresivo = texto
 
     model = _obtener_modelo_chatterbox()
-    # Parámetros calibrados para español natural (cfg_weight ~0.45 evita tono mecánico)
+    # Parámetros calibrados para español natural y pausado (cfg_weight ~0.65 evita que hable acelerado)
     mapa_exag = {
-        "alegre": 0.75,
-        "sorpresa": 0.80,
-        "orgullosa": 0.72,
-        "enojada": 0.75,
-        "tierna": 0.62,
-        "curiosa": 0.65,
-        "nerviosa": 0.68,
-        "triste": 0.45,
-        "pensativa": 0.48,
-        "serena": 0.55,
+        "alegre": 0.68,
+        "sorpresa": 0.72,
+        "orgullosa": 0.65,
+        "enojada": 0.68,
+        "tierna": 0.55,
+        "curiosa": 0.58,
+        "nerviosa": 0.60,
+        "triste": 0.42,
+        "pensativa": 0.45,
+        "serena": 0.48,
     }
-    exaggeration = mapa_exag.get(emo, float(perfil.get("energia", 0.55)))
-    temperatura = float(perfil.get("temperatura", 0.80))
+    exaggeration = mapa_exag.get(emo, float(perfil.get("energia", 0.50)))
+    temperatura = float(perfil.get("temperatura", 0.75))
     idioma = detectar_idioma(texto_expresivo)
     lang_id = "en" if idioma == "en" else "es"
 
@@ -886,7 +886,7 @@ def _sintetizar_chatterbox(
         if "language_id" in sig.parameters:
             kwargs_gen["language_id"] = lang_id
         if "cfg_weight" in sig.parameters:
-            kwargs_gen["cfg_weight"] = 0.45
+            kwargs_gen["cfg_weight"] = 0.65
 
         wav = model.generate(texto_expresivo, **kwargs_gen)
 
