@@ -27,8 +27,8 @@
     "app/voz/discord_voz.py": "f33c6e3f81c5d9d1ed38196d6205e2bdd284a28696e1a1f238cc5294f6c46904",
     "app/voz/ocr_local.py": "88d960dc9371bf2313caa1df4ebd2db0aa50dce7bbdcdd2b803c626a9fa571ad",
     "app/voz/overlay_local.py": "2dcddf94ae4246312f3bf1ef7388328cfa4c3c2cb02b3af6eabc1201e3d27158",
-    "app/voz/stt_local.py": "258e9468d905d21d4945ee76eb21d13c27885e5ea81242d74f73b4db18792eca",
-    "app/voz/tts_local.py": "8c83f8d300103b758bd052d1549eb982958cee5686f0284fa11529edf1568f34",
+    "app/voz/stt_local.py": "e2043b987d35e57e09b357ff9fbf237c176a17319fb15b51f49e746b69f6e3d1",
+    "app/voz/tts_local.py": "882c67c02b5a4a988096697e3c48df9e0defcb771dc49e9fa59223ca84c06e99",
     "app/voz/vision_local.py": "818a2e59e4011d546683c27a208dda9b03f9452aa42c3df7922961772c903552",
     "brain/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "brain/base.py": "260900cc1d03e973ec6a23f7fdc41352ad3ce378427768fa8ccfb76884f1a077",
@@ -107,7 +107,7 @@
     "skills/discord_desktop.py": "b8844e378db9d91dae2096a21b9aa21495c6e68bd9225de41b87f3fa99350378",
     "skills/dynamic_runner.py": "0ec5cebd9a8628238e03c9f9935beef5b3d79af1925d50b6de31bf0a9e9bf61e",
     "skills/files.py": "b97cc79db421b3d79767b1fd6bd69418b4b5d104f622931be348ab97df15eac2",
-    "skills/game_mode.py": "318ff03cacc5bf90fe55ed543f7555cc3a06eb09b43174d3207a822be126c336",
+    "skills/game_mode.py": "498ebc102009a43ade3abc056be09db05392482c8abcf4b8bbfeaecdbae89a27",
     "skills/gmail.py": "f35bf0208a2a22088c477de6578a0cfec9ca3532356c6850efb153b35d79e187",
     "skills/hardware.py": "dbd647edf1e3ac32900b85266cab9fb5c069cc1db50d5b952dda70f627966818",
     "skills/ingenieria_inversa.py": "d91c331526cf01edf74153851d9f996f0b92b39e0cafcf3790b7977c53e8d3a1",
@@ -248,6 +248,6 @@
     "tools/piloto_massive.py": "9442ccbec296740f8d689588241b61fa5bf38740829a755fa63fd502b70d8025",
     "tools/redactar_con_llm.py": "dcd40fefb0e262abd922c0ba96e88e3536e5f1b46e9fc24145d8c23924e39902"
   },
-  "generado": "2026-12-06T05:06:16.403142+00:00",
+  "generado": "2026-12-06T05:38:28.414168+00:00",
   "version": 1
 }

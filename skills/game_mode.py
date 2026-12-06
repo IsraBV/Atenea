@@ -30,6 +30,12 @@ def modo_juego(parametros: Any, permisos: Any) -> str:
         )
 
     # Por defecto: activar / ejecutar
+    try:
+        from app.voz import tts_local
+
+        tts_local.liberar_vram()
+    except Exception:
+        pass
     listo = perfiles_qwen.aplicar(
         perfiles_qwen.JUEGO, forzar=True, motivo="modo_juego_activar"
     )

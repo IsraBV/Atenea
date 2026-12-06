@@ -94,12 +94,15 @@ def _obtener_modelo_faster_whisper(nombre_modelo: str = "large-v3-turbo") -> Any
         from faster_whisper import WhisperModel
         import torch
 
-        # Selección inteligente de aceleración:
-        # Si hay GPU Nvidia con CUDA disponible y no está forzado a CPU por entorno,
-        # ejecuta en CUDA float16 con solo 1.5-3 GB de VRAM para latencia ultrabaja.
-        # Si CUDA falla o GPU está al límite de VRAM, cae suavemente a CPU int8.
+        # Por defecto ejecutar Whisper en CPU int8 (0 MB de VRAM) para no acaparar
+        # ~2.2 GB permanentes de la GPU mientras juegas o corre llama-server.
+        # Solo usa CUDA si el usuario lo fuerza explícitamente con ATENEA_WHISPER_FORCE_CUDA=1.
         usar_cuda = False
-        if torch.cuda.is_available() and os.environ.get("ATENEA_WHISPER_FORCE_CPU", "0") != "1":
+        if (
+            torch.cuda.is_available()
+            and os.environ.get("ATENEA_WHISPER_FORCE_CUDA", "0") == "1"
+            and os.environ.get("ATENEA_WHISPER_FORCE_CPU", "0") != "1"
+        ):
             try:
                 import ctranslate2
 
@@ -124,7 +127,7 @@ def _obtener_modelo_faster_whisper(nombre_modelo: str = "large-v3-turbo") -> Any
                 # Fallback a CPU en caso de memoria CUDA insuficiente o problema de DLLs
                 _MODELO_WHISPER = None
 
-        hilos = min(4, max(2, (os.cpu_count() or 4) // 2))
+        hilos = min(8, max(4, (os.cpu_count() or 8) // 2))
         _MODELO_WHISPER = WhisperModel(modelo_objetivo, device="cpu", compute_type="int8", cpu_threads=hilos)
         _DISPOSITIVO_WHISPER = "cpu"
         _NOMBRE_MODELO_WHISPER = modelo_objetivo

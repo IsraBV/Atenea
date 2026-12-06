@@ -495,11 +495,13 @@ def _aparcar_xtts_en_ram() -> None:
             _xtts_en_cuda = False
             return
         try:
+            import gc
             import torch
 
             if torch.cuda.is_available() and _xtts_en_cuda:
                 _xtts_model.to("cpu")
                 _xtts_en_cuda = False
+                gc.collect()
                 torch.cuda.empty_cache()
         except Exception:
             pass
@@ -528,10 +530,10 @@ def _asegurar_xtts_en_cuda() -> str:
 
 
 def _programar_aparcado_xtts(segundos: float | None = None) -> None:
-    """Programa el traslado de XTTS-v2 a RAM tras un periodo sin hablar.
+    """Programa el traslado de XTTS-v2 a RAM tras un periodo muy breve sin hablar.
 
-    En Modo Juego libera rápido (20 s) para dejar VRAM libre; en conversación
-    normal espera 120 s para evitar recargas frías PCIe entre turnos.
+    Libera la GPU en segundos (3 s en Modo Juego, 8 s en uso normal) para no
+    acaparar VRAM frente a juegos ni llama-server.
     """
     global _xtts_idle_timer
     if segundos is None:
@@ -542,7 +544,7 @@ def _programar_aparcado_xtts(segundos: float | None = None) -> None:
             en_juego = bool(perfiles_qwen.estado().get("en_juego", False))
         except Exception:
             en_juego = False
-        segundos = 20.0 if en_juego else 120.0
+        segundos = 3.0 if en_juego else 8.0
     if _xtts_idle_timer is not None:
         try:
             _xtts_idle_timer.cancel()
@@ -817,20 +819,29 @@ def _mover_chatterbox(model: Any, device: str) -> None:
 
 
 def _aparcar_chatterbox_en_ram() -> None:
-    """Mueve Chatterbox a RAM (0 MB VRAM) al terminar de hablar para no ahogar a llama-server."""
+    """Mueve Chatterbox a RAM (0 MB VRAM) al terminar de hablar para no ahogar juegos ni llama-server."""
     global _chatterbox_en_cuda
     if _chatterbox_model is None:
         _chatterbox_en_cuda = False
         return
     try:
+        import gc
         import torch
 
         if torch.cuda.is_available() and _chatterbox_en_cuda:
             _mover_chatterbox(_chatterbox_model, "cpu")
             _chatterbox_en_cuda = False
+            gc.collect()
             torch.cuda.empty_cache()
     except Exception:
         pass
+
+
+def liberar_vram() -> None:
+    """Libera de inmediato toda la VRAM retenida por TTS (XTTS + Chatterbox) moviéndolos a RAM."""
+    _aparcar_xtts_en_ram()
+    with _chatterbox_lock:
+        _aparcar_chatterbox_en_ram()
 
 
 def _asegurar_chatterbox_en_cuda() -> str:
