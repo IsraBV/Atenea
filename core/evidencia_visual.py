@@ -18,8 +18,8 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 
-# Una captura de pantalla deja de ser "ahora" muy rápido.
-TTL_CAPTURA_S = 8.0
+# Una captura de pantalla debe sobrevivir al propio análisis OCR/visión del turno (10-25s).
+TTL_CAPTURA_S = 45.0
 
 _ORIGENES = frozenset({"adjunta", "captura", "stream", "ninguna"})
 

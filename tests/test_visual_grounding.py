@@ -65,3 +65,18 @@ def test_desde_captura_acepta_base64_crudo_de_vision_local(monkeypatch):
     assert ev.fresca_y_autorizada is True
     assert ev.b64 is not None and ev.b64.startswith("data:image/jpeg;base64,")
     assert ev.monitores_autorizados == (1,)
+
+
+def test_ttl_captura_soporta_analisis_vision_largo(monkeypatch):
+    import time
+    from core import evidencia_visual
+
+    monkeypatch.setattr(evidencia_visual, "_monitores_visibles", lambda: (1,))
+    ev = evidencia_visual.EvidenciaVisual(
+        b64="data:image/jpeg;base64,/9j/test",
+        timestamp=time.time() - 18.0,
+        monitores_autorizados=(1,),
+        origen="captura",
+    )
+    assert ev.estado_actual_autorizado is True
+    assert ev.fresca_y_autorizada is True

@@ -2366,9 +2366,12 @@ def crear_app(
                 b64 = vision_local.capturar_b64(voz_cfg)
                 captura = evidencia_visual.desde_captura(b64)
                 if captura.estado_actual_autorizado and captura.b64:
-                    evidencia = captura
                     imagenes = [captura.b64]
                     contexto_pantallas = vision_local.obtener_contexto_pantallas(pregunta_usuario=texto, b64=b64)
+                    # Refrescar timestamp tras el análisis OCR/visión (que puede tardar >8s)
+                    # para que la captura tomada en ESTE turno no caduque antes del LLM.
+                    captura_fresca = evidencia_visual.desde_captura(b64)
+                    evidencia = captura_fresca if captura_fresca.estado_actual_autorizado else captura
                 if contexto_pantallas and (usuario_confirma_pantalla or atenea_pregunto_pantalla):
                     contexto_pantallas += (
                         "\n\n[CONTINUIDAD DIRECTA CON ISRAEL - VISIÓN EN VIVO]:\n"
