@@ -2953,7 +2953,7 @@ class OverlayLocal:
                     self._posicion_contextual = None
                     self._monitor_contextual = ""
                 pos = self._posicion_actual()
-                sens = max(4, min(25, int(self._cfg("overlay_sensibilidad", 10))))
+                sens = max(2, min(16, int(self._cfg("overlay_sensibilidad", 5))))
                 if self._vision_expandido:
                     h = self._vision_height
                 elif self._obs_expandido:
@@ -2973,31 +2973,27 @@ class OverlayLocal:
                     (screen_left, screen_top, sw, sh), pos, w, h
                 )
 
-                # 1. Zona de activación: cursor toca el borde o la franja notch
+                # 1. Zona de activación estricta: respeta overlay_sensibilidad (sin forzar 30px ni desbordes laterales)
                 near_edge = False
                 if pos == "top-center":
-                    limite_y = max(30, sens)
                     near_edge = (
-                        screen_top - 30 <= py <= screen_top + limite_y
-                        and dock_x - 80 <= px <= dock_x + w + 80
+                        screen_top - 4 <= py <= screen_top + sens
+                        and dock_x <= px <= dock_x + w
                     )
                 elif pos == "bottom-right":
-                    limite_y = screen_top + min(sh - 30, sh - sens)
                     near_edge = (
-                        limite_y <= py <= screen_top + sh + 20
-                        and dock_x - 40 <= px <= screen_left + sw + 20
+                        screen_top + sh - sens <= py <= screen_top + sh + 4
+                        and dock_x <= px <= screen_left + sw + 4
                     )
                 elif pos == "bottom-center":
-                    limite_y = screen_top + min(sh - 30, sh - sens)
                     near_edge = (
-                        limite_y <= py <= screen_top + sh + 20
-                        and dock_x - 80 <= px <= dock_x + w + 80
+                        screen_top + sh - sens <= py <= screen_top + sh + 4
+                        and dock_x <= px <= dock_x + w
                     )
                 elif pos == "bottom-left":
-                    limite_y = screen_top + min(sh - 30, sh - sens)
                     near_edge = (
-                        limite_y <= py <= screen_top + sh + 20
-                        and screen_left - 20 <= px <= dock_x + w + 40
+                        screen_top + sh - sens <= py <= screen_top + sh + 4
+                        and screen_left - 4 <= px <= dock_x + w
                     )
 
                 # 2. Zona de interacción: mantener abierto mientras el cursor esté sobre el dock o la zona superior
@@ -3027,15 +3023,28 @@ class OverlayLocal:
                     or getattr(self, "_procesando_voz", False)
                 ) and not modo_lectura
 
+                # Retardo intencional de 0.22s en el borde cuando está oculto para evitar
+                # que se dispare al pasar el cursor por pestañas o cambiar de ventana.
+                if near_edge:
+                    if not getattr(self, "_inicio_en_borde", 0.0):
+                        self._inicio_en_borde = ahora
+                else:
+                    self._inicio_en_borde = 0.0
+
+                activar_por_borde = near_edge and (
+                    self._target_visible
+                    or (ahora - getattr(self, "_inicio_en_borde", ahora)) >= 0.22
+                )
+
                 if (
                     self._target_visible
                     and self._dock is not None
-                    and (near_edge or inside_dock or hablando_o_respondiendo)
+                    and (activar_por_borde or inside_dock or hablando_o_respondiendo)
                     and self._monitor_activo != pantalla_actual
                 ):
                     self._posicionar_dock(self._dock, oculto=False)
 
-                if near_edge or inside_dock or hablando_o_respondiendo:
+                if activar_por_borde or inside_dock or hablando_o_respondiendo:
                     self._ultimo_tiempo_dentro = ahora
                     self._mostrar_dock()
                 elif bool(self._cfg("overlay_dock_auto_ocultar", True)):

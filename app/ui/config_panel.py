@@ -821,7 +821,7 @@ class PanelConfiguracion(QWidget):
         self._fila_control(c_lay, "Posición en pantalla", cmb_pos)
 
         cmb_sens = QComboBox()
-        cmb_sens.addItems(["5", "10", "16"])
+        cmb_sens.addItems(["3", "5", "10", "16"])
         self._controles["overlay_sensibilidad"] = cmb_sens
         self._fila_control(c_lay, "Sensibilidad de borde (px)", cmb_sens)
 

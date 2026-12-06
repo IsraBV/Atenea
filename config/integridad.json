@@ -14,7 +14,7 @@
     "app/ui/__init__.py": "02595339f50caa64665f7ed128e3d62ea5eb7741a7a3664e183bac4246a2dea3",
     "app/ui/api_client.py": "a042ead76c67b4ef92dc8d2c706d899f6e45fad638f000e521dbd3e8f04b8453",
     "app/ui/chat_view.py": "f419ab6de753286229e7195eae54b002d36bbfc286cc01192ac84f6fdebae382",
-    "app/ui/config_panel.py": "a74e6b5874382a7afc8e81fe97c8cb442e21ce21df703f1c99cb7021dd402a8b",
+    "app/ui/config_panel.py": "75382394400d7c6d0103e4814c10eb8ac09e677fdcc2b88d536664e4bb3e8a51",
     "app/ui/icons.py": "6d66b15e003d6e02ab22ccafa60cff6fe332e0715c34c7f9ea3269136b2ee38f",
     "app/ui/main_window.py": "11ede4f49a072e16f8bbe8dfd3e838bb9f226fcf587f1f85aa0b7d58a6ceaa3a",
     "app/ui/orb_widget.py": "bb92bb7dcae65859e9317ff299cf9043296db65408f10b0d36a0b5bf48a3763b",
@@ -26,7 +26,7 @@
     "app/voz/__init__.py": "a1c6c000dc64afa49af88f7c71191962a1279deb105557cd392645e017a8c692",
     "app/voz/discord_voz.py": "f33c6e3f81c5d9d1ed38196d6205e2bdd284a28696e1a1f238cc5294f6c46904",
     "app/voz/ocr_local.py": "88d960dc9371bf2313caa1df4ebd2db0aa50dce7bbdcdd2b803c626a9fa571ad",
-    "app/voz/overlay_local.py": "d7823340334aa309958007b11a96287eb6ed1a4e11e15d1d9ab86b12750a39a6",
+    "app/voz/overlay_local.py": "2dcddf94ae4246312f3bf1ef7388328cfa4c3c2cb02b3af6eabc1201e3d27158",
     "app/voz/stt_local.py": "258e9468d905d21d4945ee76eb21d13c27885e5ea81242d74f73b4db18792eca",
     "app/voz/tts_local.py": "353b4e98e28d27207601a098c846c38843d9454d65b5a8e1eab8a93a3d9408ae",
     "app/voz/vision_local.py": "818a2e59e4011d546683c27a208dda9b03f9452aa42c3df7922961772c903552",
@@ -248,6 +248,6 @@
     "tools/piloto_massive.py": "9442ccbec296740f8d689588241b61fa5bf38740829a755fa63fd502b70d8025",
     "tools/redactar_con_llm.py": "dcd40fefb0e262abd922c0ba96e88e3536e5f1b46e9fc24145d8c23924e39902"
   },
-  "generado": "2026-12-06T03:39:01.825669+00:00",
+  "generado": "2026-12-06T03:58:33.374929+00:00",
   "version": 1
 }
