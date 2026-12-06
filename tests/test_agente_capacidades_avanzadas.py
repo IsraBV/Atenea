@@ -541,3 +541,23 @@ def test_sintetizar_clonada_prioriza_chatterbox_fuera_de_modo_juego(monkeypatch:
     monkeypatch.setattr(perfiles_qwen, "es_modo_juego", lambda: True)
     tts_local._sintetizar_clonada("¡Qué buena jugada!", "atenea2.0", emocion="alegre")
     assert llamadas == ["xtts"]
+
+
+def test_parametros_velocidad_chatterbox():
+    from app.voz.tts_local import _parametros_velocidad_chatterbox
+
+    cfg_0, exag_0 = _parametros_velocidad_chatterbox(0, 0.48)
+    assert cfg_0 == 0.65
+    assert exag_0 == 0.48
+
+    cfg_lento, exag_lento = _parametros_velocidad_chatterbox(-5, 0.48)
+    assert cfg_lento == 0.90
+    assert exag_lento == 0.38
+
+    cfg_rapido, exag_rapido = _parametros_velocidad_chatterbox(5, 0.48)
+    assert cfg_rapido == 0.30
+    assert exag_rapido == 0.58
+
+    # Clamping fuera de rango
+    assert _parametros_velocidad_chatterbox(-99, 0.48) == (cfg_lento, exag_lento)
+    assert _parametros_velocidad_chatterbox(99, 0.48) == (cfg_rapido, exag_rapido)

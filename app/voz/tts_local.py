@@ -819,6 +819,20 @@ def _obtener_modelo_chatterbox() -> Any:
         return _chatterbox_model
 
 
+def _parametros_velocidad_chatterbox(velocidad: int, exag_base: float = 0.50) -> tuple[float, float]:
+    """Mapea ``tts_velocidad`` (-5..+5) a ``(cfg_weight, exaggeration)`` para Chatterbox.
+
+    En Chatterbox, ``cfg_weight`` alto ralentiza y vuelve más pausado el ritmo,
+    mientras que ``cfg_weight`` bajo lo acelera. ``velocidad = 0`` mantiene la
+    calibración natural para español (``cfg_weight = 0.65``).
+    """
+    v = max(-5, min(5, int(velocidad)))
+    paso_cfg = 0.05 if v < 0 else 0.07
+    cfg_weight = round(max(0.25, min(0.95, 0.65 - (v * paso_cfg))), 2)
+    exaggeration = round(max(0.25, min(0.85, float(exag_base) + (v * 0.02))), 2)
+    return cfg_weight, exaggeration
+
+
 def _sintetizar_chatterbox(
     texto: str, voz_solicitada: str = "", velocidad: int = 0, emocion: str | None = None
 ) -> tuple[bytes, str]:
@@ -865,7 +879,8 @@ def _sintetizar_chatterbox(
         "pensativa": 0.45,
         "serena": 0.48,
     }
-    exaggeration = mapa_exag.get(emo, float(perfil.get("energia", 0.50)))
+    exag_base = mapa_exag.get(emo, float(perfil.get("energia", 0.50)))
+    cfg_weight, exaggeration = _parametros_velocidad_chatterbox(velocidad, exag_base)
     temperatura = float(perfil.get("temperatura", 0.75))
     idioma = detectar_idioma(texto_expresivo)
     lang_id = "en" if idioma == "en" else "es"
@@ -886,7 +901,7 @@ def _sintetizar_chatterbox(
         if "language_id" in sig.parameters:
             kwargs_gen["language_id"] = lang_id
         if "cfg_weight" in sig.parameters:
-            kwargs_gen["cfg_weight"] = 0.65
+            kwargs_gen["cfg_weight"] = cfg_weight
 
         wav = model.generate(texto_expresivo, **kwargs_gen)
 

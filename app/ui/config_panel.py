@@ -601,7 +601,7 @@ class PanelConfiguracion(QWidget):
         c1 = QVBoxLayout(card1)
         c1.setContentsMargins(20, 18, 20, 18)
         c1.setSpacing(10)
-        c1.addWidget(etiqueta_seccion("Motores de voz y permisos", "Whisper STT + XTTS-v2 locales."))
+        c1.addWidget(etiqueta_seccion("Motores de voz y permisos", "Whisper STT + Chatterbox / XTTS-v2 locales."))
         for clave, texto in (
             ("stt_habilitado", "Transcripción de voz (STT)"),
             ("tts_habilitado", "Síntesis de voz (TTS)"),
@@ -628,6 +628,7 @@ class PanelConfiguracion(QWidget):
 
         sp_vel = QSpinBox()
         sp_vel.setRange(-5, 5)
+        sp_vel.setToolTip("Ajusta el ritmo de la voz (incluyendo cfg_weight y expresividad en Chatterbox): -5 más pausada, 0 natural, +5 más rápida.")
         self._controles["tts_velocidad"] = sp_vel
         self._fila_control(c2, "Velocidad (-5..+5)", sp_vel)
 

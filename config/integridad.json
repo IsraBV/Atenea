@@ -14,7 +14,7 @@
     "app/ui/__init__.py": "02595339f50caa64665f7ed128e3d62ea5eb7741a7a3664e183bac4246a2dea3",
     "app/ui/api_client.py": "a042ead76c67b4ef92dc8d2c706d899f6e45fad638f000e521dbd3e8f04b8453",
     "app/ui/chat_view.py": "f419ab6de753286229e7195eae54b002d36bbfc286cc01192ac84f6fdebae382",
-    "app/ui/config_panel.py": "1226d0ff6afcb00c4c075920c12896f13eca3035c88000fef9d482ad2d489945",
+    "app/ui/config_panel.py": "a74e6b5874382a7afc8e81fe97c8cb442e21ce21df703f1c99cb7021dd402a8b",
     "app/ui/icons.py": "6d66b15e003d6e02ab22ccafa60cff6fe332e0715c34c7f9ea3269136b2ee38f",
     "app/ui/main_window.py": "11ede4f49a072e16f8bbe8dfd3e838bb9f226fcf587f1f85aa0b7d58a6ceaa3a",
     "app/ui/orb_widget.py": "bb92bb7dcae65859e9317ff299cf9043296db65408f10b0d36a0b5bf48a3763b",
@@ -28,7 +28,7 @@
     "app/voz/ocr_local.py": "88d960dc9371bf2313caa1df4ebd2db0aa50dce7bbdcdd2b803c626a9fa571ad",
     "app/voz/overlay_local.py": "d7823340334aa309958007b11a96287eb6ed1a4e11e15d1d9ab86b12750a39a6",
     "app/voz/stt_local.py": "258e9468d905d21d4945ee76eb21d13c27885e5ea81242d74f73b4db18792eca",
-    "app/voz/tts_local.py": "e4968f576d8b36a1609a8e4b3934949a21193625a55fe5d7c05bd5feec5e697e",
+    "app/voz/tts_local.py": "353b4e98e28d27207601a098c846c38843d9454d65b5a8e1eab8a93a3d9408ae",
     "app/voz/vision_local.py": "818a2e59e4011d546683c27a208dda9b03f9452aa42c3df7922961772c903552",
     "brain/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "brain/base.py": "260900cc1d03e973ec6a23f7fdc41352ad3ce378427768fa8ccfb76884f1a077",
@@ -139,7 +139,7 @@
     "skills/youtube.py": "67addbe6d1e538db9360d0fa111fec03686d744916b3fba0d877ab2519213234",
     "tests/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "tests/conftest.py": "f6256909aeeabd7fb77e7ee5a0aa59ae8dd65e5fae0596d40659179995ffb5fd",
-    "tests/test_agente_capacidades_avanzadas.py": "728e27acdc41a25f5a24ab516cdb3017d6997235837cb28c6cd9ff84b995c5e4",
+    "tests/test_agente_capacidades_avanzadas.py": "b6cd3971a30e51755fe0ef037b213f043657464c0a0aa4f15bb032e33ce01b91",
     "tests/test_at_01_hora.py": "4670903b6fe284b9e9edc32a6d365a748290db1fea47ce32fd92ec849a34f4dc",
     "tests/test_at_02_abrir_app_confirma.py": "60e13857330f954e4cde4848b7427e8dca09d895e4f522c7355ba1004ada5b19",
     "tests/test_at_03_app_no_permitida.py": "9cbadbd171b6e9296912a1b61e3df9590fdaa4a9dfb72b4023715b994327c05c",
@@ -248,6 +248,6 @@
     "tools/piloto_massive.py": "9442ccbec296740f8d689588241b61fa5bf38740829a755fa63fd502b70d8025",
     "tools/redactar_con_llm.py": "dcd40fefb0e262abd922c0ba96e88e3536e5f1b46e9fc24145d8c23924e39902"
   },
-  "generado": "2026-12-06T03:21:12.710051+00:00",
+  "generado": "2026-12-06T03:23:43.150428+00:00",
   "version": 1
 }
