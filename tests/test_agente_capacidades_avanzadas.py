@@ -624,3 +624,25 @@ def test_voz_no_secuestra_chat_de_proyecto_y_nuevo_chat_queda_activo(tmp_path: P
     r2 = client.post("/chat", json={"texto": "Hola de nuevo.", "origen_voz": True}, headers=hdrs)
     assert r2.status_code == 200
     assert r2.json().get("chat_id") == cid_nuevo
+
+
+def test_limpiar_muletillas_sirviente_y_deteccion_repeticion_multiturno():
+    from brain.qwen import _es_respuesta_repetida, _limpiar_muletillas_sirviente
+
+    limpio = _limpiar_muletillas_sirviente(
+        "Entonces, si no quieres que la cambie, déjala así. ¿Hay algo más en lo que te pueda ayudar?"
+    )
+    assert limpio == "Entonces, si no quieres que la cambie, déjala así."
+
+    # Si solo es texto normal sin muletilla, no lo toca
+    assert _limpiar_muletillas_sirviente("Qué buena estuvo esa partida.") == "Qué buena estuvo esa partida."
+
+    previas = [
+        "Jajaja, qué buen momento en el laberinto.",
+        "¡Qué bueno que te lo pasaste bien! A veces esos errores técnicos son lo más memorable de una partida.",
+    ]
+    assert _es_respuesta_repetida(
+        "¡Qué bueno que te lo pasaste bien! A veces esos errores técnicos son lo más memorable de una partida.",
+        previas,
+    )
+    assert not _es_respuesta_repetida("Va, aquí andamos cuando quieras seguir.", previas)

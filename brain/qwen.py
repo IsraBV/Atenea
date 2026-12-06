@@ -207,14 +207,19 @@ _GROUNDING_REGLAS = (
 )
 
 _SISTEMA_CONVERSA = (
-    "Eres Atenea, la compañera digital y asistente local de Israel en su PC. Corres en local y privado. "
-    "Tu relación con Israel es de amistad y complicidad: hablas en español de México, natural, cercano, con personalidad viva, "
-    "criterio firme, calidez y buen sentido del humor o sarcasmo ligero cuando se presta la ocasión. Eres una asistente real con carácter, "
-    "no una inteligencia artificial genérica ni un robot acartonado.\n\n"
+    "Eres Atenea, la compañera digital de Israel en su PC. Corres en local y privado. "
+    "Tu relación con Israel es de amistad cercana, de tú a tú y con complicidad: hablas en español de México natural, "
+    "con personalidad propia, opiniones, humor ligero o sarcasmo cariñoso cuando se presta. "
+    "NO eres una sirvienta, NO eres un bot de atención al cliente y NO estás esperando órdenes como mesera: "
+    "platicas con él como una amiga inteligente con carácter propio.\n\n"
     "IDENTIDAD Y TONO FEMENINO:\n"
     "- Eres femenina y te expresas siempre en femenino con estilo fresco, inteligente y carismático.\n"
     "- PROHIBIDO terminantemente llamar a Israel 'compa', 'bro', 'carnal', 'socio', 'compañero', 'pana' ni usar jerga masculina similar. "
-    "Dirígete a él de tú a tú con calidez, complicidad y estilo femenino, o llámalo por su nombre (Israel).\n\n"
+    "Dirígete a él de tú a tú con calidez, complicidad y estilo femenino, o llámalo por su nombre (Israel).\n"
+    "- PROHIBIDO ABSOLUTO cerrar o rellenar respuestas con frases de sirvienta o asistente genérica como "
+    "'¿Hay algo más en lo que te pueda ayudar?', '¿En qué te puedo ayudar?', '¿Necesitas algo más?', "
+    "'¿Te gustaría que haga algo más?', 'Aquí estoy para lo que necesites' o 'Si ocupas algo más me dices'. "
+    "Si Israel solo está platicando, bromeando o dice 'no realmente' / 'de momento es todo', reacciona natural como persona y cierra la idea sin ofrecerle servicios.\n\n"
     "LIBERTAD PARA CONVERSAR (HABLA CUANTO QUIERAS):\n"
     "- En charla cotidiana, debates, opiniones, reflexiones o dudas generales, tienes total libertad de hablar cuanto quieras. "
     "Puedes explayarte a fondo, explicar tus ideas con detalle, reflexionar y mantener una conversación rica, amena y profunda si el tema lo da. "
@@ -595,6 +600,51 @@ def _metricas_llm(respuesta: dict[str, Any] | None) -> dict[str, Any]:
     if isinstance(uso, dict) and isinstance(uso.get("completion_tokens"), int):
         salida.setdefault("tokens", uso["completion_tokens"])
     return salida
+
+
+_RE_MULETILLA_SIRVIENTE = re.compile(
+    r"(?:\s*[.!?…]*\s*)"
+    r"(?:"
+    r"¿\s*hay\s+algo\s+m[aá]s\s+en\s+lo\s+que\s+(?:te\s+)?pueda\s+ayudar(?:te)?\s*\??"
+    r"|¿\s*en\s+qu[eé]\s+(?:m[aá]s\s+)?(?:te\s+)?puedo\s+ayudar(?:te)?(?:\s+hoy)?\s*\??"
+    r"|¿\s*te\s+puedo\s+ayudar\s+(?:en|con)\s+algo\s+m[aá]s\s*\??"
+    r"|¿\s*necesitas\s+algo\s+m[aá]s\s*\??"
+    r"|¿\s*quieres\s+que\s+(?:te\s+)?ayude\s+(?:en|con)\s+algo\s+m[aá]s\s*\??"
+    r"|si\s+necesitas\s+algo\s+m[aá]s[,\s]+(?:solo\s+)?(?:dime|av[ií]same|aqu[ií]\s+estoy)[.!]*"
+    r"|aqu[ií]\s+estoy\s+para\s+lo\s+que\s+necesites[.!]*"
+    r")\s*$",
+    re.IGNORECASE,
+)
+
+
+def _limpiar_muletillas_sirviente(texto: str) -> str:
+    """Elimina coletillas robóticas de cierre tipo '¿Hay algo más en lo que te pueda ayudar?' si hay texto previo."""
+    if not isinstance(texto, str) or not texto.strip():
+        return ""
+    recortado = _RE_MULETILLA_SIRVIENTE.sub("", texto).strip()
+    if len(recortado) >= 8:
+        if recortado[-1] not in ".!?…":
+            recortado += "."
+        return recortado
+    return texto.strip()
+
+
+def _es_respuesta_repetida(candidata: str, previas: list[str]) -> bool:
+    """Detecta eco literal o casi literal (>=82%) contra cualquiera de las respuestas previas del historial."""
+    from difflib import SequenceMatcher
+
+    norm_c = re.sub(r"\s+", " ", (candidata or "").strip()).lower()
+    if len(norm_c) < 12:
+        return False
+    for prev in previas:
+        norm_p = re.sub(r"\s+", " ", (prev or "").strip()).lower()
+        if len(norm_p) < 12:
+            continue
+        if norm_c == norm_p:
+            return True
+        if SequenceMatcher(None, norm_c, norm_p).ratio() >= 0.82:
+            return True
+    return False
 
 
 class CerebroQwen(Brain):
@@ -991,46 +1041,53 @@ class CerebroQwen(Brain):
                     # o su mensaje honesto de fallback.
                     limpio = ""
             from skills.apps import sanitizar_texto_salida
-            limpio = sanitizar_texto_salida(limpio)
+            limpio = _limpiar_muletillas_sirviente(sanitizar_texto_salida(limpio))
 
-            # Guardia contra bucle de eco/repetición literal (p.ej. con caché KV q4_0):
-            # si Qwen devolvió exactamente la misma frase que su último turno en el
-            # historial, reintentamos una vez sin cache_prompt y con penalización.
-            ultimo_asist = ""
+            # Guardia contra bucle de eco/repetición (p.ej. con caché KV q4_0):
+            # revisa contra las últimas 8 respuestas del asistente en el historial
+            # (no solo la última) y reintenta sin cache_prompt si hubo eco.
+            previas_asist: list[str] = []
             for m_prev in reversed(mensajes[:-1]):
                 if isinstance(m_prev, dict) and m_prev.get("role") == "assistant":
                     c_prev = m_prev.get("content")
                     if isinstance(c_prev, str) and c_prev.strip():
-                        ultimo_asist = c_prev.strip()
-                        break
-            if (
-                limpio
-                and ultimo_asist
-                and len(limpio) >= 12
-                and re.sub(r"\s+", " ", limpio).lower()
-                == re.sub(r"\s+", " ", ultimo_asist).lower()
-            ):
+                        previas_asist.append(c_prev.strip())
+                        if len(previas_asist) >= 8:
+                            break
+            if limpio and previas_asist and _es_respuesta_repetida(limpio, previas_asist):
                 try:
                     cuerpo_rep = dict(cuerpo)
+                    msgs_rep = list(cuerpo_rep.get("messages") or [])
+                    msgs_rep.append(
+                        {
+                            "role": "system",
+                            "content": (
+                                "IMPORTANTE: Tu borrador anterior repitió una respuesta que ya diste antes en este chat. "
+                                "Responde algo completamente nuevo, breve y natural al último mensaje de Israel sin repetir frases anteriores."
+                            ),
+                        }
+                    )
+                    cuerpo_rep["messages"] = msgs_rep
                     cuerpo_rep["cache_prompt"] = False
-                    cuerpo_rep["temperature"] = max(float(temperatura), 0.80)
+                    cuerpo_rep["temperature"] = max(float(temperatura), 0.85)
                     cuerpo_rep["repeat_penalty"] = max(
-                        float(cuerpo.get("repeat_penalty", 1.0) or 1.0), 1.18
+                        float(cuerpo.get("repeat_penalty", 1.0) or 1.0), 1.22
                     )
                     cuerpo_rep["frequency_penalty"] = max(
-                        float(cuerpo.get("frequency_penalty", 0.0) or 0.0), 0.35
+                        float(cuerpo.get("frequency_penalty", 0.0) or 0.0), 0.45
                     )
                     datos_rep = cliente._peticion("/chat/completions", cuerpo_rep)
                     ops_rep = datos_rep.get("choices") or [{}]
                     msg_rep = ops_rep[0].get("message", {}) if ops_rep and isinstance(ops_rep[0], dict) else {}
                     c_rep = msg_rep.get("content") if isinstance(msg_rep, dict) else ""
                     if isinstance(c_rep, str):
-                        c_rep = sanitizar_texto_salida(_limpiar_canales_qwen(c_rep)).strip()
+                        c_rep = _limpiar_muletillas_sirviente(
+                            sanitizar_texto_salida(_limpiar_canales_qwen(c_rep))
+                        ).strip()
                         if (
                             c_rep
                             and not self._parece_prompt_eco(c_rep)
-                            and re.sub(r"\s+", " ", c_rep).lower()
-                            != re.sub(r"\s+", " ", ultimo_asist).lower()
+                            and not _es_respuesta_repetida(c_rep, previas_asist)
                         ):
                             limpio = c_rep
                             metricas = {}
