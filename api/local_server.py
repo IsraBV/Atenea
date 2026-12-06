@@ -4141,11 +4141,13 @@ def crear_app(
             _marca_orbe = aplicar_marca_orbe_respuesta(respuesta)
             emo_resp, dur_resp = emocion_y_duracion_respuesta(respuesta, aplicar_marca=False)
             from skills.apps import sanitizar_texto_salida
+            respuesta_para_tts = sanitizar_texto_salida(respuesta, conservar_eventos_voz=True)
             respuesta = sanitizar_texto_salida(respuesta)
             # Red de seguridad: ninguna respuesta puede afirmar estado visual
             # cuando este turno no trajo evidencia autorizada.
             if consulta_sin_evidencia and visual_grounding.es_afirmacion_visual(respuesta):
                 respuesta = visual_grounding.respuesta_sin_captura()
+                respuesta_para_tts = respuesta
             if _marca_orbe and _marca_orbe.get("segundos"):
                 respuesta = asegurar_duracion_dicha(respuesta, int(_marca_orbe["segundos"]))
             respuesta, cambios_temporales = _validar_temporal(
@@ -4215,7 +4217,8 @@ def crear_app(
             voz = config_panel.leer_voz(base_config)
             if bool(voz.get("tts_habilitado")) and respuesta:
                 try:
-                    texto_hablar = _texto_para_hablar(respuesta, peticion.origen_voz)
+                    fuente_tts = respuesta_para_tts or respuesta
+                    texto_hablar = _texto_para_hablar(fuente_tts, peticion.origen_voz)
                     b64, fmt = _sintetizar(
                         texto_hablar, reproducir_local=False, emocion=emo_resp
                     )

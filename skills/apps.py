@@ -164,8 +164,19 @@ def limpiar_jerga_prohibida(texto: str) -> str:
     return t
 
 
-def sanitizar_texto_salida(texto: str) -> str:
-    """Sanitiza todo texto devuelto por Atenea: reemplaza URLs por nombres limpios y elimina jerga prohibida."""
+_RE_EVENTOS_VOZ = re.compile(
+    r"\s*\[(?:laugh|chuckle|sigh|gasp|risa|risita|suspiro)\]\s*",
+    re.IGNORECASE,
+)
+
+
+def sanitizar_texto_salida(texto: str, *, conservar_eventos_voz: bool = False) -> str:
+    """Sanitiza todo texto devuelto por Atenea: reemplaza URLs por nombres limpios y elimina jerga prohibida.
+
+    Si ``conservar_eventos_voz=False`` (defecto para chat y subtítulos), también filtra
+    las marcas paralingüísticas ``[laugh]``, ``[chuckle]``, ``[sigh]`` y ``[gasp]``.
+    Si ``conservar_eventos_voz=True`` (para el motor TTS), las preserva intactas.
+    """
     if not isinstance(texto, str) or not texto:
         return ""
     # Retirar etiquetas de control interno: [emocion: alegre], [orbe: ...], [CAPTURA ANTERIOR ...]
@@ -176,6 +187,10 @@ def sanitizar_texto_salida(texto: str) -> str:
         texto,
         flags=re.IGNORECASE,
     ).strip()
+    if not conservar_eventos_voz:
+        t_limpio = _RE_EVENTOS_VOZ.sub(" ", t_limpio)
+        t_limpio = re.sub(r"[ \t]{2,}", " ", t_limpio)
+        t_limpio = re.sub(r"\s+([,.;:!?])", r"\1", t_limpio).strip()
     res = reemplazar_urls_por_nombre_natural(t_limpio)
     return limpiar_jerga_prohibida(res)
 

@@ -504,3 +504,23 @@ def test_construir_xml_toast_escapa_caracteres():
     assert "&amp;" in xml
     assert "<toast>" in xml
     assert "Atenea — Build" in xml
+
+
+def test_sanitizar_filtra_etiquetas_voz_en_chat_y_las_conserva_para_tts():
+    from skills.apps import sanitizar_texto_salida
+
+    bruto = "[emocion: alegre] [laugh] ¡Qué buena jugada! [chuckle] Estuvo brutal [sigh]."
+    para_chat = sanitizar_texto_salida(bruto)
+    para_tts = sanitizar_texto_salida(bruto, conservar_eventos_voz=True)
+
+    assert "[emocion" not in para_chat
+    assert "[laugh]" not in para_chat
+    assert "[chuckle]" not in para_chat
+    assert "[sigh]" not in para_chat
+    assert "¡Qué buena jugada!" in para_chat
+    assert "Estuvo brutal." in para_chat
+
+    assert "[emocion" not in para_tts
+    assert "[laugh]" in para_tts
+    assert "[chuckle]" in para_tts
+    assert "[sigh]" in para_tts

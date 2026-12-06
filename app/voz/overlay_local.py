@@ -1566,7 +1566,9 @@ class OverlayLocal:
             "[ESTADO VISUAL EN TIEMPO REAL — REACCIÓN ESPONTÁNEA]:\n"
             f"{indicacion}\n"
             "REGLAS: NO describas el navegador, ni el monitor, ni digas 'veo Twitch en Edge', ni leas la interfaz ni el chat. "
-            "Habla directo sobre lo que pasa en el juego o video como una amiga sentada a su lado."
+            "Habla directo sobre lo que pasa en el juego o video como una amiga sentada a su lado. "
+            "Puedes iniciar con `[emocion: alegre]`, `[emocion: sorpresa]`, `[emocion: orgullosa]` o `[emocion: tierna]` "
+            "y usar `[laugh]`, `[chuckle]` o `[sigh]` si queda natural (solo la voz las escucha; del chat se filtran)."
         )
         imagenes_ev = [f"data:image/jpeg;base64,{b64}"]
         b64_ant = str(evento.get("b64_anterior") or "")
