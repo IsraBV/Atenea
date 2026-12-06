@@ -246,11 +246,18 @@ _HERRAMIENTAS_NO_CODIGO = frozenset({
 })
 
 
-def generar_catalogo_texto(*, incluir_capacidades: bool = True, solo_codigo: bool = False) -> str:
+def generar_catalogo_texto(
+    *, incluir_capacidades: bool = True, solo_codigo: bool = False, texto: str = ""
+) -> str:
     """Genera un catálogo compacto y actualizado listo para el prompt del agente."""
-    herramientas = listar_herramientas_disponibles(incluir_skills_dinamicas=not solo_codigo)
-    if solo_codigo:
-        herramientas = [h for h in herramientas if h["nombre"] not in _HERRAMIENTAS_NO_CODIGO]
+    if texto:
+        herramientas = seleccionar_herramientas_por_contexto(
+            texto, solo_codigo=solo_codigo, incluir_skills_dinamicas=not solo_codigo
+        )
+    else:
+        herramientas = listar_herramientas_disponibles(incluir_skills_dinamicas=not solo_codigo)
+        if solo_codigo:
+            herramientas = [h for h in herramientas if h["nombre"] not in _HERRAMIENTAS_NO_CODIGO]
     lineas = ["HERRAMIENTAS DISPONIBLES (campos con * son obligatorios):"]
     for h in herramientas:
         lineas.append(f"- {h['nombre']} [{h['nivel']}] {h['parametros']}: {h['descripcion']}")
@@ -278,15 +285,203 @@ def _limpiar_schema_json(schema: dict[str, Any]) -> dict[str, Any]:
     return limpio
 
 
-def generar_tools_openai(*, solo_codigo: bool = False) -> list[dict[str, Any]]:
+# Núcleo siempre disponible (herramientas ligeras y universales)
+_NUCLEO_UNIVERSAL = frozenset({
+    "actualizar_plan",
+    "leer_archivo",
+    "listar_archivos",
+    "buscar_en_archivos",
+    "buscar_archivos",
+    "buscar_memoria_profunda",
+    "leer_portapapeles",
+    "copiar_portapapeles",
+    "ejecutar_terminal",
+})
+
+# Dominios para Tool Routing dinámico (reduce 65+ tools a ~12-20 por turno)
+_DOMINIOS_TOOLS: dict[str, frozenset[str]] = {
+    "codigo": frozenset({
+        "analizar_proyecto",
+        "buscar_en_proyecto",
+        "aplicar_cambios_proyecto",
+        "ejecutar_pruebas_proyecto",
+        "revertir_cambios_proyecto",
+        "git_inspeccionar",
+        "git_operar",
+        "verificar_codigo_proyecto",
+        "explorar_repositorio",
+        "delegar_subtarea",
+        "iniciar_proceso_fondo",
+        "ver_proceso_fondo",
+        "detener_proceso_fondo",
+        "editar_archivo",
+        "sobrescribir_archivo",
+        "eliminar_archivo",
+        "instalar_paquete",
+        "consultar_aprendizaje_programacion",
+        "guardar_aprendizaje_programacion",
+        "verificar_aprendizaje_programacion",
+        "investigar_programacion",
+    }),
+    "app_atenea": frozenset({
+        "buscar_en_codigo_app",
+        "leer_codigo_app",
+        "proponer_autorreparacion",
+        "ejecutar_autorreparacion",
+        "consultar_capacidades_app",
+        "inspeccionar_skill",
+        "instalar_skill",
+        "listar_skills_instaladas",
+        "ejecutar_skill",
+    }),
+    "escritorio": frozenset({
+        "abrir_aplicacion",
+        "proponer_app",
+        "control_multimedia",
+        "spotify_reproducir",
+        "control_youtube",
+        "control_discord_escritorio",
+        "control_orbe",
+        "captura_pantalla",
+        "grabar_pantalla",
+        "obs_cambiar_escena",
+        "obs_control",
+        "modo_stream",
+        "modo_juego",
+        "leer_chat_stream",
+        "consultar_recursos",
+        "consultar_ram",
+        "consultar_hora",
+        "control_luz",
+        "esp32_comando",
+        "wol",
+        "instalar_software",
+        "configurar_confirmacion",
+        "generar_modelo_3d",
+    }),
+    "web_correo": frozenset({
+        "buscar_internet",
+        "investigar_y_abrir",
+        "abrir_pestanas",
+        "navegar_navegador",
+        "leer_pagina_navegador",
+        "interactuar_pagina_navegador",
+        "gmail_buscar",
+        "gmail_leer",
+        "gmail_enviar",
+        "mcp_listar_herramientas",
+        "mcp_ejecutar_herramienta",
+    }),
+    "memoria_agenda": frozenset({
+        "recordar",
+        "consultar_memoria_usuario",
+        "olvidar",
+        "guardar_nota",
+        "programar_tarea",
+        "listar_tareas_programadas",
+        "cancelar_tarea_programada",
+        "crear_documento",
+        "convertir_documentos",
+    }),
+    "seguridad_re": frozenset({
+        "escanear_seguridad",
+        "analizar_ingenieria_inversa",
+        "delegar_subtarea",
+        "explorar_repositorio",
+    }),
+}
+
+
+def detectar_dominios_texto(texto: str) -> set[str]:
+    """Infiere qué dominios de herramientas necesita la petición del usuario."""
+    low = str(texto or "").lower()
+    if not low.strip():
+        return set()
+    activos: set[str] = set()
+    if any(k in low for k in (
+        "código", "codigo", "python", "pytest", "git", "commit", "rama", "diff", "bug",
+        "error", "función", "funcion", "clase", "archivo", "proyecto", "repo", "linter",
+        "ruff", "mypy", "servidor", "uvicorn", "npm", "cargo", "rust", "ts", "js", "api",
+        "parche", "editar", "refactor", "compila", "test", "prueba", "script", ".py",
+    )):
+        activos.add("codigo")
+    if any(k in low for k in (
+        "atenea", "overlay", "orbe", "esfera", "tu app", "skill", "autorrepar", "visor",
+    )):
+        activos.add("app_atenea")
+    if any(k in low for k in (
+        "spotify", "música", "musica", "volumen", "youtube", "discord", "obs", "stream",
+        "juego", "pantalla", "captura", "graba", "abre ", "abrir ", "ram", "cpu", "gpu",
+        "luz", "esp32", "3d", "glb", "triposr", "winget", "hora",
+    )):
+        activos.add("escritorio")
+    if any(k in low for k in (
+        "internet", "web", "busca en", "investiga", "navegador", "edge", "brave", "pestaña",
+        "url", "http", "gmail", "correo", "email", "mail", "mcp",
+    )):
+        activos.add("web_correo")
+    if any(k in low for k in (
+        "recuerda", "recordar", "memoria", "olvida", "nota", "apunta", "recordatorio",
+        "programa", "alarma", "cada ", "todos los días", "todos los dias", "minutos",
+        "word", "docx", "pdf", "latex", "convierte", "documento",
+    )):
+        activos.add("memoria_agenda")
+    if any(k in low for k in (
+        "virus", "malware", "seguridad", "escanea", "antivirus", "zip", ".exe", "binario",
+        "ingeniería inversa", "ingenieria inversa", "gguf", "sqlite", "apk", "secretos",
+        "raro", "audita", "firewall",
+    )):
+        activos.add("seguridad_re")
+    return activos
+
+
+def seleccionar_herramientas_por_contexto(
+    texto: str = "",
+    *,
+    solo_codigo: bool = False,
+    incluir_skills_dinamicas: bool = False,
+) -> list[dict[str, Any]]:
+    """Filtra el catálogo a los dominios relevantes (~12-25 tools en vez de 65+)."""
+    todas = listar_herramientas_disponibles(incluir_skills_dinamicas=incluir_skills_dinamicas)
+    if solo_codigo:
+        todas = [h for h in todas if h["nombre"] not in _HERRAMIENTAS_NO_CODIGO]
+    if not texto or not texto.strip():
+        return todas
+
+    dominios = detectar_dominios_texto(texto)
+    if not dominios:
+        # Sin dominio específico: devolver un conjunto compacto general (sin saturar)
+        permitidas = (
+            _NUCLEO_UNIVERSAL
+            | _DOMINIOS_TOOLS["memoria_agenda"]
+            | {"buscar_internet", "abrir_aplicacion", "consultar_recursos", "consultar_hora", "delegar_subtarea"}
+        )
+    else:
+        permitidas = set(_NUCLEO_UNIVERSAL)
+        for dom in dominios:
+            permitidas |= _DOMINIOS_TOOLS.get(dom, frozenset())
+
+    filtradas = [
+        h for h in todas
+        if h["nombre"] in permitidas or h.get("origen") == "skill_instalada"
+    ]
+    return filtradas or todas
+
+
+def generar_tools_openai(*, solo_codigo: bool = False, texto: str = "") -> list[dict[str, Any]]:
     """Genera definiciones OpenAI ``tools`` para function calling nativo en llama-server.
 
-    El modelo nunca ejecuta estas herramientas: solo devuelve ``tool_calls``
-    estructurados que el Orquestador valida con Pydantic, permisos y N0-N3.
+    Si se pasa ``texto``, aplica Tool Routing por dominio para enviar solo las
+    herramientas relevantes y reducir el prefill en ~60-70%.
     """
-    herramientas = listar_herramientas_disponibles(incluir_skills_dinamicas=False)
-    if solo_codigo:
-        herramientas = [h for h in herramientas if h["nombre"] not in _HERRAMIENTAS_NO_CODIGO]
+    if texto:
+        herramientas = seleccionar_herramientas_por_contexto(
+            texto, solo_codigo=solo_codigo, incluir_skills_dinamicas=False
+        )
+    else:
+        herramientas = listar_herramientas_disponibles(incluir_skills_dinamicas=False)
+        if solo_codigo:
+            herramientas = [h for h in herramientas if h["nombre"] not in _HERRAMIENTAS_NO_CODIGO]
 
     tools: list[dict[str, Any]] = []
     vistos: set[str] = set()

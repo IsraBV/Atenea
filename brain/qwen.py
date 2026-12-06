@@ -1380,7 +1380,7 @@ class CerebroQwen(Brain):
             or intencion_agente.es_tarea_proyecto(texto)
         )
         catalogo = tool_registry.generar_catalogo_texto(
-            incluir_capacidades=True, solo_codigo=solo_codigo
+            incluir_capacidades=True, solo_codigo=solo_codigo, texto=texto
         )
         contexto_aprendizaje = ""
         try:
@@ -1584,7 +1584,9 @@ class CerebroQwen(Brain):
         uso_responder_agente = False
         if hasattr(cliente, "responder_agente"):
             try:
-                tools_openai = tool_registry.generar_tools_openai(solo_codigo=solo_codigo)
+                tools_openai = tool_registry.generar_tools_openai(
+                    solo_codigo=solo_codigo, texto=texto
+                )
                 kwargs_ag: dict[str, Any] = {
                     "tools": tools_openai,
                     "temperatura": 0.20 if razonamiento_max else 0.15,
