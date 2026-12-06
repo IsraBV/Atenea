@@ -1498,24 +1498,95 @@ class OverlayLocal:
             self.mostrar("Modo Captura Manual activado", color="#C4B5FD")
 
     def _iniciar_bucle_stream_en_vivo(self) -> None:
-        """Mantiene un bucle en segundo plano que actualiza fotogramas adaptativos de las pantallas verdes."""
+        """Vigila en CPU (0% GPU) los monitores en verde y reacciona a buenas jugadas o momentos clave."""
         if getattr(self, "_hilo_stream_activo", False):
             return
         self._hilo_stream_activo = True
 
         def _bucle() -> None:
             from app.voz import vision_local
+
+            ultimo_comentario = 0.0
+            tick = 0
             while getattr(self, "_vision_modo_en_vivo", False) and not self._stop.is_set():
                 try:
+                    tick += 1
                     visibles = vision_local.cargar_monitores_visibles()
                     if visibles:
-                        vision_local.actualizar_stream_keyframe(self.config.get("voz", {}))
+                        evento = vision_local.detectar_evento_en_vivo(
+                            self.config.get("voz", {}),
+                            revisar_ocr=(tick % 2 == 0),
+                        )
+                        ahora = time.time()
+                        cooldown = (
+                            45.0
+                            if evento and evento.get("tipo") in {"buena_jugada", "derrota"}
+                            else 75.0
+                        )
+                        if (
+                            evento
+                            and (ahora - ultimo_comentario) >= cooldown
+                            and not getattr(self, "_grabando_ptt", False)
+                        ):
+                            ultimo_comentario = ahora
+                            self._reaccionar_evento_en_vivo(evento)
                 except Exception:
                     pass
-                time.sleep(4.0)
+                time.sleep(3.0)
             self._hilo_stream_activo = False
 
         threading.Thread(target=_bucle, daemon=True, name="atenea-stream-en-vivo").start()
+
+    def _reaccionar_evento_en_vivo(self, evento: dict[str, Any]) -> None:
+        """Envía una reacción gamer espontánea y corta al overlay cuando ocurre una jugada o momento clave."""
+        token = self._token or _leer_token()
+        tipo = str(evento.get("tipo") or "cambio_escena")
+        etiqueta = str(evento.get("etiqueta") or "")
+        b64 = str(evento.get("b64") or "")
+        if not b64:
+            return
+
+        if tipo == "buena_jugada":
+            indicacion = (
+                f"Acaba de ocurrir una gran jugada o victoria en pantalla ({etiqueta}). "
+                "¡Felicita a Israel con emoción genuina y energía gamer en 1 o 2 frases cortas!"
+            )
+        elif tipo == "derrota":
+            indicacion = (
+                f"Acaba de pasar un momento duro o derrota en pantalla ({etiqueta}). "
+                "Reacciona con complicidad, buen humor o ánimo en 1 o 2 frases cortas."
+            )
+        else:
+            indicacion = (
+                "Hubo un cambio interesante en lo que Israel está jugando o viendo. "
+                "Haz un comentario espontáneo y cercano de 1 o 2 frases sobre la escena o jugada."
+            )
+
+        prompt = (
+            "[ESTADO VISUAL EN TIEMPO REAL — REACCIÓN ESPONTÁNEA]:\n"
+            f"{indicacion}\n"
+            "REGLAS: NO describas el navegador, ni el monitor, ni digas 'veo Twitch en Edge', ni leas la interfaz ni el chat. "
+            "Habla directo sobre lo que pasa en el juego o video como una amiga sentada a su lado."
+        )
+        imagenes_ev = [f"data:image/jpeg;base64,{b64}"]
+        b64_ant = str(evento.get("b64_anterior") or "")
+        if b64_ant and tipo in {"buena_jugada", "derrota"}:
+            imagenes_ev.insert(0, f"data:image/jpeg;base64,{b64_ant}")
+
+        pid = f"live{uuid.uuid4().hex[:10]}"
+        payload: dict[str, Any] = {
+            "texto": prompt,
+            "origen_voz": True,
+            "progreso_id": pid,
+            "imagenes": imagenes_ev,
+        }
+        try:
+            res = _api_post(self._base, "/chat", token, payload, timeout=45.0)
+            msg = str((res or {}).get("mensaje") or "").strip()
+            if msg:
+                self._animar_subtitulo("⚡ Atenea: ", msg, color="#34D399", velocidad_ms=16)
+        except Exception:
+            pass
 
     def _hablar_con_seguidores_lg(self) -> None:
         """Captura el chat en el monitor LG y pide a Atenea saludar y conversar con los seguidores."""

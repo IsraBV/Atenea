@@ -3591,10 +3591,12 @@ def crear_app(
                 else:
                     prompt_img = (
                         f"{contexto_pantallas}\n\n"
-                        "[INSTRUCCIÓN ESTRICTA DE VISIÓN EN VIVO]: Describe con fidelidad absoluta y lenguaje natural lo que se ve en la pantalla en este momento según el reporte visual de arriba. "
-                        "PROHIBIDO decir URLs completas, enlaces web o parámetros técnicos (como 'youtube.com/watch?...'); nombra las apps o webs por su nombre común (YouTube, etc.). "
-                        "NO inventes aplicaciones ni repitas cosas de mensajes anteriores (como Spotify o Discord si no están visibles ahora en la pantalla). "
-                        "La esfera/orbe del dock superior eres TÚ misma (el overlay de Atenea), no Israel.\n\n"
+                        "[INSTRUCCIÓN DE VISIÓN EN VIVO — COMPAÑERA GAMER NATURAL]:\n"
+                        "- Reacciona e interactúa directo con lo que está pasando en el juego, video o escena (la jugada, el momento, la atmósfera, los personajes, el peligro o la victoria) como una amiga atenta sentada al lado de Israel.\n"
+                        "- PROHIBIDO hacer reportes forenses de la interfaz: NO digas 'te veo en el monitor central', 'tienes abierto Microsoft Edge', 'el chat está activo' ni recites toda la página de Twitch/YouTube salvo que Israel te pregunte explícitamente qué ventana o título es.\n"
+                        "- PROHIBIDO decir URLs completas ni parámetros técnicos; usa solo nombres comunes si hace falta.\n"
+                        "- NO inventes aplicaciones ni repitas cosas de turnos anteriores que no estén en la imagen actual.\n"
+                        "- La esfera/orbe del dock superior eres TÚ misma (el overlay de Atenea), no Israel.\n\n"
                         f"Pregunta de Israel:\n{prompt_img}"
                     )
             if contexto_proyecto:

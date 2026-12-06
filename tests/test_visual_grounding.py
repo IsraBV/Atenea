@@ -80,3 +80,18 @@ def test_ttl_captura_soporta_analisis_vision_largo(monkeypatch):
     )
     assert ev.estado_actual_autorizado is True
     assert ev.fresca_y_autorizada is True
+
+
+def test_detector_eventos_en_vivo_jugadas_y_delta():
+    from app.voz import vision_local
+
+    assert vision_local.clasificar_evento_ocr("TEAM VICTORY! MVP Israel") == ("buena_jugada", "VICTORY")
+    assert vision_local.clasificar_evento_ocr("PENTAKILL en mid") == ("buena_jugada", "PENTAKILL")
+    assert vision_local.clasificar_evento_ocr("YOU DIED") == ("derrota", "YOU DIED")
+    assert vision_local.clasificar_evento_ocr("Menú principal de opciones") is None
+
+    a = bytes([10] * 576)
+    b = bytes([10] * 576)
+    c = bytes([210] * 576)
+    assert vision_local.calcular_diferencia_visual(a, b) == 0.0
+    assert vision_local.calcular_diferencia_visual(a, c) > 0.7

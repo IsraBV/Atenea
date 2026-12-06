@@ -631,12 +631,60 @@ def obtener_contexto_pantallas(pregunta_usuario: str = "", b64: str | None = Non
 # ---------------------------------------------------------------------------
 # Modo Streaming En Vivo & Chat de Seguidores en Monitor LG
 # ---------------------------------------------------------------------------
+from collections import deque
+
 _STREAM_CACHE: dict[str, Any] = {
     "b64": None,
     "timestamp": 0.0,
     "monitores": [],
 }
+_STREAM_FRAMES: deque[dict[str, Any]] = deque(maxlen=3)
 _STREAM_LOCK = threading.Lock()
+
+_RE_BUENA_JUGADA = re.compile(
+    r"\b(?:victory|victoria|ace|clutch|mvp|pentakill|quadrakill|triple\s*kill|"
+    r"headshot|first\s*blood|goal|gol|mission\s*passed|chicken\s*dinner|"
+    r"flawless|team\s*wipe|killstreak|ganaste|campe[oó]n|booyah|match\s*point)\b",
+    re.IGNORECASE,
+)
+_RE_DERROTA = re.compile(
+    r"\b(?:you\s*died|wasted|defeat|derrota|game\s*over|eliminated|eliminado|mission\s*failed)\b",
+    re.IGNORECASE,
+)
+
+
+def _miniatura_bytes(b64_jpeg: str) -> bytes:
+    """Genera una miniatura 32x18 en escala de grises (~576 bytes) para medir cambios visuales en <3 ms."""
+    try:
+        from PIL import Image
+
+        raw = base64.b64decode(b64_jpeg)
+        img = Image.open(io.BytesIO(raw)).convert("L").resize((32, 18))
+        return img.tobytes()
+    except Exception:
+        return b""
+
+
+def calcular_diferencia_visual(thumb_a: bytes, thumb_b: bytes) -> float:
+    """Devuelve la diferencia media normalizada [0.0, 1.0] entre dos miniaturas."""
+    if not thumb_a or not thumb_b or len(thumb_a) != len(thumb_b):
+        return 0.0
+    diff = sum(abs(a - b) for a, b in zip(thumb_a, thumb_b))
+    return diff / (len(thumb_a) * 255.0)
+
+
+def clasificar_evento_ocr(texto_ocr: str) -> tuple[str, str] | None:
+    """Detecta si el texto OCR contiene una buena jugada o momento dramático de juego."""
+    t = str(texto_ocr or "")
+    if not t.strip():
+        return None
+    m_win = _RE_BUENA_JUGADA.search(t)
+    if m_win:
+        return ("buena_jugada", m_win.group(0).upper())
+    m_loss = _RE_DERROTA.search(t)
+    if m_loss:
+        return ("derrota", m_loss.group(0).upper())
+    return None
 
 
 def actualizar_stream_keyframe(voz: dict[str, Any] | None = None) -> dict[str, Any] | None:
@@ -646,14 +694,77 @@ def actualizar_stream_keyframe(voz: dict[str, Any] | None = None) -> dict[str, A
     if not b64:
         return None
     visibles = list(cargar_monitores_visibles())
+    thumb = _miniatura_bytes(b64)
     entry = {
         "b64": b64,
         "timestamp": time.time(),
         "monitores": visibles,
+        "thumb": thumb,
     }
     with _STREAM_LOCK:
         _STREAM_CACHE.update(entry)
+        _STREAM_FRAMES.append(entry)
     return entry
+
+
+def obtener_ultimos_frames_stream(max_frames: int = 2) -> list[str]:
+    """Devuelve hasta los últimos N fotogramas base64 (antes y después) del buffer en vivo."""
+    with _STREAM_LOCK:
+        recientes = list(_STREAM_FRAMES)[-max(1, min(3, max_frames)):]
+        return [str(f["b64"]) for f in recientes if f.get("b64")]
+
+
+def detectar_evento_en_vivo(
+    voz: dict[str, Any] | None = None,
+    *,
+    revisar_ocr: bool = True,
+) -> dict[str, Any] | None:
+    """Vigilancia ligera en CPU (0% GPU): detecta buenas jugadas, derrotas o cambios fuertes de escena."""
+    with _STREAM_LOCK:
+        prev = _STREAM_FRAMES[-1] if _STREAM_FRAMES else None
+
+    actual = actualizar_stream_keyframe(voz)
+    if not actual:
+        return None
+
+    delta = 0.0
+    b64_anterior = ""
+    if prev is not None:
+        delta = calcular_diferencia_visual(prev.get("thumb", b""), actual.get("thumb", b""))
+        b64_anterior = str(prev.get("b64") or "")
+
+    # 1. Revisión OCR rápida solo si hubo movimiento relevante o toca muestreo periódico
+    if revisar_ocr and (delta >= 0.08 or prev is None):
+        try:
+            from app.voz import ocr_local
+
+            if ocr_local.disponible():
+                img_ocr = capturar_imagen(voz or {})
+                if img_ocr is not None:
+                    txt_ocr = ocr_local.extraer_texto(img_ocr)
+                    ev_ocr = clasificar_evento_ocr(txt_ocr)
+                    if ev_ocr is not None:
+                        tipo_ev, etiqueta = ev_ocr
+                        return {
+                            "tipo": tipo_ev,
+                            "etiqueta": etiqueta,
+                            "delta": round(delta, 3),
+                            "b64": actual["b64"],
+                            "b64_anterior": b64_anterior,
+                        }
+        except Exception:
+            pass
+
+    # 2. Cambio fuerte de escena (nueva partida, pantalla de resultados, momento intenso)
+    if delta >= 0.32:
+        return {
+            "tipo": "cambio_escena",
+            "etiqueta": "CAMBIO_ESCENA",
+            "delta": round(delta, 3),
+            "b64": actual["b64"],
+            "b64_anterior": b64_anterior,
+        }
+    return None
 
 
 def obtener_ultimo_stream_keyframe(max_antiguedad_seg: float = 12.0) -> dict[str, Any] | None:
