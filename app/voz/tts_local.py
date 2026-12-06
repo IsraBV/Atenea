@@ -104,7 +104,7 @@ PERFILES_EMOCIONALES: dict[str, dict[str, Any]] = {
         "pitch_hz": "+0Hz",
         "energia": 0.52,
         "temperatura": 0.65,  # Tono suave, sedoso, estable y sereno
-        "pausa_sec": 0.28,
+        "pausa_sec": 0.48,
         "volumen_gain": 0.95,
     },
     "alegre": {
@@ -113,7 +113,7 @@ PERFILES_EMOCIONALES: dict[str, dict[str, Any]] = {
         "pitch_hz": "+2Hz",
         "energia": 0.72,
         "temperatura": 0.80,  # Tono vivaz, brillante y animado
-        "pausa_sec": 0.20,
+        "pausa_sec": 0.34,
         "volumen_gain": 1.04,
     },
     "triste": {
@@ -122,7 +122,7 @@ PERFILES_EMOCIONALES: dict[str, dict[str, Any]] = {
         "pitch_hz": "-2Hz",
         "energia": 0.35,
         "temperatura": 0.55,  # Tono pausado, tenue, melancólico
-        "pausa_sec": 0.48,
+        "pausa_sec": 0.68,
         "volumen_gain": 0.84,
     },
     "enojada": {
@@ -131,7 +131,7 @@ PERFILES_EMOCIONALES: dict[str, dict[str, Any]] = {
         "pitch_hz": "-1Hz",
         "energia": 0.85,
         "temperatura": 0.74,  # Tono firme, autoritario, articulación tajante
-        "pausa_sec": 0.24,
+        "pausa_sec": 0.36,
         "volumen_gain": 1.08,
     },
     "pensativa": {
@@ -140,7 +140,7 @@ PERFILES_EMOCIONALES: dict[str, dict[str, Any]] = {
         "pitch_hz": "+1Hz",
         "energia": 0.60,
         "temperatura": 0.68,  # Tono curioso, contemplativo, reflexivo
-        "pausa_sec": 0.42,
+        "pausa_sec": 0.62,
         "volumen_gain": 0.95,
     },
     "sorpresa": {
@@ -149,7 +149,7 @@ PERFILES_EMOCIONALES: dict[str, dict[str, Any]] = {
         "pitch_hz": "+3Hz",
         "energia": 0.82,
         "temperatura": 0.82,  # Tono enérgico, asombro, entonación elevada
-        "pausa_sec": 0.18,
+        "pausa_sec": 0.30,
         "volumen_gain": 1.06,
     },
     "curiosa": {
@@ -158,7 +158,7 @@ PERFILES_EMOCIONALES: dict[str, dict[str, Any]] = {
         "pitch_hz": "+2Hz",
         "energia": 0.68,
         "temperatura": 0.75,  # Tono inquisitivo, ligero y explorador
-        "pausa_sec": 0.28,
+        "pausa_sec": 0.44,
         "volumen_gain": 1.00,
     },
     "orgullosa": {
@@ -167,7 +167,7 @@ PERFILES_EMOCIONALES: dict[str, dict[str, Any]] = {
         "pitch_hz": "+1Hz",
         "energia": 0.74,
         "temperatura": 0.72,  # Tono seguro y satisfecho tras un logro
-        "pausa_sec": 0.30,
+        "pausa_sec": 0.48,
         "volumen_gain": 1.04,
     },
     "tierna": {
@@ -176,7 +176,7 @@ PERFILES_EMOCIONALES: dict[str, dict[str, Any]] = {
         "pitch_hz": "+1Hz",
         "energia": 0.48,
         "temperatura": 0.66,  # Tono dulce, cercano y afectuoso
-        "pausa_sec": 0.42,
+        "pausa_sec": 0.58,
         "volumen_gain": 0.92,
     },
     "nerviosa": {
@@ -185,7 +185,7 @@ PERFILES_EMOCIONALES: dict[str, dict[str, Any]] = {
         "pitch_hz": "+2Hz",
         "energia": 0.78,
         "temperatura": 0.80,  # Tono algo acelerado, anticipación/inquietud
-        "pausa_sec": 0.16,
+        "pausa_sec": 0.26,
         "volumen_gain": 1.02,
     },
 }

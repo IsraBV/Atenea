@@ -28,7 +28,7 @@
     "app/voz/ocr_local.py": "88d960dc9371bf2313caa1df4ebd2db0aa50dce7bbdcdd2b803c626a9fa571ad",
     "app/voz/overlay_local.py": "2dcddf94ae4246312f3bf1ef7388328cfa4c3c2cb02b3af6eabc1201e3d27158",
     "app/voz/stt_local.py": "258e9468d905d21d4945ee76eb21d13c27885e5ea81242d74f73b4db18792eca",
-    "app/voz/tts_local.py": "a08a3d1490a05099e106936f8ebdbdf6b08b37dc0b024b86b40d855ff73fcab1",
+    "app/voz/tts_local.py": "5b76d36c8e9e655a6e7df7c9651c0f09631b13f2782492a0d6ffaf5d79685300",
     "app/voz/vision_local.py": "818a2e59e4011d546683c27a208dda9b03f9452aa42c3df7922961772c903552",
     "brain/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "brain/base.py": "260900cc1d03e973ec6a23f7fdc41352ad3ce378427768fa8ccfb76884f1a077",
@@ -248,6 +248,6 @@
     "tools/piloto_massive.py": "9442ccbec296740f8d689588241b61fa5bf38740829a755fa63fd502b70d8025",
     "tools/redactar_con_llm.py": "dcd40fefb0e262abd922c0ba96e88e3536e5f1b46e9fc24145d8c23924e39902"
   },
-  "generado": "2026-12-06T04:13:41.798927+00:00",
+  "generado": "2026-12-06T04:24:01.258487+00:00",
   "version": 1
 }
