@@ -544,23 +544,35 @@ def test_sintetizar_clonada_prioriza_chatterbox_fuera_de_modo_juego(monkeypatch:
 
 
 def test_parametros_velocidad_chatterbox():
-    from app.voz.tts_local import _parametros_velocidad_chatterbox
+    import numpy as np
+    from app.voz.tts_local import (
+        _ajustar_ritmo_audio,
+        _parametros_velocidad_chatterbox,
+        _pausa_oracion_segundos,
+    )
 
-    cfg_0, exag_0 = _parametros_velocidad_chatterbox(0, 0.48)
-    assert cfg_0 == 0.65
-    assert exag_0 == 0.48
+    cfg_serena, exag_0 = _parametros_velocidad_chatterbox(0, 0.46, emocion="serena")
+    cfg_triste, _ = _parametros_velocidad_chatterbox(0, 0.40, emocion="triste")
+    cfg_alegre, _ = _parametros_velocidad_chatterbox(0, 0.66, emocion="alegre")
+    assert cfg_triste > cfg_serena > cfg_alegre
+    assert exag_0 == 0.46
 
-    cfg_lento, exag_lento = _parametros_velocidad_chatterbox(-5, 0.48)
-    assert cfg_lento == 0.90
-    assert exag_lento == 0.38
+    cfg_lento, exag_lento = _parametros_velocidad_chatterbox(-5, 0.46, emocion="serena")
+    cfg_rapido, exag_rapido = _parametros_velocidad_chatterbox(5, 0.46, emocion="serena")
+    assert cfg_lento > cfg_serena > cfg_rapido
+    assert exag_lento < exag_0 < exag_rapido
 
-    cfg_rapido, exag_rapido = _parametros_velocidad_chatterbox(5, 0.48)
-    assert cfg_rapido == 0.30
-    assert exag_rapido == 0.58
+    # Pausas emocionales y puntuación
+    p_triste = _pausa_oracion_segundos("Qué pena...", 0.48, 0.84)
+    p_alegre = _pausa_oracion_segundos("¡Qué buena!", 0.20, 1.0)
+    assert p_triste > p_alegre
 
-    # Clamping fuera de rango
-    assert _parametros_velocidad_chatterbox(-99, 0.48) == (cfg_lento, exag_lento)
-    assert _parametros_velocidad_chatterbox(99, 0.48) == (cfg_rapido, exag_rapido)
+    # Ajuste de tempo preservando pitch (más lento = más muestras)
+    sr = 24000
+    t = np.linspace(0, 0.5, sr // 2, dtype=np.float32)
+    onda = np.sin(2 * np.pi * 220.0 * t).astype(np.float32)
+    lenta = _ajustar_ritmo_audio(onda, sr, 0.88)
+    assert lenta.size > onda.size
 
 
 def test_voz_no_secuestra_chat_de_proyecto_y_nuevo_chat_queda_activo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

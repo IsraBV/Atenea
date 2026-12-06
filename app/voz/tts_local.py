@@ -99,93 +99,93 @@ SIGLAS_FONETICAS: dict[str, str] = {
 # Perfiles acústicos emocionales (Arquitectura Dexter: emoción -> prosodia -> TTS)
 PERFILES_EMOCIONALES: dict[str, dict[str, Any]] = {
     "serena": {
-        "velocidad": 1.00,
+        "velocidad": 0.92,
         "pitch": 0,
         "pitch_hz": "+0Hz",
-        "energia": 0.55,
+        "energia": 0.52,
         "temperatura": 0.65,  # Tono suave, sedoso, estable y sereno
-        "pausa_sec": 0.15,
+        "pausa_sec": 0.28,
         "volumen_gain": 0.95,
     },
     "alegre": {
-        "velocidad": 1.05,
+        "velocidad": 0.98,
         "pitch": 2,
         "pitch_hz": "+2Hz",
-        "energia": 0.75,
-        "temperatura": 0.82,  # Tono vivaz, brillante y animado
-        "pausa_sec": 0.10,
-        "volumen_gain": 1.05,
+        "energia": 0.72,
+        "temperatura": 0.80,  # Tono vivaz, brillante y animado
+        "pausa_sec": 0.20,
+        "volumen_gain": 1.04,
     },
     "triste": {
-        "velocidad": 0.88,
+        "velocidad": 0.84,
         "pitch": -2,
         "pitch_hz": "-2Hz",
         "energia": 0.35,
         "temperatura": 0.55,  # Tono pausado, tenue, melancólico
-        "pausa_sec": 0.35,
-        "volumen_gain": 0.80,
+        "pausa_sec": 0.48,
+        "volumen_gain": 0.84,
     },
     "enojada": {
-        "velocidad": 0.94,
+        "velocidad": 0.92,
         "pitch": -1,
         "pitch_hz": "-1Hz",
-        "energia": 0.90,
-        "temperatura": 0.76,  # Tono firme, autoritario, articulación tajante
-        "pausa_sec": 0.20,
-        "volumen_gain": 1.10,
+        "energia": 0.85,
+        "temperatura": 0.74,  # Tono firme, autoritario, articulación tajante
+        "pausa_sec": 0.24,
+        "volumen_gain": 1.08,
     },
     "pensativa": {
-        "velocidad": 1.04,
+        "velocidad": 0.88,
         "pitch": 1,
         "pitch_hz": "+1Hz",
-        "energia": 0.70,
-        "temperatura": 0.70,  # Tono curioso, contemplativo, reflexivo
-        "pausa_sec": 0.25,
+        "energia": 0.60,
+        "temperatura": 0.68,  # Tono curioso, contemplativo, reflexivo
+        "pausa_sec": 0.42,
         "volumen_gain": 0.95,
     },
     "sorpresa": {
-        "velocidad": 1.08,
+        "velocidad": 1.01,
         "pitch": 3,
         "pitch_hz": "+3Hz",
-        "energia": 0.85,
-        "temperatura": 0.85,  # Tono enérgico, asombro, entonación elevada
-        "pausa_sec": 0.10,
-        "volumen_gain": 1.08,
+        "energia": 0.82,
+        "temperatura": 0.82,  # Tono enérgico, asombro, entonación elevada
+        "pausa_sec": 0.18,
+        "volumen_gain": 1.06,
     },
     "curiosa": {
-        "velocidad": 1.06,
+        "velocidad": 0.95,
         "pitch": 2,
         "pitch_hz": "+2Hz",
-        "energia": 0.72,
-        "temperatura": 0.78,  # Tono inquisitivo, ligero y explorador
-        "pausa_sec": 0.18,
+        "energia": 0.68,
+        "temperatura": 0.75,  # Tono inquisitivo, ligero y explorador
+        "pausa_sec": 0.28,
         "volumen_gain": 1.00,
     },
     "orgullosa": {
-        "velocidad": 0.98,
+        "velocidad": 0.91,
         "pitch": 1,
         "pitch_hz": "+1Hz",
-        "energia": 0.78,
-        "temperatura": 0.74,  # Tono seguro y satisfecho tras un logro
-        "pausa_sec": 0.18,
-        "volumen_gain": 1.05,
+        "energia": 0.74,
+        "temperatura": 0.72,  # Tono seguro y satisfecho tras un logro
+        "pausa_sec": 0.30,
+        "volumen_gain": 1.04,
     },
     "tierna": {
-        "velocidad": 0.92,
+        "velocidad": 0.86,
         "pitch": 1,
         "pitch_hz": "+1Hz",
-        "energia": 0.50,
-        "temperatura": 0.68,  # Tono dulce, cercano y afectuoso
-        "pausa_sec": 0.28,
+        "energia": 0.48,
+        "temperatura": 0.66,  # Tono dulce, cercano y afectuoso
+        "pausa_sec": 0.42,
         "volumen_gain": 0.92,
     },
     "nerviosa": {
-        "velocidad": 1.12,
+        "velocidad": 1.03,
         "pitch": 2,
         "pitch_hz": "+2Hz",
-        "energia": 0.80,
-        "temperatura": 0.83,  # Tono algo acelerado, anticipación/inquietud
-        "pausa_sec": 0.14,
+        "energia": 0.78,
+        "temperatura": 0.80,  # Tono algo acelerado, anticipación/inquietud
+        "pausa_sec": 0.16,
         "volumen_gain": 1.02,
     },
 }
@@ -727,15 +727,13 @@ def _sintetizar_xtts(
             gpt_cond_latent = gpt_cond_cpu.to(disp)
             speaker_embedding = spk_emb_cpu.to(disp)
 
-            if len(texto_procesado) < 250:
+            oraciones = dividir_en_oraciones(texto_procesado, max_chars=220)
+            if not oraciones:
                 oraciones = [texto_procesado]
-            else:
-                oraciones = dividir_en_oraciones(texto_procesado, max_chars=220)
-                if not oraciones:
-                    oraciones = [texto_procesado]
 
+            pausa_base = float(perfil.get("pausa_sec", 0.28))
             wav_list: list[np.ndarray] = []
-            for oracion in oraciones:
+            for idx_or, oracion in enumerate(oraciones):
                 idioma_oracion = detectar_idioma(oracion)
                 out = xtts.synthesizer.tts_model.inference(
                     text=oracion,
@@ -748,6 +746,9 @@ def _sintetizar_xtts(
                     enable_text_splitting=False,
                 )
                 wav_list.append(np.array(out["wav"], dtype=np.float32))
+                if idx_or < len(oraciones) - 1:
+                    pausa_s = _pausa_oracion_segundos(oracion, pausa_base, factor_speed)
+                    wav_list.append(np.zeros(int(24000 * pausa_s), dtype=np.float32))
 
             if len(wav_list) == 1:
                 wav_arr = wav_list[0]
@@ -819,24 +820,84 @@ def _obtener_modelo_chatterbox() -> Any:
         return _chatterbox_model
 
 
-def _parametros_velocidad_chatterbox(velocidad: int, exag_base: float = 0.50) -> tuple[float, float]:
-    """Mapea ``tts_velocidad`` (-5..+5) a ``(cfg_weight, exaggeration)`` para Chatterbox.
+_MAPA_CFG_EMOCION: dict[str, float] = {
+    "triste": 0.82,
+    "tierna": 0.80,
+    "pensativa": 0.78,
+    "serena": 0.74,
+    "orgullosa": 0.74,
+    "curiosa": 0.70,
+    "enojada": 0.70,
+    "alegre": 0.66,
+    "sorpresa": 0.64,
+    "nerviosa": 0.62,
+}
+
+
+def _pausa_oracion_segundos(oracion: str, pausa_base: float, factor_velocidad: float = 1.0) -> float:
+    """Calcula la pausa respiratoria real (en segundos) tras una oración según emoción y puntuación."""
+    t = (oracion or "").strip()
+    extra = 0.0
+    if t.endswith("...") or t.endswith("…"):
+        extra = 0.18
+    elif t.endswith("?"):
+        extra = 0.08
+    elif t.endswith("!"):
+        extra = 0.04
+    vel = max(0.70, min(1.35, float(factor_velocidad or 1.0)))
+    return round(max(0.10, min(0.90, (float(pausa_base) + extra) / vel)), 3)
+
+
+def _parametros_velocidad_chatterbox(
+    velocidad: int, exag_base: float = 0.50, emocion: str = "serena"
+) -> tuple[float, float]:
+    """Mapea ``tts_velocidad`` (-5..+5) y emoción a ``(cfg_weight, exaggeration)`` para Chatterbox.
 
     En Chatterbox, ``cfg_weight`` alto ralentiza y vuelve más pausado el ritmo,
-    mientras que ``cfg_weight`` bajo lo acelera. ``velocidad = 0`` mantiene la
-    calibración natural para español (``cfg_weight = 0.65``).
+    mientras que ``cfg_weight`` bajo lo acelera.
     """
     v = max(-5, min(5, int(velocidad)))
-    paso_cfg = 0.05 if v < 0 else 0.07
-    cfg_weight = round(max(0.25, min(0.95, 0.65 - (v * paso_cfg))), 2)
+    cfg_base = _MAPA_CFG_EMOCION.get((emocion or "serena").lower(), 0.74)
+    paso_cfg = 0.04 if v < 0 else 0.07
+    cfg_weight = round(max(0.25, min(0.95, cfg_base - (v * paso_cfg))), 2)
     exaggeration = round(max(0.25, min(0.85, float(exag_base) + (v * 0.02))), 2)
     return cfg_weight, exaggeration
+
+
+def _ajustar_ritmo_audio(wav_np: Any, sr: int, rate: float) -> Any:
+    """Ajusta suavemente el tempo del audio preservando el tono (pitch) si ``rate`` difiere de 1.0."""
+    import numpy as np
+
+    arr = np.asarray(wav_np, dtype=np.float32).reshape(-1)
+    if arr.size < max(512, sr // 10) or abs(rate - 1.0) <= 0.02:
+        return arr
+    try:
+        import librosa
+
+        estirado = librosa.effects.time_stretch(arr, rate=float(rate))
+        return np.asarray(estirado, dtype=np.float32)
+    except Exception:
+        return arr
+
+
+def _suavizar_bordes_audio(arr: Any, sr: int, ms: float = 6.0) -> Any:
+    """Aplica fade-in/out de unos milisegundos para evitar clics al unir oraciones con pausas."""
+    import numpy as np
+
+    n = int(sr * (ms / 1000.0))
+    if n <= 1 or arr.size <= (2 * n):
+        return arr
+    out = arr.copy()
+    rampa = np.linspace(0.0, 1.0, n, dtype=np.float32)
+    out[:n] *= rampa
+    out[-n:] *= rampa[::-1]
+    return out
 
 
 def _sintetizar_chatterbox(
     texto: str, voz_solicitada: str = "", velocidad: int = 0, emocion: str | None = None
 ) -> tuple[bytes, str]:
-    """Sintetiza audio con Chatterbox Multilingual (es/en) con clonación de voz y eventos emocionales."""
+    """Sintetiza audio con Chatterbox Multilingual (es/en) con clonación de voz, pausas emocionales y control de ritmo."""
     vcs = voces_clonadas()
     if not vcs:
         raise ErrorTTS("No hay audios de referencia en app/voz/voces_personalizadas")
@@ -866,54 +927,74 @@ def _sintetizar_chatterbox(
         texto_expresivo = texto
 
     model = _obtener_modelo_chatterbox()
-    # Parámetros calibrados para español natural y pausado (cfg_weight ~0.65 evita que hable acelerado)
     mapa_exag = {
-        "alegre": 0.68,
-        "sorpresa": 0.72,
-        "orgullosa": 0.65,
-        "enojada": 0.68,
-        "tierna": 0.55,
-        "curiosa": 0.58,
+        "alegre": 0.66,
+        "sorpresa": 0.70,
+        "orgullosa": 0.62,
+        "enojada": 0.66,
+        "tierna": 0.52,
+        "curiosa": 0.56,
         "nerviosa": 0.60,
-        "triste": 0.42,
-        "pensativa": 0.45,
-        "serena": 0.48,
+        "triste": 0.40,
+        "pensativa": 0.44,
+        "serena": 0.46,
     }
-    exag_base = mapa_exag.get(emo, float(perfil.get("energia", 0.50)))
-    cfg_weight, exaggeration = _parametros_velocidad_chatterbox(velocidad, exag_base)
-    temperatura = float(perfil.get("temperatura", 0.75))
-    idioma = detectar_idioma(texto_expresivo)
-    lang_id = "en" if idioma == "en" else "es"
+    exag_base = mapa_exag.get(emo, float(perfil.get("energia", 0.48)))
+    cfg_weight, exaggeration = _parametros_velocidad_chatterbox(velocidad, exag_base, emocion=emo)
+    temperatura = float(perfil.get("temperatura", 0.70))
+    vel_factor = max(0.75, min(1.25, _calcular_speed_factor(velocidad) * float(perfil.get("velocidad", 0.92))))
+    pausa_base = float(perfil.get("pausa_sec", 0.28))
+    volumen_gain = float(perfil.get("volumen_gain", 1.0))
+
+    oraciones = dividir_en_oraciones(texto_expresivo, max_chars=200)
+    if not oraciones:
+        oraciones = [texto_expresivo]
 
     with _chatterbox_lock:
         import inspect
         import io
+        import numpy as np
         import soundfile as sf
         import torch
 
         sig = inspect.signature(model.generate)
-        kwargs_gen: dict[str, Any] = {
-            "audio_prompt_path": ref_audio,
-            "exaggeration": exaggeration,
-            "temperature": temperatura,
-            "repetition_penalty": 1.6,
-        }
-        if "language_id" in sig.parameters:
-            kwargs_gen["language_id"] = lang_id
-        if "cfg_weight" in sig.parameters:
-            kwargs_gen["cfg_weight"] = cfg_weight
+        sr = int(getattr(model, "sr", 24000) or 24000)
+        segmentos: list[np.ndarray] = []
 
-        wav = model.generate(texto_expresivo, **kwargs_gen)
+        for idx_or, oracion in enumerate(oraciones):
+            idioma_or = detectar_idioma(oracion)
+            lang_id = "en" if idioma_or == "en" else "es"
+            kwargs_gen: dict[str, Any] = {
+                "audio_prompt_path": ref_audio,
+                "exaggeration": exaggeration,
+                "temperature": temperatura,
+                "repetition_penalty": 1.6,
+            }
+            if "language_id" in sig.parameters:
+                kwargs_gen["language_id"] = lang_id
+            if "cfg_weight" in sig.parameters:
+                kwargs_gen["cfg_weight"] = cfg_weight
 
-        if hasattr(wav, "squeeze"):
-            wav_np = wav.squeeze().cpu().numpy()
-        else:
-            wav_np = wav
+            wav = model.generate(oracion, **kwargs_gen)
+            if hasattr(wav, "squeeze"):
+                wav_np = wav.squeeze().cpu().numpy()
+            else:
+                wav_np = wav
 
-        sr = getattr(model, "sr", 24000) or 24000
+            seg = _ajustar_ritmo_audio(wav_np, sr, vel_factor)
+            seg = _suavizar_bordes_audio(seg, sr, ms=6.0)
+            segmentos.append(seg)
+
+            if idx_or < len(oraciones) - 1:
+                pausa_s = _pausa_oracion_segundos(oracion, pausa_base, vel_factor)
+                segmentos.append(np.zeros(int(sr * pausa_s), dtype=np.float32))
+
+        wav_final = segmentos[0] if len(segmentos) == 1 else np.concatenate(segmentos, axis=0)
+        if abs(volumen_gain - 1.0) > 0.01:
+            wav_final = np.clip(wav_final * volumen_gain, -1.0, 1.0)
 
         buf = io.BytesIO()
-        sf.write(buf, wav_np, sr, format="WAV")
+        sf.write(buf, wav_final, sr, format="WAV")
         audio_bytes = buf.getvalue()
 
         if torch.cuda.is_available():
