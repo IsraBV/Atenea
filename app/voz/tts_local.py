@@ -800,9 +800,58 @@ def _sintetizar_xtts(
         return audio_bytes, elegida["id"]
 
 
+_chatterbox_en_cuda: bool = False
+
+
+def _mover_chatterbox(model: Any, device: str) -> None:
+    """Mueve los submódulos de Chatterbox (t3, s3gen, ve, conds) entre CUDA y RAM."""
+    for attr in ("t3", "s3gen", "ve"):
+        sub = getattr(model, attr, None)
+        if sub is not None and hasattr(sub, "to"):
+            sub.to(device)
+    conds = getattr(model, "conds", None)
+    if conds is not None and hasattr(conds, "to"):
+        conds.to(device)
+    if hasattr(model, "device"):
+        model.device = device
+
+
+def _aparcar_chatterbox_en_ram() -> None:
+    """Mueve Chatterbox a RAM (0 MB VRAM) al terminar de hablar para no ahogar a llama-server."""
+    global _chatterbox_en_cuda
+    if _chatterbox_model is None:
+        _chatterbox_en_cuda = False
+        return
+    try:
+        import torch
+
+        if torch.cuda.is_available() and _chatterbox_en_cuda:
+            _mover_chatterbox(_chatterbox_model, "cpu")
+            _chatterbox_en_cuda = False
+            torch.cuda.empty_cache()
+    except Exception:
+        pass
+
+
+def _asegurar_chatterbox_en_cuda() -> str:
+    """Debe llamarse bajo _chatterbox_lock; sube Chatterbox a CUDA solo mientras sintetiza."""
+    global _chatterbox_en_cuda
+    try:
+        import torch
+
+        if torch.cuda.is_available() and _chatterbox_model is not None:
+            if not _chatterbox_en_cuda:
+                _mover_chatterbox(_chatterbox_model, "cuda")
+                _chatterbox_en_cuda = True
+            return "cuda"
+    except Exception:
+        pass
+    return "cpu"
+
+
 def _obtener_modelo_chatterbox() -> Any:
     """Obtiene el singleton de ChatterboxMultilingualTTS (español/bilingüe) acelerado por GPU CUDA."""
-    global _chatterbox_model
+    global _chatterbox_model, _chatterbox_en_cuda
     with _chatterbox_lock:
         if _chatterbox_model is None:
             _aplicar_parche_soundfile()
@@ -817,6 +866,7 @@ def _obtener_modelo_chatterbox() -> Any:
                 from chatterbox.tts import ChatterboxTTS
 
                 _chatterbox_model = ChatterboxTTS.from_pretrained(disp)
+            _chatterbox_en_cuda = disp == "cuda"
         return _chatterbox_model
 
 
@@ -948,48 +998,53 @@ def _sintetizar_chatterbox(
         import soundfile as sf
         import torch
 
-        sig = inspect.signature(model.generate)
-        sr = int(getattr(model, "sr", 24000) or 24000)
-        segmentos: list[np.ndarray] = []
+        try:
+            _asegurar_chatterbox_en_cuda()
+            sig = inspect.signature(model.generate)
+            sr = int(getattr(model, "sr", 24000) or 24000)
+            segmentos: list[np.ndarray] = []
 
-        for idx_or, oracion in enumerate(oraciones):
-            idioma_or = detectar_idioma(oracion)
-            lang_id = "en" if idioma_or == "en" else "es"
-            kwargs_gen: dict[str, Any] = {
-                "audio_prompt_path": ref_audio,
-                "exaggeration": exaggeration,
-                "temperature": temperatura,
-                "repetition_penalty": 1.6,
-            }
-            if "language_id" in sig.parameters:
-                kwargs_gen["language_id"] = lang_id
-            if "cfg_weight" in sig.parameters:
-                kwargs_gen["cfg_weight"] = cfg_weight
+            for idx_or, oracion in enumerate(oraciones):
+                idioma_or = detectar_idioma(oracion)
+                lang_id = "en" if idioma_or == "en" else "es"
+                kwargs_gen: dict[str, Any] = {
+                    "audio_prompt_path": ref_audio,
+                    "exaggeration": exaggeration,
+                    "temperature": temperatura,
+                    "repetition_penalty": 1.6,
+                }
+                if "language_id" in sig.parameters:
+                    kwargs_gen["language_id"] = lang_id
+                if "cfg_weight" in sig.parameters:
+                    kwargs_gen["cfg_weight"] = cfg_weight
 
-            wav = model.generate(oracion, **kwargs_gen)
-            if hasattr(wav, "squeeze"):
-                wav_np = wav.squeeze().cpu().numpy()
-            else:
-                wav_np = wav
+                wav = model.generate(oracion, **kwargs_gen)
+                if hasattr(wav, "squeeze"):
+                    wav_np = wav.squeeze().cpu().numpy()
+                else:
+                    wav_np = wav
 
-            seg = _ajustar_ritmo_audio(wav_np, sr, vel_factor)
-            seg = _suavizar_bordes_audio(seg, sr, ms=6.0)
-            segmentos.append(seg)
+                seg = _ajustar_ritmo_audio(wav_np, sr, vel_factor)
+                seg = _suavizar_bordes_audio(seg, sr, ms=6.0)
+                segmentos.append(seg)
 
-            if idx_or < len(oraciones) - 1:
-                pausa_s = _pausa_oracion_segundos(oracion, pausa_base, vel_factor)
-                segmentos.append(np.zeros(int(sr * pausa_s), dtype=np.float32))
+                if idx_or < len(oraciones) - 1:
+                    pausa_s = _pausa_oracion_segundos(oracion, pausa_base, vel_factor)
+                    segmentos.append(np.zeros(int(sr * pausa_s), dtype=np.float32))
 
-        wav_final = segmentos[0] if len(segmentos) == 1 else np.concatenate(segmentos, axis=0)
-        if abs(volumen_gain - 1.0) > 0.01:
-            wav_final = np.clip(wav_final * volumen_gain, -1.0, 1.0)
+            wav_final = segmentos[0] if len(segmentos) == 1 else np.concatenate(segmentos, axis=0)
+            if abs(volumen_gain - 1.0) > 0.01:
+                wav_final = np.clip(wav_final * volumen_gain, -1.0, 1.0)
 
-        buf = io.BytesIO()
-        sf.write(buf, wav_final, sr, format="WAV")
-        audio_bytes = buf.getvalue()
-
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+            buf = io.BytesIO()
+            sf.write(buf, wav_final, sr, format="WAV")
+            audio_bytes = buf.getvalue()
+        finally:
+            # Aparcar Chatterbox en RAM inmediatamente tras hablar para liberar ~2.5 GB VRAM
+            # y que llama-server (Qwen 3.6) nunca caiga a 5 t/s por falta de VRAM.
+            _aparcar_chatterbox_en_ram()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
 
     return audio_bytes, elegida["id"]
 
