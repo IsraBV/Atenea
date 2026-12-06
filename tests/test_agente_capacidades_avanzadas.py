@@ -561,3 +561,54 @@ def test_parametros_velocidad_chatterbox():
     # Clamping fuera de rango
     assert _parametros_velocidad_chatterbox(-99, 0.48) == (cfg_lento, exag_lento)
     assert _parametros_velocidad_chatterbox(99, 0.48) == (cfg_rapido, exag_rapido)
+
+
+def test_voz_no_secuestra_chat_de_proyecto_y_nuevo_chat_queda_activo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from fastapi.testclient import TestClient
+    from api import local_server
+    from memory import chat_store
+
+    db_path = tmp_path / "chats_test.db"
+    monkeypatch.setattr(chat_store, "RUTA_POR_DEFECTO", db_path)
+
+    store_prev = chat_store.ChatStore(db_path)
+    proy = store_prev.crear_proyecto("Atenea", str(tmp_path))
+    chat_proy = store_prev.crear_chat(proyecto_id=proy["id"], titulo="Autoreparacion vieja")
+    store_prev.agregar_mensaje(chat_proy["id"], "user", "Arregla el texto que se corta")
+    store_prev.agregar_mensaje(chat_proy["id"], "assistant", "Claro, reviso el texto.")
+
+    class _CerebroHola:
+        def interpretar(self, _texto: str) -> Any:
+            return schemas.Propuesta(accion="conversacion", parametros={"respuesta_directa": "Hola Israel."}, confianza=1.0)
+
+        def conversar(self, _texto: str, **_kwargs: Any) -> str:
+            return "Hola Israel."
+
+    orch = Orquestador(
+        cerebro=_CerebroHola(),
+        permisos=Permisos(Config(carpetas=(tmp_path,))),
+        auditoria=RegistroAuditoria(tmp_path / "audit.jsonl"),
+        origen="api",
+    )
+    app = local_server.crear_app(
+        orquestador=orch,
+        token="tok-test",
+        dir_config=tmp_path,
+    )
+    client = TestClient(app)
+    hdrs = {"X-Atenea-Token": "tok-test"}
+
+    # 1. Voz sin chat_id cuando solo existe un chat de proyecto -> NO debe caer en chat_proy
+    r1 = client.post("/chat", json={"texto": "Hola.", "origen_voz": True}, headers=hdrs)
+    assert r1.status_code == 200
+    cid_voz = r1.json().get("chat_id")
+    assert cid_voz and cid_voz != chat_proy["id"]
+
+    # 2. Crear un nuevo chat -> debe quedar inmediatamente activo para la siguiente voz sin chat_id
+    r_new = client.post("/chats", json={"titulo": "Nuevo chat"}, headers=hdrs)
+    assert r_new.status_code == 200
+    cid_nuevo = r_new.json()["chat"]["id"]
+
+    r2 = client.post("/chat", json={"texto": "Hola de nuevo.", "origen_voz": True}, headers=hdrs)
+    assert r2.status_code == 200
+    assert r2.json().get("chat_id") == cid_nuevo

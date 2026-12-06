@@ -2,7 +2,7 @@
   "algoritmo": "sha256",
   "archivos": {
     "api/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "api/local_server.py": "5657b259d467b940c5226196316df6901f64c969dadb4dbe7e1884701b43184d",
+    "api/local_server.py": "ce65a4786ec3f64161d3539005b1b1ef889ad572fed5be296dfb4deb997d6144",
     "app/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "app/desktop_app.py": "7e878c6654317df1a151ca3ab956f63586f14e7edeb145ce885b546d1bb4d1ec",
     "app/interfaz/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -139,7 +139,7 @@
     "skills/youtube.py": "67addbe6d1e538db9360d0fa111fec03686d744916b3fba0d877ab2519213234",
     "tests/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "tests/conftest.py": "f6256909aeeabd7fb77e7ee5a0aa59ae8dd65e5fae0596d40659179995ffb5fd",
-    "tests/test_agente_capacidades_avanzadas.py": "b6cd3971a30e51755fe0ef037b213f043657464c0a0aa4f15bb032e33ce01b91",
+    "tests/test_agente_capacidades_avanzadas.py": "0ee4c1830f6cd481c60255a7e1f43cd0109792d74d69c6e9354ed67a255dc55a",
     "tests/test_at_01_hora.py": "4670903b6fe284b9e9edc32a6d365a748290db1fea47ce32fd92ec849a34f4dc",
     "tests/test_at_02_abrir_app_confirma.py": "60e13857330f954e4cde4848b7427e8dca09d895e4f522c7355ba1004ada5b19",
     "tests/test_at_03_app_no_permitida.py": "9cbadbd171b6e9296912a1b61e3df9590fdaa4a9dfb72b4023715b994327c05c",
@@ -248,6 +248,6 @@
     "tools/piloto_massive.py": "9442ccbec296740f8d689588241b61fa5bf38740829a755fa63fd502b70d8025",
     "tools/redactar_con_llm.py": "dcd40fefb0e262abd922c0ba96e88e3536e5f1b46e9fc24145d8c23924e39902"
   },
-  "generado": "2026-12-06T03:23:43.150428+00:00",
+  "generado": "2026-12-06T03:39:01.825669+00:00",
   "version": 1
 }

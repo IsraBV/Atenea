@@ -1659,7 +1659,12 @@ def crear_app(
 
             chat_obj = chats.obtener_chat(cid) if cid else None
             if chat_obj is None:
-                existentes = chats.listar_chats(proyecto_id=pid) if peticion.origen_voz else []
+                # Nunca secuestrar un chat de proyecto cuando llega voz sin chat_id/proyecto_id.
+                existentes = (
+                    chats.listar_chats(proyecto_id=pid, incluir_sin_proyecto=False)
+                    if peticion.origen_voz
+                    else []
+                )
                 if existentes:
                     chat_obj = existentes[0]
                     ultimo_chat_activo[0] = chat_obj["id"]
@@ -1753,6 +1758,7 @@ def crear_app(
     @app.post("/chats", dependencies=dependencia)
     def crear_chat(p: PeticionChatNuevo) -> dict[str, Any]:
         chat_obj = chats.crear_chat(proyecto_id=p.proyecto_id, titulo=p.titulo)
+        ultimo_chat_activo[0] = chat_obj["id"]
         if p.proyecto_id:
             carpeta = _carpeta_valida(p.carpeta or "")
             if carpeta:
@@ -1789,7 +1795,7 @@ def crear_app(
         if not cid and ultimo_chat_activo[0]:
             cid = str(ultimo_chat_activo[0]).strip()
         if not cid:
-            existentes = chats.listar_chats()
+            existentes = chats.listar_chats(incluir_sin_proyecto=False)
             if existentes:
                 cid = str(existentes[0].get("id") or "")
                 ultimo_chat_activo[0] = cid or None
