@@ -292,10 +292,14 @@ def explorar_repositorio(parametros: Any, permisos: Any) -> dict[str, Any]:
                         if t in low:
                             score += 2
                     if score > 0:
-                        for num, lin in enumerate(texto.splitlines(), 1):
+                        lineas_arch = texto.splitlines()
+                        for num, lin in enumerate(lineas_arch, 1):
                             ll = lin.lower()
                             if any(t in ll for t in terminos):
-                                hits.append(f"L{num}: {lin.strip()[:120]}")
+                                frag = " | ".join(
+                                    x.strip() for x in lineas_arch[num - 1 : num + 2] if x.strip()
+                                )[:180]
+                                hits.append(f"L{num}: {frag}")
                                 if len(hits) >= 3:
                                     break
                 except OSError:
@@ -341,3 +345,189 @@ def explorar_repositorio(parametros: Any, permisos: Any) -> dict[str, Any]:
             "resumen": digest,
             "mensaje": digest,
         }
+
+
+def actualizar_plan(parametros: Any, permisos: Any = None) -> dict[str, Any]:
+    """Publica y actualiza un checklist vivo de pasos en el bus de progreso del chat (N0)."""
+    from core import progreso
+
+    pasos_raw = _get(parametros, "pasos", []) or []
+    iconos = {
+        "pendiente": "⏳",
+        "en_curso": "🔄",
+        "listo": "✅",
+        "error": "❌",
+        "omitido": "⏭️",
+    }
+    normalizados: list[dict[str, str]] = []
+    lineas: list[str] = []
+    for p in pasos_raw[:12]:
+        titulo = str(_get(p, "titulo", "") or "").strip()
+        estado = str(_get(p, "estado", "pendiente") or "pendiente").strip().lower()
+        if estado not in iconos:
+            estado = "pendiente"
+        if not titulo:
+            continue
+        normalizados.append({"titulo": titulo, "estado": estado})
+        lineas.append(f"{iconos[estado]} {titulo}")
+        progreso.emitir("plan_paso", titulo, estado=estado)
+
+    resumen = "Plan actualizado:\n" + "\n".join(lineas) if lineas else "Plan vacío."
+    progreso.emitir("plan", resumen, estado="en_curso", pasos=normalizados)
+    return {
+        "status": "ok",
+        "pasos": normalizados,
+        "mensaje": resumen,
+    }
+
+
+def git_operar(parametros: Any, permisos: Any) -> dict[str, Any]:
+    """Operaciones Git estructuradas con confirmación (N2): commit, crear_rama, cambiar_rama, stash, stash_pop.
+
+    Nunca ejecuta shell arbitrario ni force-push ni reset --hard.
+    """
+    from core import progreso
+
+    carpeta = permisos.validar_ruta(str(_get(parametros, "carpeta", "") or ""), escritura=True)
+    _bloquear_codigo(carpeta, accion="modificar git en")
+    if not carpeta.is_dir():
+        return {"status": "error", "error": f"No existe la carpeta: {carpeta}"}
+
+    git_bin = shutil.which("git")
+    if git_bin is None:
+        return {"status": "error", "error": "git no está instalado en el sistema."}
+
+    accion = str(_get(parametros, "accion", "") or "").strip().lower()
+    mensaje = str(_get(parametros, "mensaje", "") or "").strip()
+    rama = str(_get(parametros, "rama", "") or "").strip()
+    archivos = list(_get(parametros, "archivos", []) or [])
+
+    def _correr_git(args: list[str], timeout: int = 20) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [git_bin, *args],
+            cwd=str(carpeta),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            stdin=subprocess.DEVNULL,
+            timeout=timeout,
+            check=False,
+        )
+
+    with progreso.Etapa(f"Git {accion}", detalle=str(carpeta.name or carpeta)):
+        if accion == "commit":
+            if not mensaje:
+                return {"status": "error", "error": "Se requiere un mensaje de commit."}
+            if archivos:
+                rutas_limpias: list[str] = []
+                for a in archivos[:40]:
+                    s = str(a).strip()
+                    if not s or ".." in Path(s).parts or Path(s).is_absolute():
+                        return {"status": "error", "error": f"Ruta inválida para git add: {s}"}
+                    rutas_limpias.append(s)
+                add_proc = _correr_git(["add", "--", *rutas_limpias])
+            else:
+                add_proc = _correr_git(["add", "-u"])
+            if add_proc.returncode != 0:
+                err = _recortar((add_proc.stderr or add_proc.stdout or "").strip())
+                return {"status": "error", "error": f"git add falló: {err}"}
+            proc = _correr_git(["commit", "-m", mensaje])
+        elif accion == "crear_rama":
+            if not rama or not re.fullmatch(r"[A-Za-z0-9._/-]{1,80}", rama):
+                return {"status": "error", "error": "Nombre de rama inválido."}
+            proc = _correr_git(["checkout", "-b", rama])
+        elif accion == "cambiar_rama":
+            if not rama or not re.fullmatch(r"[A-Za-z0-9._/-]{1,80}", rama):
+                return {"status": "error", "error": "Nombre de rama inválido."}
+            proc = _correr_git(["checkout", rama])
+        elif accion == "stash":
+            args_st = ["stash", "push"]
+            if mensaje:
+                args_st.extend(["-m", mensaje])
+            proc = _correr_git(args_st)
+        elif accion == "stash_pop":
+            proc = _correr_git(["stash", "pop"])
+        else:
+            return {"status": "error", "error": f"Acción git no permitida: {accion}"}
+
+    salida = _recortar(((proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")).strip())
+    ok = proc.returncode == 0
+    progreso.registrar_actividad(
+        "git_operacion",
+        f"git {accion} ({'ok' if ok else 'error'})",
+        recurso=str(carpeta),
+    )
+    return {
+        "status": "ok" if ok else "error",
+        "accion": accion,
+        "exit_code": proc.returncode,
+        "salida": salida,
+        "mensaje": salida or f"git {accion} completado.",
+    }
+
+
+def delegar_subtarea(parametros: Any, permisos: Any) -> dict[str, Any]:
+    """Ejecuta un subagente aislado de solo lectura (sin contaminar el contexto principal).
+
+    Si se proporciona ``carpeta``, realiza una exploración focalizada y, si hay LLM
+    local disponible, sintetiza un dictamen compacto (<2,500 chars) en una ventana limpia.
+    Nunca modifica archivos ni ejecuta comandos N2/N3.
+    """
+    from core import progreso
+
+    objetivo = str(_get(parametros, "objetivo", "") or "").strip()
+    carpeta_str = str(_get(parametros, "carpeta", "") or "").strip()
+    max_archivos = max(1, min(12, int(_get(parametros, "max_archivos", 8) or 8)))
+
+    if not objetivo:
+        return {"status": "error", "error": "Se requiere un objetivo claro para la subtarea."}
+
+    evidencia = ""
+    if carpeta_str:
+        exp = explorar_repositorio(
+            {"carpeta": carpeta_str, "objetivo": objetivo, "max_archivos": max_archivos},
+            permisos,
+        )
+        if exp.get("status") != "ok":
+            return exp
+        evidencia = str(exp.get("resumen") or "")
+
+    with progreso.Etapa("Subagente aislado", detalle=objetivo[:80]):
+        resumen_llm = ""
+        try:
+            from brain.conversacion.llm_local import ClienteLLMLocal, config_desde_entorno
+
+            cfg = config_desde_entorno()
+            if cfg.habilitado:
+                cliente = ClienteLLMLocal(cfg)
+                mensajes_sub = [
+                    {
+                        "role": "system",
+                        "content": (
+                            "Eres un subagente de análisis técnico en ventana aislada. "
+                            "Responde SOLO con un dictamen compacto, preciso y accionable "
+                            "(máximo 12 líneas) basado en la evidencia entregada. Sin relleno."
+                        ),
+                    },
+                    {
+                        "role": "user",
+                        "content": f"Objetivo: {objetivo}\n\nEvidencia recopilada:\n{evidencia[:6000]}",
+                    },
+                ]
+                res_sub = cliente.responder_agente(
+                    mensajes_sub, temperatura=0.15, presence_penalty=0.0, max_tokens=900
+                )
+                resumen_llm = str(res_sub.get("content") or "").strip()[:2500]
+        except Exception:
+            resumen_llm = ""
+
+    dictamen = resumen_llm or evidencia[:2500] or f"Subtarea '{objetivo}' revisada sin hallazgos adicionales."
+    progreso.registrar_actividad("subagente", f"Dictamen generado ({len(dictamen)} chars)")
+    return {
+        "status": "ok",
+        "objetivo": objetivo,
+        "usado_llm": bool(resumen_llm),
+        "dictamen": dictamen,
+        "mensaje": dictamen,
+    }

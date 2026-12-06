@@ -33,9 +33,13 @@ from skills.programming_learning import (
     investigar_programacion,
     verificar_aprendizaje_programacion,
 )
+from skills.clipboard import copiar_portapapeles, leer_portapapeles
 from skills.dev_tools import (
+    actualizar_plan,
+    delegar_subtarea,
     explorar_repositorio,
     git_inspeccionar,
+    git_operar,
     verificar_codigo_proyecto,
 )
 from skills.dynamic_runner import ejecutar_skill
@@ -64,7 +68,12 @@ from skills.game_mode import modo_juego
 from skills.hardware import apagar, control_luz, esp32_comando, suspender, wol
 from skills.ingenieria_inversa import analizar_ingenieria_inversa
 from skills.mcp_bridge import mcp_ejecutar_herramienta, mcp_listar_herramientas
-from skills.memory import consultar_memoria_usuario, olvidar, recordar
+from skills.memory import buscar_memoria_profunda, consultar_memoria_usuario, olvidar, recordar
+from skills.scheduler_skill import (
+    cancelar_tarea_programada,
+    listar_tareas_programadas,
+    programar_tarea,
+)
 from skills.multimedia import control_multimedia
 from skills.notes import guardar_nota
 from skills.obs import cambiar_escena as obs_cambiar_escena
@@ -107,6 +116,8 @@ REGISTRO: dict[str, Skill] = {
     "buscar_en_codigo_app": buscar_en_codigo_app,
     "leer_codigo_app": leer_codigo_app,
     "proponer_autorreparacion": proponer_autorreparacion,
+    "actualizar_plan": actualizar_plan,
+    "listar_tareas_programadas": listar_tareas_programadas,
     # N0 (solo propone; no escribe configuracion)
     "proponer_app": proponer_app,
     # N1
@@ -121,6 +132,11 @@ REGISTRO: dict[str, Skill] = {
     "git_inspeccionar": git_inspeccionar,
     "verificar_codigo_proyecto": verificar_codigo_proyecto,
     "explorar_repositorio": explorar_repositorio,
+    "delegar_subtarea": delegar_subtarea,
+    "buscar_memoria_profunda": buscar_memoria_profunda,
+    "cancelar_tarea_programada": cancelar_tarea_programada,
+    "leer_portapapeles": leer_portapapeles,
+    "copiar_portapapeles": copiar_portapapeles,
     "ver_proceso_fondo": ver_proceso_fondo,
     "buscar_en_proyecto": buscar_en_proyecto,
     "analizar_proyecto": analizar_proyecto,
@@ -167,6 +183,8 @@ REGISTRO: dict[str, Skill] = {
     "convertir_documentos": convertir_documentos,
     "instalar_skill": instalar_skill,
     "ejecutar_skill": ejecutar_skill,
+    "git_operar": git_operar,
+    "programar_tarea": programar_tarea,
     "detener_proceso_fondo": detener_proceso_fondo,
     # N3
     "gmail_enviar": gmail_enviar,

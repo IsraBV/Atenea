@@ -42,8 +42,17 @@ ACCIONES: dict[str, Nivel] = {
     "buscar_en_archivos": Nivel.N1,
     "buscar_archivos": Nivel.N1,
     "git_inspeccionar": Nivel.N1,
+    "git_operar": Nivel.N2,
     "verificar_codigo_proyecto": Nivel.N1,
     "explorar_repositorio": Nivel.N1,
+    "delegar_subtarea": Nivel.N1,
+    "actualizar_plan": Nivel.N0,
+    "buscar_memoria_profunda": Nivel.N1,
+    "programar_tarea": Nivel.N2,
+    "listar_tareas_programadas": Nivel.N0,
+    "cancelar_tarea_programada": Nivel.N1,
+    "leer_portapapeles": Nivel.N1,
+    "copiar_portapapeles": Nivel.N1,
     "ver_proceso_fondo": Nivel.N1,
     "detener_proceso_fondo": Nivel.N2,
     "iniciar_proceso_fondo": Nivel.N3,
@@ -365,6 +374,50 @@ class ParamVerProcesoFondo(_Parametros):
 
 class ParamDetenerProcesoFondo(_Parametros):
     id_proceso: str = Field(min_length=1, max_length=32)
+
+
+class ParamPasoPlan(_Parametros):
+    titulo: str = Field(min_length=1, max_length=140)
+    estado: Literal["pendiente", "en_curso", "listo", "error", "omitido"] = "pendiente"
+
+
+class ParamActualizarPlan(_Parametros):
+    pasos: list[ParamPasoPlan] = Field(min_length=1, max_length=12)
+
+
+class ParamGitOperar(_Parametros):
+    carpeta: str = Field(min_length=1, max_length=500)
+    accion: Literal["commit", "crear_rama", "cambiar_rama", "stash", "stash_pop"]
+    mensaje: str = Field(default="", max_length=300)
+    archivos: list[str] = Field(default_factory=list, max_length=40)
+    rama: str = Field(default="", max_length=80)
+
+
+class ParamDelegarSubtarea(_Parametros):
+    objetivo: str = Field(min_length=3, max_length=500)
+    carpeta: str = Field(default="", max_length=500)
+    max_archivos: int = Field(default=8, ge=1, le=12)
+
+
+class ParamBuscarMemoriaProfunda(_Parametros):
+    consulta: str = Field(min_length=1, max_length=200)
+    limite: int = Field(default=10, ge=1, le=30)
+
+
+class ParamProgramarTarea(_Parametros):
+    titulo: str = Field(min_length=1, max_length=140)
+    instruccion: str = Field(min_length=1, max_length=1000)
+    en_minutos: int | None = Field(default=None, ge=1, le=43200)
+    cada_minutos: int | None = Field(default=None, ge=1, le=43200)
+    hora_diaria: str = Field(default="", pattern=r"^$|^\d{1,2}:\d{2}$")
+
+
+class ParamCancelarTarea(_Parametros):
+    id_tarea: str = Field(min_length=1, max_length=32)
+
+
+class ParamCopiarPortapapeles(_Parametros):
+    texto: str = Field(min_length=1, max_length=50_000)
 
 
 class ParamCrearDocumento(_Parametros):
@@ -911,8 +964,17 @@ MODELOS: dict[str, type[_Parametros]] = {
     "buscar_en_archivos": ParamBuscarEnArchivos,
     "buscar_archivos": ParamBuscarArchivos,
     "git_inspeccionar": ParamGitInspeccionar,
+    "git_operar": ParamGitOperar,
     "verificar_codigo_proyecto": ParamVerificarCodigoProyecto,
     "explorar_repositorio": ParamExplorarRepositorio,
+    "delegar_subtarea": ParamDelegarSubtarea,
+    "actualizar_plan": ParamActualizarPlan,
+    "buscar_memoria_profunda": ParamBuscarMemoriaProfunda,
+    "programar_tarea": ParamProgramarTarea,
+    "listar_tareas_programadas": SinParametros,
+    "cancelar_tarea_programada": ParamCancelarTarea,
+    "leer_portapapeles": SinParametros,
+    "copiar_portapapeles": ParamCopiarPortapapeles,
     "iniciar_proceso_fondo": ParamIniciarProcesoFondo,
     "ver_proceso_fondo": ParamVerProcesoFondo,
     "detener_proceso_fondo": ParamDetenerProcesoFondo,
