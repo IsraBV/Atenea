@@ -495,13 +495,11 @@ def _aparcar_xtts_en_ram() -> None:
             _xtts_en_cuda = False
             return
         try:
-            import gc
             import torch
 
             if torch.cuda.is_available() and _xtts_en_cuda:
                 _xtts_model.to("cpu")
                 _xtts_en_cuda = False
-                gc.collect()
                 torch.cuda.empty_cache()
         except Exception:
             pass
@@ -825,13 +823,11 @@ def _aparcar_chatterbox_en_ram() -> None:
         _chatterbox_en_cuda = False
         return
     try:
-        import gc
         import torch
 
         if torch.cuda.is_available() and _chatterbox_en_cuda:
             _mover_chatterbox(_chatterbox_model, "cpu")
             _chatterbox_en_cuda = False
-            gc.collect()
             torch.cuda.empty_cache()
     except Exception:
         pass

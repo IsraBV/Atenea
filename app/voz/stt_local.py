@@ -1,4 +1,4 @@
-﻿"""STT local (D27). Reconocimiento de voz sin nube cuando hay backend local.
+"""STT local (D27). Reconocimiento de voz sin nube cuando hay backend local.
 
 Opt-in y silenciable. La transcripción es DATO de entrada: se envía como texto
 al flujo normal (H4 + orquestador) y nunca ejecuta acciones por sí sola (R4).
@@ -88,52 +88,51 @@ def _normalizar_nombre_modelo(modelo: str | None = None) -> str:
 def _obtener_modelo_faster_whisper(nombre_modelo: str = "large-v3-turbo") -> Any:
     global _MODELO_WHISPER, _NOMBRE_MODELO_WHISPER, _DISPOSITIVO_WHISPER
     modelo_objetivo = _normalizar_nombre_modelo(nombre_modelo)
-    if _MODELO_WHISPER is not None and _NOMBRE_MODELO_WHISPER == modelo_objetivo:
-        return _MODELO_WHISPER
-    try:
-        from faster_whisper import WhisperModel
-        import torch
+    with _LOCK_WHISPER:
+        if _MODELO_WHISPER is not None and _NOMBRE_MODELO_WHISPER == modelo_objetivo:
+            return _MODELO_WHISPER
+        try:
+            from faster_whisper import WhisperModel
+            import torch
 
-        # Por defecto ejecutar Whisper en CPU int8 (0 MB de VRAM) para no acaparar
-        # ~2.2 GB permanentes de la GPU mientras juegas o corre llama-server.
-        # Solo usa CUDA si el usuario lo fuerza explícitamente con ATENEA_WHISPER_FORCE_CUDA=1.
-        usar_cuda = False
-        if (
-            torch.cuda.is_available()
-            and os.environ.get("ATENEA_WHISPER_FORCE_CUDA", "0") == "1"
-            and os.environ.get("ATENEA_WHISPER_FORCE_CPU", "0") != "1"
-        ):
-            try:
-                import ctranslate2
+            # Por defecto ejecutar Whisper en CPU int8 (0 MB de VRAM) para no acaparar
+            # ~2.2 GB permanentes de la GPU mientras juegas o corre llama-server.
+            # Solo usa CUDA si el usuario lo fuerza explícitamente con ATENEA_WHISPER_FORCE_CUDA=1.
+            usar_cuda = False
+            if (
+                torch.cuda.is_available()
+                and os.environ.get("ATENEA_WHISPER_FORCE_CUDA", "0") == "1"
+                and os.environ.get("ATENEA_WHISPER_FORCE_CPU", "0") != "1"
+            ):
+                try:
+                    import ctranslate2
 
-                if ctranslate2.get_cuda_device_count() > 0:
-                    usar_cuda = True
-            except Exception:
-                usar_cuda = False
+                    if ctranslate2.get_cuda_device_count() > 0:
+                        usar_cuda = True
+                except Exception:
+                    usar_cuda = False
 
-        if usar_cuda:
-            try:
-                modelo_cuda = WhisperModel(modelo_objetivo, device="cuda", compute_type="int8_float16")
-                # Verificación proactiva de que las DLLs de CUDA (cublas/cudnn) funcionan en inferencia
-                import numpy as np
+            if usar_cuda:
+                try:
+                    modelo_cuda = WhisperModel(modelo_objetivo, device="cuda", compute_type="int8_float16")
+                    import numpy as np
 
-                dummy = np.zeros(1600, dtype=np.float32)
-                modelo_cuda.transcribe(dummy, beam_size=1)
-                _MODELO_WHISPER = modelo_cuda
-                _DISPOSITIVO_WHISPER = "cuda"
-                _NOMBRE_MODELO_WHISPER = modelo_objetivo
-                return _MODELO_WHISPER
-            except Exception:
-                # Fallback a CPU en caso de memoria CUDA insuficiente o problema de DLLs
-                _MODELO_WHISPER = None
+                    dummy = np.zeros(1600, dtype=np.float32)
+                    modelo_cuda.transcribe(dummy, beam_size=1)
+                    _MODELO_WHISPER = modelo_cuda
+                    _DISPOSITIVO_WHISPER = "cuda"
+                    _NOMBRE_MODELO_WHISPER = modelo_objetivo
+                    return _MODELO_WHISPER
+                except Exception:
+                    _MODELO_WHISPER = None
 
-        hilos = min(8, max(4, (os.cpu_count() or 8) // 2))
-        _MODELO_WHISPER = WhisperModel(modelo_objetivo, device="cpu", compute_type="int8", cpu_threads=hilos)
-        _DISPOSITIVO_WHISPER = "cpu"
-        _NOMBRE_MODELO_WHISPER = modelo_objetivo
-        return _MODELO_WHISPER
-    except Exception as exc:
-        raise ErrorSTT(f"Error al inicializar faster-whisper ({modelo_objetivo}): {exc}") from exc
+            hilos = min(4, max(2, (os.cpu_count() or 4) // 2))
+            _MODELO_WHISPER = WhisperModel(modelo_objetivo, device="cpu", compute_type="int8", cpu_threads=hilos)
+            _DISPOSITIVO_WHISPER = "cpu"
+            _NOMBRE_MODELO_WHISPER = modelo_objetivo
+            return _MODELO_WHISPER
+        except Exception as exc:
+            raise ErrorSTT(f"Error al inicializar faster-whisper ({modelo_objetivo}): {exc}") from exc
 
 
 def precargar_modelo() -> str:

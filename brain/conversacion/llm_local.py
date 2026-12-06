@@ -759,7 +759,7 @@ class ClienteLLMLocal:
             cuerpo["tool_choice"] = "auto"
 
         if usar_stream:
-            partes = urlsplit(self._url)
+            partes = urlsplit(self.config.url)
             ruta = f"{partes.path.rstrip('/')}/chat/completions"
             datos_bytes = json.dumps(cuerpo, ensure_ascii=False).encode("utf-8")
             cabeceras = {
