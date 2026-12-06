@@ -1972,9 +1972,16 @@ class CerebroReglas(Brain):
             )
 
         # 5. Apps genéricas del sistema
+        _NO_SON_APPS = frozenset({
+            "tarea", "la tarea", "comando", "el comando", "script", "el script",
+            "codigo", "código", "prueba", "pruebas", "test", "tests", "accion", "acción",
+            "orden", "plan", "proceso", "esto", "eso", "lo anterior",
+        })
         m = re.match(r"(?:abre|abrir|lanza|lanzar|ejecuta|ejecutar)\s+(?:la\s+|el\s+)?(.+)", t)
         if m:
             objetivo = m.group(1).strip()
+            if objetivo in _NO_SON_APPS:
+                return Propuesta(accion="conversacion", parametros={"texto": texto}, confianza=0.4)
             if "calculadora" in objetivo:
                 app = "calculadora"
             elif "bloc" in objetivo or "notas" in objetivo or "notepad" in objetivo:
