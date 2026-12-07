@@ -186,9 +186,10 @@ def es_razonamiento_maximo() -> bool:
     with _bloqueo:
         visible = (_perfil_visible or "").strip().lower()
         en_juego = _en_juego
+        iniciado = _iniciado
     if visible in {"razonamiento máximo", "razonamiento maximo"}:
         return True
-    if en_juego:
+    if en_juego or iniciado:
         return False
     # Si el perfil aún no se sincronizó en memoria, leer el override local de disco
     try:
@@ -199,7 +200,9 @@ def es_razonamiento_maximo() -> bool:
         if ruta.is_file():
             data = tomllib.loads(ruta.read_text(encoding="utf-8")).get("llm_local", {})
             perfil_cfg = str(data.get("perfil") or "").strip().lower()
-            if perfil_cfg in {"razonamiento máximo", "razonamiento maximo"}:
+            if perfil_cfg in {"razonamiento máximo", "razonamiento maximo"} and bool(
+                data.get("thinking_habilitado")
+            ):
                 return True
             if bool(data.get("thinking_habilitado")) and int(data.get("reasoning_budget") or 0) >= 2048:
                 return True

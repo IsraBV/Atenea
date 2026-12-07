@@ -101,13 +101,13 @@ _COLA_ELIPTICA = re.compile(
     r"\b(?:agregala|agrega esa|ponla|pon esa|metela|mete esa)\s+(?:a|en)\s+la\s+cola\b"
 )
 _CANCION_SPOTIFY = re.compile(
-    r"\b(?:pon|poner|reproduce|reproducir|toca|tocar)\s+(?:la\s+cancion\s+(?:de\s+)?)(.+?)\s*$"
+    r"\b(?:pon(?:me|le)?|poner|reproduce(?:me)?|reproducir|toca(?:me)?|tocar)\s+(?:la\s+cancion\s+(?:de\s+)?)(.+?)\s*$"
 )
 _CANCION_CON_ARTISTA = re.compile(
-    r"\b(?:pon|poner|reproduce|reproducir|toca|tocar)\s+(.+?)\s+de\s+(.+?)(?:\s+en\s+spotify)?\s*$"
+    r"\b(?:pon(?:me|le)?|poner|reproduce(?:me)?|reproducir|toca(?:me)?|tocar)\s+(.+?)\s+de\s+(.+?)(?:\s+en\s+spotify)?\s*$"
 )
 _EN_SPOTIFY = re.compile(
-    r"\b(?:pon|poner|reproduce|reproducir|toca|tocar)\s+(.+?)\s+en\s+spotify\s*$"
+    r"\b(?:pon(?:me|le)?|poner|reproduce(?:me)?|reproducir|toca(?:me)?|tocar)\s+(.+?)\s+en\s+spotify(?:\s+(.+))?\s*$"
 )
 _APP_PROP = re.compile(
     r"\b(?:agrega|agregar|anade|anadir)\s+(.+?)\s+"
