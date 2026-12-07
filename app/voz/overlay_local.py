@@ -644,8 +644,8 @@ class OverlayLocal:
         self._cur_h = 48
         self._vol_debounce_timer: threading.Timer | None = None
         self._tema_dock: str = self._cargar_tema_dock()
-        self._transparente_dock: bool = self._cargar_transparente_dock()
-        self._dock_target_alpha = 0.82 if self._transparente_dock else 1.0
+        self._transparencia_dock: int = self._cargar_transparencia_dock()
+        self._dock_target_alpha = 1.0
         self._qt_dock: Any = None
         self._esfera_flotante: Any = None
         self._version_pos_orbe: int = 0
@@ -781,7 +781,7 @@ class OverlayLocal:
             return
         try:
             dock.attributes("-topmost", bool(self._cfg("overlay_siempre_visible", True)))
-            self._dock_target_alpha = 0.82 if getattr(self, "_transparente_dock", False) else 1.0
+            self._dock_target_alpha = 1.0
             if self._qt_dock is not None:
                 vol = int(self._cfg("tts_volumen", getattr(self, "_volumen_voz", 100)))
                 self._volumen_voz = vol
@@ -945,28 +945,30 @@ class OverlayLocal:
         except Exception:
             pass
 
-    def _cargar_transparente_dock(self) -> bool:
+    def _cargar_transparencia_dock(self) -> int:
         try:
             ruta = Path(os.environ.get("LOCALAPPDATA", "")) / "Atenea" / "dock_transparente.txt"
             if ruta.is_file():
-                return ruta.read_text(encoding="utf-8").strip().lower() in {"1", "true", "si", "on"}
+                raw = ruta.read_text(encoding="utf-8").strip().lower()
+                if raw in {"true", "si", "on"}:
+                    return 45
+                if raw in {"false", "no", "off", ""}:
+                    return 0
+                val = int(raw)
+                if val == 1:
+                    return 45
+                return max(0, min(100, val))
         except Exception:
             pass
-        return False
+        return 0
 
-    def _fijar_transparente_dock(self, activo: bool) -> None:
-        val = bool(activo)
-        self._transparente_dock = val
-        self._dock_target_alpha = 0.82 if val else 1.0
-        if self._dock is not None and self._dock_visible:
-            try:
-                self._dock.attributes("-alpha", self._dock_target_alpha)
-            except Exception:
-                pass
+    def _fijar_transparencia_dock(self, nivel: int) -> None:
+        val = max(0, min(100, int(nivel)))
+        self._transparencia_dock = val
         try:
             ruta = Path(os.environ.get("LOCALAPPDATA", "")) / "Atenea" / "dock_transparente.txt"
             ruta.parent.mkdir(parents=True, exist_ok=True)
-            ruta.write_text("1" if val else "0", encoding="utf-8")
+            ruta.write_text(str(val), encoding="utf-8")
         except Exception:
             pass
 
@@ -2724,7 +2726,7 @@ class OverlayLocal:
             volumen_inicial=self._volumen_voz,
             velocidad_inicial=int(self._cfg("tts_velocidad", 0) or 0),
             tema_inicial=self._tema_dock,
-            transparente_inicial=self._transparente_dock,
+            transparencia_inicial=self._transparencia_dock,
             sensibilidad_inicial=int(self._cfg("overlay_sensibilidad", 5) or 5),
             auto_ocultar_inicial=bool(self._cfg("overlay_dock_auto_ocultar", True)),
             texto_perfil=self._texto_perfil(),
@@ -2740,7 +2742,7 @@ class OverlayLocal:
             al_cambiar_tema=self._guardar_tema_dock,
             al_toggle_ajustes=self._toggle_ajustes_panel,
             al_toggle_overlay_cfg=self._toggle_overlay_cfg_panel,
-            al_cambiar_transparente=self._fijar_transparente_dock,
+            al_cambiar_transparencia=self._fijar_transparencia_dock,
             al_cambiar_sensibilidad=self._fijar_sensibilidad_borde,
             al_cambiar_auto_ocultar=self._fijar_auto_ocultar_dock,
             al_accion_obs=self._ejecutar_accion_obs,

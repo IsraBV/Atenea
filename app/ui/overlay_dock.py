@@ -533,7 +533,7 @@ class DockOverlayQt(QWidget):
         volumen_inicial: int = 100,
         velocidad_inicial: int = 0,
         tema_inicial: str = "negro",
-        transparente_inicial: bool = False,
+        transparencia_inicial: int = 0,
         sensibilidad_inicial: int = 5,
         auto_ocultar_inicial: bool = True,
         texto_perfil: str = "Trabajo",
@@ -549,7 +549,7 @@ class DockOverlayQt(QWidget):
         al_cambiar_tema: Callable[[str], None] | None = None,
         al_toggle_ajustes: Callable[[], None] | None = None,
         al_toggle_overlay_cfg: Callable[[], None] | None = None,
-        al_cambiar_transparente: Callable[[bool], None] | None = None,
+        al_cambiar_transparencia: Callable[[int], None] | None = None,
         al_cambiar_sensibilidad: Callable[[int], None] | None = None,
         al_cambiar_auto_ocultar: Callable[[bool], None] | None = None,
         al_accion_obs: Callable[[str, str], None],
@@ -579,7 +579,7 @@ class DockOverlayQt(QWidget):
         self._al_cambiar_tema = al_cambiar_tema
         self._al_toggle_ajustes = al_toggle_ajustes
         self._al_toggle_overlay_cfg = al_toggle_overlay_cfg
-        self._al_cambiar_transparente = al_cambiar_transparente
+        self._al_cambiar_transparencia = al_cambiar_transparencia
         self._al_cambiar_sensibilidad = al_cambiar_sensibilidad
         self._al_cambiar_auto_ocultar = al_cambiar_auto_ocultar
         self._al_accion_obs = al_accion_obs
@@ -601,7 +601,7 @@ class DockOverlayQt(QWidget):
         self._canal_discord_activo: bool = False
         self._compacto = False
         self._tema_dock: str = "morado" if str(tema_inicial).lower() == "morado" else "negro"
-        self._transparente: bool = bool(transparente_inicial)
+        self._transparencia: int = max(0, min(100, int(transparencia_inicial)))
         self._sensibilidad_borde: int = max(2, min(16, int(sensibilidad_inicial)))
         self._auto_ocultar: bool = bool(auto_ocultar_inicial)
         self._velocidad_voz: int = max(-5, min(5, int(velocidad_inicial)))
@@ -986,23 +986,31 @@ class DockOverlayQt(QWidget):
         ov_ico.setPixmap(svg_pixmap("sliders", "#FFFFFF", 13))
         ov_tit = QLabel("Configuración del Overlay")
         ov_tit.setStyleSheet("color: #FFFFFF; font-size: 11.5px; font-weight: 600;")
+        self.btn_auto_ocultar = QPushButton()
+        self.btn_auto_ocultar.setStyleSheet("padding: 3px 9px; font-size: 10.5px; border-radius: 9px;")
+        self.btn_auto_ocultar.clicked.connect(self._al_toggle_auto_ocultar_click)
         ov_hdr.addWidget(ov_ico)
         ov_hdr.addWidget(ov_tit)
         ov_hdr.addStretch(1)
+        ov_hdr.addWidget(self.btn_auto_ocultar)
         pov_lay.addLayout(ov_hdr)
 
-        ov_row1 = QHBoxLayout()
-        ov_row1.setSpacing(6)
-        self.btn_transparente = QPushButton()
-        self.btn_transparente.setStyleSheet("padding: 5px 10px; font-size: 11px; border-radius: 10px;")
-        self.btn_transparente.clicked.connect(self._al_toggle_transparente_click)
-
-        self.btn_auto_ocultar = QPushButton()
-        self.btn_auto_ocultar.setStyleSheet("padding: 5px 10px; font-size: 11px; border-radius: 10px;")
-        self.btn_auto_ocultar.clicked.connect(self._al_toggle_auto_ocultar_click)
-        ov_row1.addWidget(self.btn_transparente, 1)
-        ov_row1.addWidget(self.btn_auto_ocultar, 1)
-        pov_lay.addLayout(ov_row1)
+        # Barra deslizable de transparencia en vivo (0% = 100% sólido -> 100% = más transparente)
+        tr_row = QHBoxLayout()
+        tr_row.setSpacing(8)
+        lbl_tr = QLabel("Transparencia:")
+        lbl_tr.setStyleSheet("color: rgba(255,255,255,0.80); font-size: 11px;")
+        self.slider_transparencia = _BarraSliderBloom(self._transparencia, self)
+        self.slider_transparencia.setToolTip("0% = 100% sólido · Arrastra a la derecha para hacerlo más transparente")
+        self.slider_transparencia.valor_cambiado.connect(self._al_slider_transparencia)
+        self._lbl_transparencia = QLabel(f"{self._transparencia}%")
+        self._lbl_transparencia.setFixedWidth(34)
+        self._lbl_transparencia.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self._lbl_transparencia.setStyleSheet("color: #FFFFFF; font-size: 11px; font-weight: 600;")
+        tr_row.addWidget(lbl_tr)
+        tr_row.addWidget(self.slider_transparencia, 1)
+        tr_row.addWidget(self._lbl_transparencia)
+        pov_lay.addLayout(tr_row)
 
         ov_row2 = QHBoxLayout()
         ov_row2.setSpacing(6)
@@ -1072,16 +1080,20 @@ class DockOverlayQt(QWidget):
                 self._al_toggle_expandir()
             self.mostrar_subpanel(False, False, ajustes=False, overlay_cfg=abrir)
 
-    def _al_toggle_transparente_click(self) -> None:
-        self._transparente = not self._transparente
-        self._refrescar_controles_overlay_cfg()
+    def _al_slider_transparencia(self, nivel: int) -> None:
+        self._transparencia = max(0, min(100, int(nivel)))
+        if hasattr(self, "_lbl_transparencia"):
+            self._lbl_transparencia.setText(f"{self._transparencia}%")
         self.update()
-        if self._al_cambiar_transparente is not None:
-            self._al_cambiar_transparente(self._transparente)
+        if self._al_cambiar_transparencia is not None:
+            self._al_cambiar_transparencia(self._transparencia)
 
-    def set_transparente(self, activo: bool) -> None:
-        self._transparente = bool(activo)
-        self._refrescar_controles_overlay_cfg()
+    def set_transparencia(self, nivel: int) -> None:
+        self._transparencia = max(0, min(100, int(nivel)))
+        if hasattr(self, "slider_transparencia"):
+            self.slider_transparencia.set_valor(self._transparencia)
+        if hasattr(self, "_lbl_transparencia"):
+            self._lbl_transparencia.setText(f"{self._transparencia}%")
         self.update()
 
     def _al_toggle_auto_ocultar_click(self) -> None:
@@ -1097,28 +1109,17 @@ class DockOverlayQt(QWidget):
             self._al_cambiar_sensibilidad(self._sensibilidad_borde)
 
     def _refrescar_controles_overlay_cfg(self) -> None:
-        if not hasattr(self, "btn_transparente"):
+        if not hasattr(self, "btn_auto_ocultar"):
             return
-        if self._transparente:
-            self.btn_transparente.setText("Transparente: ON")
-            self.btn_transparente.setStyleSheet(
-                "background-color: rgba(246, 246, 248, 0.94); color: #0B0B0E; border: 1px solid #FFFFFF; padding: 5px 10px; font-size: 11px; font-weight: 600; border-radius: 10px;"
-            )
-        else:
-            self.btn_transparente.setText("Transparente: OFF")
-            self.btn_transparente.setStyleSheet(
-                "background-color: rgba(255, 255, 255, 0.07); color: rgba(255,255,255,0.88); border: 1px solid rgba(255,255,255,0.12); padding: 5px 10px; font-size: 11px; font-weight: 500; border-radius: 10px;"
-            )
-
         if self._auto_ocultar:
             self.btn_auto_ocultar.setText("Auto-ocultar: ON")
             self.btn_auto_ocultar.setStyleSheet(
-                "background-color: rgba(255, 255, 255, 0.07); color: rgba(255,255,255,0.88); border: 1px solid rgba(255,255,255,0.12); padding: 5px 10px; font-size: 11px; font-weight: 500; border-radius: 10px;"
+                "background-color: rgba(255, 255, 255, 0.07); color: rgba(255,255,255,0.88); border: 1px solid rgba(255,255,255,0.12); padding: 3px 9px; font-size: 10.5px; font-weight: 500; border-radius: 9px;"
             )
         else:
             self.btn_auto_ocultar.setText("Dock fijado")
             self.btn_auto_ocultar.setStyleSheet(
-                "background-color: rgba(246, 246, 248, 0.94); color: #0B0B0E; border: 1px solid #FFFFFF; padding: 5px 10px; font-size: 11px; font-weight: 600; border-radius: 10px;"
+                "background-color: rgba(246, 246, 248, 0.94); color: #0B0B0E; border: 1px solid #FFFFFF; padding: 3px 9px; font-size: 10.5px; font-weight: 600; border-radius: 9px;"
             )
 
         for val, btn in getattr(self, "_btns_sens", {}).items():
@@ -1197,6 +1198,8 @@ class DockOverlayQt(QWidget):
         for tile in (self.tile_mic, self.tile_vision, self.tile_obs, self.tile_discord):
             tile.set_tema(self._tema_dock)
         self.slider_vol.set_tema(self._tema_dock)
+        if hasattr(self, "slider_transparencia"):
+            self.slider_transparencia.set_tema(self._tema_dock)
         if hasattr(self, "btn_tema_rapido"):
             self.btn_tema_rapido.setText("Tema: Morado" if es_morado else "Tema: Negro")
         self.update()
@@ -1246,10 +1249,12 @@ class DockOverlayQt(QWidget):
         path.cubicTo(w - fl, 3.0, w - 10.0, 0.0, w, 0.0)
         path.closeSubpath()
 
+        # 0% = 255 (100% sólido) -> 100% = 75 (muy transparente, texto e íconos siguen nítidos)
+        alpha_fondo = int(round(255 - (self._transparencia / 100.0) * 180))
         if self._tema_dock == "morado":
-            fill_col = QColor(17, 11, 32, 168 if self._transparente else 255)
+            fill_col = QColor(17, 11, 32, alpha_fondo)
         else:
-            fill_col = QColor(10, 10, 13, 162 if self._transparente else 255)
+            fill_col = QColor(10, 10, 13, alpha_fondo)
         p.fillPath(path, fill_col)
 
         # Borde reflectante continuo estilo Bloom (sutil en negro, luminoso en morado)
