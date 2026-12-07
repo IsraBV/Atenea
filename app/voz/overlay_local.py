@@ -261,7 +261,7 @@ def _geometria_dock(
     if oculto:
         y = arriba - alto - 4 if posicion == "top-center" else arriba + sh + 4
     elif posicion == "top-center":
-        y = arriba + 8
+        y = arriba
     else:
         y = arriba + max(0, sh - alto - 16)
     return x, y, ancho, alto

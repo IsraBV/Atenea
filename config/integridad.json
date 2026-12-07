@@ -28,7 +28,7 @@
     "app/voz/__init__.py": "a1c6c000dc64afa49af88f7c71191962a1279deb105557cd392645e017a8c692",
     "app/voz/discord_voz.py": "f33c6e3f81c5d9d1ed38196d6205e2bdd284a28696e1a1f238cc5294f6c46904",
     "app/voz/ocr_local.py": "88d960dc9371bf2313caa1df4ebd2db0aa50dce7bbdcdd2b803c626a9fa571ad",
-    "app/voz/overlay_local.py": "ba2175d8ea4d8cbbb278db6d6f0dceb61db05eb9405fa768f902b614ff3d409f",
+    "app/voz/overlay_local.py": "118d96d791c4659cf0e59bd0b434341f7b7b42fed39aa9158140d8bfb0d2bb8c",
     "app/voz/stt_local.py": "88f488d5036af2f03394274264077145812c4f8cc80e4cd0dad0544a7689e772",
     "app/voz/tts_local.py": "2571c49b442ee524bbe96dcb1b7e96fb2151385ab26c987001beab47631ee3a4",
     "app/voz/vision_local.py": "818a2e59e4011d546683c27a208dda9b03f9452aa42c3df7922961772c903552",
@@ -137,7 +137,7 @@
     "skills/screen_capture.py": "d9f5031ac1a28b3c3dfc8d0b7e283775b76071f23f94514235c540518549f54e",
     "skills/seguridad.py": "b5f87a689ae6b091384ecc0925768a06be2cfcac978f04a328bea4a0d9c6f997",
     "skills/spotify.py": "efe18042f8313158a6dbd1d4e6b676b8735e0e065d0f0e8b47e80c37327b0bdc",
-    "skills/stream_chat.py": "df943e0f70c4e8df654e507f4bce1207640882102b4183ddac9fb78ac9d03ae0",
+    "skills/stream_chat.py": "2402583dc0620b4a086b850521303f40b4080ab54d43edeb866ecf435506eed5",
     "skills/stream_mode.py": "61c76807ab24f086958b4407a5d2fa01cb6074256c1bff9e8bb8730325dd1ed2",
     "skills/system_info.py": "725dc60ebff09d1fc7b53341345108ac883dc64b1efba054ab94d7b1e876558d",
     "skills/terminal.py": "66b0515d25cecb394c5b7637b2690aca26a2aa16266d8f111b9cc390715d7367",
@@ -202,7 +202,7 @@
     "tests/test_modo_juego.py": "19323742ab9afb46e67f87ba708d37ebc7fe621590f2285ec7dc1bcf869c1a22",
     "tests/test_multimedia.py": "00f86451f427199255cd9d9fbe5b007511524d534d3d6b37e7fb42e0cbd8a637",
     "tests/test_normalizacion_expresiones_voz.py": "50b30ce617ef6717d65a06b2f3f41a7e390637a9df25bef75e4d34229c7e419d",
-    "tests/test_obs_vision_chat.py": "2be9aa36d8b62f9afbe39cd830410834b28fdf95c2c602b01ab54dc2cc5015bc",
+    "tests/test_obs_vision_chat.py": "11f69f4666b7a677fa075a3388312e07188d94c595ab401b36731ca2b1f9f838",
     "tests/test_orbe_control.py": "d203de979b4fddbcd0c58ee4dbdb9ff4669f9179a2f1382b4d8d8e48fef18050",
     "tests/test_orbe_emocional_y_whisper_turbo.py": "b03f67d9c647b9815dd0911fe9c7d9de00ef1b2dd4890aa0ba115bf6c02f228e",
     "tests/test_overlay_hilo_ui.py": "08fb140155222dfba1e2b0bc43194e97a9ec3edbf65b947dc2831e7c211a9831",
@@ -254,6 +254,6 @@
     "tools/piloto_massive.py": "9442ccbec296740f8d689588241b61fa5bf38740829a755fa63fd502b70d8025",
     "tools/redactar_con_llm.py": "dcd40fefb0e262abd922c0ba96e88e3536e5f1b46e9fc24145d8c23924e39902"
   },
-  "generado": "2026-12-07T05:44:47.304148+00:00",
+  "generado": "2026-12-07T06:10:44.455374+00:00",
   "version": 1
 }
