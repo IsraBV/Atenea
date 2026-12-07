@@ -1675,6 +1675,28 @@ class CerebroReglas(Brain):
                 confianza=0.99,
             )
 
+        # --- llamadas entrantes por voz (DeskLink: WhatsApp, Telegram, teléfono) ---
+        if re.search(
+            r"\b(?:contesta(?:r)?|responde(?:r)?|acepta(?:r)?|toma(?:r)?)\s+(?:la\s+)?(?:llamada|videollamada|el\s+whatsapp|el\s+telegram|el\s+telefono|el\s+celular)\b"
+            r"|^(?:(?:atenea|oye|porfa|por\s+favor)[\s,!.:-]*)*(?:contesta|contestar|responde\s+la\s+llamada)[\s.!?¡¿]*$",
+            t,
+        ):
+            return Propuesta(
+                accion="dispositivos_control",
+                parametros={"accion": "contestar_llamada"},
+                confianza=0.98,
+            )
+        if re.search(
+            r"\b(?:cuelga|colgar|rechaza(?:r)?|finaliza(?:r)?)\s+(?:la\s+)?(?:llamada|videollamada|el\s+whatsapp|el\s+telegram|el\s+telefono|el\s+celular)\b"
+            r"|^(?:(?:atenea|oye|porfa|por\s+favor)[\s,!.:-]*)*(?:cuelga|colgar|rechaza\s+la\s+llamada)[\s.!?¡¿]*$",
+            t,
+        ):
+            return Propuesta(
+                accion="dispositivos_control",
+                parametros={"accion": "colgar_llamada"},
+                confianza=0.98,
+            )
+
         # --- modo stream / stream mode (N1) ---
         if not re.search(r"\b(?:juego|game)\b", t):
             if re.search(

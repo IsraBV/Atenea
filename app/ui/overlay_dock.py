@@ -552,6 +552,7 @@ class DockOverlayQt(QWidget):
         al_cambiar_transparencia: Callable[[int], None] | None = None,
         al_cambiar_sensibilidad: Callable[[int], None] | None = None,
         al_cambiar_auto_ocultar: Callable[[bool], None] | None = None,
+        al_accion_llamada: Callable[[str], None] | None = None,
         al_accion_obs: Callable[[str, str], None],
         al_actualizar_obs: Callable[[], None],
         al_comentar_partida: Callable[[], None],
@@ -582,6 +583,8 @@ class DockOverlayQt(QWidget):
         self._al_cambiar_transparencia = al_cambiar_transparencia
         self._al_cambiar_sensibilidad = al_cambiar_sensibilidad
         self._al_cambiar_auto_ocultar = al_cambiar_auto_ocultar
+        self._al_accion_llamada = al_accion_llamada
+        self._llamada_activa_ui: dict[str, Any] | None = None
         self._al_accion_obs = al_accion_obs
         self._al_actualizar_obs = al_actualizar_obs
         self._al_comentar_partida = al_comentar_partida
@@ -724,6 +727,35 @@ class DockOverlayQt(QWidget):
         top_strip.addWidget(self.btn_expandir)
 
         raiz.addLayout(top_strip)
+
+        # ---- Barra dinámica de llamada entrante (solo aparece cuando alguien marca) ----
+        self.panel_llamada = QFrame()
+        self.panel_llamada.setObjectName("DockCallBanner")
+        self.panel_llamada.setStyleSheet(
+            "QFrame#DockCallBanner { background-color: rgba(16, 185, 129, 0.16); border: 1px solid rgba(53, 208, 127, 0.55); border-radius: 14px; }"
+        )
+        self.panel_llamada.setVisible(False)
+        cl_lay = QHBoxLayout(self.panel_llamada)
+        cl_lay.setContentsMargins(10, 5, 8, 5)
+        cl_lay.setSpacing(8)
+        self._lbl_call_banner = QLabel("📞 Llamada entrante")
+        self._lbl_call_banner.setStyleSheet("color: #ECFDF5; font-size: 11.5px; font-weight: 700; border: none; background: transparent;")
+        btn_call_ok = QPushButton("Contestar")
+        btn_call_ok.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_call_ok.setStyleSheet(
+            "background-color: #10B981; color: #052E16; border: none; border-radius: 10px; padding: 4px 10px; font-size: 11px; font-weight: 700;"
+        )
+        btn_call_ok.clicked.connect(lambda: self._al_click_llamada("contestar"))
+        btn_call_no = QPushButton("Colgar")
+        btn_call_no.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_call_no.setStyleSheet(
+            "background-color: #EF4444; color: #FFFFFF; border: none; border-radius: 10px; padding: 4px 10px; font-size: 11px; font-weight: 700;"
+        )
+        btn_call_no.clicked.connect(lambda: self._al_click_llamada("colgar"))
+        cl_lay.addWidget(self._lbl_call_banner, 1)
+        cl_lay.addWidget(btn_call_ok)
+        cl_lay.addWidget(btn_call_no)
+        raiz.addWidget(self.panel_llamada)
 
         # ---- Cuerpo del Centro de Control Bloom (visible al expandir) ----
         self.panel_control = QWidget()
@@ -1061,6 +1093,25 @@ class DockOverlayQt(QWidget):
     def _al_toggle_modo_juego_click(self) -> None:
         if self._al_toggle_modo_juego is not None:
             self._al_toggle_modo_juego()
+
+    def _al_click_llamada(self, accion: str) -> None:
+        self.set_llamada_entrante(None)
+        if self._al_accion_llamada is not None:
+            self._al_accion_llamada(accion)
+
+    def set_llamada_entrante(self, llamada: dict[str, Any] | None) -> None:
+        """Muestra u oculta el banner dinámico de llamada entrante en el overlay."""
+        self._llamada_activa_ui = llamada if isinstance(llamada, dict) else None
+        visible = self._llamada_activa_ui is not None
+        if visible:
+            tit = str(self._llamada_activa_ui.get("titulo") or "Llamada entrante")
+            dev = str(self._llamada_activa_ui.get("dispositivo") or "").strip()
+            etq = f"📞 {tit}" + (f" · {dev}" if dev else "")
+            self._lbl_call_banner.setText(etq)
+        if self.panel_llamada.isVisible() != visible:
+            self.panel_llamada.setVisible(visible)
+            self.updateGeometry()
+            self.update()
 
     def _al_toggle_ajustes_click(self) -> None:
         if self._al_toggle_ajustes is not None:

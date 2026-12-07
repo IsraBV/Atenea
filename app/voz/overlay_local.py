@@ -633,6 +633,8 @@ class OverlayLocal:
         self._vision_expandido = False
         self._ajustes_expandido = False
         self._overlay_cfg_expandido = False
+        self._llamada_entrante: dict[str, Any] | None = None
+        self._ultimo_poll_llamada = 0.0
         self._base_height = 48
         self._expanded_height = 226
         self._obs_height = 336
@@ -1132,18 +1134,66 @@ class OverlayLocal:
             self._animar_hacia(True)
 
     def _tamano_dock_objetivo(self, sw: int, pos: str) -> tuple[int, int]:
+        extra_call = 46 if self._llamada_entrante is not None else 0
         compacto = self._qt_dock is not None and not self._dock_expandido
         if compacto:
-            return max(260, min(370, sw - 24)), self._base_height
+            return max(260, min(420 if extra_call else 370, sw - 24)), self._base_height + extra_call
         if self._vision_expandido:
-            return max(380, min(540, sw - 24)), self._vision_height
+            return max(380, min(540, sw - 24)), self._vision_height + extra_call
         if self._obs_expandido:
-            return max(380, min(520, sw - 24)), self._obs_height
+            return max(380, min(520, sw - 24)), self._obs_height + extra_call
         if self._ajustes_expandido:
-            return max(360, min(472, sw - 24)), self._ajustes_height
+            return max(360, min(472, sw - 24)), self._ajustes_height + extra_call
         if self._overlay_cfg_expandido:
-            return max(360, min(472, sw - 24)), self._overlay_cfg_height
-        return max(360, min(472, sw - 24)), self._expanded_height
+            return max(360, min(472, sw - 24)), self._overlay_cfg_height + extra_call
+        return max(360, min(472, sw - 24)), self._expanded_height + extra_call
+
+    def _accion_llamada_desde_dock(self, accion: str) -> None:
+        self._llamada_entrante = None
+        if self._qt_dock is not None:
+            self._qt_dock.set_llamada_entrante(None)
+
+        def _bg() -> None:
+            token = self._token or self._cfg("auth_token", "") or _leer_token()
+            if token:
+                _api_post(self._base, "/dispositivos/llamada", token, {"accion": accion}, timeout=5.0)
+
+        threading.Thread(target=_bg, daemon=True, name="atenea-dock-llamada").start()
+
+    def _sondear_llamada_desklink(self) -> None:
+        ahora = time.time()
+        if ahora - getattr(self, "_ultimo_poll_llamada", 0.0) < 2.5:
+            return
+        self._ultimo_poll_llamada = ahora
+
+        def _bg() -> None:
+            token = self._token or self._cfg("auth_token", "") or _leer_token()
+            if not token:
+                return
+            est = _api_get(self._base, "/dispositivos/estado", token, timeout=1.5)
+            if not isinstance(est, dict):
+                return
+            llamada = est.get("llamada_activa") if isinstance(est.get("llamada_activa"), dict) else None
+            anterior = self._llamada_entrante
+            if (llamada or {}).get("id") == (anterior or {}).get("id"):
+                return
+            self._llamada_entrante = llamada
+
+            def _aplicar() -> None:
+                if self._qt_dock is not None:
+                    self._qt_dock.set_llamada_entrante(llamada)
+                if llamada is not None:
+                    self._ultimo_tiempo_dentro = time.time()
+                    self._mostrar_dock()
+                    self._animar_hacia(True)
+
+            if self._root is not None:
+                try:
+                    self._root.after(0, _aplicar)
+                except Exception:
+                    pass
+
+        threading.Thread(target=_bg, daemon=True, name="atenea-poll-llamada").start()
 
     def _iniciar_adaptacion_ocr(self) -> None:
         """Ajusta arriba/abajo solo en el monitor que el usuario compartió explícitamente."""
@@ -2780,6 +2830,7 @@ class OverlayLocal:
             al_cambiar_transparencia=self._fijar_transparencia_dock,
             al_cambiar_sensibilidad=self._fijar_sensibilidad_borde,
             al_cambiar_auto_ocultar=self._fijar_auto_ocultar_dock,
+            al_accion_llamada=self._accion_llamada_desde_dock,
             al_accion_obs=self._ejecutar_accion_obs,
             al_actualizar_obs=self._actualizar_escenas_obs,
             al_comentar_partida=self._comentar_partida_directo,
@@ -3288,10 +3339,11 @@ class OverlayLocal:
                     or (ahora - getattr(self, "_inicio_en_borde", ahora)) >= 0.22
                 )
 
-                # En modo normal, el dock SOLO se asoma si el cursor pasa por el borde
-                # (o si el usuario activó PTT explícitamente). Nunca se abre solo en reposo.
+                # En modo normal, el dock SOLO se asoma si el cursor pasa por el borde,
+                # si el usuario activó PTT explícitamente, o si entra una llamada real.
+                self._sondear_llamada_desklink()
                 ptt_activo = bool(self._grabando_voz or getattr(self, "_procesando_voz", False))
-                debe_mostrar = activar_por_borde or inside_dock or ptt_activo
+                debe_mostrar = activar_por_borde or inside_dock or ptt_activo or (self._llamada_entrante is not None)
 
                 if (
                     self._target_visible

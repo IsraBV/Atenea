@@ -317,16 +317,16 @@ class ApiLocal:
 
     # --- Atenea DeskLink (Dispositivos) ---------------------------------------
     def dispositivos_estado(self) -> dict[str, Any]:
-        return self._pedir("GET", "/dispositivos/estado")
+        return self.peticion("GET", "/dispositivos/estado")
 
     def dispositivos_iniciar(self) -> dict[str, Any]:
-        return self._pedir("POST", "/dispositivos/iniciar", {})
+        return self.peticion("POST", "/dispositivos/iniciar", {})
 
     def dispositivos_detener(self) -> dict[str, Any]:
-        return self._pedir("POST", "/dispositivos/detener", {})
+        return self.peticion("POST", "/dispositivos/detener", {})
 
     def dispositivos_nuevo_pin(self) -> dict[str, Any]:
-        return self._pedir("POST", "/dispositivos/pin", {})
+        return self.peticion("POST", "/dispositivos/pin", {})
 
     def dispositivos_permisos(
         self,
@@ -339,16 +339,16 @@ class ApiLocal:
             datos["permitir_control_remoto"] = bool(permitir_control_remoto)
         if sync_portapapeles is not None:
             datos["sync_portapapeles"] = bool(sync_portapapeles)
-        return self._pedir("POST", "/dispositivos/permisos", datos)
+        return self.peticion("POST", "/dispositivos/permisos", datos)
 
     def dispositivos_compartir_archivo(self, ruta: str) -> dict[str, Any]:
-        return self._pedir("POST", "/dispositivos/compartir", {"ruta": ruta})
+        return self.peticion("POST", "/dispositivos/compartir", {"ruta": ruta})
 
     def dispositivos_enviar_portapapeles(self, texto: str) -> dict[str, Any]:
-        return self._pedir("POST", "/dispositivos/portapapeles", {"texto": texto})
+        return self.peticion("POST", "/dispositivos/portapapeles", {"texto": texto})
 
     def dispositivos_llamada(self, accion: str) -> dict[str, Any]:
-        return self._pedir("POST", "/dispositivos/llamada", {"accion": accion})
+        return self.peticion("POST", "/dispositivos/llamada", {"accion": accion})
 
 
 def _lista(datos: dict[str, Any], clave: str) -> list[dict[str, Any]]:
