@@ -34,16 +34,24 @@ PERFILES_VISIBLES: dict[str, str] = {
     "Razonamiento Máximo": TRABAJO,
 }
 
-# Medidos en este equipo con el GGUF oficial y reasoning off:
-#   trabajo: 37.4 t/s, prefill 466 t/s, ~4.7 GB VRAM de Atenea
-#   juego:   30.2 t/s, prefill 168 t/s, ~2.6 GB VRAM de Atenea (techo de 4 GB)
+# Medidos en este equipo con Qwen4-35B-A3B Q4_K_M y reasoning off:
+#   trabajo: ~54 t/s, prefill ~320 t/s, ~9.1 GB VRAM totales (incluye escritorio)
+#   juego:   ~30 t/s, prefill ~230 t/s, VRAM acotada (techo de 4 GB de Atenea)
 # El total de la tarjeta incluye ~2.0 GB de otras apps ya abiertas.
 _OVERRIDES: dict[str, dict[str, Any]] = {
-    TRABAJO: {"moe_cache_mib": 2048, "batch_size": 1024, "ubatch_size": 512},
+    TRABAJO: {
+        "moe_cache_mib": 2048,
+        "batch_size": 2048,
+        "ubatch_size": 2048,
+        "ctx_size": 16384,
+        "mmproj_offload": True,
+    },
     JUEGO: {
         "moe_cache_mib": 0,
         "batch_size": 512,
         "ubatch_size": 128,
+        "ctx_size": 8192,
+        "mmproj_offload": False,
         "thinking_habilitado": False,
         "reasoning_budget": 0,
     },

@@ -99,25 +99,28 @@ CEREBRO_CAMPOS: tuple[tuple[str, str, Any], ...] = (
 
 PERFILES_CEREBRO: dict[str, dict[str, Any]] = {
     "RAM 64GB + Juegos": {
-        "temperatura": 0.70, "top_p": 0.80, "presence_penalty": 1.50,
+        "temperatura": 0.70, "top_p": 0.80, "top_k": 40, "presence_penalty": 0.0,
         "cpu_moe": True, "n_cpu_moe": 0, "ngl": 99, "ctx_size": 8192, "batch_size": 512,
         "ubatch_size": 128, "cache_type_k": "q8_0", "cache_type_v": "q8_0",
         "flash_attn": True, "thinking_habilitado": False, "reasoning_budget": 0,
-        "max_tokens": 3500, "kv_offload": True, "moe_cache_mib": 0, "threads_batch": 8,
+        "max_tokens": 3500, "kv_offload": True, "mmproj_offload": False,
+        "moe_cache_mib": 0, "threads_batch": 8,
     },
     "Ultra Mínima VRAM": {
-        "temperatura": 0.70, "top_p": 0.80, "presence_penalty": 1.50,
+        "temperatura": 0.70, "top_p": 0.80, "top_k": 40, "presence_penalty": 0.0,
         "cpu_moe": True, "n_cpu_moe": 0, "ngl": 99, "ctx_size": 8192, "batch_size": 512,
         "ubatch_size": 128, "cache_type_k": "q4_0", "cache_type_v": "q4_0",
         "flash_attn": True, "thinking_habilitado": False, "reasoning_budget": 0,
-        "max_tokens": 3500, "kv_offload": False, "moe_cache_mib": 0, "threads_batch": 8,
+        "max_tokens": 3500, "kv_offload": False, "mmproj_offload": False,
+        "moe_cache_mib": 0, "threads_batch": 8,
     },
     "Razonamiento Máximo": {
-        "temperatura": 0.60, "top_p": 0.95, "presence_penalty": 0.50,
-        "cpu_moe": False, "n_cpu_moe": 34, "ngl": 99, "ctx_size": 32768, "batch_size": 1024,
-        "ubatch_size": 256, "cache_type_k": "q8_0", "cache_type_v": "q8_0",
+        "temperatura": 0.60, "top_p": 0.95, "top_k": 40, "presence_penalty": 0.0,
+        "cpu_moe": True, "n_cpu_moe": 0, "ngl": 99, "ctx_size": 16384, "batch_size": 2048,
+        "ubatch_size": 2048, "cache_type_k": "q8_0", "cache_type_v": "q8_0",
         "flash_attn": True, "thinking_habilitado": True, "reasoning_budget": 4096,
-        "max_tokens": 6000, "kv_offload": True, "moe_cache_mib": 1024, "threads_batch": 8,
+        "max_tokens": 6000, "kv_offload": True, "mmproj_offload": True,
+        "moe_cache_mib": 2048, "threads_batch": 8,
     },
 }
 
@@ -868,7 +871,7 @@ class PanelConfiguracion(QWidget):
         cp_lay = QVBoxLayout(card_p)
         cp_lay.setContentsMargins(20, 16, 20, 16)
         cp_lay.setSpacing(10)
-        cp_lay.addWidget(etiqueta_seccion("Qwen 3.6 35B · Perfiles rápidos", "El archivo GGUF oficial se mantiene fijo."))
+        cp_lay.addWidget(etiqueta_seccion("Qwen4 35B · Perfiles rápidos", "El archivo GGUF oficial se mantiene fijo."))
         fila_p = QHBoxLayout()
         for nombre, valores in PERFILES_CEREBRO.items():
             b = QPushButton(nombre)
