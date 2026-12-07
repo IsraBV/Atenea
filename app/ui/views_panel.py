@@ -415,9 +415,15 @@ class VistaOBS(QWidget):
         canales_p = chat_data.get("canales", {}) if isinstance(chat_data, dict) else {}
 
         colores_plat = {"twitch": "#9146FF", "kick": "#53FC18", "tiktok": "#FE2C55", "panel": ACCENT_BRIGHT}
-        for clave, badge in (("twitch", self.badge_twitch), ("kick", self.badge_kick), ("tiktok", self.badge_tiktok)):
+        for clave, badge, campo in (
+            ("twitch", self.badge_twitch, self.canal_chat),
+            ("kick", self.badge_kick, self.canal_kick),
+            ("tiktok", self.badge_tiktok, self.canal_tiktok),
+        ):
             est_c = str(estados_p.get(clave) or "desconectado")
             can_c = str(canales_p.get(clave) or "")
+            if can_c and not campo.text().strip() and not campo.hasFocus():
+                campo.setText(can_c)
             on = est_c in ("conectado", "conectando")
             badge.set_estado(
                 f"{can_c or clave.capitalize()} · {est_c}" if can_c else clave.capitalize(),

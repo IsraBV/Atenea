@@ -22,7 +22,7 @@
     "app/ui/overlay_dock.py": "5884767e42ab459d0ea04c81115562efe05e25996f943c68d16ec83d722d9d9a",
     "app/ui/react_bits_qt.py": "5e9062f08c822896742b44221148628ab39c17b883e78e35737167f8022906a2",
     "app/ui/theme.py": "364ce45dce713506ab9b55eab3fe8a84a824fc6718d51f4c7e5bf842273ff7f5",
-    "app/ui/views_panel.py": "ad57205f27b3c9a3e7e96f1124010ab5ee1d0e72db6af213cf40f62272d89a6f",
+    "app/ui/views_panel.py": "46309b894597d69afd6d9bc2ba761d1067a95c902051c2f6836287d6dd2e46ce",
     "app/ui/visor_3d.py": "a01c54d5f2c4f0839f443a0a1c8a0b982c54b0509277bba98b82b5e361fde2a3",
     "app/ui/widgets.py": "c3e667e30a3eec64a9734f3048306804baa0d08f2e78b0bb5ee0a193af14321b",
     "app/voz/__init__.py": "a1c6c000dc64afa49af88f7c71191962a1279deb105557cd392645e017a8c692",
@@ -137,7 +137,7 @@
     "skills/screen_capture.py": "d9f5031ac1a28b3c3dfc8d0b7e283775b76071f23f94514235c540518549f54e",
     "skills/seguridad.py": "b5f87a689ae6b091384ecc0925768a06be2cfcac978f04a328bea4a0d9c6f997",
     "skills/spotify.py": "efe18042f8313158a6dbd1d4e6b676b8735e0e065d0f0e8b47e80c37327b0bdc",
-    "skills/stream_chat.py": "308e78108cf0dea6e03c39cd887f1658dfb0aa2008a72a525a79e8628ea795ca",
+    "skills/stream_chat.py": "cb93da9f07c6a8e672b2e2f254c5bf73d40fdc6b21b5d61535b903731475f366",
     "skills/stream_mode.py": "61c76807ab24f086958b4407a5d2fa01cb6074256c1bff9e8bb8730325dd1ed2",
     "skills/system_info.py": "725dc60ebff09d1fc7b53341345108ac883dc64b1efba054ab94d7b1e876558d",
     "skills/terminal.py": "66b0515d25cecb394c5b7637b2690aca26a2aa16266d8f111b9cc390715d7367",
@@ -254,6 +254,6 @@
     "tools/piloto_massive.py": "9442ccbec296740f8d689588241b61fa5bf38740829a755fa63fd502b70d8025",
     "tools/redactar_con_llm.py": "dcd40fefb0e262abd922c0ba96e88e3536e5f1b46e9fc24145d8c23924e39902"
   },
-  "generado": "2026-12-07T05:42:06.443353+00:00",
+  "generado": "2026-12-07T05:44:25.879771+00:00",
   "version": 1
 }

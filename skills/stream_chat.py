@@ -19,9 +19,11 @@ import re
 import threading
 import time
 import urllib.request
+from pathlib import Path
 from typing import Any
 
 _LOGGER = logging.getLogger("atenea.skills.stream_chat")
+_ARCHIVO_CANALES = Path(__file__).resolve().parent.parent / "config" / "stream_chat.json"
 
 _COLORES_PLATAFORMA: dict[str, str] = {
     "twitch": "#9146FF",
@@ -45,6 +47,34 @@ _EVENTOS: dict[str, threading.Event] = {
 
 # Compatibilidad con código previo que importa _CANAL_ACTUAL
 _CANAL_ACTUAL: str = ""
+
+
+def _cargar_canales_guardados() -> None:
+    global _CANAL_ACTUAL
+    try:
+        if _ARCHIVO_CANALES.exists():
+            data = json.loads(_ARCHIVO_CANALES.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                for p in ("twitch", "kick", "tiktok"):
+                    val = str(data.get(p) or "").strip().lstrip("#@")
+                    _CANALES[p] = val
+                _CANAL_ACTUAL = _CANALES["twitch"]
+    except Exception:
+        pass
+
+
+def _guardar_canales() -> None:
+    try:
+        _ARCHIVO_CANALES.parent.mkdir(parents=True, exist_ok=True)
+        _ARCHIVO_CANALES.write_text(
+            json.dumps(_CANALES, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+    except Exception:
+        pass
+
+
+_cargar_canales_guardados()
 
 
 def _limpiar_buffer() -> None:
@@ -309,6 +339,7 @@ def _conectar_plataforma(plat: str, usuario: str) -> bool:
     _CANALES[plat] = limpio
     if plat == "twitch":
         _CANAL_ACTUAL = limpio
+    _guardar_canales()
 
     if not limpio:
         _ESTADOS[plat] = "desconectado"
