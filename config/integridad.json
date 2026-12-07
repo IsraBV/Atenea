@@ -2,7 +2,7 @@
   "algoritmo": "sha256",
   "archivos": {
     "api/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "api/local_server.py": "ac887802d56bf4a12a1a3e7cca88bb1e906848deae46087035964ee5882adc9b",
+    "api/local_server.py": "4e61e25827ab8d90736cb61fd8b1f0cf3e79691bdfe0a42596d94dd0c1d4519b",
     "app/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "app/desktop_app.py": "7e878c6654317df1a151ca3ab956f63586f14e7edeb145ce885b546d1bb4d1ec",
     "app/interfaz/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -22,7 +22,7 @@
     "app/ui/overlay_dock.py": "d4ffa7407ab689e0f1a5ac24d0f08172f0d893c871be58c0583189b7d893a217",
     "app/ui/react_bits_qt.py": "5e9062f08c822896742b44221148628ab39c17b883e78e35737167f8022906a2",
     "app/ui/theme.py": "364ce45dce713506ab9b55eab3fe8a84a824fc6718d51f4c7e5bf842273ff7f5",
-    "app/ui/views_panel.py": "48e876ece6e82e25719417e6157b0daabd7825d6ca44f2c92a9553e8f853a137",
+    "app/ui/views_panel.py": "40209a3ac2f3bbd30c181f2c96f0adf7318b82c75a17d2e94d1afa3236610310",
     "app/ui/visor_3d.py": "a01c54d5f2c4f0839f443a0a1c8a0b982c54b0509277bba98b82b5e361fde2a3",
     "app/ui/widgets.py": "c3e667e30a3eec64a9734f3048306804baa0d08f2e78b0bb5ee0a193af14321b",
     "app/voz/__init__.py": "a1c6c000dc64afa49af88f7c71191962a1279deb105557cd392645e017a8c692",
@@ -137,7 +137,7 @@
     "skills/screen_capture.py": "d9f5031ac1a28b3c3dfc8d0b7e283775b76071f23f94514235c540518549f54e",
     "skills/seguridad.py": "b5f87a689ae6b091384ecc0925768a06be2cfcac978f04a328bea4a0d9c6f997",
     "skills/spotify.py": "efe18042f8313158a6dbd1d4e6b676b8735e0e065d0f0e8b47e80c37327b0bdc",
-    "skills/stream_chat.py": "fffe64b43abff2e885d297d32be4f63feec03177d7f84ad16a5da64aa29379bb",
+    "skills/stream_chat.py": "e565edb08d7a0792314d65ca39e1f8a5c8ce84b060c8a6322b9f35d0ca123aea",
     "skills/stream_mode.py": "fa0f11e9aca233b59640c62d3dd3c1b9658caa39c3a9c72b16e4464efa389a82",
     "skills/system_info.py": "725dc60ebff09d1fc7b53341345108ac883dc64b1efba054ab94d7b1e876558d",
     "skills/terminal.py": "66b0515d25cecb394c5b7637b2690aca26a2aa16266d8f111b9cc390715d7367",
@@ -254,6 +254,6 @@
     "tools/piloto_massive.py": "9442ccbec296740f8d689588241b61fa5bf38740829a755fa63fd502b70d8025",
     "tools/redactar_con_llm.py": "dcd40fefb0e262abd922c0ba96e88e3536e5f1b46e9fc24145d8c23924e39902"
   },
-  "generado": "2026-12-07T06:58:45.547208+00:00",
+  "generado": "2026-12-07T07:05:04.529452+00:00",
   "version": 1
 }

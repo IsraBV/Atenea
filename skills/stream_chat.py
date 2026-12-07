@@ -139,6 +139,23 @@ def estado_chat_multiplataforma() -> dict[str, Any]:
 
 
 # ------------------------------------------------------------------ Twitch IRC WS
+def _twitch_esta_en_vivo(canal: str) -> bool:
+    """Consulta si un canal de Twitch está realmente transmitiendo en vivo."""
+    slug = canal.strip().lower().lstrip("#@")
+    if not slug:
+        return False
+    try:
+        req = urllib.request.Request(
+            f"https://decapi.me/twitch/uptime/{slug}",
+            headers={"User-Agent": "Atenea/1.0"},
+        )
+        with urllib.request.urlopen(req, timeout=5.0) as resp:
+            txt = resp.read().decode("utf-8", errors="replace").strip().lower()
+        return bool(txt) and ("offline" not in txt) and ("error" not in txt) and ("not found" not in txt)
+    except Exception:
+        return False
+
+
 def _escuchar_twitch_ws(canal: str, detener: threading.Event) -> None:
     from websockets.sync.client import connect
 
@@ -146,7 +163,8 @@ def _escuchar_twitch_ws(canal: str, detener: threading.Event) -> None:
     nick = f"justinfan{random.randint(10000, 99999)}"
     uri = "wss://irc-ws.chat.twitch.tv:443"
 
-    _ESTADOS["twitch"] = "conectando"
+    _ESTADOS["twitch"] = "en vivo" if _twitch_esta_en_vivo(canal_limpio) else "offline"
+    ultimo_check = time.monotonic()
     reintentos = 0
     while not detener.is_set() and reintentos < 5:
         try:
@@ -154,10 +172,12 @@ def _escuchar_twitch_ws(canal: str, detener: threading.Event) -> None:
                 ws.send("CAP REQ :twitch.tv/tags twitch.tv/commands\r\n")
                 ws.send(f"NICK {nick}\r\n")
                 ws.send(f"JOIN #{canal_limpio}\r\n")
-                _ESTADOS["twitch"] = "conectado"
                 reintentos = 0
 
                 while not detener.is_set():
+                    if time.monotonic() - ultimo_check >= 30.0:
+                        ultimo_check = time.monotonic()
+                        _ESTADOS["twitch"] = "en vivo" if _twitch_esta_en_vivo(canal_limpio) else "offline"
                     try:
                         raw = ws.recv(timeout=1.0)
                     except TimeoutError:
@@ -177,11 +197,11 @@ def _escuchar_twitch_ws(canal: str, detener: threading.Event) -> None:
                             registrar_mensaje_chat(m.group(1), m.group(2), plataforma="twitch")
         except Exception as exc:
             _LOGGER.debug("Desconexión Twitch (%s): %s", canal_limpio, exc)
-            _ESTADOS["twitch"] = "reconectando"
+            _ESTADOS["twitch"] = "offline"
             reintentos += 1
             time.sleep(2.5)
     if not detener.is_set():
-        _ESTADOS["twitch"] = "desconectado"
+        _ESTADOS["twitch"] = "offline"
 
 
 # ------------------------------------------------------------------ Kick realtime (Centrifugo)
@@ -249,6 +269,28 @@ def _obtener_ids_kick(canal: str) -> tuple[int | None, int | None]:
             except Exception:
                 continue
     return (None, None)
+
+
+def _kick_esta_en_vivo(canal: str) -> bool:
+    """Devuelve True solo si el canal de Kick está transmitiendo en vivo en este momento."""
+    slug_raw = canal.strip().lower().lstrip("@#")
+    candidatos = [slug_raw]
+    slug_guion = slug_raw.replace("_", "-")
+    if slug_guion != slug_raw:
+        candidatos.append(slug_guion)
+    for slug in candidatos:
+        try:
+            req = urllib.request.Request(
+                f"https://kick.com/api/v2/channels/{slug}",
+                headers={"User-Agent": _KICK_UA, "Accept": "application/json"},
+            )
+            with urllib.request.urlopen(req, timeout=6.0) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            ls = data.get("livestream")
+            return isinstance(ls, dict) and bool(ls.get("is_live", True))
+        except Exception:
+            continue
+    return False
 
 
 def _obtener_chatroom_kick(canal: str) -> int | None:
@@ -381,13 +423,17 @@ def _escuchar_kick_ws(canal: str, detener: threading.Event) -> None:
                     "subscribe": {"channel": f"chatrooms.{chatroom_id}.v2", "flag": 1},
                     "id": 2,
                 }))
-                _ESTADOS["kick"] = "conectado"
+                _ESTADOS["kick"] = "en vivo" if _kick_esta_en_vivo(slug) else "offline"
+                ultimo_check = time.monotonic()
                 reintentos = 0
 
                 # 3) Bucle de mensajes. El token vive ~45 min: reconectamos antes.
                 while not detener.is_set():
                     if time.time() - inicio > 2400.0:
                         break
+                    if time.monotonic() - ultimo_check >= 30.0:
+                        ultimo_check = time.monotonic()
+                        _ESTADOS["kick"] = "en vivo" if _kick_esta_en_vivo(slug) else "offline"
                     try:
                         raw = ws.recv(timeout=1.0)
                     except TimeoutError:
@@ -484,7 +530,7 @@ def _escuchar_tiktok(usuario: str, detener: threading.Event) -> None:
                 await _dormir_corto(5.0)
                 continue
 
-            _ESTADOS["tiktok"] = "conectado"
+            _ESTADOS["tiktok"] = "en vivo"
             reintentos = 0
             try:
                 while not detener.is_set() and not tarea.done():
@@ -605,12 +651,11 @@ def desconectar_multiplataforma() -> dict[str, Any]:
 
 
 def chat_activo() -> bool:
-    """Devuelve True si al menos una plataforma del chat multiplataforma está conectada/conectando."""
+    """Devuelve True si hay algún hilo de escucha activo o alguna plataforma en vivo."""
     with _LOCK:
-        return any(
-            st in ("conectado", "conectando")
-            for st in _ESTADOS.values()
-        )
+        if any(st == "en vivo" for st in _ESTADOS.values()):
+            return True
+        return any(h is not None and h.is_alive() for h in _HILOS.values())
 
 
 def leer_chat_stream(parametros: Any, permisos: Any) -> str:

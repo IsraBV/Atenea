@@ -326,24 +326,6 @@ class VistaOBS(QWidget):
         fila_dock.addWidget(btn_copiar_chat)
         fila_dock.addWidget(btn_abrir_chat)
         c_lay.addLayout(fila_dock)
-
-        self.lista_chat = QListWidget()
-        self.lista_chat.setFixedHeight(190)
-        self.lista_chat.setStyleSheet(
-            f"QListWidget {{ background-color: {BG_ELEVATED}; border: 1px solid {BORDER_SUBTLE}; border-radius: 10px; padding: 6px; }}"
-        )
-        c_lay.addWidget(self.lista_chat)
-
-        fila_msg = QHBoxLayout()
-        self.mensaje_chat = QLineEdit()
-        self.mensaje_chat.setPlaceholderText("Enviar mensaje de prueba al chat unificado…")
-        self.mensaje_chat.returnPressed.connect(self._enviar_chat_obs)
-        btn_env = QPushButton("Enviar")
-        btn_env.setIcon(svg_icon("send", TEXT_PRIMARY, 14))
-        btn_env.clicked.connect(self._enviar_chat_obs)
-        fila_msg.addWidget(self.mensaje_chat, 1)
-        fila_msg.addWidget(btn_env)
-        c_lay.addLayout(fila_msg)
         lay.addWidget(card_chat)
         lay.addStretch(1)
 
@@ -420,29 +402,29 @@ class VistaOBS(QWidget):
             ("kick", self.badge_kick, self.canal_kick),
             ("tiktok", self.badge_tiktok, self.canal_tiktok),
         ):
-            est_c = str(estados_p.get(clave) or "desconectado")
-            can_c = str(canales_p.get(clave) or "")
+            est_c = str(estados_p.get(clave) or "desconectado").strip().lower()
+            can_c = str(canales_p.get(clave) or "").strip()
             if can_c and not campo.text().strip() and not campo.hasFocus():
                 campo.setText(can_c)
-            on = est_c in ("conectado", "conectando")
-            badge.set_estado(
-                f"{can_c or clave.capitalize()} · {est_c}" if can_c else clave.capitalize(),
-                colores_plat[clave] if on else TEXT_MUTED,
-            )
 
-        self.lista_chat.clear()
-        for m in mensajes[-35:]:
-            if isinstance(m, dict):
-                plat = str(m.get("plataforma") or "panel").upper()
-                u = str(m.get("usuario") or "Espectador")
-                t = str(m.get("texto") or "")
-                col = colores_plat.get(plat.lower(), TEXT_PRIMARY)
+            nombre = can_c or clave.capitalize()
+            if est_c == "en vivo":
+                texto = f"{nombre} · En vivo"
+                color = colores_plat[clave]
+            elif est_c == "sin_chatroom":
+                texto = f"{nombre} · canal no encontrado"
+                color = DANGER
+            elif est_c.startswith("falta"):
+                texto = f"{nombre} · {est_c}"
+                color = DANGER
+            elif not can_c:
+                texto = clave.capitalize()
+                color = TEXT_MUTED
             else:
-                plat, u, t, col = "CHAT", "Espectador", str(m), TEXT_PRIMARY
-            it = QListWidgetItem(f"[{plat}] {u}: {t[:180]}")
-            it.setForeground(QColor(col))
-            self.lista_chat.addItem(it)
-        self.lista_chat.scrollToBottom()
+                texto = f"{nombre} · Offline"
+                color = TEXT_MUTED
+
+            badge.set_estado(texto, color)
 
     def _accion_obs(self, accion: str, datos: dict[str, Any] | None = None) -> None:
         def tarea() -> None:

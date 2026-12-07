@@ -5749,7 +5749,7 @@ def crear_app(
       ["twitch", "kick", "tiktok"].forEach(p => {
         const el = document.getElementById("p-" + p);
         if (!el) return;
-        const on = est[p] === "conectado" || (can[p] && est[p] === "conectando");
+        const on = est[p] === "en vivo";
         el.classList.toggle("on", !!on);
         el.innerHTML = "<i></i>" + (can[p] ? esc(can[p]) : p.charAt(0).toUpperCase() + p.slice(1));
       });
