@@ -1418,7 +1418,7 @@ def reproducir_pcm_en_vivo(
     factor_preaplicado: float = 1.0,
     bloqueante: bool = True,
 ) -> bool:
-    """Reproduce audio PCM en bloques de 25 ms aplicando el volumen de Atenea EN VIVO sin clics."""
+    """Reproduce audio PCM con callback PortAudio aplicando el volumen de Atenea EN VIVO sin clics."""
     global _playback_gen
     import numpy as np
     import sounddevice as sd
@@ -1429,7 +1429,8 @@ def reproducir_pcm_en_vivo(
     elif arr.ndim > 2:
         arr = arr.reshape(-1, 1)
     canales = int(arr.shape[1]) if arr.size else 1
-    if arr.shape[0] == 0:
+    total = int(arr.shape[0])
+    if total == 0:
         return True
 
     with _playback_lock:
@@ -1437,38 +1438,68 @@ def reproducir_pcm_en_vivo(
         mi_gen = _playback_gen
 
     base = max(0.05, float(factor_preaplicado or 1.0))
-    block = max(256, int(sr * 0.025))  # 25 ms por bloque -> respuesta instantánea al slider
+
+    def _reproducir_en_dispositivo(dev_objetivo: Any) -> bool:
+        pos = [0]
+        gain_prev = [min(4.0, obtener_factor_volumen_vivo() / base)]
+        terminado = threading.Event()
+
+        def _cb(outdata: Any, frames: int, _time_info: Any, _status: Any) -> None:
+            if _playback_gen != mi_gen or (evento_detener is not None and evento_detener.is_set()):
+                outdata.fill(0)
+                terminado.set()
+                raise sd.CallbackStop()
+            inicio = pos[0]
+            restantes = total - inicio
+            if restantes <= 0:
+                outdata.fill(0)
+                terminado.set()
+                raise sd.CallbackStop()
+            n = min(frames, restantes)
+            trozo = arr[inicio : inicio + n]
+            gain_obj = min(4.0, obtener_factor_volumen_vivo() / base)
+            gp = gain_prev[0]
+            if abs(gain_obj - gp) > 0.002:
+                rampa = np.linspace(gp, gain_obj, n, dtype=np.float32)[:, None]
+                procesado = np.clip(trozo * rampa, -1.0, 1.0)
+            elif abs(gain_obj - 1.0) > 0.002:
+                procesado = np.clip(trozo * gain_obj, -1.0, 1.0)
+            else:
+                procesado = trozo
+            gain_prev[0] = gain_obj
+            outdata[:n] = procesado
+            if n < frames:
+                outdata[n:].fill(0)
+                pos[0] = total
+                terminado.set()
+                raise sd.CallbackStop()
+            pos[0] = inicio + n
+
+        with sd.OutputStream(
+            samplerate=int(sr),
+            channels=canales,
+            dtype="float32",
+            device=dev_objetivo,
+            callback=_cb,
+        ):
+            while not terminado.is_set():
+                if _playback_gen != mi_gen or (evento_detener is not None and evento_detener.is_set()):
+                    break
+                terminado.wait(timeout=0.05)
+        return True
 
     def _correr() -> bool:
+        candidatos = [device, None] if device is not None else [None]
+        for dev in candidatos:
+            try:
+                if _reproducir_en_dispositivo(dev):
+                    return True
+            except Exception:
+                continue
+        # Respaldo final con sd.play para nunca quedarse sin sonido
         try:
-            gain_prev = min(2.0, obtener_factor_volumen_vivo() / base)
-            with sd.OutputStream(
-                samplerate=int(sr),
-                channels=canales,
-                dtype="float32",
-                device=device,
-                blocksize=block,
-            ) as stream:
-                total = arr.shape[0]
-                pos = 0
-                while pos < total:
-                    if _playback_gen != mi_gen:
-                        return True
-                    if evento_detener is not None and evento_detener.is_set():
-                        return True
-                    fin = min(total, pos + block)
-                    trozo = arr[pos:fin]
-                    gain_obj = min(2.0, obtener_factor_volumen_vivo() / base)
-                    if abs(gain_obj - gain_prev) > 0.002:
-                        rampa = np.linspace(gain_prev, gain_obj, fin - pos, dtype=np.float32)[:, None]
-                        out = np.clip(trozo * rampa, -1.0, 1.0)
-                    elif abs(gain_obj - 1.0) > 0.002:
-                        out = np.clip(trozo * gain_obj, -1.0, 1.0)
-                    else:
-                        out = trozo
-                    gain_prev = gain_obj
-                    stream.write(out)
-                    pos = fin
+            gain = min(4.0, obtener_factor_volumen_vivo() / base)
+            sd.play(np.clip(arr * gain, -1.0, 1.0), int(sr), device=None)
             return True
         except Exception:
             return False
