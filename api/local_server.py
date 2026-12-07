@@ -5544,20 +5544,41 @@ def crear_app(
             raise HTTPException(status_code=502, detail=f"Error al controlar grabación en OBS: {exc}")
 
     @app.get("/obs/chat/mensajes", dependencies=dependencia)
-    def obs_chat_mensajes(limite: int = 20) -> dict[str, Any]:
-        from skills.stream_chat import _CANAL_ACTUAL, obtener_mensajes_recientes
+    def obs_chat_mensajes(limite: int = 40) -> dict[str, Any]:
+        from skills.stream_chat import (
+            _CANAL_ACTUAL,
+            estado_chat_multiplataforma,
+            obtener_mensajes_recientes,
+        )
+        est = estado_chat_multiplataforma()
         return {
             "ok": True,
             "canal": _CANAL_ACTUAL,
+            "canales": est["canales"],
+            "estados": est["estados"],
             "mensajes": obtener_mensajes_recientes(limite=limite),
         }
 
     @app.post("/obs/chat/conectar", dependencies=dependencia)
     def obs_chat_conectar(peticion: dict[str, Any]) -> dict[str, Any]:
+        from skills.stream_chat import conectar_chat, conectar_multiplataforma
+
+        if any(k in peticion for k in ("twitch", "kick", "tiktok")):
+            tw = str(peticion.get("twitch") or "").strip()
+            kk = str(peticion.get("kick") or "").strip()
+            tt = str(peticion.get("tiktok") or "").strip()
+            est = conectar_multiplataforma(twitch=tw, kick=kk, tiktok=tt)
+            activas = [p.capitalize() for p, u in est["canales"].items() if u]
+            msg = (
+                f"Chat multiplataforma conectado: {', '.join(activas)}"
+                if activas
+                else "Canales de chat desconectados"
+            )
+            return {"ok": True, "mensaje": msg, **est}
+
         canal = str(peticion.get("canal", "")).strip()
         if not canal:
-            raise HTTPException(status_code=400, detail="Falta el canal de Twitch")
-        from skills.stream_chat import conectar_chat
+            raise HTTPException(status_code=400, detail="Falta el canal de Twitch, Kick o TikTok")
         ok = conectar_chat(canal)
         return {"ok": ok, "canal": canal, "mensaje": f"Conectando al chat de #{canal}" if ok else "No se pudo conectar"}
 
@@ -5565,11 +5586,184 @@ def crear_app(
     def obs_chat_agregar(peticion: dict[str, Any]) -> dict[str, Any]:
         usuario = str(peticion.get("usuario", "Espectador")).strip()
         texto = str(peticion.get("texto", "")).strip()
+        plataforma = str(peticion.get("plataforma", "panel")).strip().lower()
         if not texto:
             raise HTTPException(status_code=400, detail="Texto vacío")
         from skills.stream_chat import registrar_mensaje_chat
-        registrar_mensaje_chat(usuario, texto)
+        registrar_mensaje_chat(usuario, texto, plataforma=plataforma)
         return {"ok": True, "mensaje": "Mensaje registrado en el búfer de stream"}
+
+    @app.get("/overlay/chat/mensajes", include_in_schema=False)
+    def overlay_chat_mensajes(desde_id: int = 0, limite: int = 50) -> dict[str, Any]:
+        from skills.stream_chat import estado_chat_multiplataforma, obtener_mensajes_recientes
+
+        est = estado_chat_multiplataforma()
+        return {
+            "ok": True,
+            "canales": est["canales"],
+            "estados": est["estados"],
+            "mensajes": obtener_mensajes_recientes(limite=limite, desde_id=desde_id),
+        }
+
+    @app.get("/overlay/chat", response_class=HTMLResponse, include_in_schema=False)
+    def overlay_chat_html() -> HTMLResponse:
+        html_chat = """<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Atenea · Chat Multiplataforma OBS</title>
+<style>
+  :root {
+    --bg: #0B0C0E; --surface: #111216; --line: #23252A;
+    --ink: #F7F8F8; --muted: #8A8F98; --accent: #6E7BF2;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%; background: var(--bg); color: var(--ink);
+    font-family: "Segoe UI Variable Text", "Inter", system-ui, sans-serif;
+    overflow: hidden;
+  }
+  body.transparent { background: transparent; }
+  .shell { display: flex; flex-direction: column; height: 100%; }
+  .bar {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    padding: 10px 12px; background: rgba(17,18,22,0.92);
+    border-bottom: 1px solid var(--line);
+  }
+  body.transparent .bar { display: none; }
+  .brand { font-size: 12px; font-weight: 700; letter-spacing: -0.2px; color: var(--ink); margin-right: auto; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 5px; font-size: 11px;
+    padding: 2px 8px; border-radius: 999px; background: #17181C;
+    border: 1px solid var(--line); color: var(--muted);
+  }
+  .pill i { width: 7px; height: 7px; border-radius: 50%; background: #4B505C; display: inline-block; }
+  .pill.on { color: var(--ink); border-color: #343740; }
+  .pill.on.twitch i { background: #9146FF; box-shadow: 0 0 6px #9146FF; }
+  .pill.on.kick i { background: #53FC18; box-shadow: 0 0 6px #53FC18; }
+  .pill.on.tiktok i { background: #FE2C55; box-shadow: 0 0 6px #FE2C55; }
+  .feed {
+    flex: 1; overflow-y: auto; padding: 12px; display: flex;
+    flex-direction: column; gap: 8px;
+  }
+  .feed::-webkit-scrollbar { width: 5px; }
+  .feed::-webkit-scrollbar-thumb { background: #2A2D35; border-radius: 3px; }
+  .msg {
+    background: rgba(17, 18, 22, 0.88); border: 1px solid var(--line);
+    border-radius: 10px; padding: 8px 11px; line-height: 1.4;
+    font-size: 13px; animation: slideIn .2s cubic-bezier(.22,1,.36,1);
+    word-break: break-word;
+  }
+  @keyframes slideIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+  .tag {
+    display: inline-block; font-size: 10px; font-weight: 700; text-transform: uppercase;
+    padding: 1px 6px; border-radius: 5px; margin-right: 6px; vertical-align: 1px;
+  }
+  .tag.twitch { background: rgba(145,70,255,.18); color: #C084FC; border: 1px solid rgba(145,70,255,.4); }
+  .tag.kick   { background: rgba(83,252,24,.14);  color: #53FC18; border: 1px solid rgba(83,252,24,.38); }
+  .tag.tiktok { background: rgba(254,44,85,.16);  color: #FF6B8A; border: 1px solid rgba(254,44,85,.4); }
+  .tag.panel  { background: rgba(110,123,242,.18);color: #A5AEFF; border: 1px solid rgba(110,123,242,.4); }
+  .user { font-weight: 600; margin-right: 6px; color: #FFFFFF; }
+  .text { color: #D4D7DF; }
+  .empty { margin: auto; text-align: center; color: var(--muted); font-size: 12.5px; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <div class="bar">
+    <span class="brand">Atenea · Chat Unificado</span>
+    <span id="p-twitch" class="pill twitch"><i></i>Twitch</span>
+    <span id="p-kick" class="pill kick"><i></i>Kick</span>
+    <span id="p-tiktok" class="pill tiktok"><i></i>TikTok</span>
+  </div>
+  <div id="feed" class="feed"><div class="empty">Esperando mensajes de Twitch, Kick o TikTok…</div></div>
+</div>
+<script>
+  if (new URLSearchParams(location.search).get("transparent") === "1") {
+    document.body.classList.add("transparent");
+  }
+  let ultimoId = 0;
+  const feed = document.getElementById("feed");
+  function esc(s) {
+    return String(s || "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+  }
+  async function sondear() {
+    try {
+      const r = await fetch("/overlay/chat/mensajes?desde_id=" + ultimoId, { cache: "no-store" });
+      if (!r.ok) return;
+      const d = await r.json();
+      const est = d.estados || {};
+      const can = d.canales || {};
+      ["twitch", "kick", "tiktok"].forEach(p => {
+        const el = document.getElementById("p-" + p);
+        if (!el) return;
+        const on = est[p] === "conectado" || (can[p] && est[p] === "conectando");
+        el.classList.toggle("on", !!on);
+        el.innerHTML = "<i></i>" + (can[p] ? esc(can[p]) : p.charAt(0).toUpperCase() + p.slice(1));
+      });
+      const msgs = d.mensajes || [];
+      if (msgs.length) {
+        const empty = feed.querySelector(".empty");
+        if (empty) empty.remove();
+        for (const m of msgs) {
+          ultimoId = Math.max(ultimoId, m.id || 0);
+          const plat = (m.plataforma || "panel").toLowerCase();
+          const div = document.createElement("div");
+          div.className = "msg";
+          div.innerHTML = '<span class="tag ' + esc(plat) + '">' + esc(plat) + '</span>' +
+            '<span class="user">' + esc(m.usuario) + '</span>' +
+            '<span class="text">' + esc(m.texto) + '</span>';
+          feed.appendChild(div);
+        }
+        while (feed.children.length > 80) feed.removeChild(feed.firstChild);
+        feed.scrollTop = feed.scrollHeight;
+      }
+    } catch (_) {}
+  }
+  sondear();
+  setInterval(sondear, 900);
+</script>
+</body>
+</html>"""
+        return HTMLResponse(content=html_chat)
+
+    @app.get("/recordatorios", dependencies=dependencia)
+    def listar_recordatorios() -> dict[str, Any]:
+        from core.scheduler import obtener_planificador
+
+        plan = obtener_planificador()
+        return {"ok": True, "recordatorios": plan.listar(solo_activas=True)}
+
+    @app.post("/recordatorios", dependencies=dependencia)
+    def crear_recordatorio(p: dict[str, Any]) -> dict[str, Any]:
+        from core.scheduler import obtener_planificador
+
+        titulo = str(p.get("titulo") or "").strip()
+        instruccion = str(p.get("instruccion") or titulo).strip()
+        fecha_hora = str(p.get("fecha_hora") or "").strip()
+        hora_diaria = str(p.get("hora_diaria") or "").strip()
+        en_minutos = p.get("en_minutos")
+        try:
+            tarea = obtener_planificador().programar(
+                titulo=titulo,
+                instruccion=instruccion,
+                fecha_hora=fecha_hora,
+                hora_diaria=hora_diaria,
+                en_minutos=int(en_minutos) if en_minutos else None,
+            )
+            return {"ok": True, "recordatorio": tarea}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.delete("/recordatorios/{id_tarea}", dependencies=dependencia)
+    def eliminar_recordatorio(id_tarea: str) -> dict[str, Any]:
+        from core.scheduler import obtener_planificador
+
+        ok = obtener_planificador().cancelar(id_tarea)
+        if not ok:
+            raise HTTPException(status_code=404, detail="Recordatorio no encontrado")
+        return {"ok": True, "id": id_tarea}
 
     def _cliente_spotify() -> Any:
         config = cargar_config(base_config)

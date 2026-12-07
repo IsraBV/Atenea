@@ -284,10 +284,47 @@ class ApiLocal:
     def obs_chat_conectar(self, canal: str) -> dict[str, Any]:
         return self.peticion("POST", "/obs/chat/conectar", {"canal": canal}, timeout=30.0)
 
-    def obs_chat_mensaje(self, usuario: str, texto: str) -> dict[str, Any]:
+    def obs_chat_conectar_multiplataforma(
+        self, twitch: str = "", kick: str = "", tiktok: str = ""
+    ) -> dict[str, Any]:
         return self.peticion(
-            "POST", "/obs/chat/mensaje", {"usuario": usuario, "texto": texto}, timeout=15.0
+            "POST",
+            "/obs/chat/conectar",
+            {"twitch": twitch, "kick": kick, "tiktok": tiktok},
+            timeout=30.0,
         )
+
+    def obs_chat_mensaje(self, usuario: str, texto: str, plataforma: str = "panel") -> dict[str, Any]:
+        return self.peticion(
+            "POST",
+            "/obs/chat/mensaje",
+            {"usuario": usuario, "texto": texto, "plataforma": plataforma},
+            timeout=15.0,
+        )
+
+    def recordatorios_listar(self) -> dict[str, Any]:
+        return self.peticion("GET", "/recordatorios", timeout=15.0)
+
+    def recordatorios_crear(
+        self,
+        titulo: str,
+        fecha_hora: str = "",
+        instruccion: str = "",
+        en_minutos: int | None = None,
+        hora_diaria: str = "",
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "titulo": titulo,
+            "instruccion": instruccion or titulo,
+            "fecha_hora": fecha_hora,
+            "hora_diaria": hora_diaria,
+        }
+        if en_minutos:
+            payload["en_minutos"] = int(en_minutos)
+        return self.peticion("POST", "/recordatorios", payload, timeout=15.0)
+
+    def recordatorios_eliminar(self, id_tarea: str) -> dict[str, Any]:
+        return self.peticion("DELETE", f"/recordatorios/{id_tarea}", timeout=15.0)
 
     def capturar_pantalla(self) -> dict[str, Any]:
         return self.ejecutar("capturar_pantalla", {"motor": "pantalla"})

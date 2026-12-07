@@ -47,7 +47,15 @@ from app.ui.theme import (
     TEXT_PRIMARY,
     TEXT_SECONDARY,
 )
-from app.ui.widgets import PillBadge, PuenteHilos, ToggleSwitch, etiqueta_seccion
+from app.ui.react_bits_qt import AuroraHeroCanvas, VoicePillBadge
+from app.ui.widgets import (
+    AnimatedStackedWidget,
+    PillBadge,
+    PuenteHilos,
+    SpotlightCard,
+    ToggleSwitch,
+    etiqueta_seccion,
+)
 
 CEREBRO_CAMPOS: tuple[tuple[str, str, Any], ...] = (
     ("temperatura", "Temperatura", 0.70),
@@ -116,8 +124,7 @@ PERFILES_CEREBRO: dict[str, dict[str, Any]] = {
 _PESTANAS_META: tuple[tuple[str, str], ...] = (
     ("Permisos", "shield"),
     ("Apps", "ban"),
-    ("Spotify", "spotify"),
-    ("Gmail", "mail"),
+    ("Integraciones", "integraciones"),
     ("Voz y Audio", "mic"),
     ("Modo juego", "gamepad"),
     ("Cerebro", "brain"),
@@ -234,7 +241,7 @@ class PanelConfiguracion(QWidget):
         bar_lay.setContentsMargins(18, 10, 18, 10)
         bar_lay.setSpacing(6)
 
-        self.stack = QStackedWidget()
+        self.stack = AnimatedStackedWidget()
         self._pestanas: dict[str, QWidget] = {}
         self._tab_btns: dict[str, QPushButton] = {}
         for nombre, icono in _PESTANAS_META:
@@ -250,8 +257,7 @@ class PanelConfiguracion(QWidget):
 
         self._construir_permisos()
         self._construir_apps()
-        self._construir_spotify()
-        self._construir_gmail()
+        self._construir_integraciones()
         self._construir_voz()
         self._construir_juego()
         self._construir_cerebro()
@@ -261,10 +267,12 @@ class PanelConfiguracion(QWidget):
         self.recargar()
 
     def seleccionar_pestana(self, nombre: str) -> None:
+        if nombre in ("Spotify", "Gmail"):
+            nombre = "Integraciones"
         w = self._pestanas.get(nombre)
         if w is None:
             return
-        self.stack.setCurrentWidget(w)
+        self.stack.setCurrentWidgetAnimated(w)
         for k, b in self._tab_btns.items():
             b.setProperty("active", k == nombre)
             b.style().unpolish(b)
@@ -414,21 +422,36 @@ class PanelConfiguracion(QWidget):
             return
         self._guardar("apps", {"app": app, "quitar": True, "confirmar": True})
 
-    # ------------------------------------------------------------------ Spotify
-    def _construir_spotify(self) -> None:
+    # ------------------------------------------------------------ Integraciones (Spotify + Gmail)
+    def _construir_integraciones(self) -> None:
         scroll, lay = _scroll_tab()
-        self._pestanas["Spotify"] = scroll
+        self._pestanas["Integraciones"] = scroll
         self.stack.addWidget(scroll)
 
-        card = QFrame()
-        card.setObjectName("Card")
-        c_lay = QVBoxLayout(card)
+        hero = AuroraHeroCanvas()
+        hero.setMinimumHeight(84)
+        h_lay = QVBoxLayout(hero)
+        h_lay.setContentsMargins(20, 14, 20, 14)
+        h_lay.setSpacing(3)
+        h_tit = QLabel("Integraciones conectadas")
+        h_tit.setStyleSheet(
+            f"color: {TEXT_PRIMARY}; font-size: 16px; font-weight: 700; letter-spacing: -0.3px; background: transparent;"
+        )
+        h_sub = QLabel("Spotify y Gmail unificados en un solo lugar con autorización OAuth 100% local.")
+        h_sub.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12.5px; background: transparent;")
+        h_lay.addWidget(h_tit)
+        h_lay.addWidget(h_sub)
+        lay.addWidget(hero)
+
+        # ---- Tarjeta Spotify ----
+        card_sp = SpotlightCard("#1DB954", radius=12)
+        c_lay = QVBoxLayout(card_sp)
         c_lay.setContentsMargins(20, 18, 20, 18)
         c_lay.setSpacing(12)
 
         top = QHBoxLayout()
-        top.addWidget(etiqueta_seccion("Spotify Web API (OAuth PKCE)", "Autorización local en tu equipo."))
-        self.badge_spotify = PillBadge("Desconectado", DANGER)
+        top.addWidget(etiqueta_seccion("Spotify Web API (OAuth PKCE)", "Control de música, playlists y cola local."))
+        self.badge_spotify = VoicePillBadge("Desconectado", DANGER)
         top.addWidget(self.badge_spotify)
         c_lay.addLayout(top)
 
@@ -446,10 +469,10 @@ class PanelConfiguracion(QWidget):
         c_lay.addLayout(btns)
 
         lbl_pl = QLabel("Playlists disponibles")
-        lbl_pl.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 13px; font-weight: 600;")
+        lbl_pl.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12.5px; font-weight: 600;")
         c_lay.addWidget(lbl_pl)
         self.lista_playlists = QListWidget()
-        self.lista_playlists.setFixedHeight(180)
+        self.lista_playlists.setFixedHeight(150)
         self.lista_playlists.setStyleSheet(
             f"QListWidget {{ background-color: {BG_ELEVATED}; border: 1px solid {BORDER_SUBTLE}; border-radius: 10px; }}"
         )
@@ -458,7 +481,47 @@ class PanelConfiguracion(QWidget):
         btn_put.setIcon(svg_icon("play", CYAN, 14))
         btn_put.clicked.connect(self._poner_playlist)
         c_lay.addWidget(btn_put, 0, Qt.AlignmentFlag.AlignLeft)
-        lay.addWidget(card)
+        lay.addWidget(card_sp)
+
+        # ---- Tarjeta Gmail ----
+        card_gm = SpotlightCard("#EA4335", radius=12)
+        g_lay = QVBoxLayout(card_gm)
+        g_lay.setContentsMargins(20, 18, 20, 18)
+        g_lay.setSpacing(12)
+
+        top_g = QHBoxLayout()
+        top_g.addWidget(
+            etiqueta_seccion(
+                "Gmail (OAuth)",
+                "Lectura y envío local; cada envío requiere confirmación explícita.",
+            )
+        )
+        self.badge_gmail = VoicePillBadge("Sin configurar", DANGER)
+        top_g.addWidget(self.badge_gmail)
+        g_lay.addLayout(top_g)
+
+        lbl_gm = QLabel(
+            "Configura tu OAuth Client ID en %LOCALAPPDATA%\\Atenea\\gmail.env. "
+            "Atenea nunca solicita tu contraseña ni guarda credenciales dentro del proyecto."
+        )
+        lbl_gm.setWordWrap(True)
+        lbl_gm.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; background: transparent;")
+        g_lay.addWidget(lbl_gm)
+
+        btns_g = QHBoxLayout()
+        btn_con_g = QPushButton("Conectar Gmail")
+        btn_con_g.setProperty("variant", "primary")
+        btn_con_g.setIcon(svg_icon("mail", "#FFFFFF", 15))
+        btn_con_g.clicked.connect(self._conectar_gmail)
+        btn_des_g = QPushButton("Desvincular cuenta")
+        btn_des_g.setProperty("variant", "danger")
+        btn_des_g.clicked.connect(self._desvincular_gmail)
+        btns_g.addWidget(btn_con_g)
+        btns_g.addWidget(btn_des_g)
+        btns_g.addStretch(1)
+        g_lay.addLayout(btns_g)
+
+        lay.addWidget(card_gm)
         lay.addStretch(1)
 
     def _conectar_spotify(self) -> None:
@@ -491,51 +554,7 @@ class PanelConfiguracion(QWidget):
 
         self._en_hilo(tarea, "atenea-spotify-des")
 
-    # --------------------------------------------------------------------- Gmail
-    def _construir_gmail(self) -> None:
-        scroll, lay = _scroll_tab()
-        self._pestanas["Gmail"] = scroll
-        self.stack.addWidget(scroll)
-
-        card = QFrame()
-        card.setObjectName("Card")
-        c_lay = QVBoxLayout(card)
-        c_lay.setContentsMargins(20, 18, 20, 18)
-        c_lay.setSpacing(12)
-
-        top = QHBoxLayout()
-        top.addWidget(
-            etiqueta_seccion(
-                "Gmail (OAuth)",
-                "Acceso local de lectura y envío; cada envío requiere confirmación.",
-            )
-        )
-        self.badge_gmail = PillBadge("Sin configurar", DANGER)
-        top.addWidget(self.badge_gmail)
-        c_lay.addLayout(top)
-
-        c_lay.addWidget(
-            QLabel(
-                "Configura tu OAuth Client ID en "
-                "%LOCALAPPDATA%\\Atenea\\gmail.env. Atenea nunca solicita tu contraseña "
-                "ni guarda credenciales dentro del proyecto."
-            )
-        )
-        btns = QHBoxLayout()
-        btn_con = QPushButton("Conectar Gmail")
-        btn_con.setProperty("variant", "primary")
-        btn_con.setIcon(svg_icon("mail", "#FFFFFF", 15))
-        btn_con.clicked.connect(self._conectar_gmail)
-        btn_des = QPushButton("Desvincular cuenta")
-        btn_des.setProperty("variant", "danger")
-        btn_des.clicked.connect(self._desvincular_gmail)
-        btns.addWidget(btn_con)
-        btns.addWidget(btn_des)
-        btns.addStretch(1)
-        c_lay.addLayout(btns)
-
-        lay.addWidget(card)
-        lay.addStretch(1)
+    # --------------------------------------------------------------------- Gmail (integrado en Integraciones)
 
     def _conectar_gmail(self) -> None:
         def tarea() -> None:

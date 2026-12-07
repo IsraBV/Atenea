@@ -61,10 +61,7 @@ _SECCIONES: tuple[tuple[str, str], ...] = (
     ("Chat", "chat"),
     ("Overlays/OBS", "obs"),
     ("Dispositivos", "devices"),
-    ("Rutinas", "rutinas"),
-    ("Notas", "notas"),
     ("Recordatorios", "recordatorios"),
-    ("Integraciones", "integraciones"),
     ("Configuración", "configuracion"),
 )
 
@@ -323,6 +320,9 @@ class VentanaAtenea:
         self._anim_sb = (anim, anim2)
 
     def seleccionar_seccion(self, nombre: str, subpestana: str | None = None) -> None:
+        if nombre == "Integraciones":
+            nombre = "Configuración"
+            subpestana = subpestana or "Integraciones"
         widget = self._construir_vista_si_falta(nombre)
         if widget is None:
             return
@@ -369,7 +369,7 @@ class VentanaAtenea:
         elif nombre == "Notas":
             nueva = VistaNotas(lambda t: self._toast(t, "info"))
         elif nombre == "Recordatorios":
-            nueva = VistaRecordatorios()
+            nueva = VistaRecordatorios(self.api, self._puente, avisar=lambda t: self._toast(t, "info"))
         elif nombre == "Integraciones":
             nueva = VistaIntegraciones(
                 self.api,

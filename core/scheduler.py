@@ -92,6 +92,7 @@ class PlanificadorLocal:
         en_minutos: int | None = None,
         cada_minutos: int | None = None,
         hora_diaria: str = "",
+        fecha_hora: str = "",
         ahora: datetime | None = None,
     ) -> dict[str, Any]:
         ref = ahora or datetime.now()
@@ -100,7 +101,17 @@ class PlanificadorLocal:
         if not titulo_limpio or not inst_limpia:
             raise ValueError("se requieren titulo e instruccion para programar la tarea")
 
-        if hora_diaria:
+        fecha_hora_limpia = str(fecha_hora or "").strip()
+        if fecha_hora_limpia:
+            try:
+                proxima = datetime.fromisoformat(fecha_hora_limpia.replace(" ", "T"))
+            except ValueError as exc:
+                raise ValueError("fecha_hora invalida (usa YYYY-MM-DD HH:MM)") from exc
+            if proxima <= ref:
+                raise ValueError("la fecha y hora deben estar en el futuro")
+            tipo = "fecha"
+            intervalo = 0
+        elif hora_diaria:
             proxima = _proxima_hora_diaria(hora_diaria, ref)
             tipo = "diaria"
             intervalo = 0
@@ -113,7 +124,7 @@ class PlanificadorLocal:
             proxima = ref + timedelta(minutes=int(en_minutos))
             tipo = "unica"
         else:
-            raise ValueError("indica en_minutos, cada_minutos o hora_diaria (HH:MM)")
+            raise ValueError("indica fecha_hora, en_minutos, cada_minutos o hora_diaria (HH:MM)")
 
         tid = uuid.uuid4().hex[:8]
         registro = {

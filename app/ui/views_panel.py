@@ -12,15 +12,17 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtCore import QDateTime, Qt, QTimer
+from PySide6.QtGui import QColor, QGuiApplication
 from PySide6.QtWidgets import (
+    QDateTimeEdit,
     QFrame,
     QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QListWidget,
+    QListWidgetItem,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
@@ -30,7 +32,9 @@ from PySide6.QtWidgets import (
 )
 
 from app.ui.icons import svg_icon, svg_pixmap
+from app.ui.react_bits_qt import AuroraHeroCanvas, VoicePillBadge
 from app.ui.theme import (
+    ACCENT,
     ACCENT_BRIGHT,
     BG_BASE,
     BG_ELEVATED,
@@ -42,7 +46,7 @@ from app.ui.theme import (
     TEXT_PRIMARY,
     TEXT_SECONDARY,
 )
-from app.ui.widgets import PillBadge, PuenteHilos, etiqueta_seccion
+from app.ui.widgets import PillBadge, PuenteHilos, SpotlightCard, etiqueta_seccion
 
 RUTINAS: tuple[tuple[str, str, str, str], ...] = (
     (
@@ -264,34 +268,75 @@ class VistaOBS(QWidget):
         fila_media.addWidget(card_bs, 1)
         lay.addLayout(fila_media)
 
-        # Tarjeta Chat del directo
-        card_chat = QFrame()
-        card_chat.setObjectName("Card")
+        # Tarjeta Chat Multiplataforma (Twitch + Kick + TikTok) + Panel OBS
+        card_chat = SpotlightCard("#9146FF", radius=12)
         c_lay = QVBoxLayout(card_chat)
         c_lay.setContentsMargins(18, 16, 18, 16)
-        c_lay.setSpacing(10)
-        c_lay.addWidget(etiqueta_seccion("Chat del directo", "Conecta un canal de Twitch y monitorea mensajes en local."))
+        c_lay.setSpacing(12)
 
-        fila_con = QHBoxLayout()
+        hdr_chat = QHBoxLayout()
+        hdr_chat.addWidget(
+            etiqueta_seccion(
+                "Chat Multiplataforma (Twitch · Kick · TikTok)",
+                "Conecta tus canales en un solo chat unificado y agrégalo como panel/dock en OBS.",
+            ),
+            1,
+        )
+        self.badge_twitch = VoicePillBadge("Twitch", TEXT_MUTED)
+        self.badge_kick = VoicePillBadge("Kick", TEXT_MUTED)
+        self.badge_tiktok = VoicePillBadge("TikTok", TEXT_MUTED)
+        hdr_chat.addWidget(self.badge_twitch)
+        hdr_chat.addWidget(self.badge_kick)
+        hdr_chat.addWidget(self.badge_tiktok)
+        c_lay.addLayout(hdr_chat)
+
+        # Inputs de usuarios Twitch / Kick / TikTok
+        fila_plat = QHBoxLayout()
+        fila_plat.setSpacing(8)
         self.canal_chat = QLineEdit()
-        self.canal_chat.setPlaceholderText("Canal de Twitch (sin #)")
+        self.canal_chat.setPlaceholderText("Usuario Twitch (sin #)")
+        self.canal_kick = QLineEdit()
+        self.canal_kick.setPlaceholderText("Usuario Kick")
+        self.canal_tiktok = QLineEdit()
+        self.canal_tiktok.setPlaceholderText("Usuario TikTok (sin @)")
         btn_con = QPushButton("Conectar")
         btn_con.setProperty("variant", "primary")
         btn_con.clicked.connect(self._conectar_chat)
-        fila_con.addWidget(self.canal_chat, 1)
-        fila_con.addWidget(btn_con)
-        c_lay.addLayout(fila_con)
+        fila_plat.addWidget(self.canal_chat, 1)
+        fila_plat.addWidget(self.canal_kick, 1)
+        fila_plat.addWidget(self.canal_tiktok, 1)
+        fila_plat.addWidget(btn_con)
+        c_lay.addLayout(fila_plat)
+
+        # Link listo para Panel personalizado de OBS (Dock / Browser Source)
+        fila_dock = QHBoxLayout()
+        fila_dock.setSpacing(8)
+        lbl_dock = QLabel("Panel OBS:")
+        lbl_dock.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; font-weight: 600;")
+        self.url_chat_obs = QLineEdit("http://127.0.0.1:8765/overlay/chat")
+        self.url_chat_obs.setReadOnly(True)
+        btn_copiar_chat = QPushButton("Copiar link OBS")
+        btn_copiar_chat.setIcon(svg_icon("copy", TEXT_PRIMARY, 14))
+        btn_copiar_chat.clicked.connect(self._copiar_url_chat)
+        btn_abrir_chat = QPushButton("Vista previa")
+        btn_abrir_chat.setProperty("variant", "ghost")
+        btn_abrir_chat.clicked.connect(self._abrir_preview_chat)
+        fila_dock.addWidget(lbl_dock)
+        fila_dock.addWidget(self.url_chat_obs, 1)
+        fila_dock.addWidget(btn_copiar_chat)
+        fila_dock.addWidget(btn_abrir_chat)
+        c_lay.addLayout(fila_dock)
 
         self.lista_chat = QListWidget()
-        self.lista_chat.setFixedHeight(140)
+        self.lista_chat.setFixedHeight(190)
         self.lista_chat.setStyleSheet(
-            f"QListWidget {{ background-color: {BG_ELEVATED}; border: 1px solid {BORDER_SUBTLE}; border-radius: 10px; padding: 4px; }}"
+            f"QListWidget {{ background-color: {BG_ELEVATED}; border: 1px solid {BORDER_SUBTLE}; border-radius: 10px; padding: 6px; }}"
         )
         c_lay.addWidget(self.lista_chat)
 
         fila_msg = QHBoxLayout()
         self.mensaje_chat = QLineEdit()
-        self.mensaje_chat.setPlaceholderText("Enviar mensaje al búfer local del directo…")
+        self.mensaje_chat.setPlaceholderText("Enviar mensaje de prueba al chat unificado…")
         self.mensaje_chat.returnPressed.connect(self._enviar_chat_obs)
         btn_env = QPushButton("Enviar")
         btn_env.setIcon(svg_icon("send", TEXT_PRIMARY, 14))
@@ -311,7 +356,7 @@ class VistaOBS(QWidget):
         def tarea() -> None:
             estado: dict[str, Any] = {}
             overlay: dict[str, Any] = {}
-            mensajes: list[Any] = []
+            chat_data: dict[str, Any] = {}
             try:
                 estado = self.api.obs_estado()
             except Exception:
@@ -321,12 +366,10 @@ class VistaOBS(QWidget):
             except Exception:
                 pass
             try:
-                vals = self.api.obs_chat_mensajes().get("mensajes")
-                if isinstance(vals, list):
-                    mensajes = vals
+                chat_data = self.api.obs_chat_mensajes(40) or {}
             except Exception:
                 pass
-            self._puente.publicar(self._aplicar_estado, estado, overlay, mensajes)
+            self._puente.publicar(self._aplicar_estado, estado, overlay, chat_data)
 
         self._en_hilo(tarea, "atenea-obs-recargar")
 
@@ -344,7 +387,7 @@ class VistaOBS(QWidget):
         self._lay_escenas.addStretch(1)
 
     def _aplicar_estado(
-        self, estado: dict[str, Any], overlay: dict[str, Any], mensajes: list[Any]
+        self, estado: dict[str, Any], overlay: dict[str, Any], chat_data: Any
     ) -> None:
         if estado:
             conectado = bool(estado.get("conectado"))
@@ -367,14 +410,33 @@ class VistaOBS(QWidget):
                 SUCCESS if activo else TEXT_MUTED,
             )
 
+        mensajes = chat_data.get("mensajes", []) if isinstance(chat_data, dict) else (chat_data or [])
+        estados_p = chat_data.get("estados", {}) if isinstance(chat_data, dict) else {}
+        canales_p = chat_data.get("canales", {}) if isinstance(chat_data, dict) else {}
+
+        colores_plat = {"twitch": "#9146FF", "kick": "#53FC18", "tiktok": "#FE2C55", "panel": ACCENT_BRIGHT}
+        for clave, badge in (("twitch", self.badge_twitch), ("kick", self.badge_kick), ("tiktok", self.badge_tiktok)):
+            est_c = str(estados_p.get(clave) or "desconectado")
+            can_c = str(canales_p.get(clave) or "")
+            on = est_c in ("conectado", "conectando")
+            badge.set_estado(
+                f"{can_c or clave.capitalize()} · {est_c}" if can_c else clave.capitalize(),
+                colores_plat[clave] if on else TEXT_MUTED,
+            )
+
         self.lista_chat.clear()
-        for m in mensajes[-20:]:
+        for m in mensajes[-35:]:
             if isinstance(m, dict):
+                plat = str(m.get("plataforma") or "panel").upper()
                 u = str(m.get("usuario") or "Espectador")
                 t = str(m.get("texto") or "")
+                col = colores_plat.get(plat.lower(), TEXT_PRIMARY)
             else:
-                u, t = "Espectador", str(m)
-            self.lista_chat.addItem(f"{u}: {t[:180]}")
+                plat, u, t, col = "CHAT", "Espectador", str(m), TEXT_PRIMARY
+            it = QListWidgetItem(f"[{plat}] {u}: {t[:180]}")
+            it.setForeground(QColor(col))
+            self.lista_chat.addItem(it)
+        self.lista_chat.scrollToBottom()
 
     def _accion_obs(self, accion: str, datos: dict[str, Any] | None = None) -> None:
         def tarea() -> None:
@@ -429,16 +491,30 @@ class VistaOBS(QWidget):
 
         self._en_hilo(tarea, "atenea-obs-orbe-color")
 
+    def _copiar_url_chat(self) -> None:
+        cb = QGuiApplication.clipboard()
+        if cb is not None:
+            cb.setText(self.url_chat_obs.text())
+        self._avisar("Link del panel multiplataforma para OBS copiado")
+
+    def _abrir_preview_chat(self) -> None:
+        import webbrowser
+
+        webbrowser.open(self.url_chat_obs.text())
+
     def _conectar_chat(self) -> None:
-        canal = self.canal_chat.text().strip().lstrip("#")
-        if not canal:
-            self._avisar("Escribe el canal de Twitch")
+        tw = self.canal_chat.text().strip().lstrip("#@")
+        kk = self.canal_kick.text().strip().lstrip("#@")
+        tt = self.canal_tiktok.text().strip().lstrip("#@")
+        if not any((tw, kk, tt)):
+            self._avisar("Escribe al menos un usuario (Twitch, Kick o TikTok)")
             return
 
         def tarea() -> None:
             try:
-                resp = self.api.obs_chat_conectar(canal)
-                self._puente.publicar(self._avisar, str(resp.get("mensaje") or f"Conectando a #{canal}"))
+                resp = self.api.obs_chat_conectar_multiplataforma(twitch=tw, kick=kk, tiktok=tt)
+                self._puente.publicar(self._avisar, str(resp.get("mensaje") or "Chat multiplataforma conectado"))
+                self.recargar()
             except Exception as exc:
                 self._puente.publicar(self._avisar, f"No pude conectar el chat: {exc}")
 
@@ -638,43 +714,187 @@ class VistaNotas(QWidget):
 
 
 class VistaRecordatorios(QWidget):
-    """Recordatorios periódicos activos de bienestar y transmisión."""
+    """Recordatorios programados por el usuario (por voz/chat o fecha y hora exactas)."""
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        api: Any = None,
+        puente: PuenteHilos | None = None,
+        avisar: Callable[[str], None] | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
         super().__init__(parent)
+        self.api = api
+        self._puente = puente
+        self._avisar = avisar or (lambda _t: None)
+
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         scroll, lay = _scrollable_page()
         outer.addWidget(scroll)
 
-        lay.addWidget(etiqueta_seccion(
-            "Recordatorios por Hora y Evento",
-            "Avisos periódicos audibles o en pantalla mientras trabajas o transmites.",
-        ))
-        for nombre, detalle, icono in RECORDATORIOS:
-            card = QFrame()
-            card.setObjectName("Card")
+        # Hero compacto Aurora
+        hero = AuroraHeroCanvas()
+        hero.setMinimumHeight(88)
+        h_lay = QVBoxLayout(hero)
+        h_lay.setContentsMargins(20, 14, 20, 14)
+        h_lay.setSpacing(3)
+        h_tit = QLabel("Recordatorios programados")
+        h_tit.setStyleSheet(
+            f"color: {TEXT_PRIMARY}; font-size: 16.5px; font-weight: 700; letter-spacing: -0.3px; background: transparent;"
+        )
+        h_sub = QLabel(
+            "Aquí solo aparecen los recordatorios que le pides a Atenea o los que programas para un día, mes y hora específicos."
+        )
+        h_sub.setWordWrap(True)
+        h_sub.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12.5px; background: transparent;")
+        h_lay.addWidget(h_tit)
+        h_lay.addWidget(h_sub)
+        lay.addWidget(hero)
+
+        # Formulario para programar un recordatorio exacto
+        card_new = SpotlightCard(ACCENT_BRIGHT, radius=12)
+        n_lay = QVBoxLayout(card_new)
+        n_lay.setContentsMargins(18, 16, 18, 16)
+        n_lay.setSpacing(10)
+        n_lay.addWidget(etiqueta_seccion("Nuevo recordatorio", "Elige qué recordar y el día, mes y hora exactos."))
+
+        fila_form = QHBoxLayout()
+        fila_form.setSpacing(10)
+        self.inp_titulo = QLineEdit()
+        self.inp_titulo.setPlaceholderText("Ej. Entregar tarea de redes / Llamar al doctor…")
+        self.inp_titulo.returnPressed.connect(self._crear_recordatorio)
+
+        self.dt_fecha = QDateTimeEdit(QDateTime.currentDateTime().addSecs(3600))
+        self.dt_fecha.setCalendarPopup(True)
+        self.dt_fecha.setDisplayFormat("dd/MM/yyyy HH:mm")
+        self.dt_fecha.setMinimumDateTime(QDateTime.currentDateTime())
+        self.dt_fecha.setFixedWidth(165)
+
+        btn_add = QPushButton("Programar")
+        btn_add.setProperty("variant", "primary")
+        btn_add.setIcon(svg_icon("bell", "#FFFFFF", 14))
+        btn_add.clicked.connect(self._crear_recordatorio)
+
+        fila_form.addWidget(self.inp_titulo, 1)
+        fila_form.addWidget(self.dt_fecha)
+        fila_form.addWidget(btn_add)
+        n_lay.addLayout(fila_form)
+        lay.addWidget(card_new)
+
+        # Contenedor dinámico de recordatorios activos
+        self._cont_lista = QWidget()
+        self._cont_lista.setStyleSheet("background: transparent;")
+        self._lay_lista = QVBoxLayout(self._cont_lista)
+        self._lay_lista.setContentsMargins(0, 0, 0, 0)
+        self._lay_lista.setSpacing(10)
+        lay.addWidget(self._cont_lista)
+        lay.addStretch(1)
+
+        self._renderizar_lista([])
+
+    def recargar(self) -> None:
+        if self.api is None or self._puente is None:
+            return
+
+        def tarea() -> None:
+            try:
+                datos = self.api.recordatorios_listar()
+                items = datos.get("recordatorios") if isinstance(datos, dict) else []
+                self._puente.publicar(self._renderizar_lista, items if isinstance(items, list) else [])
+            except Exception:
+                self._puente.publicar(self._renderizar_lista, [])
+
+        threading.Thread(target=tarea, daemon=True, name="atenea-rec-listar").start()
+
+    def _crear_recordatorio(self) -> None:
+        titulo = self.inp_titulo.text().strip()
+        if not titulo:
+            self._avisar("Escribe qué quieres que Atenea te recuerde")
+            return
+        fecha_iso = self.dt_fecha.dateTime().toString("yyyy-MM-dd HH:mm")
+        self.inp_titulo.clear()
+        if self.api is None or self._puente is None:
+            return
+
+        def tarea() -> None:
+            try:
+                self.api.recordatorios_crear(titulo=titulo, fecha_hora=fecha_iso)
+                self._puente.publicar(self._avisar, f"Recordatorio programado para {fecha_iso}")
+                self.recargar()
+            except Exception as exc:
+                self._puente.publicar(self._avisar, f"No pude programar el recordatorio: {exc}")
+
+        threading.Thread(target=tarea, daemon=True, name="atenea-rec-crear").start()
+
+    def _eliminar_recordatorio(self, tid: str) -> None:
+        if self.api is None or self._puente is None:
+            return
+
+        def tarea() -> None:
+            try:
+                self.api.recordatorios_eliminar(tid)
+                self._puente.publicar(self._avisar, "Recordatorio eliminado")
+                self.recargar()
+            except Exception as exc:
+                self._puente.publicar(self._avisar, f"No pude eliminar: {exc}")
+
+        threading.Thread(target=tarea, daemon=True, name="atenea-rec-del").start()
+
+    def _renderizar_lista(self, items: list[dict[str, Any]]) -> None:
+        while self._lay_lista.count():
+            it = self._lay_lista.takeAt(0)
+            if it and it.widget():
+                it.widget().deleteLater()
+
+        if not items:
+            vacio = QFrame()
+            vacio.setObjectName("Card")
+            v_lay = QVBoxLayout(vacio)
+            v_lay.setContentsMargins(20, 22, 20, 22)
+            v_lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lbl = QLabel("No tienes recordatorios pendientes. Dile a Atenea \"recuérdame…\" o programa uno arriba.")
+            lbl.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 13px; background: transparent;")
+            lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lbl.setWordWrap(True)
+            v_lay.addWidget(lbl)
+            self._lay_lista.addWidget(vacio)
+            return
+
+        for rec in items:
+            tid = str(rec.get("id") or "")
+            titulo = str(rec.get("titulo") or "Recordatorio")
+            prox = str(rec.get("proxima_ejecucion") or "").replace("T", " ")
+            tipo = str(rec.get("tipo") or "fecha")
+
+            card = SpotlightCard(CYAN, radius=12)
             c_lay = QHBoxLayout(card)
-            c_lay.setContentsMargins(18, 16, 18, 16)
-            c_lay.setSpacing(14)
+            c_lay.setContentsMargins(16, 13, 16, 13)
+            c_lay.setSpacing(12)
 
             ico = QLabel()
-            ico.setPixmap(svg_pixmap(icono, CYAN, 24))
+            ico.setPixmap(svg_pixmap("bell", ACCENT_BRIGHT, 20))
             ico.setStyleSheet("background: transparent;")
             c_lay.addWidget(ico)
 
-            txt_col = QVBoxLayout()
-            t = QLabel(nombre)
-            t.setStyleSheet(f"color: {TEXT_PRIMARY}; font-size: 14.5px; font-weight: 700; background: transparent;")
-            d = QLabel(detalle)
-            d.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12.5px; background: transparent;")
-            txt_col.addWidget(t)
-            txt_col.addWidget(d)
-            c_lay.addLayout(txt_col, 1)
+            col = QVBoxLayout()
+            col.setSpacing(2)
+            t_lbl = QLabel(titulo)
+            t_lbl.setStyleSheet(f"color: {TEXT_PRIMARY}; font-size: 13.5px; font-weight: 600; background: transparent;")
+            d_lbl = QLabel(f"Programado para: {prox}")
+            d_lbl.setStyleSheet(
+                f"color: {TEXT_SECONDARY}; font-family: Consolas, monospace; font-size: 11.5px; background: transparent;"
+            )
+            col.addWidget(t_lbl)
+            col.addWidget(d_lbl)
+            c_lay.addLayout(col, 1)
 
-            c_lay.addWidget(PillBadge("Activo", SUCCESS))
-            lay.addWidget(card)
-        lay.addStretch(1)
+            c_lay.addWidget(PillBadge(tipo.capitalize(), SUCCESS))
+            btn_del = QPushButton("Eliminar")
+            btn_del.setProperty("variant", "danger")
+            btn_del.clicked.connect(lambda _=False, i=tid: self._eliminar_recordatorio(i))
+            c_lay.addWidget(btn_del)
+            self._lay_lista.addWidget(card)
 
 
 class VistaIntegraciones(QWidget):

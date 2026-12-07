@@ -27,15 +27,26 @@ def guardar_nota(parametros: Any, permisos: Any = None) -> str:
     clave = f"nota:{titulo}" if not titulo.lower().startswith("nota:") else titulo
     mem.recordar(clave, contenido)
 
-    # 2. Guardar archivo markdown persistente en data/notas/
+    # 2. Guardar archivo .txt persistente en data/notas/ y abrir en Notepad
+    archivo_nota: Path | None = None
     try:
+        import os
+        import subprocess
+        import sys
+
         raiz = Path(__file__).resolve().parent.parent
         dir_notas = raiz / "data" / "notas"
         dir_notas.mkdir(parents=True, exist_ok=True)
-        archivo_nota = dir_notas / f"{_slug(titulo)}.md"
-        cuerpo = f"# {titulo}\n\n{contenido}\n"
+        archivo_nota = dir_notas / f"{_slug(titulo)}.txt"
+        cuerpo = f"{titulo}\r\n{'=' * len(titulo)}\r\n\r\n{contenido}\r\n"
         archivo_nota.write_text(cuerpo, encoding="utf-8")
+        if (
+            sys.platform == "win32"
+            and os.environ.get("QT_QPA_PLATFORM") != "offscreen"
+            and "PYTEST_CURRENT_TEST" not in os.environ
+        ):
+            subprocess.Popen(["notepad.exe", str(archivo_nota)])  # noqa: S603, S607
     except Exception:
         pass
 
-    return f"Guardé tu nota '{titulo}' en tus notas y memoria local."
+    return f"Guardé tu nota '{titulo}' y la abrí en el Bloc de notas (Notepad)."
