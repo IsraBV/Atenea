@@ -3588,12 +3588,19 @@ class OverlayLocal:
                     from core import config_panel
                     voz = config_panel.leer_voz()
                     if bool(voz.get("tts_habilitado")):
-                        from app.voz import tts_local
-                        tts_local.hablar(
-                            frase,
-                            voz_nombre=str(voz.get("tts_voz") or ""),
-                            velocidad=int(voz.get("tts_velocidad") or 0),
-                            reproducir_local=True,
+                        # Delegar TTS a la API principal (/voz/hablar) para no cargar
+                        # una segunda copia de PyTorch/CUDA/Chatterbox (~5.4 GB RAM) en el overlay.
+                        _post_json(
+                            self._base,
+                            "/voz/hablar",
+                            token,
+                            {
+                                "texto": frase,
+                                "voz": str(voz.get("tts_voz") or ""),
+                                "velocidad": int(voz.get("tts_velocidad") or 0),
+                                "reproducir": True,
+                            },
+                            timeout=30.0,
                         )
                 except Exception:  # noqa: BLE001, S110  # nosec B110 - TTS opcional
                     pass
