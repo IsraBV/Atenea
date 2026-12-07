@@ -1247,9 +1247,9 @@ class DockOverlayQt(QWidget):
         path.closeSubpath()
 
         if self._tema_dock == "morado":
-            fill_col = QColor(17, 11, 32, 168 if self._transparente else 244)
+            fill_col = QColor(17, 11, 32, 168 if self._transparente else 255)
         else:
-            fill_col = QColor(10, 10, 13, 162 if self._transparente else 240)
+            fill_col = QColor(10, 10, 13, 162 if self._transparente else 255)
         p.fillPath(path, fill_col)
 
         # Borde reflectante continuo estilo Bloom (sutil en negro, luminoso en morado)
