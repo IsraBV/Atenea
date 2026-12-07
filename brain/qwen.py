@@ -1056,25 +1056,32 @@ class CerebroQwen(Brain):
                             break
             if limpio and previas_asist and _es_respuesta_repetida(limpio, previas_asist):
                 try:
+                    import random
+
                     cuerpo_rep = dict(cuerpo)
-                    msgs_rep = list(cuerpo_rep.get("messages") or [])
-                    msgs_rep.append(
-                        {
-                            "role": "system",
-                            "content": (
-                                "IMPORTANTE: Tu borrador anterior repitió una respuesta que ya diste antes en este chat. "
-                                "Responde algo completamente nuevo, breve y natural al último mensaje de Israel sin repetir frases anteriores."
-                            ),
-                        }
+                    msgs_rep = [dict(m) for m in (cuerpo_rep.get("messages") or []) if isinstance(m, dict)]
+                    aviso_no_rep = (
+                        "\n\n[ANTI-REPETICIÓN CRÍTICA]: Acabas de repetir una respuesta que ya diste antes "
+                        f"en esta conversación («{limpio[:140]}»). Está PROHIBIDO repetirla. "
+                        "Responde con palabras completamente nuevas al último mensaje de Israel y avanza la plática."
                     )
+                    # En la plantilla Jinja de Qwen3, role='system' solo es válido en el índice 0
+                    if msgs_rep and msgs_rep[0].get("role") == "system":
+                        msgs_rep[0]["content"] = str(msgs_rep[0].get("content") or "") + aviso_no_rep
+                    else:
+                        msgs_rep.insert(0, {"role": "system", "content": aviso_no_rep.strip()})
                     cuerpo_rep["messages"] = msgs_rep
                     cuerpo_rep["cache_prompt"] = False
-                    cuerpo_rep["temperature"] = max(float(temperatura), 0.85)
+                    cuerpo_rep["seed"] = random.randint(1, 2_147_483_647)  # nosec B311
+                    cuerpo_rep["temperature"] = max(float(temperatura), 0.90)
                     cuerpo_rep["repeat_penalty"] = max(
-                        float(cuerpo.get("repeat_penalty", 1.0) or 1.0), 1.22
+                        float(cuerpo.get("repeat_penalty", 1.0) or 1.0), 1.25
                     )
                     cuerpo_rep["frequency_penalty"] = max(
-                        float(cuerpo.get("frequency_penalty", 0.0) or 0.0), 0.45
+                        float(cuerpo.get("frequency_penalty", 0.0) or 0.0), 0.60
+                    )
+                    cuerpo_rep["presence_penalty"] = max(
+                        float(cuerpo.get("presence_penalty", 0.0) or 0.0), 0.60
                     )
                     datos_rep = cliente._peticion("/chat/completions", cuerpo_rep)
                     ops_rep = datos_rep.get("choices") or [{}]
@@ -1091,8 +1098,8 @@ class CerebroQwen(Brain):
                         ):
                             limpio = c_rep
                             metricas = {}
-                except Exception:
-                    pass
+                except Exception as exc_rep:
+                    logger.warning("Reintento anti-repetición falló: %s", exc_rep)
             if pensamiento:
                 pensamiento = _limpiar_canales_qwen(pensamiento)
                 if self._parece_prompt_eco(pensamiento):

@@ -18,7 +18,7 @@
     "app/ui/icons.py": "d31822e313cd7f02cec6c40bf67778d2f872c125738afe87c557e8788f35220e",
     "app/ui/main_window.py": "11ede4f49a072e16f8bbe8dfd3e838bb9f226fcf587f1f85aa0b7d58a6ceaa3a",
     "app/ui/orb_widget.py": "bb92bb7dcae65859e9317ff299cf9043296db65408f10b0d36a0b5bf48a3763b",
-    "app/ui/overlay_dock.py": "f599c8ef3014a8ec8d0cf829a2b7d58936a48c1d0b5afb2ee07cbbf240e433f3",
+    "app/ui/overlay_dock.py": "80ae31cdd68e524e3fb4fa40b01d02d994269031ed47c74f827d0b2c3bfdda48",
     "app/ui/theme.py": "47ea72795eb3a1d7b0873d54015bb3110698c54b003c7edf3e0cd2db1214b09e",
     "app/ui/views_panel.py": "7a74e375e6c496a54d6384cdc212b2cfb1eb7d98a23963874ae0feccd1ef728b",
     "app/ui/visor_3d.py": "a01c54d5f2c4f0839f443a0a1c8a0b982c54b0509277bba98b82b5e361fde2a3",
@@ -45,7 +45,7 @@
     "brain/programacion/gamedev_skills.py": "cff4c81b9ca7803ed5ce3b388ff0a18d227d62e0e603b3e8f6f95159dd32a702",
     "brain/programacion/gsap_skills.py": "881da8db8e15407b4d834ac33aaef475312a3dd0b4b1cd6bb52a5a7f0e3d824d",
     "brain/programacion/reality_checker.py": "4ff38c33877471fdfebe0432a8137f6b94ca3ea3d30c294f2d15c3262e4be2fb",
-    "brain/qwen.py": "ff164f0857b9cf820a6e2d3dc2a2385b65846ad971e3850d317eb64635b9b9c3",
+    "brain/qwen.py": "a944cfa58a7ca5141f5b2fb5f3a68ebd0ad2bc0eded3d60e994149f61628eab0",
     "brain/rules.py": "00ff9a9bb1f3969de2ee3ffd67f1962822d8c870ab26cdfbabd724ef7d2a790a",
     "core/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "core/ack.py": "0895c6245e3268d8cb6255ee293d7ef58fa6600a82d3b7c823b5ae1492cc55b5",
@@ -248,6 +248,6 @@
     "tools/piloto_massive.py": "9442ccbec296740f8d689588241b61fa5bf38740829a755fa63fd502b70d8025",
     "tools/redactar_con_llm.py": "dcd40fefb0e262abd922c0ba96e88e3536e5f1b46e9fc24145d8c23924e39902"
   },
-  "generado": "2026-12-07T01:32:16.426046+00:00",
+  "generado": "2026-12-07T01:36:45.311896+00:00",
   "version": 1
 }

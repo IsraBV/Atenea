@@ -470,6 +470,7 @@ class BloomPillTile(QFrame):
                 fg_s = "rgba(11, 11, 14, 0.62)"
                 ico_bg = "rgba(0, 0, 0, 0.09)"
                 ico_col = "#0B0B0E"
+                arrow_col = "#3F3F46"
             else:
                 bg = "rgba(124, 92, 255, 0.28)"
                 bg_hov = "rgba(124, 92, 255, 0.40)"
@@ -478,6 +479,7 @@ class BloomPillTile(QFrame):
                 fg_s = "rgba(232, 224, 255, 0.85)"
                 ico_bg = "rgba(255, 255, 255, 0.14)"
                 ico_col = "#FFFFFF"
+                arrow_col = "#E9D5FF"
         else:
             if self._tema == "negro":
                 bg = "rgba(255, 255, 255, 0.06)"
@@ -485,8 +487,9 @@ class BloomPillTile(QFrame):
                 bd = "rgba(255, 255, 255, 0.07)"
                 fg_t = "rgba(255, 255, 255, 0.92)"
                 fg_s = "rgba(255, 255, 255, 0.52)"
-                ico_bg = "rgba(255, 255, 255, 0.09)"
-                ico_col = "rgba(255, 255, 255, 0.88)"
+                ico_bg = "rgba(255, 255, 255, 0.10)"
+                ico_col = "#F4F4F6"
+                arrow_col = "#A1A1AA"
             else:
                 bg = "rgba(124, 92, 255, 0.10)"
                 bg_hov = "rgba(124, 92, 255, 0.18)"
@@ -495,6 +498,7 @@ class BloomPillTile(QFrame):
                 fg_s = "rgba(203, 195, 235, 0.65)"
                 ico_bg = "rgba(167, 139, 250, 0.16)"
                 ico_col = ACCENT_BRIGHT
+                arrow_col = "#C4B5FD"
 
         self.setStyleSheet(
             f"QFrame#BloomPillTile {{ background-color: {bg}; border: 1px solid {bd}; border-radius: 19px; }}"
@@ -503,7 +507,7 @@ class BloomPillTile(QFrame):
         self._ico_wrap.setStyleSheet(
             f"background-color: {ico_bg}; border-radius: 12px; border: none;"
         )
-        self._ico_wrap.setPixmap(svg_pixmap(self._icono, ico_col, 13))
+        self._ico_wrap.setPixmap(svg_pixmap(self._icono, ico_col, 14))
         self._lbl_tit.setStyleSheet(
             f"color: {fg_t}; font-size: 11px; font-weight: 600; border: none; background: transparent;"
         )
@@ -512,7 +516,7 @@ class BloomPillTile(QFrame):
         )
         if self._lbl_arrow is not None:
             self._lbl_arrow.setStyleSheet("border: none; background: transparent;")
-            self._lbl_arrow.setPixmap(svg_pixmap("chevron_right", fg_s, 12))
+            self._lbl_arrow.setPixmap(svg_pixmap("chevron_right", arrow_col, 12))
 
     def mouseReleaseEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
