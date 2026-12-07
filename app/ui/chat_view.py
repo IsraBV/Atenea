@@ -1509,8 +1509,8 @@ class VistaChat(QWidget):
         hero.setMinimumHeight(390)
 
         h_lay = QVBoxLayout(hero)
-        h_lay.setContentsMargins(28, 30, 28, 26)
-        h_lay.setSpacing(14)
+        h_lay.setContentsMargins(20, 26, 20, 24)
+        h_lay.setSpacing(12)
         h_lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         # Orbe vivo centrado
@@ -1518,8 +1518,8 @@ class VistaChat(QWidget):
         h_lay.addWidget(orbe, 0, Qt.AlignmentFlag.AlignCenter)
 
         # Título ShinyText animado (React Bits)
-        titulo = ShinyTextLabel("¿En qué trabajamos hoy, Israel?", font_size=22)
-        titulo.setMaximumWidth(640)
+        titulo = ShinyTextLabel("¿En qué trabajamos hoy, Israel?", font_size=19)
+        titulo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         h_lay.addWidget(titulo)
 
         # Subtítulo editorial limpio
@@ -1535,11 +1535,14 @@ class VistaChat(QWidget):
         # Rejilla 2x2 MagicBento (SpotlightCard + BorderGlow + ClickSpark)
         grid_wrap = QWidget()
         grid_wrap.setStyleSheet("background: transparent;")
-        grid_wrap.setMaximumWidth(680)
+        grid_wrap.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        grid_wrap.setMaximumWidth(640)
         grid = QGridLayout(grid_wrap)
         grid.setContentsMargins(0, 0, 0, 0)
-        grid.setHorizontalSpacing(12)
-        grid.setVerticalSpacing(12)
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(10)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
 
         tarjetas = [
             (
@@ -1580,7 +1583,7 @@ class VistaChat(QWidget):
             card.clicked.connect(self._lanzar_sugerencia_bento)
             grid.addWidget(card, idx // 2, idx % 2)
 
-        h_lay.addWidget(grid_wrap, 0, Qt.AlignmentFlag.AlignCenter)
+        h_lay.addWidget(grid_wrap)
         self._lay_msgs.insertWidget(0, hero)
         QTimer.singleShot(0, self._ajustar_altura_contenido)
 

@@ -13,7 +13,7 @@
     "app/native_views.py": "73d0ac07356e10afb19314c5889553ece2b328e77caf0c69dfa4b63d56c3ebd3",
     "app/ui/__init__.py": "02595339f50caa64665f7ed128e3d62ea5eb7741a7a3664e183bac4246a2dea3",
     "app/ui/api_client.py": "7ecf6669b3f987f499b8074e5684b677ce1c16014bfe977a362030ad9484e2ec",
-    "app/ui/chat_view.py": "96a2cdd909fadd983f5fb07c6e40eb264bc372ed5fdc3168091afd03591c511a",
+    "app/ui/chat_view.py": "d4535bf58e93f5f8278d50e86cc259a04c2ac5aa92728b3918881c954f86226e",
     "app/ui/config_panel.py": "75382394400d7c6d0103e4814c10eb8ac09e677fdcc2b88d536664e4bb3e8a51",
     "app/ui/dispositivos_view.py": "d7f631afcf0dc0eab3e1681226e2af49e4e69b11847f4d2e1a1aac5f2f95f2d8",
     "app/ui/icons.py": "8b44a4eaa1e558562f9727c0053e6b6c7281f109e52d252a493c16bc917f6034",
@@ -254,6 +254,6 @@
     "tools/piloto_massive.py": "9442ccbec296740f8d689588241b61fa5bf38740829a755fa63fd502b70d8025",
     "tools/redactar_con_llm.py": "dcd40fefb0e262abd922c0ba96e88e3536e5f1b46e9fc24145d8c23924e39902"
   },
-  "generado": "2026-12-07T05:08:26.482998+00:00",
+  "generado": "2026-12-07T05:09:19.271817+00:00",
   "version": 1
 }
