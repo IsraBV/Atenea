@@ -631,9 +631,17 @@ class OverlayLocal:
         self._ocr_layout_ultimo = 0.0
         self._obs_expandido = False
         self._vision_expandido = False
-        self._base_height = 54
-        self._obs_height = 168
-        self._vision_height = 162
+        self._ajustes_expandido = False
+        self._base_height = 48
+        self._expanded_height = 226
+        self._obs_height = 336
+        self._vision_height = 356
+        self._ajustes_height = 342
+        self._cur_x = 0
+        self._cur_w = 370
+        self._cur_h = 48
+        self._vol_debounce_timer: threading.Timer | None = None
+        self._tema_dock: str = self._cargar_tema_dock()
         self._qt_dock: Any = None
         self._esfera_flotante: Any = None
         self._version_pos_orbe: int = 0
@@ -775,6 +783,8 @@ class OverlayLocal:
                 vol = int(self._cfg("tts_volumen", getattr(self, "_volumen_voz", 100)))
                 self._volumen_voz = vol
                 self._qt_dock.set_volumen(vol)
+                if hasattr(self._qt_dock, "set_velocidad_voz"):
+                    self._qt_dock.set_velocidad_voz(int(self._cfg("tts_velocidad", 0) or 0))
             elif hasattr(self, "_lbl_volumen_voz") and self._lbl_volumen_voz is not None:
                 vol = int(self._cfg("tts_volumen", self._volumen_voz))
                 if vol != self._volumen_voz:
@@ -879,22 +889,125 @@ class OverlayLocal:
         if not self._dock_expandido:
             self._vision_expandido = False
             self._obs_expandido = False
+            self._ajustes_expandido = False
             if self._qt_dock is not None:
-                self._qt_dock.mostrar_subpanel(False, False)
+                self._qt_dock.mostrar_subpanel(False, False, ajustes=False)
         if self._qt_dock is not None:
             self._qt_dock.set_compacto(not self._dock_expandido)
             if self._dock_expandido:
                 self._qt_dock.mostrar_subpanel(
-                    self._vision_expandido, self._obs_expandido
+                    self._vision_expandido, self._obs_expandido, ajustes=self._ajustes_expandido
                 )
         self._target_visible = True
         self._ultimo_tiempo_dentro = time.time()
         if self._dock is not None:
             self._dock.deiconify()
             self._dock.lift()
-            self._posicionar_dock(self._dock, oculto=False)
+            self._animar_hacia(True)
         if self._dock_expandido:
             self._iniciar_adaptacion_ocr()
+
+    def _cargar_tema_dock(self) -> str:
+        try:
+            ruta = Path(os.environ.get("LOCALAPPDATA", "")) / "Atenea" / "dock_tema.txt"
+            if ruta.is_file():
+                val = ruta.read_text(encoding="utf-8").strip().lower()
+                if val in {"negro", "morado"}:
+                    return val
+        except Exception:
+            pass
+        return "negro"
+
+    def _guardar_tema_dock(self, tema: str) -> None:
+        t = "morado" if str(tema).strip().lower() == "morado" else "negro"
+        self._tema_dock = t
+        try:
+            ruta = Path(os.environ.get("LOCALAPPDATA", "")) / "Atenea" / "dock_tema.txt"
+            ruta.parent.mkdir(parents=True, exist_ok=True)
+            ruta.write_text(t, encoding="utf-8")
+        except Exception:
+            pass
+
+    def _fijar_volumen_voz(self, nuevo: int) -> None:
+        val = max(0, min(100, int(nuevo)))
+        self._volumen_voz = val
+        self._volumen_guardado_en = time.time()
+        if isinstance(self.config, dict):
+            self.config["tts_volumen"] = val
+        if self._vol_debounce_timer is not None:
+            try:
+                self._vol_debounce_timer.cancel()
+            except Exception:
+                pass
+        timer = threading.Timer(0.12, lambda v=val: self._guardar_volumen_async(v))
+        timer.daemon = True
+        self._vol_debounce_timer = timer
+        timer.start()
+
+    def _fijar_velocidad_voz(self, vel: int) -> None:
+        v = max(-5, min(5, int(vel)))
+        if isinstance(self.config, dict):
+            self.config["tts_velocidad"] = v
+
+        def _bg() -> None:
+            token = self._token or self._cfg("auth_token", "") or _leer_token()
+            if token:
+                _api_post(
+                    self._base,
+                    "/configuracion",
+                    token,
+                    {"seccion": "voz", "datos": {"tts_velocidad": v, "confirmar": True}},
+                    timeout=5.0,
+                )
+
+        threading.Thread(target=_bg, daemon=True, name="atenea-guardar-vel").start()
+
+    def _toggle_modo_juego_desde_dock(self) -> None:
+        en_juego_actual = self._perfil_solicitado == perfiles_qwen.JUEGO
+        nuevo = perfiles_qwen.TRABAJO if en_juego_actual else perfiles_qwen.JUEGO
+        self._perfil_solicitado = nuevo
+
+        def _bg() -> None:
+            try:
+                if nuevo == perfiles_qwen.JUEGO:
+                    from app.voz import tts_local
+
+                    tts_local.liberar_vram()
+                perfiles_qwen.aplicar(nuevo, forzar=True, motivo="dock_rapido")
+            except Exception:
+                pass
+
+        threading.Thread(target=_bg, daemon=True, name="atenea-dock-perfil").start()
+
+    def _toggle_ajustes_panel(self) -> None:
+        self._dock_expandido = True
+        self._ultimo_tiempo_dentro = time.time()
+        self._target_visible = True
+        self._ajustes_expandido = not self._ajustes_expandido
+        if self._ajustes_expandido:
+            self._vision_expandido = False
+            self._obs_expandido = False
+        if self._qt_dock is not None:
+            self._qt_dock.set_compacto(False)
+            self._qt_dock.mostrar_subpanel(
+                self._vision_expandido, self._obs_expandido, ajustes=self._ajustes_expandido
+            )
+        if self._dock is not None:
+            self._dock.deiconify()
+            self._dock.lift()
+            self._animar_hacia(True)
+
+    def _tamano_dock_objetivo(self, sw: int, pos: str) -> tuple[int, int]:
+        compacto = self._qt_dock is not None and not self._dock_expandido
+        if compacto:
+            return max(260, min(370, sw - 24)), self._base_height
+        if self._vision_expandido:
+            return max(380, min(540, sw - 24)), self._vision_height
+        if self._obs_expandido:
+            return max(380, min(520, sw - 24)), self._obs_height
+        if self._ajustes_expandido:
+            return max(360, min(472, sw - 24)), self._ajustes_height
+        return max(360, min(472, sw - 24)), self._expanded_height
 
     def _iniciar_adaptacion_ocr(self) -> None:
         """Ajusta arriba/abajo solo en el monitor que el usuario compartió explícitamente."""
@@ -1001,26 +1114,7 @@ class OverlayLocal:
         device_key = _normalizar_dispositivo_monitor(_device)
         self._monitor_activo = (left, top, sw, sh, device_key)
         pos = self._posicion_actual()
-        if self._vision_expandido:
-            h = self._vision_height
-        elif self._obs_expandido:
-            h = self._obs_height
-        else:
-            h = self._base_height
-
-        # Ocultar significa FUERA de pantalla y transparente: ni la franja notch
-        # de 3 px debe quedar visible (reporte de Israel).
-        compacto = self._qt_dock is not None and not self._dock_expandido
-        if compacto:
-            w = max(120, min(300, sw - 24))
-            h = self._base_height
-        elif pos in {"top-center", "bottom-center"}:
-            w = max(280, min(900, sw - 32))
-        elif pos == "bottom-right":
-            w = max(240, min(700, sw - 32))
-        else:  # bottom-left
-            w = max(240, min(700, sw - 32))
-
+        w, h = self._tamano_dock_objetivo(sw, pos)
         x, y, w, h = _geometria_dock(
             (left, top, sw, sh), pos, w, h, oculto=oculto
         )
@@ -1029,7 +1123,10 @@ class OverlayLocal:
             dock.geometry(f"{w}x{h}+{x}+{y}")
         except Exception:
             pass
+        self._cur_x = x
         self._cur_y = y
+        self._cur_w = w
+        self._cur_h = h
         return x, y, w, h
 
     def _mostrar_dock(self) -> None:
@@ -1057,11 +1154,12 @@ class OverlayLocal:
             return
         if self._dock_expandido and not self._vision_lectura_oculta:
             self._dock_expandido = False
-            if self._vision_expandido or self._obs_expandido:
+            if self._vision_expandido or self._obs_expandido or self._ajustes_expandido:
                 self._vision_expandido = False
                 self._obs_expandido = False
+                self._ajustes_expandido = False
                 if self._qt_dock is not None:
-                    self._qt_dock.mostrar_subpanel(False, False)
+                    self._qt_dock.mostrar_subpanel(False, False, ajustes=False)
         else:
             self._dock_expandido = False
         if self._qt_dock is not None:
@@ -1081,36 +1179,24 @@ class OverlayLocal:
             self._root, (px, py)
         )
         pos = self._posicion_actual()
-        if self._vision_expandido:
-            h = self._vision_height
-        elif self._obs_expandido:
-            h = self._obs_height
-        else:
-            h = self._base_height
-
-        compacto = self._qt_dock is not None and not self._dock_expandido
-        if compacto:
-            w = max(120, min(300, sw - 24))
-            h = self._base_height
-        elif pos in {"top-center", "bottom-center"}:
-            w = max(280, min(900, sw - 32))
-        else:
-            w = max(240, min(700, sw - 32))
-        x, target_y, w, h = _geometria_dock(
-            (left, top, sw, sh), pos, w, h, oculto=not mostrar
+        w_obj, h_obj = self._tamano_dock_objetivo(sw, pos)
+        target_x, target_y, target_w, target_h = _geometria_dock(
+            (left, top, sw, sh), pos, w_obj, h_obj, oculto=not mostrar
         )
 
-        start_y = self._cur_y
         if mostrar and not self._dock_visible:
-            start_y = _geometria_dock(
-                (left, top, sw, sh), pos, w, h, oculto=True
-            )[1]
+            start_x, start_y, start_w, start_h = _geometria_dock(
+                (left, top, sw, sh), pos, target_w, target_h, oculto=True
+            )
+        else:
+            start_x = int(getattr(self, "_cur_x", target_x))
+            start_y = int(self._cur_y)
+            start_w = max(120, int(getattr(self, "_cur_w", target_w)))
+            start_h = max(36, int(getattr(self, "_cur_h", target_h)))
         try:
             start_a = float(dock.attributes("-alpha") or 0.0)
         except Exception:
             start_a = 0.0
-        # Antes se dejaba alpha 0.82 y 6 px dentro de la pantalla: quedaba una
-        # barrita permanente. Ahora el ocultado es total (alpha 0 y fuera).
         target_a = float(self._dock_target_alpha) if mostrar else 0.0
 
         if mostrar:
@@ -1120,7 +1206,8 @@ class OverlayLocal:
             except Exception:
                 pass
 
-        duration = 200.0
+        # Curva fluida estilo Bloom (cubic-bezier(0.16, 1, 0.3, 1) -> ease-out quartic, 210 ms @ 60fps)
+        duration = 210.0 if mostrar else 170.0
         t0 = time.time()
 
         def step() -> None:
@@ -1128,12 +1215,18 @@ class OverlayLocal:
                 return
             elapsed = (time.time() - t0) * 1000.0
             p = max(0.0, min(1.0, elapsed / duration))
-            e = _ease_out_cubic(p)
-            cur_y = int(start_y + (target_y - start_y) * e)
+            e = 1.0 - ((1.0 - p) ** 4)
+            cur_x = int(round(start_x + (target_x - start_x) * e))
+            cur_y = int(round(start_y + (target_y - start_y) * e))
+            cur_w = int(round(start_w + (target_w - start_w) * e))
+            cur_h = int(round(start_h + (target_h - start_h) * e))
             cur_a = start_a + (target_a - start_a) * e
+            self._cur_x = cur_x
             self._cur_y = cur_y
+            self._cur_w = cur_w
+            self._cur_h = cur_h
             try:
-                self._dock.geometry(f"{w}x{h}+{x}+{cur_y}")
+                self._dock.geometry(f"{cur_w}x{cur_h}+{cur_x}+{cur_y}")
                 self._dock.attributes("-alpha", max(0.0, min(1.0, cur_a)))
             except Exception:
                 return
@@ -1143,7 +1236,10 @@ class OverlayLocal:
                 except Exception:
                     pass
                 return
+            self._cur_x = target_x
             self._cur_y = target_y
+            self._cur_w = target_w
+            self._cur_h = target_h
             self._dock_visible = mostrar
             if not mostrar:
                 try:
@@ -1260,15 +1356,20 @@ class OverlayLocal:
             self._target_visible = True
             if self._qt_dock is not None:
                 self._qt_dock.set_compacto(False)
-        if self._vision_expandido and self._obs_expandido:
+        if self._vision_expandido and (self._obs_expandido or self._ajustes_expandido):
             self._obs_expandido = False
+            self._ajustes_expandido = False
             if self._obs_subframe is not None:
                 self._obs_subframe.pack_forget()
 
         if self._qt_dock is not None:
-            self._qt_dock.mostrar_subpanel(self._vision_expandido, self._obs_expandido)
+            self._qt_dock.mostrar_subpanel(
+                self._vision_expandido, self._obs_expandido, ajustes=self._ajustes_expandido
+            )
             if self._vision_expandido:
                 self._actualizar_ui_monitores()
+            if self._dock is not None and not auto:
+                self._animar_hacia(True)
         elif self._vision_subframe is not None:
             if self._vision_expandido:
                 self._vision_subframe.pack(fill="x", pady=(6, 2))
@@ -1630,13 +1731,16 @@ class OverlayLocal:
         if self._qt_dock is not None:
             self._qt_dock.set_compacto(False)
         self._obs_expandido = not self._obs_expandido
-        if self._obs_expandido and self._vision_expandido:
+        if self._obs_expandido and (self._vision_expandido or self._ajustes_expandido):
             self._vision_expandido = False
+            self._ajustes_expandido = False
             if self._vision_subframe is not None:
                 self._vision_subframe.pack_forget()
             self._actualizar_boton_vision()
         if self._qt_dock is not None:
-            self._qt_dock.mostrar_subpanel(self._vision_expandido, self._obs_expandido)
+            self._qt_dock.mostrar_subpanel(
+                self._vision_expandido, self._obs_expandido, ajustes=self._ajustes_expandido
+            )
             if self._obs_expandido:
                 self._actualizar_escenas_obs()
         elif self._obs_subframe is not None:
@@ -1646,7 +1750,10 @@ class OverlayLocal:
             else:
                 self._obs_subframe.pack_forget()
         if self._dock is not None:
-            self._posicionar_dock(self._dock, oculto=not self._dock_visible)
+            if self._dock_visible:
+                self._animar_hacia(True)
+            else:
+                self._posicionar_dock(self._dock, oculto=True)
 
     def _actualizar_escenas_obs(self) -> None:
         token = self._token or _leer_token()
@@ -2507,6 +2614,8 @@ class OverlayLocal:
         en_juego = self._perfil_solicitado == perfiles_qwen.JUEGO
         dock = DockOverlayQt(
             volumen_inicial=self._volumen_voz,
+            velocidad_inicial=int(self._cfg("tts_velocidad", 0) or 0),
+            tema_inicial=self._tema_dock,
             texto_perfil=self._texto_perfil(),
             en_juego=en_juego,
             al_abrir_app=self._abrir_ventana_principal,
@@ -2514,6 +2623,11 @@ class OverlayLocal:
             al_toggle_obs=self._toggle_obs_panel,
             al_toggle_vision=self._toggle_vision,
             al_cambiar_volumen=self._cambiar_volumen_delta,
+            al_fijar_volumen=self._fijar_volumen_voz,
+            al_cambiar_velocidad=self._fijar_velocidad_voz,
+            al_toggle_modo_juego=self._toggle_modo_juego_desde_dock,
+            al_cambiar_tema=self._guardar_tema_dock,
+            al_toggle_ajustes=self._toggle_ajustes_panel,
             al_accion_obs=self._ejecutar_accion_obs,
             al_actualizar_obs=self._actualizar_escenas_obs,
             al_comentar_partida=self._comentar_partida_directo,
@@ -2954,21 +3068,7 @@ class OverlayLocal:
                     self._monitor_contextual = ""
                 pos = self._posicion_actual()
                 sens = max(2, min(16, int(self._cfg("overlay_sensibilidad", 5))))
-                if self._vision_expandido:
-                    h = self._vision_height
-                elif self._obs_expandido:
-                    h = self._obs_height
-                else:
-                    h = self._base_height
-
-                compacto = self._qt_dock is not None and not self._dock_expandido
-                if compacto:
-                    w = max(120, min(300, sw - 24))
-                    h = self._base_height
-                elif pos in {"top-center", "bottom-center"}:
-                    w = max(280, min(900, sw - 32))
-                else:
-                    w = max(240, min(700, sw - 32))
+                w, h = self._tamano_dock_objetivo(sw, pos)
                 dock_x, dock_y, w, h = _geometria_dock(
                     (screen_left, screen_top, sw, sh), pos, w, h
                 )
@@ -3036,23 +3136,27 @@ class OverlayLocal:
                     or (ahora - getattr(self, "_inicio_en_borde", ahora)) >= 0.22
                 )
 
+                # En modo normal, el dock SOLO se asoma si el cursor pasa por el borde
+                # (o si el usuario activó PTT explícitamente). Nunca se abre solo en reposo.
+                ptt_activo = bool(self._grabando_voz or getattr(self, "_procesando_voz", False))
+                debe_mostrar = activar_por_borde or inside_dock or ptt_activo
+
                 if (
                     self._target_visible
                     and self._dock is not None
-                    and (activar_por_borde or inside_dock or hablando_o_respondiendo)
+                    and debe_mostrar
                     and self._monitor_activo != pantalla_actual
                 ):
                     self._posicionar_dock(self._dock, oculto=False)
 
-                if activar_por_borde or inside_dock or hablando_o_respondiendo:
+                if debe_mostrar:
                     self._ultimo_tiempo_dentro = ahora
                     self._mostrar_dock()
                 elif bool(self._cfg("overlay_dock_auto_ocultar", True)):
                     # Margen de gracia tras salir del área para evitar oscilaciones.
-                    # En modo lectura se acorta: el dock debe apartarse rápido.
                     if modo_lectura:
                         tiempo_gracia = 0.25
-                    elif self._vision_expandido or self._obs_expandido:
+                    elif self._vision_expandido or self._obs_expandido or self._ajustes_expandido:
                         tiempo_gracia = 2.5
                     else:
                         tiempo_gracia = 0.80

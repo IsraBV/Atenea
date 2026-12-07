@@ -16,6 +16,7 @@ from PySide6.QtCore import (
     Qt,
     QThread,
     QTimer,
+    Signal,
 )
 from PySide6.QtGui import (
     QAction,
@@ -30,6 +31,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QMenu,
@@ -189,13 +191,344 @@ class RootQtAdapter:
         return int(scr.size().height()) if scr is not None else 1080
 
 
+_FLARE_PX = 13
+
+
+class _BarraSliderBloom(QWidget):
+    """Pista interactiva estilo Bloom (.slider-track-premium) sin thumb, suave al clic y arrastre."""
+
+    valor_cambiado = Signal(int)
+
+    def __init__(self, valor: int = 100, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._valor = max(0, min(100, int(valor)))
+        self._hover = False
+        self._arrastrando = False
+        self._tema = "negro"
+        self.setFixedHeight(20)
+        self.setMinimumWidth(140)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setMouseTracking(True)
+
+    def set_valor(self, valor: int) -> None:
+        v = max(0, min(100, int(valor)))
+        if v != self._valor:
+            self._valor = v
+            self.update()
+
+    def set_tema(self, tema: str) -> None:
+        self._tema = "morado" if tema == "morado" else "negro"
+        self.update()
+
+    def _valor_desde_x(self, x: float) -> int:
+        margen = 4.0
+        ancho = max(1.0, float(self.width()) - 2.0 * margen)
+        frac = max(0.0, min(1.0, (x - margen) / ancho))
+        return int(round(frac * 100.0))
+
+    def enterEvent(self, event) -> None:
+        self._hover = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hover = False
+        self.update()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._arrastrando = True
+            v = self._valor_desde_x(event.position().x())
+            self._valor = v
+            self.update()
+            self.valor_cambiado.emit(v)
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._arrastrando:
+            v = self._valor_desde_x(event.position().x())
+            if v != self._valor:
+                self._valor = v
+                self.update()
+                self.valor_cambiado.emit(v)
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if self._arrastrando:
+            self._arrastrando = False
+            v = self._valor_desde_x(event.position().x())
+            self._valor = v
+            self.update()
+            self.valor_cambiado.emit(v)
+        super().mouseReleaseEvent(event)
+
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        h_track = 7.0 if (self._hover or self._arrastrando) else 5.0
+        margen = 4.0
+        w_track = max(8.0, float(self.width()) - 2.0 * margen)
+        y = (float(self.height()) - h_track) / 2.0
+        rad = h_track / 2.0
+
+        # Fondo de pista
+        bg = QColor(255, 255, 255, 48 if self._hover else 34)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(bg)
+        p.drawRoundedRect(QRectF(margen, y, w_track, h_track), rad, rad)
+
+        # Relleno proporcional
+        w_fill = w_track * (self._valor / 100.0)
+        if w_fill > 1.0:
+            if self._tema == "morado":
+                grad = QLinearGradient(QPointF(margen, y), QPointF(margen + w_track, y))
+                grad.setColorAt(0.0, QColor(ACCENT_BRIGHT))
+                grad.setColorAt(1.0, QColor(CYAN))
+                p.setBrush(grad)
+            else:
+                p.setBrush(QColor(248, 248, 250, 245))
+            p.drawRoundedRect(QRectF(margen, y, w_fill, h_track), rad, rad)
+        p.end()
+
+
+class SliderVolumenBloom(QFrame):
+    """Control de volumen de voz de Atenea estilo Bloom (mute clic + barra deslizable + %)."""
+
+    valor_cambiado = Signal(int)
+
+    def __init__(self, valor: int = 100, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._valor = max(0, min(100, int(valor)))
+        self._ultimo_no_cero = self._valor if self._valor > 0 else 70
+        self._tema = "negro"
+        self.setObjectName("BloomVolRow")
+        self.setFixedHeight(32)
+
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(10, 2, 10, 2)
+        lay.setSpacing(8)
+
+        self._btn_mute = QPushButton()
+        self._btn_mute.setFixedSize(22, 22)
+        self._btn_mute.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_mute.setToolTip("Silenciar / activar voz de Atenea")
+        self._btn_mute.setStyleSheet("QPushButton { background: transparent; border: none; padding: 0; }")
+        self._btn_mute.clicked.connect(self._toggle_mute)
+        lay.addWidget(self._btn_mute)
+
+        self._barra = _BarraSliderBloom(self._valor, self)
+        self._barra.valor_cambiado.connect(self._desde_barra)
+        lay.addWidget(self._barra, 1)
+
+        self._lbl_pct = QLabel(f"{self._valor}%")
+        self._lbl_pct.setFixedWidth(34)
+        self._lbl_pct.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        lay.addWidget(self._lbl_pct)
+
+        self._aplicar_estilo()
+        self._refrescar_ui()
+
+    def _toggle_mute(self) -> None:
+        if self._valor > 0:
+            self._ultimo_no_cero = self._valor
+            nuevo = 0
+        else:
+            nuevo = max(20, self._ultimo_no_cero)
+        self.set_valor(nuevo)
+        self.valor_cambiado.emit(nuevo)
+
+    def _desde_barra(self, val: int) -> None:
+        self._valor = max(0, min(100, int(val)))
+        if self._valor > 0:
+            self._ultimo_no_cero = self._valor
+        self._refrescar_ui()
+        self.valor_cambiado.emit(self._valor)
+
+    def set_valor(self, val: int) -> None:
+        self._valor = max(0, min(100, int(val)))
+        if self._valor > 0:
+            self._ultimo_no_cero = self._valor
+        self._barra.set_valor(self._valor)
+        self._refrescar_ui()
+
+    def set_tema(self, tema: str) -> None:
+        self._tema = "morado" if tema == "morado" else "negro"
+        self._barra.set_tema(self._tema)
+        self._aplicar_estilo()
+        self._refrescar_ui()
+
+    def _aplicar_estilo(self) -> None:
+        if self._tema == "morado":
+            bg = "rgba(124, 92, 255, 0.11)"
+            bd = "rgba(167, 139, 250, 0.22)"
+        else:
+            bg = "rgba(255, 255, 255, 0.05)"
+            bd = "rgba(255, 255, 255, 0.09)"
+        self.setStyleSheet(
+            f"QFrame#BloomVolRow {{ background-color: {bg}; border: 1px solid {bd}; border-radius: 16px; }}"
+        )
+        self._lbl_pct.setStyleSheet(
+            "color: rgba(255, 255, 255, 0.85); font-size: 11px; font-weight: 600; border: none; background: transparent;"
+        )
+
+    def _refrescar_ui(self) -> None:
+        ico = "volume_mute" if self._valor == 0 else "volume"
+        col = "#9CA3AF" if self._valor == 0 else (CYAN if self._tema == "morado" else "#FFFFFF")
+        self._btn_mute.setIcon(svg_icon(ico, col, 14))
+        self._lbl_pct.setText(f"{self._valor}%")
+
+
+class BloomPillTile(QFrame):
+    """Pastilla de control estilo Bloom (.cc-pill-tile): icono circular + título + estado + flecha opcional."""
+
+    clicked = Signal()
+
+    def __init__(
+        self,
+        icono: str,
+        titulo: str,
+        estado: str = "",
+        *,
+        con_flecha: bool = False,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._icono = icono
+        self._titulo = titulo
+        self._estado = estado
+        self._activo = False
+        self._acento = SUCCESS
+        self._tema = "negro"
+        self._con_flecha = con_flecha
+        self.setObjectName("BloomPillTile")
+        self.setFixedHeight(38)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(7, 4, 9, 4)
+        lay.setSpacing(8)
+
+        self._ico_wrap = QLabel()
+        self._ico_wrap.setFixedSize(24, 24)
+        self._ico_wrap.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lay.addWidget(self._ico_wrap)
+
+        txt_col = QVBoxLayout()
+        txt_col.setContentsMargins(0, 0, 0, 0)
+        txt_col.setSpacing(0)
+        self._lbl_tit = QLabel(titulo)
+        self._lbl_est = QLabel(estado)
+        txt_col.addWidget(self._lbl_tit)
+        txt_col.addWidget(self._lbl_est)
+        lay.addLayout(txt_col, 1)
+
+        self._lbl_arrow: QLabel | None = None
+        if con_flecha:
+            self._lbl_arrow = QLabel()
+            self._lbl_arrow.setFixedSize(14, 14)
+            self._lbl_arrow.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lay.addWidget(self._lbl_arrow)
+
+        self._aplicar_estilo()
+
+    def set_estado(
+        self,
+        *,
+        titulo: str | None = None,
+        estado: str | None = None,
+        icono: str | None = None,
+        activo: bool | None = None,
+        acento: str | None = None,
+    ) -> None:
+        if titulo is not None:
+            self._titulo = titulo
+            self._lbl_tit.setText(titulo)
+        if estado is not None:
+            self._estado = estado
+            self._lbl_est.setText(estado)
+        if icono is not None:
+            self._icono = icono
+        if activo is not None:
+            self._activo = bool(activo)
+        if acento is not None:
+            self._acento = acento
+        self._aplicar_estilo()
+
+    def set_tema(self, tema: str) -> None:
+        self._tema = "morado" if tema == "morado" else "negro"
+        self._aplicar_estilo()
+
+    def _aplicar_estilo(self) -> None:
+        if self._activo:
+            if self._tema == "negro":
+                # Estilo monocromo puro de Bloom: pastilla blanca con texto/icono negro
+                bg = "rgba(246, 246, 248, 0.96)"
+                bg_hov = "rgba(255, 255, 255, 1.0)"
+                bd = "rgba(255, 255, 255, 0.96)"
+                fg_t = "#0B0B0E"
+                fg_s = "rgba(11, 11, 14, 0.62)"
+                ico_bg = "rgba(0, 0, 0, 0.09)"
+                ico_col = "#0B0B0E"
+            else:
+                bg = "rgba(124, 92, 255, 0.28)"
+                bg_hov = "rgba(124, 92, 255, 0.40)"
+                bd = self._acento
+                fg_t = "#FFFFFF"
+                fg_s = "rgba(232, 224, 255, 0.85)"
+                ico_bg = "rgba(255, 255, 255, 0.14)"
+                ico_col = "#FFFFFF"
+        else:
+            if self._tema == "negro":
+                bg = "rgba(255, 255, 255, 0.06)"
+                bg_hov = "rgba(255, 255, 255, 0.11)"
+                bd = "rgba(255, 255, 255, 0.07)"
+                fg_t = "rgba(255, 255, 255, 0.92)"
+                fg_s = "rgba(255, 255, 255, 0.52)"
+                ico_bg = "rgba(255, 255, 255, 0.09)"
+                ico_col = "rgba(255, 255, 255, 0.88)"
+            else:
+                bg = "rgba(124, 92, 255, 0.10)"
+                bg_hov = "rgba(124, 92, 255, 0.18)"
+                bd = "rgba(167, 139, 250, 0.20)"
+                fg_t = "#F5F3FF"
+                fg_s = "rgba(203, 195, 235, 0.65)"
+                ico_bg = "rgba(167, 139, 250, 0.16)"
+                ico_col = ACCENT_BRIGHT
+
+        self.setStyleSheet(
+            f"QFrame#BloomPillTile {{ background-color: {bg}; border: 1px solid {bd}; border-radius: 19px; }}"
+            f"QFrame#BloomPillTile:hover {{ background-color: {bg_hov}; }}"
+        )
+        self._ico_wrap.setStyleSheet(
+            f"background-color: {ico_bg}; border-radius: 12px; border: none;"
+        )
+        self._ico_wrap.setPixmap(svg_pixmap(self._icono, ico_col, 13))
+        self._lbl_tit.setStyleSheet(
+            f"color: {fg_t}; font-size: 11px; font-weight: 600; border: none; background: transparent;"
+        )
+        self._lbl_est.setStyleSheet(
+            f"color: {fg_s}; font-size: 9.5px; font-weight: 500; border: none; background: transparent;"
+        )
+        if self._lbl_arrow is not None:
+            self._lbl_arrow.setStyleSheet("border: none; background: transparent;")
+            self._lbl_arrow.setPixmap(svg_pixmap("chevron_right", fg_s, 12))
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+            self.clicked.emit()
+        super().mouseReleaseEvent(event)
+
+
 class DockOverlayQt(QWidget):
-    """Cápsula flotante Obsidian Cyber-Arcane con paneles desplegables de Visión y OBS."""
+    """Dock flotante estilo Bloom adaptado a Atenea (Negro Bloom / Morado Atenea, esfera, voz y controles rápidos)."""
 
     def __init__(
         self,
         *,
         volumen_inicial: int = 100,
+        velocidad_inicial: int = 0,
+        tema_inicial: str = "negro",
         texto_perfil: str = "Trabajo",
         en_juego: bool = False,
         al_abrir_app: Callable[[], None],
@@ -203,6 +536,11 @@ class DockOverlayQt(QWidget):
         al_toggle_obs: Callable[[], None],
         al_toggle_vision: Callable[[], None],
         al_cambiar_volumen: Callable[[int], None],
+        al_fijar_volumen: Callable[[int], None] | None = None,
+        al_cambiar_velocidad: Callable[[int], None] | None = None,
+        al_toggle_modo_juego: Callable[[], None] | None = None,
+        al_cambiar_tema: Callable[[str], None] | None = None,
+        al_toggle_ajustes: Callable[[], None] | None = None,
         al_accion_obs: Callable[[str, str], None],
         al_actualizar_obs: Callable[[], None],
         al_comentar_partida: Callable[[], None],
@@ -214,7 +552,7 @@ class DockOverlayQt(QWidget):
         al_toggle_monitor: Callable[[int], None],
         al_toggle_esfera: Callable[[], None] | None = None,
         al_toggle_mic_usuario: Callable[[bool], None] | None = None,
-        al_toggle_canal_discord: Callable[[bool], None] | None = None,  # consulta de estado; nunca conecta
+        al_toggle_canal_discord: Callable[[bool], None] | None = None,
         al_cambiar_color: Callable[[str], None] | None = None,
         al_toggle_expandir: Callable[[], None] | None = None,
     ) -> None:
@@ -224,6 +562,11 @@ class DockOverlayQt(QWidget):
         self._al_toggle_obs = al_toggle_obs
         self._al_toggle_vision = al_toggle_vision
         self._al_cambiar_volumen = al_cambiar_volumen
+        self._al_fijar_volumen = al_fijar_volumen
+        self._al_cambiar_velocidad = al_cambiar_velocidad
+        self._al_toggle_modo_juego = al_toggle_modo_juego
+        self._al_cambiar_tema = al_cambiar_tema
+        self._al_toggle_ajustes = al_toggle_ajustes
         self._al_accion_obs = al_accion_obs
         self._al_actualizar_obs = al_actualizar_obs
         self._al_comentar_partida = al_comentar_partida
@@ -238,9 +581,13 @@ class DockOverlayQt(QWidget):
         self._al_toggle_canal_discord = al_toggle_canal_discord
         self._al_cambiar_color = al_cambiar_color
         self._al_toggle_expandir = al_toggle_expandir or (lambda: None)
+
         self._mic_liberado: bool = False
         self._canal_discord_activo: bool = False
         self._compacto = False
+        self._tema_dock: str = "morado" if str(tema_inicial).lower() == "morado" else "negro"
+        self._velocidad_voz: int = max(-5, min(5, int(velocidad_inicial)))
+        self._modo_juego: bool = bool(en_juego)
 
         self._volumen = max(0, min(100, int(volumen_inicial)))
         self._color_emocion_actual = QColor(ACCENT)
@@ -250,7 +597,7 @@ class DockOverlayQt(QWidget):
         self._puente = PuenteHilos(self)
         self._esfera_flotante_ref: Any | None = None
         self._orbe_acoplado: bool = True
-        self._socket_offset = QPoint(24, 24)
+        self._socket_offset = QPoint(34, 22)
 
         self.setWindowTitle("Atenea Desktop Overlay")
         self.setWindowFlags(
@@ -260,158 +607,194 @@ class DockOverlayQt(QWidget):
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self._construir(texto_perfil, en_juego)
+        self._aplicar_tema_dock()
+
+    def _estilo_btn_circular(self, danger: bool = False, activo: bool = False) -> str:
+        if danger:
+            return (
+                "QPushButton { background-color: rgba(239, 68, 68, 0.20); border: 1px solid rgba(239, 68, 68, 0.45); border-radius: 15px; padding: 0; }"
+                "QPushButton:hover { background-color: rgba(239, 68, 68, 0.85); border-color: #EF4444; }"
+            )
+        if activo:
+            if self._tema_dock == "negro":
+                return (
+                    "QPushButton { background-color: rgba(246, 246, 248, 0.96); border: 1px solid rgba(255, 255, 255, 0.95); border-radius: 14px; padding: 0; }"
+                    "QPushButton:hover { background-color: #FFFFFF; }"
+                )
+            return (
+                f"QPushButton {{ background-color: rgba(124, 92, 255, 0.35); border: 1px solid {CYAN}; border-radius: 14px; padding: 0; }}"
+                "QPushButton:hover { background-color: rgba(124, 92, 255, 0.50); }"
+            )
+        if self._tema_dock == "negro":
+            return (
+                "QPushButton { background-color: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.07); border-radius: 14px; padding: 0; }"
+                "QPushButton:hover { background-color: rgba(255, 255, 255, 0.14); border-color: rgba(255, 255, 255, 0.18); }"
+            )
+        return (
+            "QPushButton { background-color: rgba(124, 92, 255, 0.12); border: 1px solid rgba(167, 139, 250, 0.22); border-radius: 14px; padding: 0; }"
+            f"QPushButton:hover {{ background-color: rgba(124, 92, 255, 0.24); border-color: {ACCENT_BRIGHT}; }}"
+        )
 
     def _construir(self, texto_perfil: str, en_juego: bool) -> None:
         raiz = QVBoxLayout(self)
-        raiz.setContentsMargins(6, 4, 6, 6)
-        raiz.setSpacing(6)
+        # Margen lateral de _FLARE_PX + 10 para respetar las curvas cóncavas estilo Bloom
+        raiz.setContentsMargins(_FLARE_PX + 10, 4, _FLARE_PX + 10, 10)
+        raiz.setSpacing(8)
 
-        # ---- Fila principal (cápsula compacta) ----
-        main_row = QHBoxLayout()
-        main_row.setContentsMargins(8, 3, 8, 3)
-        main_row.setSpacing(8)
+        # ---- Franja superior Bloom (38px, siempre visible al bajar el dock) ----
+        top_strip = QHBoxLayout()
+        top_strip.setContentsMargins(0, 2, 0, 2)
+        top_strip.setSpacing(7)
 
-        # Brand Pill interactiva: texto ATENEA + esfera. Clic en el texto abre
-        # la app; clic en el orbe saca/oculta la esfera flotante.
+        # Esfera de Atenea integrada en la cápsula
         self.brand_btn = QFrame()
         self.brand_btn.setObjectName("DockBrandPill")
-        self.brand_btn.setStyleSheet(
-            f"QFrame#DockBrandPill {{ background-color: {BG_ELEVATED}; border: 1px solid {BORDER_HOVER}; border-radius: 13px; }}"
-            f"QFrame#DockBrandPill:hover {{ border-color: {CYAN}; }}"
-        )
         bp_lay = QHBoxLayout(self.brand_btn)
-        bp_lay.setContentsMargins(6, 3, 6, 3)
+        bp_lay.setContentsMargins(3, 3, 3, 3)
         bp_lay.setSpacing(0)
 
-        self.orbe = AteneaOrbWidget(26, interactivo=True, mostrar_particulas=False)
+        self.orbe = AteneaOrbWidget(24, interactivo=True, mostrar_particulas=False)
         self.orbe.set_emocion("serena")
-        self.orbe.setToolTip("Click: sacar esfera flotante · Clic derecho: cambiar color")
+        self.orbe.setToolTip("Clic: sacar/acoplar esfera flotante · Clic derecho: color")
         self.orbe.clicked.connect(self._al_clic_orbe_dock)
         self.orbe.color_cambiado.connect(self._al_cambiar_color_orbe_dock)
         bp_lay.addWidget(self.orbe)
-        main_row.addWidget(self.brand_btn)
+        top_strip.addWidget(self.brand_btn)
 
-        # Pill de perfil
+        # Pill de perfil (visible al expandir)
         self.lbl_perfil = PillBadge(
             texto_perfil,
             SUCCESS if en_juego else ACCENT_BRIGHT,
         )
-        main_row.addWidget(self.lbl_perfil)
+        top_strip.addWidget(self.lbl_perfil)
 
-        # Ecualizador de voz
+        # Ecualizador armónico compacto
         self.onda = OndaVozQt()
-        main_row.addWidget(self.onda)
+        self.onda.setFixedSize(56, 22)
+        top_strip.addWidget(self.onda)
 
-        # Subtítulo / estado central
+        # Estado / subtítulo en vivo
         self.status_label = QLabel("Atenea lista")
         self.status_label.setStyleSheet(
-            f"color: {TEXT_SECONDARY}; font-size: 12px; font-weight: 500; border: none; background: transparent;"
+            "color: rgba(255, 255, 255, 0.85); font-size: 11.5px; font-weight: 500; border: none; background: transparent;"
         )
-        self.status_label.setMinimumWidth(80)
-        main_row.addWidget(self.status_label, 1)
+        self.status_label.setMinimumWidth(70)
+        top_strip.addWidget(self.status_label, 1)
 
-        self.btn_expandir = QPushButton("+")
-        self.btn_expandir.setFixedSize(26, 26)
+        # Icono de la lunita (alternar Negro Bloom <-> Morado Atenea)
+        self.btn_tema = QPushButton()
+        self.btn_tema.setFixedSize(28, 28)
+        self.btn_tema.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_tema.setToolTip("Cambiar tema del dock: Negro (Bloom) / Morado (Atenea)")
+        self.btn_tema.clicked.connect(self._al_toggle_tema_click)
+        top_strip.addWidget(self.btn_tema)
+
+        # Icono de engranaje (configuraciones rápidas de Atenea)
+        self.btn_ajustes = QPushButton()
+        self.btn_ajustes.setFixedSize(28, 28)
+        self.btn_ajustes.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_ajustes.setToolTip("Configuración rápida de Atenea")
+        self.btn_ajustes.clicked.connect(self._al_toggle_ajustes_click)
+        top_strip.addWidget(self.btn_ajustes)
+
+        # Expandir / contraer centro de control Bloom
+        self.btn_expandir = QPushButton()
+        self.btn_expandir.setFixedSize(28, 28)
+        self.btn_expandir.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_expandir.setToolTip("Expandir controles")
         self.btn_expandir.clicked.connect(self._al_toggle_expandir)
-        main_row.addWidget(self.btn_expandir)
+        top_strip.addWidget(self.btn_expandir)
 
-        # Pill de volumen
-        vol_box = QFrame()
-        vol_box.setObjectName("DockVolBox")
-        vol_box.setStyleSheet(
-            f"QFrame#DockVolBox {{ background-color: {BG_ELEVATED}; border: 1px solid {BORDER_SUBTLE}; border-radius: 12px; }}"
+        raiz.addLayout(top_strip)
+
+        # ---- Cuerpo del Centro de Control Bloom (visible al expandir) ----
+        self.panel_control = QWidget()
+        self.panel_control.setStyleSheet("background: transparent;")
+        pc_lay = QVBoxLayout(self.panel_control)
+        pc_lay.setContentsMargins(0, 2, 0, 0)
+        pc_lay.setSpacing(8)
+
+        # Cuadrícula 2x2 de pastillas Bloom adaptadas a Atenea
+        grid = QGridLayout()
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(8)
+
+        self.tile_mic = BloomPillTile("mic", "Micrófono", "Modo tecla (PTT)")
+        self.tile_mic.setToolTip("Clic para desbloquear el micrófono y hablar sin tecla, o volver a PTT")
+        self.tile_mic.clicked.connect(self._al_toggle_mic_usuario_click)
+
+        self.tile_vision = BloomPillTile("eye_off", "Visión", "Oculto · Privado", con_flecha=True)
+        self.tile_vision.setToolTip("Abrir panel de monitores, Modo En Vivo y Chat Seguidores")
+        self.tile_vision.clicked.connect(self._al_toggle_vision)
+
+        self.tile_obs = BloomPillTile("obs", "OBS Studio", "Escenas y directo", con_flecha=True)
+        self.tile_obs.setToolTip("Abrir controles de OBS Studio y escenas")
+        self.tile_obs.clicked.connect(self._al_toggle_obs)
+
+        self.tile_discord = BloomPillTile("discord", "Discord", "Desconectada")
+        self.tile_discord.setToolTip(
+            "Estado de Atenea en Discord. Para entrar, dile por voz «métete al voice chat»."
         )
-        vb_lay = QHBoxLayout(vol_box)
-        vb_lay.setContentsMargins(4, 2, 4, 2)
-        vb_lay.setSpacing(2)
-        btn_vd = QPushButton()
-        btn_vd.setProperty("variant", "ghost")
-        btn_vd.setIcon(svg_icon("minus", TEXT_SECONDARY, 12))
-        btn_vd.setFixedSize(22, 22)
-        btn_vd.setToolTip("Bajar volumen de voz")
-        btn_vd.clicked.connect(lambda: self._al_cambiar_volumen(-10))
-        self._ico_vol = QLabel()
-        self._ico_vol.setStyleSheet("border: none; background: transparent;")
-        self._lbl_vol = QLabel()
-        self._lbl_vol.setStyleSheet(f"color: {TEXT_PRIMARY}; font-size: 11px; font-weight: 600; border: none; background: transparent;")
-        btn_vu = QPushButton()
-        btn_vu.setProperty("variant", "ghost")
-        btn_vu.setIcon(svg_icon("plus", TEXT_SECONDARY, 12))
-        btn_vu.setFixedSize(22, 22)
-        btn_vu.setToolTip("Subir volumen de voz")
-        btn_vu.clicked.connect(lambda: self._al_cambiar_volumen(10))
-        vb_lay.addWidget(btn_vd)
-        vb_lay.addWidget(self._ico_vol)
-        vb_lay.addWidget(self._lbl_vol)
-        vb_lay.addWidget(btn_vu)
-        self.set_volumen(self._volumen)
-        main_row.addWidget(vol_box)
+        self.tile_discord.clicked.connect(self._al_toggle_canal_discord_click)
 
-        # Micrófono 1: Mic Usuario (Desbloquear micro para hablar sin tecla / Modo Tecla PTT)
-        self.btn_mic_usuario = QPushButton("Mic: PTT")
-        self.btn_mic_usuario.setObjectName("BtnMicUsuario")
-        self.btn_mic_usuario.setIcon(svg_icon("mic", CYAN, 13))
-        self.btn_mic_usuario.setStyleSheet(
-            f"QPushButton#BtnMicUsuario {{ background-color: {BG_ELEVATED}; color: {CYAN}; border: 1px solid {BORDER_SUBTLE}; padding: 5px 9px; font-size: 11px; font-weight: 600; border-radius: 11px; }}"
-            f"QPushButton#BtnMicUsuario:hover {{ border-color: {CYAN}; background-color: rgba(34, 211, 238, 0.15); }}"
-        )
-        self.btn_mic_usuario.setToolTip("Modo Tecla: Mantén presionada tu tecla para hablar a Atenea. Clic para DESBLOQUEAR el micrófono y hablar sin tecla.")
-        self.btn_mic_usuario.clicked.connect(self._al_toggle_mic_usuario_click)
-        main_row.addWidget(self.btn_mic_usuario)
+        grid.addWidget(self.tile_mic, 0, 0)
+        grid.addWidget(self.tile_vision, 0, 1)
+        grid.addWidget(self.tile_obs, 1, 0)
+        grid.addWidget(self.tile_discord, 1, 1)
+        pc_lay.addLayout(grid)
 
-        # Micrófono 2: Voz Discord (Atenea entra como bot al canal de voz)
-        self.btn_mic_canal = QPushButton("Discord: OFF")
-        self.btn_mic_canal.setObjectName("BtnMicDiscord")
-        self.btn_mic_canal.setIcon(svg_icon("discord", TEXT_MUTED, 13))
-        self.btn_mic_canal.setStyleSheet(
-            f"QPushButton#BtnMicDiscord {{ background-color: {BG_ELEVATED}; color: {TEXT_MUTED}; border: 1px solid {BORDER_SUBTLE}; padding: 5px 9px; font-size: 11px; font-weight: 600; border-radius: 11px; }}"
-            f"QPushButton#BtnMicDiscord:hover {{ border-color: #5865F2; color: #FFFFFF; }}"
-        )
-        self.btn_mic_canal.setToolTip(
-            "Estado de Atenea en Discord. Para entrar, dime por voz «metete al voice chat» "
-            "o invítame por mensaje privado mientras estés en un canal de voz."
-        )
-        self.btn_mic_canal.clicked.connect(self._al_toggle_canal_discord_click)
-        main_row.addWidget(self.btn_mic_canal)
+        # Control real de volumen de la voz de Atenea estilo Bloom
+        self.slider_vol = SliderVolumenBloom(self._volumen, self)
+        self.slider_vol.valor_cambiado.connect(self._al_slider_volumen)
+        pc_lay.addWidget(self.slider_vol)
 
-        # Botones Visión, OBS, Parar
-        self.btn_vision = QPushButton("Visión: OFF")
-        self.btn_vision.setIcon(svg_icon("eye_off", TEXT_SECONDARY, 14))
-        self.btn_vision.setStyleSheet("padding: 5px 10px; font-size: 11.5px; border-radius: 11px;")
-        self.btn_vision.clicked.connect(self._al_toggle_vision)
-        main_row.addWidget(self.btn_vision)
+        # Fila inferior de acciones circulares estilo Bloom (.cc-circular-actions-row)
+        act_row = QHBoxLayout()
+        act_row.setContentsMargins(2, 0, 2, 0)
+        act_row.setSpacing(8)
 
-        self.btn_obs = QPushButton("OBS")
-        self.btn_obs.setIcon(svg_icon("obs", ACCENT_BRIGHT, 14))
-        self.btn_obs.setStyleSheet("padding: 5px 10px; font-size: 11.5px; border-radius: 11px;")
-        self.btn_obs.clicked.connect(self._al_toggle_obs)
-        main_row.addWidget(self.btn_obs)
+        self.btn_esfera_act = QPushButton()
+        self.btn_esfera_act.setFixedSize(32, 32)
+        self.btn_esfera_act.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_esfera_act.setToolTip("Sacar / acoplar esfera flotante")
+        self.btn_esfera_act.clicked.connect(self._al_clic_orbe_dock)
 
-        self.btn_stop = QPushButton("Parar")
-        self.btn_stop.setProperty("variant", "danger")
-        self.btn_stop.setIcon(svg_icon("stop", "#FF8AA0", 12))
-        self.btn_stop.setStyleSheet("padding: 5px 10px; font-size: 11.5px; border-radius: 11px;")
+        self.btn_comentar_act = QPushButton()
+        self.btn_comentar_act.setFixedSize(32, 32)
+        self.btn_comentar_act.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_comentar_act.setToolTip("Comentar pantalla / partida ahora")
+        self.btn_comentar_act.clicked.connect(self._al_comentar_partida)
+
+        self.btn_app_act = QPushButton()
+        self.btn_app_act.setFixedSize(32, 32)
+        self.btn_app_act.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_app_act.setToolTip("Abrir ventana principal de Atenea")
+        self.btn_app_act.clicked.connect(self._al_abrir_app)
+
+        self.btn_stop = QPushButton()
+        self.btn_stop.setFixedSize(32, 32)
+        self.btn_stop.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_stop.setToolTip("Parar / silenciar voz ahora")
         self.btn_stop.clicked.connect(self._al_parar)
-        main_row.addWidget(self.btn_stop)
 
-        self._widgets_solo_expandido = [
-            self.lbl_perfil,
-            vol_box,
-            self.btn_mic_usuario,
-            self.btn_mic_canal,
-            self.btn_vision,
-            self.btn_obs,
-            self.btn_stop,
-        ]
-        raiz.addLayout(main_row)
+        lbl_hint = QLabel("Voz Atenea")
+        self._lbl_hint_vol = lbl_hint
+        lbl_hint.setStyleSheet("color: rgba(255,255,255,0.45); font-size: 10px; font-weight: 500;")
+
+        act_row.addWidget(self.btn_esfera_act)
+        act_row.addWidget(self.btn_comentar_act)
+        act_row.addWidget(self.btn_app_act)
+        act_row.addStretch(1)
+        act_row.addWidget(lbl_hint)
+        act_row.addWidget(self.btn_stop)
+        pc_lay.addLayout(act_row)
+
+        raiz.addWidget(self.panel_control)
 
         # ---- Subpanel Visión (monitores) ----
         self.panel_vision = QFrame()
         self.panel_vision.setObjectName("DockSubCard")
-        self.panel_vision.setStyleSheet(
-            f"QFrame#DockSubCard {{ background-color: {BG_SURFACE}; border: 1px solid {BORDER_SUBTLE}; border-radius: 12px; }}"
-        )
         self.panel_vision.setVisible(False)
         pv_lay = QVBoxLayout(self.panel_vision)
         pv_lay.setContentsMargins(10, 8, 10, 8)
@@ -419,17 +802,17 @@ class DockOverlayQt(QWidget):
 
         v_hdr = QHBoxLayout()
         v_ico = QLabel()
-        v_ico.setPixmap(svg_pixmap("monitor", ACCENT_BRIGHT, 15))
-        v_tit = QLabel("Monitores:")
-        v_tit.setStyleSheet(f"color: {ACCENT_BRIGHT}; font-size: 11.5px; font-weight: 700;")
-        self.lbl_vision_resumen = PillBadge("Privado (0 activos)", DANGER)
-        btn_hide_all = QPushButton("Ocultar todos")
-        btn_hide_all.setIcon(svg_icon("lock", DANGER, 12))
-        btn_hide_all.setStyleSheet("padding: 3px 8px; font-size: 11px;")
+        v_ico.setPixmap(svg_pixmap("monitor", ACCENT_BRIGHT, 14))
+        v_tit = QLabel("Monitores")
+        v_tit.setStyleSheet("color: #FFFFFF; font-size: 11.5px; font-weight: 600;")
+        self.lbl_vision_resumen = PillBadge("Privado (0)", DANGER)
+        btn_hide_all = QPushButton("Ocultar")
+        btn_hide_all.setIcon(svg_icon("lock", DANGER, 11))
+        btn_hide_all.setStyleSheet("padding: 3px 8px; font-size: 10.5px; border-radius: 9px;")
         btn_hide_all.clicked.connect(self._al_ocultar_todos)
         btn_show_all = QPushButton("Ver todos")
-        btn_show_all.setIcon(svg_icon("eye", SUCCESS, 12))
-        btn_show_all.setStyleSheet("padding: 3px 8px; font-size: 11px;")
+        btn_show_all.setIcon(svg_icon("eye", SUCCESS, 11))
+        btn_show_all.setStyleSheet("padding: 3px 8px; font-size: 10.5px; border-radius: 9px;")
         btn_show_all.clicked.connect(self._al_ver_todos)
         v_hdr.addWidget(v_ico)
         v_hdr.addWidget(v_tit)
@@ -446,24 +829,24 @@ class DockOverlayQt(QWidget):
         v_act = QHBoxLayout()
         v_act.setSpacing(6)
         btn_ref_v = QPushButton("Refrescar")
-        btn_ref_v.setIcon(svg_icon("refresh", TEXT_SECONDARY, 12))
-        btn_ref_v.setStyleSheet("padding: 4px 9px; font-size: 11px;")
+        btn_ref_v.setIcon(svg_icon("refresh", TEXT_SECONDARY, 11))
+        btn_ref_v.setStyleSheet("padding: 4px 8px; font-size: 10.5px; border-radius: 9px;")
         btn_ref_v.clicked.connect(self._al_actualizar_monitores)
 
         self.btn_modo_stream = QPushButton("Modo: Captura")
-        self.btn_modo_stream.setIcon(svg_icon("camera", ACCENT_BRIGHT, 12))
-        self.btn_modo_stream.setStyleSheet("padding: 4px 9px; font-size: 11px;")
+        self.btn_modo_stream.setIcon(svg_icon("camera", ACCENT_BRIGHT, 11))
+        self.btn_modo_stream.setStyleSheet("padding: 4px 8px; font-size: 10.5px; border-radius: 9px;")
         self.btn_modo_stream.clicked.connect(self._al_toggle_modo_stream)
 
-        btn_lg = QPushButton("Chat Seguidores (LG)")
-        btn_lg.setIcon(svg_icon("chat", CYAN, 12))
-        btn_lg.setStyleSheet("padding: 4px 9px; font-size: 11px;")
+        btn_lg = QPushButton("Chat LG")
+        btn_lg.setIcon(svg_icon("chat", CYAN, 11))
+        btn_lg.setStyleSheet("padding: 4px 8px; font-size: 10.5px; border-radius: 9px;")
         btn_lg.clicked.connect(self._al_chat_lg)
 
-        btn_com = QPushButton("Comentar ahora")
+        btn_com = QPushButton("Comentar")
         btn_com.setProperty("variant", "primary")
-        btn_com.setIcon(svg_icon("sparkles", "#FFFFFF", 12))
-        btn_com.setStyleSheet("padding: 4px 10px; font-size: 11px;")
+        btn_com.setIcon(svg_icon("sparkles", "#FFFFFF", 11))
+        btn_com.setStyleSheet("padding: 4px 9px; font-size: 10.5px; border-radius: 9px;")
         btn_com.clicked.connect(self._al_comentar_partida)
 
         v_act.addWidget(btn_ref_v)
@@ -477,9 +860,6 @@ class DockOverlayQt(QWidget):
         # ---- Subpanel OBS Studio ----
         self.panel_obs = QFrame()
         self.panel_obs.setObjectName("DockObsCard")
-        self.panel_obs.setStyleSheet(
-            f"QFrame#DockObsCard {{ background-color: {BG_SURFACE}; border: 1px solid {BORDER_SUBTLE}; border-radius: 12px; }}"
-        )
         self.panel_obs.setVisible(False)
         po_lay = QVBoxLayout(self.panel_obs)
         po_lay.setContentsMargins(10, 8, 10, 8)
@@ -487,19 +867,19 @@ class DockOverlayQt(QWidget):
 
         fn_row = QHBoxLayout()
         fn_row.setSpacing(6)
-        lbl_fn = QLabel("OBS Studio:")
-        lbl_fn.setStyleSheet(f"color: {ACCENT_BRIGHT}; font-size: 11.5px; font-weight: 700;")
+        lbl_fn = QLabel("OBS Studio")
+        lbl_fn.setStyleSheet("color: #FFFFFF; font-size: 11.5px; font-weight: 600;")
         fn_row.addWidget(lbl_fn)
 
         for texto, icono, col, fn in (
             ("Directo", "broadcast", DANGER, lambda: self._al_accion_obs("directo", "")),
             ("Grabar", "record", ACCENT_BRIGHT, lambda: self._al_accion_obs("grabar", "")),
             ("Captura", "camera", CYAN, lambda: self._al_accion_obs("captura", "")),
-            ("Comentar partida", "gamepad", SUCCESS, self._al_comentar_partida),
+            ("Comentar", "gamepad", SUCCESS, self._al_comentar_partida),
         ):
             b = QPushButton(texto)
-            b.setIcon(svg_icon(icono, col, 13))
-            b.setStyleSheet("padding: 4px 10px; font-size: 11.5px;")
+            b.setIcon(svg_icon(icono, col, 12))
+            b.setStyleSheet("padding: 4px 8px; font-size: 10.5px; border-radius: 9px;")
             b.clicked.connect(fn)
             fn_row.addWidget(b)
         fn_row.addStretch(1)
@@ -510,46 +890,251 @@ class DockOverlayQt(QWidget):
         po_lay.addLayout(self.obs_sc_row)
         raiz.addWidget(self.panel_obs)
 
+        # ---- Subpanel Ajustes Rápidos (icono engranaje) ----
+        self.panel_ajustes = QFrame()
+        self.panel_ajustes.setObjectName("DockAjustesCard")
+        self.panel_ajustes.setVisible(False)
+        pa_lay = QVBoxLayout(self.panel_ajustes)
+        pa_lay.setContentsMargins(10, 8, 10, 8)
+        pa_lay.setSpacing(7)
+
+        aj_hdr = QHBoxLayout()
+        aj_ico = QLabel()
+        aj_ico.setPixmap(svg_pixmap("gear", "#FFFFFF", 13))
+        aj_tit = QLabel("Ajustes rápidos de Atenea")
+        aj_tit.setStyleSheet("color: #FFFFFF; font-size: 11.5px; font-weight: 600;")
+        btn_cfg_full = QPushButton("Abrir Config")
+        btn_cfg_full.setStyleSheet("padding: 3px 9px; font-size: 10.5px; border-radius: 9px;")
+        btn_cfg_full.clicked.connect(self._al_abrir_app)
+        aj_hdr.addWidget(aj_ico)
+        aj_hdr.addWidget(aj_tit)
+        aj_hdr.addStretch(1)
+        aj_hdr.addWidget(btn_cfg_full)
+        pa_lay.addLayout(aj_hdr)
+
+        # Fila 1: Velocidad de voz (-5..+5)
+        vel_row = QHBoxLayout()
+        vel_row.setSpacing(6)
+        lbl_v = QLabel("Velocidad de voz:")
+        lbl_v.setStyleSheet("color: rgba(255,255,255,0.78); font-size: 11px;")
+        btn_vm = QPushButton("−")
+        btn_vm.setFixedSize(24, 24)
+        btn_vm.setStyleSheet("border-radius: 12px; font-weight: 700; padding: 0;")
+        btn_vm.clicked.connect(lambda: self._cambiar_velocidad_delta(-1))
+        self._lbl_velocidad = QLabel(f"{self._velocidad_voz:+d}" if self._velocidad_voz != 0 else "0 (Natural)")
+        self._lbl_velocidad.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._lbl_velocidad.setFixedWidth(74)
+        self._lbl_velocidad.setStyleSheet("color: #FFFFFF; font-size: 11px; font-weight: 600;")
+        btn_vp = QPushButton("+")
+        btn_vp.setFixedSize(24, 24)
+        btn_vp.setStyleSheet("border-radius: 12px; font-weight: 700; padding: 0;")
+        btn_vp.clicked.connect(lambda: self._cambiar_velocidad_delta(1))
+        vel_row.addWidget(lbl_v)
+        vel_row.addStretch(1)
+        vel_row.addWidget(btn_vm)
+        vel_row.addWidget(self._lbl_velocidad)
+        vel_row.addWidget(btn_vp)
+        pa_lay.addLayout(vel_row)
+
+        # Fila 2: Perfil Cerebro (Trabajo / Juego) + Tema (Negro / Morado)
+        modo_row = QHBoxLayout()
+        modo_row.setSpacing(6)
+        self.btn_perfil_rapido = QPushButton("Modo Juego" if en_juego else "Modo Trabajo")
+        self.btn_perfil_rapido.setIcon(svg_icon("gamepad" if en_juego else "brain", SUCCESS if en_juego else ACCENT_BRIGHT, 12))
+        self.btn_perfil_rapido.setStyleSheet("padding: 4px 10px; font-size: 11px; border-radius: 10px;")
+        self.btn_perfil_rapido.clicked.connect(self._al_toggle_modo_juego_click)
+
+        self.btn_tema_rapido = QPushButton("Tema: Negro" if self._tema_dock == "negro" else "Tema: Morado")
+        self.btn_tema_rapido.setIcon(svg_icon("moon", "#FFFFFF", 12))
+        self.btn_tema_rapido.setStyleSheet("padding: 4px 10px; font-size: 11px; border-radius: 10px;")
+        self.btn_tema_rapido.clicked.connect(self._al_toggle_tema_click)
+
+        modo_row.addWidget(self.btn_perfil_rapido, 1)
+        modo_row.addWidget(self.btn_tema_rapido, 1)
+        pa_lay.addLayout(modo_row)
+
+        raiz.addWidget(self.panel_ajustes)
+
+        self._widgets_solo_expandido = [
+            self.lbl_perfil,
+            self.panel_control,
+        ]
+        self.set_volumen(self._volumen)
+
+    def _al_slider_volumen(self, nuevo_vol: int) -> None:
+        anterior = self._volumen
+        self._volumen = max(0, min(100, int(nuevo_vol)))
+        if self._al_fijar_volumen is not None:
+            self._al_fijar_volumen(self._volumen)
+        else:
+            delta = self._volumen - anterior
+            if delta != 0:
+                self._al_cambiar_volumen(delta)
+
+    def _cambiar_velocidad_delta(self, delta: int) -> None:
+        nuevo = max(-5, min(5, self._velocidad_voz + int(delta)))
+        self.set_velocidad_voz(nuevo)
+        if self._al_cambiar_velocidad is not None:
+            self._al_cambiar_velocidad(nuevo)
+
+    def set_velocidad_voz(self, vel: int) -> None:
+        self._velocidad_voz = max(-5, min(5, int(vel)))
+        if hasattr(self, "_lbl_velocidad"):
+            self._lbl_velocidad.setText(f"{self._velocidad_voz:+d}" if self._velocidad_voz != 0 else "0 (Natural)")
+
+    def _al_toggle_modo_juego_click(self) -> None:
+        if self._al_toggle_modo_juego is not None:
+            self._al_toggle_modo_juego()
+
+    def _al_toggle_ajustes_click(self) -> None:
+        if self._al_toggle_ajustes is not None:
+            self._al_toggle_ajustes()
+        else:
+            abrir = not self.panel_ajustes.isVisible()
+            if abrir and self._compacto:
+                self._al_toggle_expandir()
+            self.mostrar_subpanel(False, False, ajustes=abrir)
+
+    def _al_toggle_tema_click(self) -> None:
+        nuevo = "morado" if self._tema_dock == "negro" else "negro"
+        self.set_tema_dock(nuevo)
+        if self._al_cambiar_tema is not None:
+            self._al_cambiar_tema(nuevo)
+
+    def set_tema_dock(self, tema: str) -> None:
+        t = "morado" if str(tema).strip().lower() == "morado" else "negro"
+        if t == self._tema_dock and getattr(self, "_tema_aplicado", False):
+            return
+        self._tema_dock = t
+        self._aplicar_tema_dock()
+
+    def _aplicar_tema_dock(self) -> None:
+        self._tema_aplicado = True
+        es_morado = self._tema_dock == "morado"
+        sub_bg = "rgba(22, 16, 44, 0.92)" if es_morado else "rgba(255, 255, 255, 0.05)"
+        sub_bd = "rgba(167, 139, 250, 0.24)" if es_morado else "rgba(255, 255, 255, 0.09)"
+        for card, obj in (
+            (self.panel_vision, "DockSubCard"),
+            (self.panel_obs, "DockObsCard"),
+            (self.panel_ajustes, "DockAjustesCard"),
+        ):
+            card.setStyleSheet(
+                f"QFrame#{obj} {{ background-color: {sub_bg}; border: 1px solid {sub_bd}; border-radius: 14px; }}"
+            )
+
+        if self._orbe_acoplado:
+            bp_bg = "rgba(124, 92, 255, 0.16)" if es_morado else "rgba(255, 255, 255, 0.06)"
+            bp_bd = "rgba(167, 139, 250, 0.35)" if es_morado else "rgba(255, 255, 255, 0.12)"
+            self.brand_btn.setStyleSheet(
+                f"QFrame#DockBrandPill {{ background-color: {bp_bg}; border: 1px solid {bp_bd}; border-radius: 15px; }}"
+                f"QFrame#DockBrandPill:hover {{ border-color: {CYAN if es_morado else '#FFFFFF'}; }}"
+            )
+
+        ico_col = ACCENT_BRIGHT if es_morado else "#F4F4F6"
+        self.btn_tema.setStyleSheet(self._estilo_btn_circular(activo=es_morado))
+        self.btn_tema.setIcon(svg_icon("moon", "#FFFFFF" if es_morado else "#E5E7EB", 13))
+
+        aj_abierto = self.panel_ajustes.isVisible()
+        self.btn_ajustes.setStyleSheet(self._estilo_btn_circular(activo=aj_abierto))
+        self.btn_ajustes.setIcon(
+            svg_icon("gear", "#0B0B0E" if (aj_abierto and not es_morado) else ico_col, 13)
+        )
+
+        self.btn_expandir.setStyleSheet(self._estilo_btn_circular())
+        self.btn_expandir.setIcon(
+            svg_icon("chevron_down" if self._compacto else "chevron_up", ico_col, 13)
+        )
+
+        self.btn_esfera_act.setStyleSheet(self._estilo_btn_circular())
+        self.btn_esfera_act.setIcon(svg_icon("record", CYAN if es_morado else "#E5E7EB", 14))
+        self.btn_comentar_act.setStyleSheet(self._estilo_btn_circular())
+        self.btn_comentar_act.setIcon(svg_icon("sparkles", ACCENT_BRIGHT if es_morado else "#E5E7EB", 14))
+        self.btn_app_act.setStyleSheet(self._estilo_btn_circular())
+        self.btn_app_act.setIcon(svg_icon("overlay", "#FFFFFF" if es_morado else "#E5E7EB", 14))
+        self.btn_stop.setStyleSheet(self._estilo_btn_circular(danger=True))
+        self.btn_stop.setIcon(svg_icon("stop", "#FCA5A5", 13))
+
+        for tile in (self.tile_mic, self.tile_vision, self.tile_obs, self.tile_discord):
+            tile.set_tema(self._tema_dock)
+        self.slider_vol.set_tema(self._tema_dock)
+        if hasattr(self, "btn_tema_rapido"):
+            self.btn_tema_rapido.setText("Tema: Morado" if es_morado else "Tema: Negro")
+        self.update()
+
     def set_compacto(self, compacto: bool) -> None:
-        """Muestra solo el estado esencial hasta que el usuario expanda el dock."""
+        """Muestra solo la franja superior Bloom hasta que el usuario expanda el dock."""
         self._compacto = bool(compacto)
         for widget in self._widgets_solo_expandido:
             widget.setVisible(not self._compacto)
         if self._compacto:
             self.panel_vision.setVisible(False)
             self.panel_obs.setVisible(False)
-        self.status_label.setMinimumWidth(52 if self._compacto else 80)
-        self.status_label.setMaximumWidth(150 if self._compacto else 16777215)
-        self.btn_expandir.setText("+" if self._compacto else "−")
+            self.panel_ajustes.setVisible(False)
+        self.status_label.setMinimumWidth(64 if self._compacto else 90)
+        self.status_label.setMaximumWidth(170 if self._compacto else 16777215)
+        ico_col = ACCENT_BRIGHT if self._tema_dock == "morado" else "#F4F4F6"
+        self.btn_expandir.setIcon(
+            svg_icon("chevron_down" if self._compacto else "chevron_up", ico_col, 13)
+        )
         self.btn_expandir.setToolTip(
             "Expandir controles" if self._compacto else "Contraer controles"
         )
+        self.btn_ajustes.setStyleSheet(self._estilo_btn_circular(activo=self.panel_ajustes.isVisible()))
         self.updateGeometry()
+        self.update()
 
-    # --- Pintado cápsula Obsidian ---------------------------------------------
+    # --- Pintado superficie Bloom con curvas cóncavas superiores --------------
     def paintEvent(self, _event) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        rect = QRectF(1.5, 1.5, self.width() - 3.0, self.height() - 3.0)
-        rad = 18.0 if (not self.panel_vision.isVisible() and not self.panel_obs.isVisible()) else 15.0
+        w = float(self.width())
+        h = float(self.height())
+        fl = float(_FLARE_PX)
+        rad = 20.0 if (not self.panel_vision.isVisible() and not self.panel_obs.isVisible() and not self.panel_ajustes.isVisible()) else 18.0
+        rad = min(rad, max(8.0, (h - fl) / 2.0))
 
+        # Silueta continua estilo Bloom EdgeSurface (flares cóncavos 13px arriba + bordes redondeados abajo)
         path = QPainterPath()
-        path.addRoundedRect(rect, rad, rad)
-        p.fillPath(path, QColor(12, 10, 22, 245))
+        path.moveTo(0.0, 0.0)
+        path.cubicTo(10.0, 0.0, fl, 3.0, fl, fl)
+        path.lineTo(fl, h - rad - 1.0)
+        path.quadTo(fl, h - 1.0, fl + rad, h - 1.0)
+        path.lineTo(w - fl - rad, h - 1.0)
+        path.quadTo(w - fl, h - 1.0, w - fl, h - rad - 1.0)
+        path.lineTo(w - fl, fl)
+        path.cubicTo(w - fl, 3.0, w - 10.0, 0.0, w, 0.0)
+        path.closeSubpath()
 
-        # Borde exterior luminoso sutil
-        p.setPen(QPen(self._acento_borde, 1.2))
-        p.drawPath(path)
+        if self._tema_dock == "morado":
+            fill_col = QColor(17, 11, 32, 244)
+        else:
+            fill_col = QColor(10, 10, 13, 240)
+        p.fillPath(path, fill_col)
 
-        # Franja acento degradada en el borde inferior
-        line_y = self.height() - 3.2
-        grad = QLinearGradient(QPointF(24.0, line_y), QPointF(self.width() - 24.0, line_y))
-        grad.setColorAt(0.0, QColor(124, 92, 255, 0))
-        grad.setColorAt(0.25, QColor(ACCENT))
-        grad.setColorAt(0.75, QColor(CYAN))
-        grad.setColorAt(1.0, QColor(0, 229, 255, 0))
-        p.setPen(QPen(grad, 2.0))
-        p.drawLine(QPointF(24.0, line_y), QPointF(self.width() - 24.0, line_y))
+        # Borde reflectante continuo estilo Bloom (sutil en negro, luminoso en morado)
+        rim = QPainterPath()
+        rim.moveTo(0.5, 0.5)
+        rim.cubicTo(10.0, 0.5, fl, 3.2, fl, fl)
+        rim.lineTo(fl, h - rad - 1.2)
+        rim.quadTo(fl, h - 1.2, fl + rad, h - 1.2)
+        rim.lineTo(w - fl - rad, h - 1.2)
+        rim.quadTo(w - fl, h - 1.2, w - fl, h - rad - 1.2)
+        rim.lineTo(w - fl, fl)
+        rim.cubicTo(w - fl, 3.2, w - 10.0, 0.5, w - 0.5, 0.5)
+
+        if self._grabando_actual:
+            rim_col = QColor(DANGER)
+            rim_col.setAlpha(210)
+            p.setPen(QPen(rim_col, 1.4))
+        elif self._tema_dock == "morado":
+            grad = QLinearGradient(QPointF(fl, 0.0), QPointF(w - fl, h))
+            grad.setColorAt(0.0, QColor(167, 139, 250, 140))
+            grad.setColorAt(0.5, QColor(self._acento_borde.red(), self._acento_borde.green(), self._acento_borde.blue(), 170))
+            grad.setColorAt(1.0, QColor(34, 211, 238, 140))
+            p.setPen(QPen(grad, 1.3))
+        else:
+            p.setPen(QPen(QColor(255, 255, 255, 38), 1.1))
+        p.drawPath(rim)
         p.end()
 
     # --- Actualizadores de UI -------------------------------------------------
@@ -568,18 +1153,15 @@ class DockOverlayQt(QWidget):
                 return self.mapToGlobal(self._socket_offset)
         except Exception:
             pass
-        return self.pos() + QPoint(24, 24)
+        return self.pos() + QPoint(34, 22)
 
     def marcar_orbe_acoplado(self, acoplado: bool) -> None:
         self._orbe_acoplado = bool(acoplado)
         self.orbe.setVisible(self._orbe_acoplado)
         self.brand_btn.setVisible(self._orbe_acoplado)
         if self._orbe_acoplado:
-            self.brand_btn.setStyleSheet(
-                f"QFrame#DockBrandPill {{ background-color: {BG_ELEVATED}; border: 1px solid {BORDER_HOVER}; border-radius: 13px; }}"
-                f"QFrame#DockBrandPill:hover {{ border-color: {CYAN}; }}"
-            )
-            self.brand_btn.setToolTip("Click: sacar esfera flotante · Clic derecho: cambiar color")
+            self._aplicar_tema_dock()
+            self.brand_btn.setToolTip("Clic: sacar esfera flotante · Clic derecho: cambiar color")
 
     def resaltar_socket_magnetico(self, resaltar: bool) -> None:
         if self._orbe_acoplado:
@@ -590,7 +1172,7 @@ class DockOverlayQt(QWidget):
         self._socket_resaltado = res
         if res:
             self.brand_btn.setStyleSheet(
-                f"QFrame#DockBrandPill {{ background-color: rgba(34, 211, 238, 0.25); border: 2px solid {CYAN}; border-radius: 13px; }}"
+                f"QFrame#DockBrandPill {{ background-color: rgba(34, 211, 238, 0.25); border: 2px solid {CYAN}; border-radius: 15px; }}"
             )
         else:
             self.marcar_orbe_acoplado(False)
@@ -617,22 +1199,12 @@ class DockOverlayQt(QWidget):
     def set_mic_usuario_liberado(self, liberado: bool) -> None:
         self._mic_liberado = bool(liberado)
         if self._mic_liberado:
-            self.btn_mic_usuario.setText("Mic: Libre")
-            self.btn_mic_usuario.setIcon(svg_icon("mic", SUCCESS, 13))
-            self.btn_mic_usuario.setStyleSheet(
-                "QPushButton#BtnMicUsuario { background-color: rgba(53, 208, 127, 0.20); color: #35D07F; border: 1.5px solid #35D07F; padding: 5px 9px; font-size: 11px; font-weight: 700; border-radius: 11px; }"
-                "QPushButton#BtnMicUsuario:hover { background-color: rgba(53, 208, 127, 0.32); }"
-            )
-            self.btn_mic_usuario.setToolTip("Micrófono DESBLOQUEADO: Puedes hablarle a Atenea sin pulsar la tecla. Clic para volver a modo tecla (PTT).")
+            self.tile_mic.set_estado(estado="Libre (activo)", icono="mic", activo=True, acento=SUCCESS)
+            self.tile_mic.setToolTip("Micrófono DESBLOQUEADO: habla sin pulsar tecla. Clic para volver a PTT.")
             reproducir_tono_suave("hablar_inicio")
         else:
-            self.btn_mic_usuario.setText("Mic: PTT")
-            self.btn_mic_usuario.setIcon(svg_icon("mic", CYAN, 13))
-            self.btn_mic_usuario.setStyleSheet(
-                f"QPushButton#BtnMicUsuario {{ background-color: {BG_ELEVATED}; color: {CYAN}; border: 1px solid {BORDER_SUBTLE}; padding: 5px 9px; font-size: 11px; font-weight: 600; border-radius: 11px; }}"
-                f"QPushButton#BtnMicUsuario:hover {{ border-color: {CYAN}; background-color: rgba(34, 211, 238, 0.15); }}"
-            )
-            self.btn_mic_usuario.setToolTip("Modo Tecla: Mantén presionada tu tecla para hablar a Atenea. Clic para DESBLOQUEAR el micrófono y hablar sin tecla.")
+            self.tile_mic.set_estado(estado="Modo tecla (PTT)", icono="mic", activo=False, acento=CYAN)
+            self.tile_mic.setToolTip("Modo Tecla: mantén presionada tu tecla para hablar. Clic para desbloquear.")
             reproducir_tono_suave("hablar_fin")
 
     def set_canal_discord_activo(self, activo: bool, detalle: str = "") -> None:
@@ -648,26 +1220,18 @@ class DockOverlayQt(QWidget):
         self._ultimo_estado_discord = estado_clave
         self._canal_discord_activo = nuevo
         if self._canal_discord_activo:
-            self.btn_mic_canal.setText("Discord: ON")
-            self.btn_mic_canal.setIcon(svg_icon("discord", "#A78BFA", 13))
-            self.btn_mic_canal.setStyleSheet(
-                "QPushButton#BtnMicDiscord { background-color: rgba(88, 101, 242, 0.25); color: #FFFFFF; border: 1.5px solid #5865F2; padding: 5px 9px; font-size: 11px; font-weight: 700; border-radius: 11px; }"
-                "QPushButton#BtnMicDiscord:hover { background-color: rgba(88, 101, 242, 0.40); }"
+            self.tile_discord.set_estado(
+                estado=(detalle[:20] if detalle else "En canal"),
+                icono="discord",
+                activo=True,
+                acento="#5865F2",
             )
-            self.btn_mic_canal.setToolTip(
-                f"Atenea está en {detalle or 'el canal de voz de Discord'}: la escuchan y escucha a quienes hablen."
-            )
+            self.tile_discord.setToolTip(f"Atenea está en {detalle or 'el canal de voz de Discord'}.")
             reproducir_tono_suave("hablar_inicio")
         else:
-            self.btn_mic_canal.setText("Discord: OFF")
-            self.btn_mic_canal.setIcon(svg_icon("discord", TEXT_MUTED, 13))
-            self.btn_mic_canal.setStyleSheet(
-                f"QPushButton#BtnMicDiscord {{ background-color: {BG_ELEVATED}; color: {TEXT_MUTED}; border: 1px solid {BORDER_SUBTLE}; padding: 5px 9px; font-size: 11px; font-weight: 600; border-radius: 11px; }}"
-                f"QPushButton#BtnMicDiscord:hover {{ border-color: #5865F2; color: #FFFFFF; }}"
-            )
-            self.btn_mic_canal.setToolTip(
-                "Estado de Atenea en Discord. Para entrar, dime por voz «metete al voice chat» "
-                "o mándame un mensaje privado mientras estés en un canal de voz."
+            self.tile_discord.set_estado(estado="Desconectada", icono="discord", activo=False, acento="#5865F2")
+            self.tile_discord.setToolTip(
+                "Estado de Atenea en Discord. Dile por voz «métete al voice chat» para entrar."
                 + (f" {detalle}" if detalle else "")
             )
             reproducir_tono_suave("hablar_fin")
@@ -678,26 +1242,26 @@ class DockOverlayQt(QWidget):
             self._al_toggle_mic_usuario(self._mic_liberado)
 
     def _al_toggle_canal_discord_click(self) -> None:
-        # Este botón solo consulta/muestra el estado. Atenea entra al VC únicamente
-        # con «metete al voice chat» por voz o con un DM del usuario en el canal.
         if self._al_toggle_canal_discord is not None:
             self._al_toggle_canal_discord(self._canal_discord_activo)
 
     def set_volumen(self, vol: int) -> None:
         self._volumen = max(0, min(100, int(vol)))
-        ico = "volume_mute" if self._volumen == 0 else "volume"
-        col = TEXT_MUTED if self._volumen == 0 else CYAN
-        self._ico_vol.setPixmap(svg_pixmap(ico, col, 13))
-        self._lbl_vol.setText(f"{self._volumen}%")
+        if hasattr(self, "slider_vol"):
+            self.slider_vol.set_valor(self._volumen)
 
     def set_perfil(self, texto: str, en_juego: bool) -> None:
-        # La etiqueta llega ya limpia del overlay: aquí NO se reinsertan adornos.
         clave = (str(texto), bool(en_juego))
         if getattr(self, "_ultimo_perfil_clave", None) == clave:
             return
         self._ultimo_perfil_clave = clave
         self._modo_juego = bool(en_juego)
         self.lbl_perfil.set_estado(texto, SUCCESS if en_juego else ACCENT_BRIGHT)
+        if hasattr(self, "btn_perfil_rapido"):
+            self.btn_perfil_rapido.setText("Modo Juego" if en_juego else "Modo Trabajo")
+            self.btn_perfil_rapido.setIcon(
+                svg_icon("gamepad" if en_juego else "brain", SUCCESS if en_juego else ACCENT_BRIGHT, 12)
+            )
         self.orbe.set_modo_juego(en_juego)
         self.onda.set_modo_juego(en_juego)
         if en_juego:
@@ -756,7 +1320,7 @@ class DockOverlayQt(QWidget):
             self.status_label.setText(texto)
         bg = "transparent"
         border = "none"
-        c = color or TEXT_SECONDARY
+        c = color or "rgba(255, 255, 255, 0.85)"
         if "🎙️ Tú:" in texto:
             bg = "rgba(0, 229, 255, 0.12)"
             border = "1px solid rgba(0, 229, 255, 0.35)"
@@ -769,27 +1333,30 @@ class DockOverlayQt(QWidget):
         if getattr(self, "_ultimo_status_estilo", None) != estilo_clave:
             self._ultimo_status_estilo = estilo_clave
             self.status_label.setStyleSheet(
-                f"color: {c}; font-size: 12px; font-weight: 500; border: {border}; background: {bg}; border-radius: 9px; padding: 2px 8px;"
+                f"color: {c}; font-size: 11.5px; font-weight: 500; border: {border}; background: {bg}; border-radius: 9px; padding: 2px 7px;"
             )
 
     def actualizar_boton_vision(self, visibles_count: int, total: int, expandido: bool) -> None:
         if visibles_count > 0:
-            self.btn_vision.setText(f"Visión: {visibles_count}/{total}")
-            self.btn_vision.setIcon(svg_icon("eye", "#FFFFFF", 14))
-            self.btn_vision.setStyleSheet(
-                "background-color: #065F46; color: #FFFFFF; border: 1px solid #35D07F; padding: 5px 10px; font-size: 11.5px; border-radius: 11px;"
+            self.tile_vision.set_estado(
+                estado=f"{visibles_count}/{total} en vivo",
+                icono="eye",
+                activo=True,
+                acento=SUCCESS,
             )
         elif expandido:
-            self.btn_vision.setText("Visión: Monitores")
-            self.btn_vision.setIcon(svg_icon("monitor", WARNING, 14))
-            self.btn_vision.setStyleSheet(
-                "background-color: #451A03; color: #FDE68A; border: 1px solid #F5B84B; padding: 5px 10px; font-size: 11.5px; border-radius: 11px;"
+            self.tile_vision.set_estado(
+                estado="Monitores...",
+                icono="monitor",
+                activo=True,
+                acento=WARNING,
             )
         else:
-            self.btn_vision.setText("Visión: OFF")
-            self.btn_vision.setIcon(svg_icon("eye_off", TEXT_SECONDARY, 14))
-            self.btn_vision.setStyleSheet(
-                f"background-color: {BG_ELEVATED}; color: {TEXT_SECONDARY}; border: 1px solid {BORDER_SUBTLE}; padding: 5px 10px; font-size: 11.5px; border-radius: 11px;"
+            self.tile_vision.set_estado(
+                estado="Oculto · Privado",
+                icono="eye_off",
+                activo=False,
+                acento=SUCCESS,
             )
 
     def actualizar_monitores(self, monitores: list[dict[str, Any]], visibles: set[int]) -> None:
@@ -801,38 +1368,38 @@ class DockOverlayQt(QWidget):
         total = len(monitores) or 3
         activos = len([i for i in range(total) if i in visibles])
         if activos == 0:
-            self.lbl_vision_resumen.set_estado("Todos ocultos · Privado", DANGER)
+            self.lbl_vision_resumen.set_estado("Privado (0)", DANGER)
         else:
-            self.lbl_vision_resumen.set_estado(f"{activos}/{total} viendo en vivo", SUCCESS)
+            self.lbl_vision_resumen.set_estado(f"{activos}/{total} en vivo", SUCCESS)
 
         for idx in range(total):
             m = monitores[idx] if idx < len(monitores) else {}
             nombre = str(m.get("nombre") or "").strip() or f"Monitor {idx + 1}"
             on = idx in visibles
             btn = QPushButton(f"{nombre} · {'Activo' if on else 'Oculto'}")
-            btn.setIcon(svg_icon("eye" if on else "lock", "#FFFFFF" if on else "#FCA5A5", 13))
+            btn.setIcon(svg_icon("eye" if on else "lock", "#FFFFFF" if on else "#FCA5A5", 12))
             if on:
                 btn.setStyleSheet(
-                    "background-color: #065F46; color: #FFFFFF; border: 1px solid #35D07F; border-radius: 10px; padding: 6px 10px; font-size: 11.5px; font-weight: 600;"
+                    "background-color: #065F46; color: #FFFFFF; border: 1px solid #35D07F; border-radius: 10px; padding: 5px 8px; font-size: 10.5px; font-weight: 600;"
                 )
             else:
                 btn.setStyleSheet(
-                    "background-color: #3B1219; color: #FECACA; border: 1px solid #7F1D1D; border-radius: 10px; padding: 6px 10px; font-size: 11.5px; font-weight: 500;"
+                    "background-color: rgba(127, 29, 29, 0.45); color: #FECACA; border: 1px solid rgba(239, 68, 68, 0.35); border-radius: 10px; padding: 5px 8px; font-size: 10.5px; font-weight: 500;"
                 )
             btn.clicked.connect(lambda _=False, i=idx: self._al_toggle_monitor(i))
             self.mon_cards_row.addWidget(btn, 1)
 
     def actualizar_modo_stream(self, en_vivo: bool) -> None:
         if en_vivo:
-            self.btn_modo_stream.setText("Modo: En Vivo")
-            self.btn_modo_stream.setIcon(svg_icon("broadcast", "#FFFFFF", 12))
+            self.btn_modo_stream.setText("En Vivo")
+            self.btn_modo_stream.setIcon(svg_icon("broadcast", "#FFFFFF", 11))
             self.btn_modo_stream.setStyleSheet(
-                "background-color: #991B1B; color: #FFFFFF; border: 1px solid #EF4444; padding: 4px 9px; font-size: 11px;"
+                "background-color: #991B1B; color: #FFFFFF; border: 1px solid #EF4444; padding: 4px 8px; font-size: 10.5px; border-radius: 9px;"
             )
         else:
             self.btn_modo_stream.setText("Modo: Captura")
-            self.btn_modo_stream.setIcon(svg_icon("camera", ACCENT_BRIGHT, 12))
-            self.btn_modo_stream.setStyleSheet("padding: 4px 9px; font-size: 11px;")
+            self.btn_modo_stream.setIcon(svg_icon("camera", ACCENT_BRIGHT, 11))
+            self.btn_modo_stream.setStyleSheet("padding: 4px 8px; font-size: 10.5px; border-radius: 9px;")
 
     def actualizar_escenas_obs(
         self, escenas: list[str], escena_actual: str, conectado: bool
@@ -842,40 +1409,54 @@ class DockOverlayQt(QWidget):
             if item and item.widget():
                 item.widget().deleteLater()
 
+        self.tile_obs.set_estado(
+            estado=(escena_actual[:18] if (conectado and escena_actual) else ("Conectado" if conectado else "Cerrado")),
+            icono="obs",
+            activo=conectado,
+            acento=ACCENT_BRIGHT,
+        )
+
         lbl = QLabel("Escenas:" if conectado else "OBS cerrado:")
         lbl.setStyleSheet(
-            f"color: {TEXT_SECONDARY if conectado else DANGER}; font-size: 11.5px; font-weight: 700;"
+            f"color: {TEXT_SECONDARY if conectado else DANGER}; font-size: 11px; font-weight: 600;"
         )
         self.obs_sc_row.addWidget(lbl)
 
         if not conectado:
             b_open = QPushButton("Abrir OBS")
-            b_open.setIcon(svg_icon("play", ACCENT_BRIGHT, 12))
-            b_open.setStyleSheet("padding: 3px 9px; font-size: 11px;")
+            b_open.setIcon(svg_icon("play", ACCENT_BRIGHT, 11))
+            b_open.setStyleSheet("padding: 3px 8px; font-size: 10.5px; border-radius: 9px;")
             prim = escenas[0] if escenas else "Scene"
             b_open.clicked.connect(lambda: self._al_accion_obs("escena", prim))
             self.obs_sc_row.addWidget(b_open)
 
-        for sc in escenas[:8]:
+        for sc in escenas[:6]:
             activa = conectado and (sc == escena_actual)
             b = QPushButton(sc)
             if activa:
                 b.setProperty("variant", "primary")
-            b.setStyleSheet("padding: 4px 9px; font-size: 11px;")
+            b.setStyleSheet("padding: 3px 8px; font-size: 10.5px; border-radius: 9px;")
             b.clicked.connect(lambda _=False, s=sc: self._al_accion_obs("escena", s))
             self.obs_sc_row.addWidget(b)
 
         b_ref = QPushButton()
         b_ref.setProperty("variant", "ghost")
-        b_ref.setIcon(svg_icon("refresh", TEXT_SECONDARY, 12))
-        b_ref.setFixedSize(26, 26)
+        b_ref.setIcon(svg_icon("refresh", TEXT_SECONDARY, 11))
+        b_ref.setFixedSize(24, 24)
         b_ref.clicked.connect(self._al_actualizar_obs)
         self.obs_sc_row.addWidget(b_ref)
         self.obs_sc_row.addStretch(1)
 
-    def mostrar_subpanel(self, vision: bool, obs: bool) -> None:
-        self.panel_vision.setVisible(vision)
-        self.panel_obs.setVisible(obs)
+    def mostrar_subpanel(self, vision: bool, obs: bool, ajustes: bool = False) -> None:
+        self.panel_vision.setVisible(bool(vision))
+        self.panel_obs.setVisible(bool(obs))
+        self.panel_ajustes.setVisible(bool(ajustes))
+        self.btn_ajustes.setStyleSheet(self._estilo_btn_circular(activo=bool(ajustes)))
+        es_morado = self._tema_dock == "morado"
+        ico_col = ACCENT_BRIGHT if es_morado else "#F4F4F6"
+        self.btn_ajustes.setIcon(
+            svg_icon("gear", "#0B0B0E" if (ajustes and not es_morado) else ico_col, 13)
+        )
         self.setMinimumHeight(0)
         self.setMaximumHeight(16777215)
         if self.layout() is not None:
