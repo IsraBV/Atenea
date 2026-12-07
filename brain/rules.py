@@ -34,9 +34,18 @@ def _slug(texto: str) -> str:
 
 # Multimedia/Spotify/proponer_app: matchers deterministas de listas cerradas.
 # Conservan funciones del catálogo sin el módulo brain.medios (retirado en D28).
-_VOL_SUBIR = re.compile(r"\b(?:sube|subir|subeme|arriba)\s+(?:el\s+)?volumen\b|\bvolumen\s+arriba\b")
-_VOL_BAJAR = re.compile(r"\b(?:baja|bajar|bajame|abajo)\s+(?:el\s+)?volumen\b|\bvolumen\s+abajo\b")
-_VOL_NUMERO = re.compile(r"\b(?:pon(?:e|es|me|lo|la)?|poner|fija(?:r|me|lo|la)?|ajusta(?:r|me|lo|la)?|cambia(?:r|me|lo|la)?|coloca(?:r|me|lo|la)?|deja(?:r|me|lo|la)?|sube|subir|subeme|subelo|subi|baja|bajar|bajame|bajalo)\s+(?:(?:el\s+)?volumen\s+)?(?:a|al|en|de)?\s*(?:un\s+)?(\d{1,3})\s*(?:%|por\s*ciento)?\b|\b(?:volumen)\s+(?:a|al|en|de)?\s*(?:un\s+)?(\d{1,3})\s*(?:%|por\s*ciento)?\b")
+_VOL_SUBIR = re.compile(
+    r"\b(?:sube|subir|subeme|subele|arriba)\s+(?:(?:el\s+)?volumen|a\s+la\s+musica|la\s+musica)\b"
+    r"|\b(?:volumen\s+arriba|mas\s+volumen|subele)\b"
+)
+_VOL_BAJAR = re.compile(
+    r"\b(?:baja|bajar|bajame|bajale|abajo)\s+(?:(?:el\s+)?volumen|a\s+la\s+musica|la\s+musica)\b"
+    r"|\b(?:volumen\s+abajo|menos\s+volumen|bajale)\b"
+)
+_VOL_NUMERO = re.compile(
+    r"\b(?:pon(?:e|es|me|lo|la)?|poner|fija(?:r|me|lo|la)?|ajusta(?:r|me|lo|la)?|cambia(?:r|me|lo|la)?|coloca(?:r|me|lo|la)?|deja(?:r|me|lo|la)?|sube|subir|subeme|subele|subelo|subi|baja|bajar|bajame|bajale|bajalo)\s+(?:(?:el\s+)?volumen\s+)?(?:a|al|en|de)?\s*(?:un\s+)?(\d{1,3})\s*(?:%|por\s*ciento)?\b"
+    r"|\b(?:volumen)\s+(?:a|al|en|de)?\s*(?:un\s+)?(\d{1,3})\s*(?:%|por\s*ciento)?\b"
+)
 _SILENCIAR = re.compile(r"\b(?:silencia|silenciar|mutea|mutear|mute|sin sonido)\b")
 _PAUSAR = re.compile(
     r"\b(?:pausa(?:r|me|mela|melo|la|lo)?|pausarme|pause)\b"
@@ -52,13 +61,14 @@ _REANUDAR = re.compile(
     re.IGNORECASE,
 )
 _SIGUIENTE = re.compile(
-    r"^(?:siguiente|next)$"
-    r"|\b(?:siguiente|salta|saltar|pasar|cambiar)\s+(?:la\s+|el\s+)?"
-    r"(?:cancion|pista|track|musica)\b"
+    r"^(?:siguiente|next|skip)(?:\s+por\s+favor)?$"
+    r"|\b(?:siguiente|salta|saltar|pasa|pasar|cambia|cambiar|adelanta|adelantar|pon|poner)\s+(?:de\s+|la\s+|el\s+|esta\s+)?"
+    r"(?:cancion|pista|track|musica|rola|siguiente)\b"
+    r"|\b(?:cambia|pasa|salta)(?:me|le)?\s+(?:de\s+)?(?:cancion|rola|musica|pista|esta)\b"
 )
 _ANTERIOR = re.compile(
-    r"\b(?:cancion|pista|track|musica)\s+(?:anterior|pasada)\b"
-    r"|\b(?:anterior|regresar|volver)\s+(?:la\s+|el\s+)?(?:cancion|pista|track|musica)\b"
+    r"\b(?:cancion|pista|track|musica|rola)\s+(?:anterior|pasada)\b"
+    r"|\b(?:anterior|regresa|regresar|vuelve|volver|pon)\s+(?:a\s+)?(?:la\s+|el\s+)?(?:cancion|pista|track|musica|rola|anterior)\b"
 )
 _PLAYLIST = re.compile(
     r"\b(pon(?:es|me)?|poner|reproduce[ns]?|reproduzca[ns]?|reproducir|reproduceme|toca[ns]?|toque[ns]?|tocar|tocame|a[bv]re[ns]?|a[bv]ra[ns]?|a[bv]rir|a[bv]reme)\s+"

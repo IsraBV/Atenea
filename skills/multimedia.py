@@ -353,18 +353,16 @@ def control_multimedia(parametros: Any, _permisos: Any) -> str:
         return _MENSAJES[accion]
     if not hwnd:
         return "No pude identificar qué reproductor controlar, así que no hice nada."
+    # Via ultra-rapida (<1 ms): si Spotify tiene foco o no hay video compitiendo, tecla multimedia directa
+    if hwnd == _foreground_hwnd() or (etiqueta == "spotify" and not _hay_video_abierto()):
+        _enviar_tecla(codigo)
+        return _mensaje_dirigido(accion, etiqueta)
     if _enviar_appcommand(hwnd, _APPCOMMAND[accion]):
         return _mensaje_dirigido(accion, etiqueta)
     if etiqueta == "spotify" and _controlar_spotify_api(accion):
         return _mensaje_dirigido(accion, "spotify")
     if etiqueta == "spotify" and _tecla_en_ventana(hwnd, codigo):
         return _mensaje_dirigido(accion, "spotify")
-    # La tecla global solo es segura si el objetivo ya tiene el foco o si no
-    # hay ningún video abierto que pueda capturarla. Spotify sin video es el
-    # único reproductor con ventana: rendirse aquí era el falso "no pude".
-    if hwnd == _foreground_hwnd() or (etiqueta == "spotify" and not _hay_video_abierto()):
-        _enviar_tecla(codigo)
-        return _mensaje_dirigido(accion, etiqueta)
     if etiqueta == "spotify":
         return (
             "Spotify no respondió al control y hay un video abierto, así que no toqué el video. "

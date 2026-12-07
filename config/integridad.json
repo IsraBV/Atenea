@@ -48,7 +48,7 @@
     "brain/programacion/gsap_skills.py": "881da8db8e15407b4d834ac33aaef475312a3dd0b4b1cd6bb52a5a7f0e3d824d",
     "brain/programacion/reality_checker.py": "4ff38c33877471fdfebe0432a8137f6b94ca3ea3d30c294f2d15c3262e4be2fb",
     "brain/qwen.py": "b4664a67097b0f28a8559365db2210ced974997bfac9ce6a9a14d12a34154780",
-    "brain/rules.py": "f31748f59b032136cec72f5933c3cd94291704f1e0f31c244e91d1643847ca8d",
+    "brain/rules.py": "616bc6a012696edd5c6b530ba6842fa7b7cfec2ffc93533e7bfa10e4a3dcb6e7",
     "core/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "core/ack.py": "0895c6245e3268d8cb6255ee293d7ef58fa6600a82d3b7c823b5ae1492cc55b5",
     "core/adjuntos_chat.py": "a33665ef71c0a448b309a8c86a2abda91f71bbc14e15821cb8e7ef255d28c0c3",
@@ -124,7 +124,7 @@
     "skills/mcp_bridge.py": "8236ded2907303730e3d3384ce9a206c359ec24ee04fbe9caba0fa6344b9089d",
     "skills/memory.py": "b88693dba2c2ecd273c9ea82cbfa706bd540947dcd6dcbf4e14724782c0e9e80",
     "skills/modelo_3d.py": "78d4441bd58906c78cd244caf940de42f124da5b84f5429046913a42b967f87c",
-    "skills/multimedia.py": "50684a628b2b051fb9c6862e5d4789bd0e16527b7a2b9cf4bdbf23e2de81029a",
+    "skills/multimedia.py": "8312b65575f8002f797585d91e60af37a76fe0b9ad5501f9bc6f5998eb842073",
     "skills/notes.py": "f227208e37ae35c3898ad5f5e1d1b0efd5f00fa2615b5fea13d641895a88866f",
     "skills/obs.py": "7f5fa2b48851d1cd814839bf2631a77c939e27ab2472bf73c8a634d8847cf3f7",
     "skills/orbe.py": "bc25d23f83841d874485601692da99d2e8aaf15ed608035a27df619b74330a2a",
@@ -254,6 +254,6 @@
     "tools/piloto_massive.py": "9442ccbec296740f8d689588241b61fa5bf38740829a755fa63fd502b70d8025",
     "tools/redactar_con_llm.py": "dcd40fefb0e262abd922c0ba96e88e3536e5f1b46e9fc24145d8c23924e39902"
   },
-  "generado": "2026-12-07T07:05:04.529452+00:00",
+  "generado": "2026-12-07T07:13:17.463574+00:00",
   "version": 1
 }
