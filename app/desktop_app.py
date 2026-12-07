@@ -144,8 +144,50 @@ def _puerto_de_args(cmd: list[str]) -> str:
 def _es_llama_server_de_atenea(cmd: list[str]) -> bool:
     """Distinguye nuestros llama-server de otros llama.cpp del equipo."""
     return any(
-        "Qwen3.6-35B" in arg or "mmproj-Qwen" in arg for arg in cmd
+        "Qwen3.6-35B" in arg or "Qwen4-35B" in arg or "mmproj-Qwen" in arg
+        for arg in cmd
     )
+
+
+def _resolver_rutas_motor(llm_cfg: dict[str, Any]) -> tuple[Path, Path, Path | None]:
+    """Resuelve binario, GGUF y mmproj del cerebro local.
+
+    Qwen4 necesita su propio build de llama.cpp (b12977 o superior): los
+    binarios anteriores no conocen esa arquitectura. La configuración puede
+    sobreescribir cualquiera de las tres rutas; si no, se prefiere Qwen4 y se
+    cae al binario/GGUF anteriores para no romper instalaciones viejas.
+    """
+    localappdata = Path(os.environ.get("LOCALAPPDATA", ""))
+    modelos = Path(r"C:\Users\ifgom\Atenea\models")
+
+    candidatos_bin: list[Path] = []
+    configurado = str(llm_cfg.get("ruta_llama_server") or "").strip()
+    if configurado:
+        candidatos_bin.append(Path(configurado))
+    candidatos_bin.extend(
+        [
+            localappdata / "Atenea" / "llama.cpp-qwen4" / "bin" / "llama-server.exe",
+            localappdata / "Atenea" / "llama.cpp" / "bin" / "llama-server.exe",
+        ]
+    )
+    exe = next((p for p in candidatos_bin if p.is_file()), candidatos_bin[0])
+
+    modelo_cfg = str(llm_cfg.get("ruta_modelo") or "").strip()
+    modelo = (
+        Path(modelo_cfg)
+        if modelo_cfg
+        else modelos / "Qwen4" / "Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf"
+    )
+
+    mmproj_cfg = str(llm_cfg.get("ruta_mmproj") or "").strip()
+    if mmproj_cfg:
+        mmproj = Path(mmproj_cfg)
+    elif "Qwen4" in str(modelo):
+        mmproj = modelos / "Qwen4" / "mmproj-Qwen4-35B-A3B-Q8_0.gguf"
+    else:
+        mmproj = modelos / "Qwen" / "mmproj-Qwen_Qwen3.6-35B-A3B-bf16.gguf"
+
+    return exe, modelo, mmproj if mmproj.is_file() else None
 
 
 def _procesos_llama_de_atenea() -> list[Any]:
@@ -377,6 +419,9 @@ def construir_args_llama_server(
     load_mode = str(llm_cfg.get("load_mode", "auto") or "auto").strip()
     thinking_hab = bool(llm_cfg.get("thinking_habilitado", True))
     reasoning_budget = int(llm_cfg.get("reasoning_budget", -1) if llm_cfg.get("reasoning_budget") is not None else -1)
+    alias = str(llm_cfg.get("alias", "qwen4-35b-a3b") or "qwen4-35b-a3b")
+    image_min_tokens = max(0, int(llm_cfg.get("image_min_tokens", 1024) or 0))
+    reasoning_preserve = bool(llm_cfg.get("reasoning_preserve", False))
 
     args = [
         str(exe),
@@ -393,7 +438,7 @@ def construir_args_llama_server(
         "--flash-attn", flash_attn,
         "--threads", str(threads),
         "--threads-batch", str(threads_batch),
-        "--alias", "qwen3.6-35b-a3b",
+        "--alias", alias,
         "--reasoning-format", "deepseek",
         "--reasoning", "on" if thinking_hab else "off",
         "--reasoning-budget", str(reasoning_budget if thinking_hab else 0),
@@ -411,6 +456,8 @@ def construir_args_llama_server(
         args.extend(["--fit", "on", "--fit-target", str(fit_target)])
     else:
         args.extend(["--fit", "off"])
+    if not reasoning_preserve:
+        args.append("--no-reasoning-preserve")
     if cpu_moe:
         args.append("--cpu-moe")
     elif n_cpu_moe > 0:
@@ -422,6 +469,8 @@ def construir_args_llama_server(
         args.extend(["--load-mode", load_mode])
     if mmproj_qwen is not None and mmproj_qwen.exists():
         args.extend(["--mmproj", str(mmproj_qwen)])
+        if image_min_tokens > 0:
+            args.extend(["--image-min-tokens", str(image_min_tokens)])
         if not mmproj_offload:
             args.append("--no-mmproj-offload")
     return args
@@ -492,10 +541,15 @@ def _asegurar_llama_server_sin_lock(
             import subprocess
 
             log_llama = _abrir_log_llama_server()
-            localappdata = Path(os.environ.get("LOCALAPPDATA", ""))
-            exe = localappdata / "Atenea" / "llama.cpp" / "bin" / "llama-server.exe"
-            model_qwen = Path(r"C:\Users\ifgom\Atenea\models\Qwen\Qwen3.6-35B-A3B-Q4_K_M.gguf")
-            mmproj_qwen = Path(r"C:\Users\ifgom\Atenea\models\Qwen\mmproj-Qwen_Qwen3.6-35B-A3B-bf16.gguf")
+            llm_cfg = config_panel.leer_llm(dir_config)
+            if overrides is not None:
+                llm_cfg.update(overrides)
+            elif dir_config is None:
+                # Solo despues de iniciar(): las pruebas no cambian de perfil.
+                from core import perfiles_qwen
+
+                llm_cfg.update(perfiles_qwen.overrides_activos())
+            exe, model_qwen, mmproj_qwen = _resolver_rutas_motor(llm_cfg)
 
             creationflags = (
                 getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
@@ -503,25 +557,9 @@ def _asegurar_llama_server_sin_lock(
                 | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
             )
 
-            # 1. Si existe el binario y el modelo Qwen 35B, lanzar directamente sin intermediarios de consola
-            if exe.exists():
-                llm_cfg = config_panel.leer_llm(dir_config)
-                try:
-                    configurado = str(llm_cfg.get("ruta_modelo") or "").strip()
-                    candidato = Path(configurado) if configurado else None
-                    if candidato is not None and candidato.is_file():
-                        model_qwen = candidato
-                except Exception:
-                    pass
-                if overrides is not None:
-                    llm_cfg.update(overrides)
-                elif dir_config is None:
-                    # Solo despues de iniciar(): las pruebas no cambian de perfil.
-                    from core import perfiles_qwen
-
-                    llm_cfg.update(perfiles_qwen.overrides_activos())
-                if model_qwen.is_file():
-                    args = construir_args_llama_server(exe, model_qwen, mmproj_qwen, llm_cfg)
+            # 1. Si existe el binario y el GGUF, lanzar directamente sin intermediarios de consola
+            if exe.is_file() and model_qwen.is_file():
+                args = construir_args_llama_server(exe, model_qwen, mmproj_qwen, llm_cfg)
                 subprocess.Popen(
                     args,
                     cwd=str(exe.parent),

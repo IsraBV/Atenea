@@ -576,12 +576,19 @@ def guardar_sistema(valores: dict[str, Any], dir_config: Path | None = None) -> 
 _LLM_DEFAULTS: dict[str, Any] = {
     "habilitado": True,
     "url": "http://127.0.0.1:1234/v1",
-    "modelo": "qwen3.6-35b-a3b",
+    "modelo": "qwen4-35b-a3b",
+    # Alias que anuncia llama-server; debe coincidir con --alias del motor.
+    "alias": "qwen4-35b-a3b",
     # Nombre del perfil elegido en el panel. Se persiste para que el overlay
     # muestre el mismo nombre y el arranque respete la elección del usuario.
     "perfil": "Trabajo",
     # GGUF del cerebro. Los perfiles solo cambian el Tamano de la cache MoE.
-    "ruta_modelo": r"C:\Users\ifgom\Atenea\models\Qwen\Qwen3.6-35B-A3B-Q4_K_M-oficial.gguf",
+    "ruta_modelo": r"C:\Users\ifgom\Atenea\models\Qwen4\Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf",
+    "ruta_mmproj": r"C:\Users\ifgom\Atenea\models\Qwen4\mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+    # Vacío = autodetección (llama.cpp-qwen4 primero, luego el build anterior).
+    "ruta_llama_server": "",
+    "image_min_tokens": 1024,
+    "reasoning_preserve": False,
     # Muestreo y personalidad en tiempo real
     "temperatura": 0.70,
     "top_p": 0.80,

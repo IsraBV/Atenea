@@ -22,8 +22,14 @@ def estado_limpio(monkeypatch: pytest.MonkeyPatch):
 def test_overrides_son_distintos_y_no_alteran_personalidad() -> None:
     trabajo = pq._OVERRIDES[pq.TRABAJO]
     juego = pq._OVERRIDES[pq.JUEGO]
-    assert trabajo == {"moe_cache_mib": 2048, "batch_size": 1024, "ubatch_size": 512}
-    assert juego == {"moe_cache_mib": 0, "batch_size": 512, "ubatch_size": 128}
+    assert trabajo == {"moe_cache_mib": 4096, "batch_size": 2048, "ubatch_size": 2048}
+    assert juego == {
+        "moe_cache_mib": 0,
+        "batch_size": 512,
+        "ubatch_size": 128,
+        "thinking_habilitado": False,
+        "reasoning_budget": 0,
+    }
     claves = set(trabajo) | set(juego)
     assert "temperatura" not in claves
     assert "top_p" not in claves
@@ -184,7 +190,7 @@ def test_ruta_modelo_solo_acepta_gguf_absoluto() -> None:
 
 def test_default_ruta_modelo_es_el_gguf_oficial() -> None:
     ruta = config_panel._LLM_DEFAULTS["ruta_modelo"]
-    assert ruta.endswith("Qwen3.6-35B-A3B-Q4_K_M-oficial.gguf")
+    assert ruta.endswith("Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf")
 
 
 def test_overlay_muestra_el_perfil_que_informa_la_api() -> None:

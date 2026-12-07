@@ -10,6 +10,7 @@ from core.schemas import nivel_de, validar
 from skills.obs import _buscar_mejor_escena, cambiar_escena
 from skills.stream_chat import (
     _BUFFER_CHAT,
+    _procesar_push_kick,
     leer_chat_stream,
     obtener_mensajes_recientes,
     registrar_mensaje_chat,
@@ -144,6 +145,49 @@ def test_stream_chat_registro_y_lectura():
     resp = leer_chat_stream(parametros, permisos)
     assert "gamer123" in resp
     assert "¡Qué buena partida!" in resp
+
+
+def test_kick_centrifugo_push_se_registra():
+    """Un push de Centrifugo (formato nuevo de Kick) debe entrar al búfer unificado."""
+    import json
+
+    _BUFFER_CHAT.clear()
+    interior = json.dumps({
+        "content": "hola desde kick",
+        "sender": {"username": "kick_viewer"},
+    })
+    paquete = {
+        "push": {
+            "channel": "chatrooms.38497196.v2",
+            "pub": {
+                "data": {
+                    "event": "App\\Events\\ChatMessageEvent",
+                    "data": interior,
+                },
+                "tags": {"event": "App\\Events\\ChatMessageEvent"},
+            },
+        }
+    }
+    _procesar_push_kick(paquete)
+
+    recientes = obtener_mensajes_recientes(limite=5)
+    assert len(recientes) == 1
+    assert recientes[0]["plataforma"] == "kick"
+    assert recientes[0]["usuario"] == "kick_viewer"
+    assert recientes[0]["texto"] == "hola desde kick"
+
+    # Eventos que no son mensajes de chat no deben agregar nada al búfer.
+    _procesar_push_kick({
+        "push": {
+            "pub": {
+                "data": {
+                    "event": "App\\Events\\ChatMessageDeletedEvent",
+                    "data": json.dumps({"id": "x"}),
+                }
+            }
+        }
+    })
+    assert len(obtener_mensajes_recientes(limite=5)) == 1
 
 
 def test_acuse_para_obs_y_stream():

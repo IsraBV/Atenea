@@ -5,6 +5,8 @@ capstone>=5.0,<6.0
 psutil
 nvidia-ml-py
 websockets>=14.0
+# Chat de TikTok en directo para el overlay unificado (comentarios en vivo).
+TikTokLive>=6.0
 python-docx>=1.1.2
 Pillow>=10.0
 pyautogui>=0.9.54

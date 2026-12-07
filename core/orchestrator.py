@@ -2148,7 +2148,7 @@ class Orquestador:
                 )
 
             # En perfiles ligeros, tras leer una vez forzamos el plan local para no
-            # repetir lecturas ciegas. En Razonamiento Máximo dejamos que Qwen 3.6
+            # repetir lecturas ciegas. En Razonamiento Máximo dejamos que Qwen4
             # lea varios archivos y razone libremente antes de proponer el parche.
             if (
                 not razonamiento_max

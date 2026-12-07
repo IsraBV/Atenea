@@ -1048,7 +1048,7 @@ def _sintetizar_chatterbox(
             audio_bytes = buf.getvalue()
         finally:
             # Aparcar Chatterbox en RAM inmediatamente tras hablar para liberar ~2.5 GB VRAM
-            # y que llama-server (Qwen 3.6) nunca caiga a 5 t/s por falta de VRAM.
+            # y que llama-server (Qwen4) nunca caiga a 5 t/s por falta de VRAM.
             _aparcar_chatterbox_en_ram()
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()

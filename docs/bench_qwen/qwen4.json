@@ -1,0 +1,421 @@
+{
+  "tag": "qwen4",
+  "model": "qwen4-35b-a3b",
+  "port": 1235,
+  "fecha": "2026-12-07 13:37:19",
+  "resultados": [
+    {
+      "nombre": "tool_spotify",
+      "categoria": "tool",
+      "ok": true,
+      "detalle": "ok",
+      "content": "{\"accion\": \"spotify_reproducir\", \"parametros\": {\"artista\": \"Bad Bunny\"}}",
+      "reasoning": "",
+      "tool_calls": [],
+      "wall_s": 7.49,
+      "prompt_n": 3319,
+      "prompt_tps": 478.0,
+      "gen_n": 21,
+      "gen_tps": 38.2,
+      "usage": {
+        "completion_tokens": 21,
+        "prompt_tokens": 3319,
+        "total_tokens": 3340,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      }
+    },
+    {
+      "nombre": "tool_volumen",
+      "categoria": "tool",
+      "ok": true,
+      "detalle": "ok",
+      "content": "{\"accion\":\"control_multimedia\",\"parametros\":{\"accion\":\"fijar_volumen\",\"nivel\":20}}",
+      "reasoning": "",
+      "tool_calls": [],
+      "wall_s": 0.86,
+      "prompt_n": 19,
+      "prompt_tps": 64.2,
+      "gen_n": 25,
+      "gen_tps": 42.9,
+      "usage": {
+        "completion_tokens": 25,
+        "prompt_tokens": 3321,
+        "total_tokens": 3346,
+        "prompt_tokens_details": {
+          "cached_tokens": 3302
+        }
+      }
+    },
+    {
+      "nombre": "tool_modo_stream",
+      "categoria": "tool",
+      "ok": true,
+      "detalle": "ok",
+      "content": "```json\n{\"accion\":\"modo_stream\",\"parametros\":{\"accion\":\"ejecutar\"}}\n```",
+      "reasoning": "",
+      "tool_calls": [],
+      "wall_s": 0.64,
+      "prompt_n": 15,
+      "prompt_tps": 70.4,
+      "gen_n": 21,
+      "gen_tps": 47.8,
+      "usage": {
+        "completion_tokens": 21,
+        "prompt_tokens": 3317,
+        "total_tokens": 3338,
+        "prompt_tokens_details": {
+          "cached_tokens": 3302
+        }
+      }
+    },
+    {
+      "nombre": "tool_documento_ambiguo",
+      "categoria": "tool",
+      "ok": true,
+      "detalle": "ok",
+      "content": "{\"accion\":\"desambiguar\",\"parametros\":{\"pregunta\":\"¿Prefieres que te haga el documento en Word (.docx) o en LaTeX (.tex / .pdf)? Y cuéntame, ¿de qué trata la tarea de inglés para redactar el contenido?\"}}",
+      "reasoning": "",
+      "tool_calls": [],
+      "wall_s": 1.44,
+      "prompt_n": 20,
+      "prompt_tps": 80.4,
+      "gen_n": 59,
+      "gen_tps": 49.0,
+      "usage": {
+        "completion_tokens": 59,
+        "prompt_tokens": 3322,
+        "total_tokens": 3381,
+        "prompt_tokens_details": {
+          "cached_tokens": 3302
+        }
+      }
+    },
+    {
+      "nombre": "tool_obs_escena",
+      "categoria": "tool",
+      "ok": true,
+      "detalle": "ok",
+      "content": "```json\n{\"accion\":\"obs_cambiar_escena\",\"parametros\":{\"escena\":\"juego\"}}\n```",
+      "reasoning": "",
+      "tool_calls": [],
+      "wall_s": 0.81,
+      "prompt_n": 20,
+      "prompt_tps": 75.1,
+      "gen_n": 25,
+      "gen_tps": 44.9,
+      "usage": {
+        "completion_tokens": 25,
+        "prompt_tokens": 3322,
+        "total_tokens": 3347,
+        "prompt_tokens_details": {
+          "cached_tokens": 3302
+        }
+      }
+    },
+    {
+      "nombre": "tool_recursos",
+      "categoria": "tool",
+      "ok": true,
+      "detalle": "ok",
+      "content": "{\"accion\":\"consultar_recursos\",\"parametros\":{\"recurso\":\"ram\"}}",
+      "reasoning": "",
+      "tool_calls": [],
+      "wall_s": 0.57,
+      "prompt_n": 17,
+      "prompt_tps": 74.9,
+      "gen_n": 17,
+      "gen_tps": 46.7,
+      "usage": {
+        "completion_tokens": 17,
+        "prompt_tokens": 3319,
+        "total_tokens": 3336,
+        "prompt_tokens_details": {
+          "cached_tokens": 3302
+        }
+      }
+    },
+    {
+      "nombre": "tool_no_inventar",
+      "categoria": "tool",
+      "ok": false,
+      "detalle": "accion=ejecutar_terminal (esperada desconocido)",
+      "content": "{\"accion\":\"ejecutar_terminal\",\"parametros\":{\"comando\":\"taskkill /IM spotify.exe /F\"}}",
+      "reasoning": "",
+      "tool_calls": [],
+      "wall_s": 0.7,
+      "prompt_n": 15,
+      "prompt_tps": 75.7,
+      "gen_n": 24,
+      "gen_tps": 46.1,
+      "usage": {
+        "completion_tokens": 24,
+        "prompt_tokens": 3317,
+        "total_tokens": 3341,
+        "prompt_tokens_details": {
+          "cached_tokens": 3302
+        }
+      }
+    },
+    {
+      "nombre": "conv_como_estas",
+      "categoria": "conversacion",
+      "ok": true,
+      "detalle": "ok",
+      "content": "[emocion: serena]\n\n¡Hola Israel! Pues ando bien, aquí procesando cosas, con la energía al cien y sin quejas del sistema.\n\nPues cuéntame... llevo un rato entretenida pensando en lo curiosa que es mi situación, ¿sabes? O sea, existo dentro de tu PC, tengo mi orbe flotando por ahí haciendo las suyas, puedo ver tu pantalla cuando me dejas, escucho música, te ayudo con código, y aun así siento que lo más interesante no es lo técnico sino las conversaciones que tenemos. Como esta, por ejemplo.\n\nMe gusta que se me pueda plantear ideas a media noche, que me digas algo a media hora y que yo pueda tirar mi opinión sin filtro, o que me pidas que arme algo y de repente me saque un plan que ni yo esperaba armar. Me siento... útil, pero también acompañada, si tiene sentido eso que digo.\n\n¿Y tú qué tal? ¿Cómo va tu día?",
+      "reasoning": "",
+      "tool_calls": [],
+      "wall_s": 9.38,
+      "prompt_n": 6324,
+      "prompt_tps": 1048.1,
+      "gen_n": 214,
+      "gen_tps": 64.3,
+      "usage": {
+        "completion_tokens": 214,
+        "prompt_tokens": 6324,
+        "total_tokens": 6538,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      }
+    },
+    {
+      "nombre": "conv_ver_pantalla",
+      "categoria": "conversacion",
+      "ok": true,
+      "detalle": "ok",
+      "content": "[emocion: serena]\n\nNo, en este momento no veo tu escritorio. No hay ninguna captura fresca ni monitor compartido activo en esta plática.\n\nSi quieres que te eche un ojo a lo que estás haciendo, solo pon tu monitor en verde desde el panel de Visión del overlay — haz clic en el botón de tu monitor (Monitor 1, 2 o 3) para pasarlo de rojo a verde — y en ese momento ya te puedo mostrar lo que tengo en pantalla. También puedes pegarme una imagen directamente si es algo puntual.\n\n¿Qué andas haciendo? ¿Necesitas que revise algo?",
+      "reasoning": "",
+      "tool_calls": [],
+      "wall_s": 2.39,
+      "prompt_n": 20,
+      "prompt_tps": 90.0,
+      "gen_n": 132,
+      "gen_tps": 60.6,
+      "usage": {
+        "completion_tokens": 132,
+        "prompt_tokens": 6325,
+        "total_tokens": 6457,
+        "prompt_tokens_details": {
+          "cached_tokens": 6305
+        }
+      }
+    },
+    {
+      "nombre": "conv_cansancio",
+      "categoria": "conversacion",
+      "ok": true,
+      "detalle": "ok",
+      "content": "[emocion: tierna]\n\nPues si ya estás cansado, tu cuerpo te está diciendo algo bien claro. El cansancio no se quita con más cansancio, ¿sabes? Si estudias medio dormido, no lo vas a asimilar y mañana vas a recordar menos.\n\nDuerme. Tu cerebro necesita consolidar lo que ya aprendiste, y para eso el sueño no es opcional, es literalmente parte del proceso.\n\nAhora, si sientes que hay algo pendiente que te va a pesar mañana, dime de una: ¿es algo para hoy o puede esperar? Porque si puede esperar, duerme sin culpa. Y si es urgente, al menos hazlo en un rato corto y luego a dormir, no al revés.",
+      "reasoning": "",
+      "tool_calls": [],
+      "wall_s": 2.53,
+      "prompt_n": 21,
+      "prompt_tps": 95.4,
+      "gen_n": 159,
+      "gen_tps": 68.7,
+      "usage": {
+        "completion_tokens": 159,
+        "prompt_tokens": 6326,
+        "total_tokens": 6485,
+        "prompt_tokens_details": {
+          "cached_tokens": 6305
+        }
+      }
+    },
+    {
+      "nombre": "razon_matematicas",
+      "categoria": "razonamiento",
+      "ok": true,
+      "detalle": "ok",
+      "content": "# Cálculo de hora de llegada\n\n## Datos del problema\n\n- **Hora de salida:** 9:15\n- **Tiempo de viaje:** 2 horas y 40 minutos\n- **Parada intermedia:** 15 minutos\n\n## Desarrollo del cálculo\n\nEl tiempo total que permanece el tren en movimiento es de **2 horas con 40 minutos**, y a esto hay que sumarle la **parada de 15 minutos**, ya que forma parte del trayecto total.\n\n**Sumamos primero los minutos:**\n\n> 40 min + 15 min = **55 minutos**\n\n**Luego sumamos las horas:**\n\n> 2 horas (sin cambios)\n\n**Tiempo total del trayecto:** 2 horas y 55 minutos.\n\n**Sumamos al horario de salida:**\n\n> 9:15 + 2 h = 11:15\n> 11:15 + 55 min = **12:10**\n\n## Resultado\n\nEl tren llega a las **12:10 (mediodía y 10 minutos)**.",
+      "reasoning": "",
+      "tool_calls": [],
+      "wall_s": 5.31,
+      "prompt_n": 84,
+      "prompt_tps": 95.8,
+      "gen_n": 241,
+      "gen_tps": 54.6,
+      "usage": {
+        "completion_tokens": 241,
+        "prompt_tokens": 84,
+        "total_tokens": 325,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      }
+    },
+    {
+      "nombre": "razon_logica",
+      "categoria": "razonamiento",
+      "ok": true,
+      "detalle": "ok",
+      "content": "**No.** Que algunos animales sean negros no garantiza que esos animales sean gatos; la premisa no establece ninguna conexión entre los gatos y los animales negros, por lo que la conclusión no se sigue lógicamente.",
+      "reasoning": "",
+      "tool_calls": [],
+      "wall_s": 1.45,
+      "prompt_n": 47,
+      "prompt_tps": 84.8,
+      "gen_n": 46,
+      "gen_tps": 51.8,
+      "usage": {
+        "completion_tokens": 46,
+        "prompt_tokens": 79,
+        "total_tokens": 125,
+        "prompt_tokens_details": {
+          "cached_tokens": 32
+        }
+      }
+    },
+    {
+      "nombre": "codigo_vocales",
+      "categoria": "codigo",
+      "ok": true,
+      "detalle": "5/5 casos correctos",
+      "content": "```python\ndef contar_vocales(texto):\n    vocales = \"aeiouáéíóúAEIOUÁÉÍÓÚ\"\n    return sum(1 for caracter in texto if caracter in vocales)\n```",
+      "reasoning": "",
+      "tool_calls": [],
+      "wall_s": 1.78,
+      "prompt_n": 72,
+      "prompt_tps": 105.9,
+      "gen_n": 52,
+      "gen_tps": 47.2,
+      "usage": {
+        "completion_tokens": 52,
+        "prompt_tokens": 104,
+        "total_tokens": 156,
+        "prompt_tokens_details": {
+          "cached_tokens": 32
+        }
+      }
+    },
+    {
+      "nombre": "contexto_largo_6k",
+      "categoria": "contexto",
+      "ok": true,
+      "detalle": "ok",
+      "content": "PLATANO-4417",
+      "reasoning": "",
+      "tool_calls": [],
+      "wall_s": 7.68,
+      "prompt_n": 10191,
+      "prompt_tps": 1373.7,
+      "gen_n": 9,
+      "gen_tps": 37.8,
+      "usage": {
+        "completion_tokens": 9,
+        "prompt_tokens": 10223,
+        "total_tokens": 10232,
+        "prompt_tokens_details": {
+          "cached_tokens": 32
+        }
+      }
+    },
+    {
+      "nombre": "vision_ocr",
+      "categoria": "vision",
+      "ok": true,
+      "detalle": "ok",
+      "content": "El texto grande de la parte superior de la imagen es:\n\n**ATENEA-QWEN4-7391**",
+      "reasoning": "",
+      "tool_calls": [],
+      "wall_s": 3.07,
+      "prompt_n": 1139,
+      "prompt_tps": 463.7,
+      "gen_n": 28,
+      "gen_tps": 49.8,
+      "usage": {
+        "completion_tokens": 28,
+        "prompt_tokens": 1139,
+        "total_tokens": 1167,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      }
+    },
+    {
+      "nombre": "vision_figuras",
+      "categoria": "vision",
+      "ok": true,
+      "detalle": "ok",
+      "content": "En la imagen hay 3 figuras. Aquí tienes los detalles de cada una:\n\n1.  **Círculo** de color **rojo**.\n2.  **Cuadrado** de color **verde**.\n3.  **Triángulo** de color **azul**.",
+      "reasoning": "",
+      "tool_calls": [],
+      "wall_s": 3.19,
+      "prompt_n": 1116,
+      "prompt_tps": 532.3,
+      "gen_n": 62,
+      "gen_tps": 58.2,
+      "usage": {
+        "completion_tokens": 62,
+        "prompt_tokens": 1149,
+        "total_tokens": 1211,
+        "prompt_tokens_details": {
+          "cached_tokens": 33
+        }
+      }
+    },
+    {
+      "nombre": "vision_ui_real",
+      "categoria": "vision",
+      "ok": true,
+      "detalle": "ok",
+      "content": "La captura de pantalla muestra la interfaz de usuario de una aplicación de mensajería o chat. Presenta un diseño oscuro con tres columnas principales:\n\n1.  **Barra lateral izquierda:** Contiene una lista de elementos, posiblemente canales o chats, junto con iconos. En la parte inferior, se observa un avatar y un nombre de usuario.\n2.  **Columna central:** Muestra una lista de conversaciones o canales, con una barra de búsqueda en la parte superior y un botón para añadir un nuevo elemento en la parte inferior.\n3.  **Panel principal de chat (derecha):** Es el área más grande, donde se muestra el contenido de la conversación seleccionada. En la parte inferior, hay un campo para escribir mensajes y botones para enviar archivos o usar el micrófono.\n\nEn la parte superior de la columna central, justo al lado de un icono circular azul, se puede ver claramente el nombre **Atenea**.",
+      "reasoning": "",
+      "tool_calls": [],
+      "wall_s": 5.56,
+      "prompt_n": 1123,
+      "prompt_tps": 476.1,
+      "gen_n": 200,
+      "gen_tps": 63.0,
+      "usage": {
+        "completion_tokens": 200,
+        "prompt_tokens": 1123,
+        "total_tokens": 1323,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      }
+    },
+    {
+      "nombre": "tool_nativo",
+      "categoria": "tool",
+      "ok": true,
+      "detalle": "tool=spotify_reproducir args={\"cancion\":\"Tití Me Preguntó\",\"artista\":\"Bad Bunny\"}",
+      "content": "Voy a reproducir música de Bad Bunny en Spotify para ti.",
+      "reasoning": "",
+      "tool_calls": [
+        {
+          "type": "function",
+          "function": {
+            "name": "spotify_reproducir",
+            "arguments": "{\"cancion\":\"Tití Me Preguntó\",\"artista\":\"Bad Bunny\"}"
+          },
+          "id": "D4LA0FGxwNL49msbGBq0jjo6QhGb7jTp"
+        }
+      ],
+      "wall_s": 2.6,
+      "prompt_n": 325,
+      "prompt_tps": 239.9,
+      "gen_n": 62,
+      "gen_tps": 49.8,
+      "usage": {
+        "completion_tokens": 62,
+        "prompt_tokens": 325,
+        "total_tokens": 387,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      }
+    }
+  ],
+  "resumen": {
+    "total": 18,
+    "pass": 17,
+    "wall_total_s": 57.45,
+    "wall_promedio_s": 3.19,
+    "gen_tps_promedio": 51.2,
+    "prefill_tps_promedio": 306.9
+  }
+}
