@@ -892,10 +892,19 @@ class CerebroQwen(Brain):
             config_thinking = self._cfg_bool(cfg, "thinking_habilitado", True)
             thinking_en_voz = self._cfg_bool(cfg, "thinking_en_voz", False)
 
-            # En texto respetamos directamente el interruptor Thinking del usuario
-            # sin apagarlo por listas rígidas de palabras; en voz priorizamos latencia
-            # salvo que thinking_en_voz esté activo.
-            if origen_voz:
+            en_modo_juego = False
+            try:
+                from core import perfiles_qwen
+
+                en_modo_juego = bool(perfiles_qwen.esta_en_modo_juego())
+            except Exception:
+                pass
+
+            # En Modo Juego apagamos thinking automáticamente para respuesta inmediata (~0.4s);
+            # en texto fuera de juego respetamos el interruptor Thinking del usuario.
+            if en_modo_juego:
+                thinking = False
+            elif origen_voz:
                 thinking = config_thinking and thinking_en_voz
             else:
                 thinking = config_thinking

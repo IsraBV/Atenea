@@ -117,7 +117,7 @@ PERFILES_CEREBRO: dict[str, dict[str, Any]] = {
         "cpu_moe": False, "n_cpu_moe": 34, "ngl": 99, "ctx_size": 32768, "batch_size": 1024,
         "ubatch_size": 256, "cache_type_k": "q8_0", "cache_type_v": "q8_0",
         "flash_attn": True, "thinking_habilitado": True, "reasoning_budget": 4096,
-        "max_tokens": 6000, "kv_offload": True, "moe_cache_mib": 0, "threads_batch": 8,
+        "max_tokens": 6000, "kv_offload": True, "moe_cache_mib": 1024, "threads_batch": 8,
     },
 }
 

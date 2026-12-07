@@ -38,9 +38,15 @@ PERFILES_VISIBLES: dict[str, str] = {
 #   trabajo: 37.4 t/s, prefill 466 t/s, ~4.7 GB VRAM de Atenea
 #   juego:   30.2 t/s, prefill 168 t/s, ~2.6 GB VRAM de Atenea (techo de 4 GB)
 # El total de la tarjeta incluye ~2.0 GB de otras apps ya abiertas.
-_OVERRIDES: dict[str, dict[str, int]] = {
+_OVERRIDES: dict[str, dict[str, Any]] = {
     TRABAJO: {"moe_cache_mib": 2048, "batch_size": 1024, "ubatch_size": 512},
-    JUEGO: {"moe_cache_mib": 0, "batch_size": 512, "ubatch_size": 128},
+    JUEGO: {
+        "moe_cache_mib": 0,
+        "batch_size": 512,
+        "ubatch_size": 128,
+        "thinking_habilitado": False,
+        "reasoning_budget": 0,
+    },
 }
 
 _INTERVALO_SEGUNDOS = 3.0
