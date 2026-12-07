@@ -31,6 +31,7 @@ from app.ui.config_panel import PanelConfiguracion
 from app.ui.dispositivos_view import VistaDispositivos
 from app.ui.icons import svg_icon, svg_pixmap
 from app.ui.orb_widget import AteneaOrbWidget, ModoEsferaDialog, SplashAtenea
+from app.ui.react_bits_qt import GlidingNavIndicator, VoicePillBadge
 from app.ui.theme import (
     ACCENT_BRIGHT,
     BG_BASE,
@@ -241,6 +242,12 @@ class VentanaAtenea:
         cu_lay.addLayout(u_col, 1)
         sb_lay.addWidget(self.card_usuario)
 
+        self._nav_indicator = GlidingNavIndicator(self.sidebar)
+        QTimer.singleShot(
+            60,
+            lambda: self._nav_indicator.mover_a(self._nav_btns.get("Chat"), animado=False),
+        )
+
         raiz.addWidget(self.sidebar)
 
         # ---- Columna principal derecha (Topbar + Stack) ----
@@ -268,7 +275,7 @@ class VentanaAtenea:
         )
         tb_lay.addWidget(self._lbl_seccion_top)
 
-        self.pill_emocion = PillBadge("Serena", CYAN)
+        self.pill_emocion = VoicePillBadge("Serena", CYAN)
         tb_lay.addWidget(self.pill_emocion)
         tb_lay.addStretch(1)
 
@@ -329,6 +336,8 @@ class VentanaAtenea:
             b.setIcon(svg_icon(ico_nombre, TEXT_PRIMARY if activo else TEXT_SECONDARY, 17))
             b.style().unpolish(b)
             b.style().polish(b)
+        if hasattr(self, "_nav_indicator") and nombre in self._nav_btns:
+            self._nav_indicator.mover_a(self._nav_btns[nombre], animado=not self._modo_juego_activo)
 
         if nombre == "Configuración" and isinstance(widget, PanelConfiguracion):
             if subpestana:
@@ -589,7 +598,9 @@ class VentanaAtenea:
             if en_juego != self._modo_juego_activo:
                 self._modo_juego_activo = en_juego
                 self.orbe_top.set_modo_juego(en_juego)
-                self.stack.animaciones_activas = True
+                self.stack.animaciones_activas = not en_juego
+                if hasattr(self.vista_chat, "set_animaciones_activas"):
+                    self.vista_chat.set_animaciones_activas(not en_juego)
                 if self._esfera is not None:
                     self._esfera.orbe.set_modo_juego(en_juego)
 

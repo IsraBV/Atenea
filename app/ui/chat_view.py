@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -50,6 +51,13 @@ from PySide6.QtWidgets import (
 
 from app.ui.api_client import _hora_relativa
 from app.ui.icons import svg_icon, svg_pixmap
+from app.ui.orb_widget import AteneaOrbWidget
+from app.ui.react_bits_qt import (
+    AnimatedPromptBar,
+    AuroraHeroCanvas,
+    MagicBentoCard,
+    ShinyTextLabel,
+)
 from app.ui.theme import (
     ACCENT,
     ACCENT_BRIGHT,
@@ -1409,9 +1417,10 @@ class VistaChat(QWidget):
         self._lay_adjuntos.addStretch(1)
         conv_lay.addWidget(self.visor_adjuntos)
 
-        # Composer flotante
-        composer = QFrame()
-        composer.setObjectName("ComposerBox")
+        # Composer flotante animado (React Bits PromptBar + BorderGlow + ThoughtLine)
+        self._composer = AnimatedPromptBar()
+        composer = self._composer
+        self.estado_generando.connect(self._composer.set_pensando)
         comp_lay = QHBoxLayout(composer)
         comp_lay.setContentsMargins(10, 6, 10, 6)
         comp_lay.setSpacing(6)
@@ -1475,27 +1484,104 @@ class VistaChat(QWidget):
         self._cont_msgs.setMinimumHeight(0)
         self._lay_msgs.invalidate()
 
+    def set_animaciones_activas(self, activo: bool) -> None:
+        self._animaciones_hero = bool(activo)
+        hero = getattr(self, "_hero_aurora", None)
+        if hero is not None:
+            try:
+                hero.set_animaciones_activas(self._animaciones_hero)
+            except Exception:
+                pass
+
+    def _lanzar_sugerencia_bento(self, prompt: str) -> None:
+        if not prompt or self._enviando:
+            return
+        self.entrada.setPlainText(prompt)
+        self.entrada.setFocus()
+        QTimer.singleShot(150, self.enviar)
+
     def _mostrar_estado_vacio(self, texto: str) -> None:
         self._limpiar_burbujas()
-        card = QFrame()
-        card.setObjectName("Card")
-        card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
-        card.setMinimumHeight(136)
-        c_lay = QVBoxLayout(card)
-        c_lay.setContentsMargins(24, 24, 24, 24)
-        c_lay.setSpacing(10)
-        c_lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        ico = QLabel()
-        ico.setPixmap(svg_pixmap("atenea", ACCENT_BRIGHT, 36))
-        ico.setStyleSheet("background: transparent; border: none;")
-        lbl = QLabel(texto)
-        lbl.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 13.5px; background: transparent; border: none;")
+        hero = AuroraHeroCanvas()
+        hero.set_animaciones_activas(getattr(self, "_animaciones_hero", True))
+        self._hero_aurora = hero
+        hero.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        hero.setMinimumHeight(390)
+
+        h_lay = QVBoxLayout(hero)
+        h_lay.setContentsMargins(28, 30, 28, 26)
+        h_lay.setSpacing(14)
+        h_lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        # Orbe vivo centrado
+        orbe = AteneaOrbWidget(56, interactivo=False, mostrar_particulas=True)
+        h_lay.addWidget(orbe, 0, Qt.AlignmentFlag.AlignCenter)
+
+        # Título ShinyText animado (React Bits)
+        titulo = ShinyTextLabel("¿En qué trabajamos hoy, Israel?", font_size=22)
+        titulo.setMaximumWidth(640)
+        h_lay.addWidget(titulo)
+
+        # Subtítulo editorial limpio
+        lbl = QLabel(texto or "Design Studio · DeskLink · Voz local · Visión en tiempo real")
+        lbl.setStyleSheet(
+            f"color: {TEXT_SECONDARY}; font-size: 13px; background: transparent; border: none;"
+        )
         lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lbl.setWordWrap(True)
-        lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
-        c_lay.addWidget(ico, 0, Qt.AlignmentFlag.AlignCenter)
-        c_lay.addWidget(lbl)
-        self._lay_msgs.insertWidget(0, card)
+        h_lay.addWidget(lbl)
+        h_lay.addSpacing(8)
+
+        # Rejilla 2x2 MagicBento (SpotlightCard + BorderGlow + ClickSpark)
+        grid_wrap = QWidget()
+        grid_wrap.setStyleSheet("background: transparent;")
+        grid_wrap.setMaximumWidth(680)
+        grid = QGridLayout(grid_wrap)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(12)
+
+        tarjetas = [
+            (
+                "Programar Web / UI",
+                "Crea una interfaz moderna usando Impeccable + DESIGN.md + React Bits.",
+                "sparkles",
+                "Diseña una landing web moderna en React + Tailwind usando el sistema Linear de DESIGN.md y componentes de React Bits",
+                ACCENT_BRIGHT,
+                "Design Studio",
+            ),
+            (
+                "Visión en Pantalla",
+                "Observa lo que tengo abierto ahora mismo y ayúdame a resolverlo.",
+                "eye",
+                "Mira mi pantalla ahora mismo y dime qué observas",
+                CYAN,
+                "Visión",
+            ),
+            (
+                "Música y Control",
+                "Controla Spotify, volumen y aplicaciones de la PC con un clic.",
+                "music",
+                "Reproduce algo bueno en Spotify para programar",
+                SUCCESS,
+                "Spotify",
+            ),
+            (
+                "Dispositivos DeskLink",
+                "Revisa dispositivos vinculados en red local, portapapeles y archivos.",
+                "devices",
+                "Muéstrame el estado de mis dispositivos conectados en DeskLink",
+                "#A78BFA",
+                "LAN",
+            ),
+        ]
+        for idx, (tit, desc, ico, prompt, col, tag) in enumerate(tarjetas):
+            card = MagicBentoCard(tit, desc, ico, prompt, acento=col, tag=tag)
+            card.clicked.connect(self._lanzar_sugerencia_bento)
+            grid.addWidget(card, idx // 2, idx % 2)
+
+        h_lay.addWidget(grid_wrap, 0, Qt.AlignmentFlag.AlignCenter)
+        self._lay_msgs.insertWidget(0, hero)
         QTimer.singleShot(0, self._ajustar_altura_contenido)
 
     def _mensaje_aviso(self, texto: str) -> None:
@@ -2980,6 +3066,11 @@ class VistaChat(QWidget):
             and event.type() == QEvent.Type.Wheel
         ):
             self._cancelar_scroll_al_final()
+        if obj is getattr(self, "entrada", None):
+            if event.type() == QEvent.Type.FocusIn and hasattr(self, "_composer"):
+                self._composer.set_enfocado(True)
+            elif event.type() == QEvent.Type.FocusOut and hasattr(self, "_composer"):
+                self._composer.set_enfocado(False)
         if obj is getattr(self, "entrada", None) and isinstance(
             event, (QDragEnterEvent, QDropEvent)
         ):

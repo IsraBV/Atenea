@@ -13,13 +13,14 @@
     "app/native_views.py": "73d0ac07356e10afb19314c5889553ece2b328e77caf0c69dfa4b63d56c3ebd3",
     "app/ui/__init__.py": "02595339f50caa64665f7ed128e3d62ea5eb7741a7a3664e183bac4246a2dea3",
     "app/ui/api_client.py": "7ecf6669b3f987f499b8074e5684b677ce1c16014bfe977a362030ad9484e2ec",
-    "app/ui/chat_view.py": "8847e19dbb1b4ee575bde2850d2c6414ac2ced92a101ec2727b251f267160a40",
+    "app/ui/chat_view.py": "96a2cdd909fadd983f5fb07c6e40eb264bc372ed5fdc3168091afd03591c511a",
     "app/ui/config_panel.py": "75382394400d7c6d0103e4814c10eb8ac09e677fdcc2b88d536664e4bb3e8a51",
     "app/ui/dispositivos_view.py": "d7f631afcf0dc0eab3e1681226e2af49e4e69b11847f4d2e1a1aac5f2f95f2d8",
     "app/ui/icons.py": "8b44a4eaa1e558562f9727c0053e6b6c7281f109e52d252a493c16bc917f6034",
-    "app/ui/main_window.py": "402f127ec014a7e135b9380977f3cf903489caa14890783477432e79564c27bc",
+    "app/ui/main_window.py": "c6e550a36bd841622a87aa97c04c4cdee0b6dc63052afd492352a5764bf5a6d5",
     "app/ui/orb_widget.py": "bb92bb7dcae65859e9317ff299cf9043296db65408f10b0d36a0b5bf48a3763b",
     "app/ui/overlay_dock.py": "5884767e42ab459d0ea04c81115562efe05e25996f943c68d16ec83d722d9d9a",
+    "app/ui/react_bits_qt.py": "5e9062f08c822896742b44221148628ab39c17b883e78e35737167f8022906a2",
     "app/ui/theme.py": "364ce45dce713506ab9b55eab3fe8a84a824fc6718d51f4c7e5bf842273ff7f5",
     "app/ui/views_panel.py": "7a74e375e6c496a54d6384cdc212b2cfb1eb7d98a23963874ae0feccd1ef728b",
     "app/ui/visor_3d.py": "a01c54d5f2c4f0839f443a0a1c8a0b982c54b0509277bba98b82b5e361fde2a3",
@@ -253,6 +254,6 @@
     "tools/piloto_massive.py": "9442ccbec296740f8d689588241b61fa5bf38740829a755fa63fd502b70d8025",
     "tools/redactar_con_llm.py": "dcd40fefb0e262abd922c0ba96e88e3536e5f1b46e9fc24145d8c23924e39902"
   },
-  "generado": "2026-12-07T05:03:04.450917+00:00",
+  "generado": "2026-12-07T05:08:26.482998+00:00",
   "version": 1
 }
