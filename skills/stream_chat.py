@@ -53,7 +53,7 @@ def _cargar_canales_guardados() -> None:
     global _CANAL_ACTUAL
     try:
         if _ARCHIVO_CANALES.exists():
-            data = json.loads(_ARCHIVO_CANALES.read_text(encoding="utf-8"))
+            data = json.loads(_ARCHIVO_CANALES.read_text(encoding="utf-8-sig"))
             if isinstance(data, dict):
                 for p in ("twitch", "kick", "tiktok"):
                     val = str(data.get(p) or "").strip().lstrip("#@")
