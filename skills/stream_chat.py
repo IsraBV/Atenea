@@ -156,27 +156,34 @@ def _escuchar_twitch_ws(canal: str, detener: threading.Event) -> None:
 
 # ------------------------------------------------------------------ Kick Pusher WS
 def _obtener_chatroom_kick(canal: str) -> int | None:
-    slug = canal.strip().lower().lstrip("@#")
-    for url in (
-        f"https://kick.com/api/v2/channels/{slug}",
-        f"https://kick.com/api/v1/channels/{slug}",
-    ):
-        try:
-            req = urllib.request.Request(
-                url,
-                headers={
-                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-                    "Accept": "application/json",
-                },
-            )
-            with urllib.request.urlopen(req, timeout=6.0) as resp:
-                data = json.loads(resp.read().decode("utf-8", errors="replace"))
-            chatroom = data.get("chatroom") or {}
-            cid = chatroom.get("id")
-            if cid:
-                return int(cid)
-        except Exception:
-            continue
+    slug_raw = canal.strip().lower().lstrip("@#")
+    # Kick convierte guiones bajos '_' a guiones '-' en el slug del canal (ej. isra_210 -> isra-210)
+    candidatos = [slug_raw]
+    slug_guion = slug_raw.replace("_", "-")
+    if slug_guion != slug_raw:
+        candidatos.append(slug_guion)
+
+    for slug in candidatos:
+        for url in (
+            f"https://kick.com/api/v2/channels/{slug}",
+            f"https://kick.com/api/v1/channels/{slug}",
+        ):
+            try:
+                req = urllib.request.Request(
+                    url,
+                    headers={
+                        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                        "Accept": "application/json",
+                    },
+                )
+                with urllib.request.urlopen(req, timeout=6.0) as resp:
+                    data = json.loads(resp.read().decode("utf-8", errors="replace"))
+                chatroom = data.get("chatroom") or {}
+                cid = chatroom.get("id")
+                if cid:
+                    return int(cid)
+            except Exception:
+                continue
     return None
 
 
