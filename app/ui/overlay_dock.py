@@ -529,6 +529,9 @@ class DockOverlayQt(QWidget):
         volumen_inicial: int = 100,
         velocidad_inicial: int = 0,
         tema_inicial: str = "negro",
+        transparente_inicial: bool = False,
+        sensibilidad_inicial: int = 5,
+        auto_ocultar_inicial: bool = True,
         texto_perfil: str = "Trabajo",
         en_juego: bool = False,
         al_abrir_app: Callable[[], None],
@@ -541,6 +544,10 @@ class DockOverlayQt(QWidget):
         al_toggle_modo_juego: Callable[[], None] | None = None,
         al_cambiar_tema: Callable[[str], None] | None = None,
         al_toggle_ajustes: Callable[[], None] | None = None,
+        al_toggle_overlay_cfg: Callable[[], None] | None = None,
+        al_cambiar_transparente: Callable[[bool], None] | None = None,
+        al_cambiar_sensibilidad: Callable[[int], None] | None = None,
+        al_cambiar_auto_ocultar: Callable[[bool], None] | None = None,
         al_accion_obs: Callable[[str, str], None],
         al_actualizar_obs: Callable[[], None],
         al_comentar_partida: Callable[[], None],
@@ -567,6 +574,10 @@ class DockOverlayQt(QWidget):
         self._al_toggle_modo_juego = al_toggle_modo_juego
         self._al_cambiar_tema = al_cambiar_tema
         self._al_toggle_ajustes = al_toggle_ajustes
+        self._al_toggle_overlay_cfg = al_toggle_overlay_cfg
+        self._al_cambiar_transparente = al_cambiar_transparente
+        self._al_cambiar_sensibilidad = al_cambiar_sensibilidad
+        self._al_cambiar_auto_ocultar = al_cambiar_auto_ocultar
         self._al_accion_obs = al_accion_obs
         self._al_actualizar_obs = al_actualizar_obs
         self._al_comentar_partida = al_comentar_partida
@@ -586,6 +597,9 @@ class DockOverlayQt(QWidget):
         self._canal_discord_activo: bool = False
         self._compacto = False
         self._tema_dock: str = "morado" if str(tema_inicial).lower() == "morado" else "negro"
+        self._transparente: bool = bool(transparente_inicial)
+        self._sensibilidad_borde: int = max(2, min(16, int(sensibilidad_inicial)))
+        self._auto_ocultar: bool = bool(auto_ocultar_inicial)
         self._velocidad_voz: int = max(-5, min(5, int(velocidad_inicial)))
         self._modo_juego: bool = bool(en_juego)
 
@@ -754,11 +768,11 @@ class DockOverlayQt(QWidget):
         act_row.setContentsMargins(2, 0, 2, 0)
         act_row.setSpacing(8)
 
-        self.btn_esfera_act = QPushButton()
-        self.btn_esfera_act.setFixedSize(32, 32)
-        self.btn_esfera_act.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_esfera_act.setToolTip("Sacar / acoplar esfera flotante")
-        self.btn_esfera_act.clicked.connect(self._al_clic_orbe_dock)
+        self.btn_overlay_cfg = QPushButton()
+        self.btn_overlay_cfg.setFixedSize(32, 32)
+        self.btn_overlay_cfg.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_overlay_cfg.setToolTip("Configuración del overlay (transparencia, borde, fijar)")
+        self.btn_overlay_cfg.clicked.connect(self._al_toggle_overlay_cfg_click)
 
         self.btn_comentar_act = QPushButton()
         self.btn_comentar_act.setFixedSize(32, 32)
@@ -782,7 +796,7 @@ class DockOverlayQt(QWidget):
         self._lbl_hint_vol = lbl_hint
         lbl_hint.setStyleSheet("color: rgba(255,255,255,0.45); font-size: 10px; font-weight: 500;")
 
-        act_row.addWidget(self.btn_esfera_act)
+        act_row.addWidget(self.btn_overlay_cfg)
         act_row.addWidget(self.btn_comentar_act)
         act_row.addWidget(self.btn_app_act)
         act_row.addStretch(1)
@@ -955,6 +969,56 @@ class DockOverlayQt(QWidget):
 
         raiz.addWidget(self.panel_ajustes)
 
+        # ---- Subpanel Configuración del Overlay (transparencia, sensibilidad, fijar) ----
+        self.panel_overlay_cfg = QFrame()
+        self.panel_overlay_cfg.setObjectName("DockOverlayCfgCard")
+        self.panel_overlay_cfg.setVisible(False)
+        pov_lay = QVBoxLayout(self.panel_overlay_cfg)
+        pov_lay.setContentsMargins(10, 8, 10, 8)
+        pov_lay.setSpacing(7)
+
+        ov_hdr = QHBoxLayout()
+        ov_ico = QLabel()
+        ov_ico.setPixmap(svg_pixmap("sliders", "#FFFFFF", 13))
+        ov_tit = QLabel("Configuración del Overlay")
+        ov_tit.setStyleSheet("color: #FFFFFF; font-size: 11.5px; font-weight: 600;")
+        ov_hdr.addWidget(ov_ico)
+        ov_hdr.addWidget(ov_tit)
+        ov_hdr.addStretch(1)
+        pov_lay.addLayout(ov_hdr)
+
+        ov_row1 = QHBoxLayout()
+        ov_row1.setSpacing(6)
+        self.btn_transparente = QPushButton()
+        self.btn_transparente.setStyleSheet("padding: 5px 10px; font-size: 11px; border-radius: 10px;")
+        self.btn_transparente.clicked.connect(self._al_toggle_transparente_click)
+
+        self.btn_auto_ocultar = QPushButton()
+        self.btn_auto_ocultar.setStyleSheet("padding: 5px 10px; font-size: 11px; border-radius: 10px;")
+        self.btn_auto_ocultar.clicked.connect(self._al_toggle_auto_ocultar_click)
+        ov_row1.addWidget(self.btn_transparente, 1)
+        ov_row1.addWidget(self.btn_auto_ocultar, 1)
+        pov_lay.addLayout(ov_row1)
+
+        ov_row2 = QHBoxLayout()
+        ov_row2.setSpacing(6)
+        lbl_sens = QLabel("Sensibilidad borde:")
+        lbl_sens.setStyleSheet("color: rgba(255,255,255,0.78); font-size: 11px;")
+        ov_row2.addWidget(lbl_sens)
+        ov_row2.addStretch(1)
+        self._btns_sens: dict[int, QPushButton] = {}
+        for px_val in (3, 5, 10):
+            bs = QPushButton(f"{px_val} px")
+            bs.setFixedHeight(24)
+            bs.setStyleSheet("padding: 2px 9px; font-size: 10.5px; border-radius: 9px;")
+            bs.clicked.connect(lambda _=False, v=px_val: self._al_seleccionar_sensibilidad(v))
+            self._btns_sens[px_val] = bs
+            ov_row2.addWidget(bs)
+        pov_lay.addLayout(ov_row2)
+
+        raiz.addWidget(self.panel_overlay_cfg)
+        self._refrescar_controles_overlay_cfg()
+
         self._widgets_solo_expandido = [
             self.lbl_perfil,
             self.panel_control,
@@ -995,6 +1059,74 @@ class DockOverlayQt(QWidget):
                 self._al_toggle_expandir()
             self.mostrar_subpanel(False, False, ajustes=abrir)
 
+    def _al_toggle_overlay_cfg_click(self) -> None:
+        if self._al_toggle_overlay_cfg is not None:
+            self._al_toggle_overlay_cfg()
+        else:
+            abrir = not self.panel_overlay_cfg.isVisible()
+            if abrir and self._compacto:
+                self._al_toggle_expandir()
+            self.mostrar_subpanel(False, False, ajustes=False, overlay_cfg=abrir)
+
+    def _al_toggle_transparente_click(self) -> None:
+        self._transparente = not self._transparente
+        self._refrescar_controles_overlay_cfg()
+        self.update()
+        if self._al_cambiar_transparente is not None:
+            self._al_cambiar_transparente(self._transparente)
+
+    def set_transparente(self, activo: bool) -> None:
+        self._transparente = bool(activo)
+        self._refrescar_controles_overlay_cfg()
+        self.update()
+
+    def _al_toggle_auto_ocultar_click(self) -> None:
+        self._auto_ocultar = not self._auto_ocultar
+        self._refrescar_controles_overlay_cfg()
+        if self._al_cambiar_auto_ocultar is not None:
+            self._al_cambiar_auto_ocultar(self._auto_ocultar)
+
+    def _al_seleccionar_sensibilidad(self, px_val: int) -> None:
+        self._sensibilidad_borde = max(2, min(16, int(px_val)))
+        self._refrescar_controles_overlay_cfg()
+        if self._al_cambiar_sensibilidad is not None:
+            self._al_cambiar_sensibilidad(self._sensibilidad_borde)
+
+    def _refrescar_controles_overlay_cfg(self) -> None:
+        if not hasattr(self, "btn_transparente"):
+            return
+        if self._transparente:
+            self.btn_transparente.setText("Transparente: ON")
+            self.btn_transparente.setStyleSheet(
+                "background-color: rgba(246, 246, 248, 0.94); color: #0B0B0E; border: 1px solid #FFFFFF; padding: 5px 10px; font-size: 11px; font-weight: 600; border-radius: 10px;"
+            )
+        else:
+            self.btn_transparente.setText("Transparente: OFF")
+            self.btn_transparente.setStyleSheet(
+                "background-color: rgba(255, 255, 255, 0.07); color: rgba(255,255,255,0.88); border: 1px solid rgba(255,255,255,0.12); padding: 5px 10px; font-size: 11px; font-weight: 500; border-radius: 10px;"
+            )
+
+        if self._auto_ocultar:
+            self.btn_auto_ocultar.setText("Auto-ocultar: ON")
+            self.btn_auto_ocultar.setStyleSheet(
+                "background-color: rgba(255, 255, 255, 0.07); color: rgba(255,255,255,0.88); border: 1px solid rgba(255,255,255,0.12); padding: 5px 10px; font-size: 11px; font-weight: 500; border-radius: 10px;"
+            )
+        else:
+            self.btn_auto_ocultar.setText("Dock fijado")
+            self.btn_auto_ocultar.setStyleSheet(
+                "background-color: rgba(246, 246, 248, 0.94); color: #0B0B0E; border: 1px solid #FFFFFF; padding: 5px 10px; font-size: 11px; font-weight: 600; border-radius: 10px;"
+            )
+
+        for val, btn in getattr(self, "_btns_sens", {}).items():
+            if val == self._sensibilidad_borde:
+                btn.setStyleSheet(
+                    "background-color: rgba(246, 246, 248, 0.94); color: #0B0B0E; border: 1px solid #FFFFFF; padding: 2px 9px; font-size: 10.5px; font-weight: 600; border-radius: 9px;"
+                )
+            else:
+                btn.setStyleSheet(
+                    "background-color: rgba(255, 255, 255, 0.07); color: rgba(255,255,255,0.82); border: 1px solid rgba(255,255,255,0.12); padding: 2px 9px; font-size: 10.5px; border-radius: 9px;"
+                )
+
     def _al_toggle_tema_click(self) -> None:
         nuevo = "morado" if self._tema_dock == "negro" else "negro"
         self.set_tema_dock(nuevo)
@@ -1017,6 +1149,7 @@ class DockOverlayQt(QWidget):
             (self.panel_vision, "DockSubCard"),
             (self.panel_obs, "DockObsCard"),
             (self.panel_ajustes, "DockAjustesCard"),
+            (self.panel_overlay_cfg, "DockOverlayCfgCard"),
         ):
             card.setStyleSheet(
                 f"QFrame#{obj} {{ background-color: {sub_bg}; border: 1px solid {sub_bd}; border-radius: 14px; }}"
@@ -1045,8 +1178,11 @@ class DockOverlayQt(QWidget):
             svg_icon("chevron_down" if self._compacto else "chevron_up", ico_col, 13)
         )
 
-        self.btn_esfera_act.setStyleSheet(self._estilo_btn_circular())
-        self.btn_esfera_act.setIcon(svg_icon("record", CYAN if es_morado else "#E5E7EB", 14))
+        ov_abierto = self.panel_overlay_cfg.isVisible()
+        self.btn_overlay_cfg.setStyleSheet(self._estilo_btn_circular(activo=ov_abierto))
+        self.btn_overlay_cfg.setIcon(
+            svg_icon("sliders", "#0B0B0E" if (ov_abierto and not es_morado) else (CYAN if es_morado else "#E5E7EB"), 14)
+        )
         self.btn_comentar_act.setStyleSheet(self._estilo_btn_circular())
         self.btn_comentar_act.setIcon(svg_icon("sparkles", ACCENT_BRIGHT if es_morado else "#E5E7EB", 14))
         self.btn_app_act.setStyleSheet(self._estilo_btn_circular())
@@ -1070,6 +1206,7 @@ class DockOverlayQt(QWidget):
             self.panel_vision.setVisible(False)
             self.panel_obs.setVisible(False)
             self.panel_ajustes.setVisible(False)
+            self.panel_overlay_cfg.setVisible(False)
         self.status_label.setMinimumWidth(64 if self._compacto else 90)
         self.status_label.setMaximumWidth(170 if self._compacto else 16777215)
         ico_col = ACCENT_BRIGHT if self._tema_dock == "morado" else "#F4F4F6"
@@ -1106,9 +1243,9 @@ class DockOverlayQt(QWidget):
         path.closeSubpath()
 
         if self._tema_dock == "morado":
-            fill_col = QColor(17, 11, 32, 244)
+            fill_col = QColor(17, 11, 32, 168 if self._transparente else 244)
         else:
-            fill_col = QColor(10, 10, 13, 240)
+            fill_col = QColor(10, 10, 13, 162 if self._transparente else 240)
         p.fillPath(path, fill_col)
 
         # Borde reflectante continuo estilo Bloom (sutil en negro, luminoso en morado)
@@ -1447,15 +1584,22 @@ class DockOverlayQt(QWidget):
         self.obs_sc_row.addWidget(b_ref)
         self.obs_sc_row.addStretch(1)
 
-    def mostrar_subpanel(self, vision: bool, obs: bool, ajustes: bool = False) -> None:
+    def mostrar_subpanel(
+        self, vision: bool, obs: bool, ajustes: bool = False, overlay_cfg: bool = False
+    ) -> None:
         self.panel_vision.setVisible(bool(vision))
         self.panel_obs.setVisible(bool(obs))
         self.panel_ajustes.setVisible(bool(ajustes))
-        self.btn_ajustes.setStyleSheet(self._estilo_btn_circular(activo=bool(ajustes)))
+        self.panel_overlay_cfg.setVisible(bool(overlay_cfg))
         es_morado = self._tema_dock == "morado"
         ico_col = ACCENT_BRIGHT if es_morado else "#F4F4F6"
+        self.btn_ajustes.setStyleSheet(self._estilo_btn_circular(activo=bool(ajustes)))
         self.btn_ajustes.setIcon(
             svg_icon("gear", "#0B0B0E" if (ajustes and not es_morado) else ico_col, 13)
+        )
+        self.btn_overlay_cfg.setStyleSheet(self._estilo_btn_circular(activo=bool(overlay_cfg)))
+        self.btn_overlay_cfg.setIcon(
+            svg_icon("sliders", "#0B0B0E" if (overlay_cfg and not es_morado) else (CYAN if es_morado else "#E5E7EB"), 14)
         )
         self.setMinimumHeight(0)
         self.setMaximumHeight(16777215)

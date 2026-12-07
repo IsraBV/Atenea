@@ -632,16 +632,19 @@ class OverlayLocal:
         self._obs_expandido = False
         self._vision_expandido = False
         self._ajustes_expandido = False
+        self._overlay_cfg_expandido = False
         self._base_height = 48
         self._expanded_height = 226
         self._obs_height = 336
         self._vision_height = 356
         self._ajustes_height = 342
+        self._overlay_cfg_height = 342
         self._cur_x = 0
         self._cur_w = 370
         self._cur_h = 48
         self._vol_debounce_timer: threading.Timer | None = None
         self._tema_dock: str = self._cargar_tema_dock()
+        self._transparente_dock: bool = self._cargar_transparente_dock()
         self._qt_dock: Any = None
         self._esfera_flotante: Any = None
         self._version_pos_orbe: int = 0
@@ -900,13 +903,17 @@ class OverlayLocal:
             self._vision_expandido = False
             self._obs_expandido = False
             self._ajustes_expandido = False
+            self._overlay_cfg_expandido = False
             if self._qt_dock is not None:
-                self._qt_dock.mostrar_subpanel(False, False, ajustes=False)
+                self._qt_dock.mostrar_subpanel(False, False, ajustes=False, overlay_cfg=False)
         if self._qt_dock is not None:
             self._qt_dock.set_compacto(not self._dock_expandido)
             if self._dock_expandido:
                 self._qt_dock.mostrar_subpanel(
-                    self._vision_expandido, self._obs_expandido, ajustes=self._ajustes_expandido
+                    self._vision_expandido,
+                    self._obs_expandido,
+                    ajustes=self._ajustes_expandido,
+                    overlay_cfg=self._overlay_cfg_expandido,
                 )
         self._target_visible = True
         self._ultimo_tiempo_dentro = time.time()
@@ -937,6 +944,53 @@ class OverlayLocal:
             ruta.write_text(t, encoding="utf-8")
         except Exception:
             pass
+
+    def _cargar_transparente_dock(self) -> bool:
+        try:
+            ruta = Path(os.environ.get("LOCALAPPDATA", "")) / "Atenea" / "dock_transparente.txt"
+            if ruta.is_file():
+                return ruta.read_text(encoding="utf-8").strip().lower() in {"1", "true", "si", "on"}
+        except Exception:
+            pass
+        return False
+
+    def _fijar_transparente_dock(self, activo: bool) -> None:
+        val = bool(activo)
+        self._transparente_dock = val
+        self._dock_target_alpha = 0.84 if val else float(self._cfg("overlay_opacidad", 0.96))
+        if self._dock is not None and self._dock_visible:
+            try:
+                self._dock.attributes("-alpha", self._dock_target_alpha)
+            except Exception:
+                pass
+        try:
+            ruta = Path(os.environ.get("LOCALAPPDATA", "")) / "Atenea" / "dock_transparente.txt"
+            ruta.parent.mkdir(parents=True, exist_ok=True)
+            ruta.write_text("1" if val else "0", encoding="utf-8")
+        except Exception:
+            pass
+
+    def _fijar_sensibilidad_borde(self, px_val: int) -> None:
+        s = max(2, min(16, int(px_val)))
+        if isinstance(self.config, dict):
+            self.config["overlay_sensibilidad"] = s
+
+        def _bg() -> None:
+            token = self._token or self._cfg("auth_token", "") or _leer_token()
+            if token:
+                _api_post(
+                    self._base,
+                    "/configuracion",
+                    token,
+                    {"seccion": "voz", "datos": {"overlay_sensibilidad": s, "confirmar": True}},
+                    timeout=5.0,
+                )
+
+        threading.Thread(target=_bg, daemon=True, name="atenea-guardar-sens").start()
+
+    def _fijar_auto_ocultar_dock(self, activo: bool) -> None:
+        if isinstance(self.config, dict):
+            self.config["overlay_dock_auto_ocultar"] = bool(activo)
 
     def _fijar_volumen_voz(self, nuevo: int) -> None:
         val = max(0, min(100, int(nuevo)))
@@ -1004,10 +1058,36 @@ class OverlayLocal:
         if self._ajustes_expandido:
             self._vision_expandido = False
             self._obs_expandido = False
+            self._overlay_cfg_expandido = False
         if self._qt_dock is not None:
             self._qt_dock.set_compacto(False)
             self._qt_dock.mostrar_subpanel(
-                self._vision_expandido, self._obs_expandido, ajustes=self._ajustes_expandido
+                self._vision_expandido,
+                self._obs_expandido,
+                ajustes=self._ajustes_expandido,
+                overlay_cfg=self._overlay_cfg_expandido,
+            )
+        if self._dock is not None:
+            self._dock.deiconify()
+            self._dock.lift()
+            self._animar_hacia(True)
+
+    def _toggle_overlay_cfg_panel(self) -> None:
+        self._dock_expandido = True
+        self._ultimo_tiempo_dentro = time.time()
+        self._target_visible = True
+        self._overlay_cfg_expandido = not self._overlay_cfg_expandido
+        if self._overlay_cfg_expandido:
+            self._vision_expandido = False
+            self._obs_expandido = False
+            self._ajustes_expandido = False
+        if self._qt_dock is not None:
+            self._qt_dock.set_compacto(False)
+            self._qt_dock.mostrar_subpanel(
+                self._vision_expandido,
+                self._obs_expandido,
+                ajustes=self._ajustes_expandido,
+                overlay_cfg=self._overlay_cfg_expandido,
             )
         if self._dock is not None:
             self._dock.deiconify()
@@ -1024,6 +1104,8 @@ class OverlayLocal:
             return max(380, min(520, sw - 24)), self._obs_height
         if self._ajustes_expandido:
             return max(360, min(472, sw - 24)), self._ajustes_height
+        if self._overlay_cfg_expandido:
+            return max(360, min(472, sw - 24)), self._overlay_cfg_height
         return max(360, min(472, sw - 24)), self._expanded_height
 
     def _iniciar_adaptacion_ocr(self) -> None:
@@ -1171,12 +1253,13 @@ class OverlayLocal:
             return
         if self._dock_expandido and not self._vision_lectura_oculta:
             self._dock_expandido = False
-            if self._vision_expandido or self._obs_expandido or self._ajustes_expandido:
+            if self._vision_expandido or self._obs_expandido or self._ajustes_expandido or self._overlay_cfg_expandido:
                 self._vision_expandido = False
                 self._obs_expandido = False
                 self._ajustes_expandido = False
+                self._overlay_cfg_expandido = False
                 if self._qt_dock is not None:
-                    self._qt_dock.mostrar_subpanel(False, False, ajustes=False)
+                    self._qt_dock.mostrar_subpanel(False, False, ajustes=False, overlay_cfg=False)
         else:
             self._dock_expandido = False
         if self._qt_dock is not None:
@@ -1373,15 +1456,19 @@ class OverlayLocal:
             self._target_visible = True
             if self._qt_dock is not None:
                 self._qt_dock.set_compacto(False)
-        if self._vision_expandido and (self._obs_expandido or self._ajustes_expandido):
+        if self._vision_expandido and (self._obs_expandido or self._ajustes_expandido or self._overlay_cfg_expandido):
             self._obs_expandido = False
             self._ajustes_expandido = False
+            self._overlay_cfg_expandido = False
             if self._obs_subframe is not None:
                 self._obs_subframe.pack_forget()
 
         if self._qt_dock is not None:
             self._qt_dock.mostrar_subpanel(
-                self._vision_expandido, self._obs_expandido, ajustes=self._ajustes_expandido
+                self._vision_expandido,
+                self._obs_expandido,
+                ajustes=self._ajustes_expandido,
+                overlay_cfg=self._overlay_cfg_expandido,
             )
             if self._vision_expandido:
                 self._actualizar_ui_monitores()
@@ -1748,15 +1835,19 @@ class OverlayLocal:
         if self._qt_dock is not None:
             self._qt_dock.set_compacto(False)
         self._obs_expandido = not self._obs_expandido
-        if self._obs_expandido and (self._vision_expandido or self._ajustes_expandido):
+        if self._obs_expandido and (self._vision_expandido or self._ajustes_expandido or self._overlay_cfg_expandido):
             self._vision_expandido = False
             self._ajustes_expandido = False
+            self._overlay_cfg_expandido = False
             if self._vision_subframe is not None:
                 self._vision_subframe.pack_forget()
             self._actualizar_boton_vision()
         if self._qt_dock is not None:
             self._qt_dock.mostrar_subpanel(
-                self._vision_expandido, self._obs_expandido, ajustes=self._ajustes_expandido
+                self._vision_expandido,
+                self._obs_expandido,
+                ajustes=self._ajustes_expandido,
+                overlay_cfg=self._overlay_cfg_expandido,
             )
             if self._obs_expandido:
                 self._actualizar_escenas_obs()
@@ -2633,6 +2724,9 @@ class OverlayLocal:
             volumen_inicial=self._volumen_voz,
             velocidad_inicial=int(self._cfg("tts_velocidad", 0) or 0),
             tema_inicial=self._tema_dock,
+            transparente_inicial=self._transparente_dock,
+            sensibilidad_inicial=int(self._cfg("overlay_sensibilidad", 5) or 5),
+            auto_ocultar_inicial=bool(self._cfg("overlay_dock_auto_ocultar", True)),
             texto_perfil=self._texto_perfil(),
             en_juego=en_juego,
             al_abrir_app=self._abrir_ventana_principal,
@@ -2645,6 +2739,10 @@ class OverlayLocal:
             al_toggle_modo_juego=self._toggle_modo_juego_desde_dock,
             al_cambiar_tema=self._guardar_tema_dock,
             al_toggle_ajustes=self._toggle_ajustes_panel,
+            al_toggle_overlay_cfg=self._toggle_overlay_cfg_panel,
+            al_cambiar_transparente=self._fijar_transparente_dock,
+            al_cambiar_sensibilidad=self._fijar_sensibilidad_borde,
+            al_cambiar_auto_ocultar=self._fijar_auto_ocultar_dock,
             al_accion_obs=self._ejecutar_accion_obs,
             al_actualizar_obs=self._actualizar_escenas_obs,
             al_comentar_partida=self._comentar_partida_directo,
@@ -3173,7 +3271,7 @@ class OverlayLocal:
                     # Margen de gracia tras salir del área para evitar oscilaciones.
                     if modo_lectura:
                         tiempo_gracia = 0.25
-                    elif self._vision_expandido or self._obs_expandido or self._ajustes_expandido:
+                    elif self._vision_expandido or self._obs_expandido or self._ajustes_expandido or self._overlay_cfg_expandido:
                         tiempo_gracia = 2.5
                     else:
                         tiempo_gracia = 0.80

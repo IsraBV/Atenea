@@ -15,10 +15,10 @@
     "app/ui/api_client.py": "a042ead76c67b4ef92dc8d2c706d899f6e45fad638f000e521dbd3e8f04b8453",
     "app/ui/chat_view.py": "cf6d7d28df36f604ee9de1c86dcb20fa0a346d9bf3fd0d16a08b12bd347ea2cb",
     "app/ui/config_panel.py": "75382394400d7c6d0103e4814c10eb8ac09e677fdcc2b88d536664e4bb3e8a51",
-    "app/ui/icons.py": "87d81151ee492644944a863c55f08d26bcbd156e7e2fa55a86c89d2c074fe4f0",
+    "app/ui/icons.py": "d31822e313cd7f02cec6c40bf67778d2f872c125738afe87c557e8788f35220e",
     "app/ui/main_window.py": "11ede4f49a072e16f8bbe8dfd3e838bb9f226fcf587f1f85aa0b7d58a6ceaa3a",
     "app/ui/orb_widget.py": "bb92bb7dcae65859e9317ff299cf9043296db65408f10b0d36a0b5bf48a3763b",
-    "app/ui/overlay_dock.py": "8343bb1e894faf5d19b54c07ee4e16e23dbe7194ff6686171c502fd56ecdf6fb",
+    "app/ui/overlay_dock.py": "f599c8ef3014a8ec8d0cf829a2b7d58936a48c1d0b5afb2ee07cbbf240e433f3",
     "app/ui/theme.py": "47ea72795eb3a1d7b0873d54015bb3110698c54b003c7edf3e0cd2db1214b09e",
     "app/ui/views_panel.py": "7a74e375e6c496a54d6384cdc212b2cfb1eb7d98a23963874ae0feccd1ef728b",
     "app/ui/visor_3d.py": "a01c54d5f2c4f0839f443a0a1c8a0b982c54b0509277bba98b82b5e361fde2a3",
@@ -26,7 +26,7 @@
     "app/voz/__init__.py": "a1c6c000dc64afa49af88f7c71191962a1279deb105557cd392645e017a8c692",
     "app/voz/discord_voz.py": "f33c6e3f81c5d9d1ed38196d6205e2bdd284a28696e1a1f238cc5294f6c46904",
     "app/voz/ocr_local.py": "88d960dc9371bf2313caa1df4ebd2db0aa50dce7bbdcdd2b803c626a9fa571ad",
-    "app/voz/overlay_local.py": "1ab05b4e48e6aeaf84aac437574bc1c7766b4e47be4b6516f7c46c0a52e1c3c3",
+    "app/voz/overlay_local.py": "01902f54d65b5f5574d99fd8495dd787b08f629f6ce6f9c7981e297a209ff99f",
     "app/voz/stt_local.py": "88f488d5036af2f03394274264077145812c4f8cc80e4cd0dad0544a7689e772",
     "app/voz/tts_local.py": "2571c49b442ee524bbe96dcb1b7e96fb2151385ab26c987001beab47631ee3a4",
     "app/voz/vision_local.py": "818a2e59e4011d546683c27a208dda9b03f9452aa42c3df7922961772c903552",
@@ -248,6 +248,6 @@
     "tools/piloto_massive.py": "9442ccbec296740f8d689588241b61fa5bf38740829a755fa63fd502b70d8025",
     "tools/redactar_con_llm.py": "dcd40fefb0e262abd922c0ba96e88e3536e5f1b46e9fc24145d8c23924e39902"
   },
-  "generado": "2026-12-07T01:19:13.193299+00:00",
+  "generado": "2026-12-07T01:32:16.426046+00:00",
   "version": 1
 }
