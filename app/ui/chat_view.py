@@ -2761,17 +2761,39 @@ class VistaChat(QWidget):
             if item is None or self._detener_audio_evento.is_set():
                 continue
             try:
+                import soundfile as sf
+                from app.voz import tts_local
+
+                wav_bytes = base64.b64decode(item)
+                data, sr = sf.read(io.BytesIO(wav_bytes))
+                factor_pre = max(0.05, tts_local.obtener_factor_volumen_vivo())
+                ok = tts_local.reproducir_pcm_en_vivo(
+                    data,
+                    sr,
+                    evento_detener=self._detener_audio_evento,
+                    factor_preaplicado=factor_pre,
+                    bloqueante=True,
+                )
+                if ok:
+                    continue
+            except Exception:
+                pass
+            try:
                 import pygame
+                from app.voz import tts_local
 
                 if not pygame.mixer.get_init():
                     pygame.mixer.init()
                 pygame.mixer.music.load(io.BytesIO(base64.b64decode(item)))
                 pygame.mixer.music.play()
+                factor_pre = max(0.05, tts_local.obtener_factor_volumen_vivo())
                 while pygame.mixer.music.get_busy():
                     if self._detener_audio_evento.is_set():
                         pygame.mixer.music.stop()
                         break
-                    time.sleep(0.08)
+                    vol_rel = min(1.0, tts_local.obtener_factor_volumen_vivo() / factor_pre)
+                    pygame.mixer.music.set_volume(vol_rel)
+                    time.sleep(0.05)
             except Exception:
                 pass
 

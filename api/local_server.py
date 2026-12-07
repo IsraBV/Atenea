@@ -4977,6 +4977,12 @@ def crear_app(
     def voz_fijar_volumen(p: dict[str, Any]) -> dict[str, Any]:
         vol = max(0, min(100, int(p.get("volumen", 100))))
         config_panel.actualizar_int("voz", "tts_volumen", vol, dir_config=base_config)
+        try:
+            from app.voz import tts_local
+
+            tts_local.fijar_volumen_vivo(vol)
+        except Exception:
+            pass
         return {"ok": True, "volumen": vol}
 
     @app.get("/discord/estado", dependencies=dependencia)

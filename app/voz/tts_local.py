@@ -1358,17 +1358,137 @@ def aplicar_volumen_wav(audio_b64: str, voz: dict[str, Any] | None = None) -> st
         return audio_b64
 
 
+_volumen_vivo_pct: int | None = None
+_volumen_vivo_mtime: int = 0
+_volumen_vivo_ultimo_check: float = 0.0
+_playback_gen: int = 0
+_playback_lock = threading.Lock()
+
+
+def _ruta_volumen_vivo() -> Path:
+    import os
+
+    base = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Atenea"
+    return base / "voz_volumen_vivo.txt"
+
+
+def fijar_volumen_vivo(vol_pct: int) -> int:
+    """Actualiza el volumen de voz en vivo (0..100) en memoria y entre procesos (<50 ms)."""
+    global _volumen_vivo_pct, _volumen_vivo_mtime
+    val = max(0, min(100, int(vol_pct)))
+    _volumen_vivo_pct = val
+    try:
+        ruta = _ruta_volumen_vivo()
+        ruta.parent.mkdir(parents=True, exist_ok=True)
+        ruta.write_text(str(val), encoding="utf-8")
+        _volumen_vivo_mtime = ruta.stat().st_mtime_ns
+    except Exception:
+        pass
+    return val
+
+
+def obtener_factor_volumen_vivo() -> float:
+    """Devuelve el factor 0.0..1.0 en vivo (sincronizado entre overlay, chat y servidor)."""
+    global _volumen_vivo_pct, _volumen_vivo_mtime, _volumen_vivo_ultimo_check
+    ahora = time.monotonic()
+    if ahora - _volumen_vivo_ultimo_check >= 0.04:
+        _volumen_vivo_ultimo_check = ahora
+        try:
+            ruta = _ruta_volumen_vivo()
+            if ruta.is_file():
+                mt = ruta.stat().st_mtime_ns
+                if mt != _volumen_vivo_mtime:
+                    _volumen_vivo_mtime = mt
+                    txt = ruta.read_text(encoding="utf-8").strip()
+                    if txt:
+                        _volumen_vivo_pct = max(0, min(100, int(txt)))
+        except Exception:
+            pass
+    if _volumen_vivo_pct is not None:
+        return max(0.0, min(1.0, _volumen_vivo_pct / 100.0))
+    return factor_volumen_voz()
+
+
+def reproducir_pcm_en_vivo(
+    data: Any,
+    sr: int,
+    *,
+    device: Any = None,
+    evento_detener: threading.Event | None = None,
+    factor_preaplicado: float = 1.0,
+    bloqueante: bool = True,
+) -> bool:
+    """Reproduce audio PCM en bloques de 25 ms aplicando el volumen de Atenea EN VIVO sin clics."""
+    global _playback_gen
+    import numpy as np
+    import sounddevice as sd
+
+    arr = np.asarray(data, dtype=np.float32)
+    if arr.ndim == 1:
+        arr = arr[:, None]
+    elif arr.ndim > 2:
+        arr = arr.reshape(-1, 1)
+    canales = int(arr.shape[1]) if arr.size else 1
+    if arr.shape[0] == 0:
+        return True
+
+    with _playback_lock:
+        _playback_gen += 1
+        mi_gen = _playback_gen
+
+    base = max(0.05, float(factor_preaplicado or 1.0))
+    block = max(256, int(sr * 0.025))  # 25 ms por bloque -> respuesta instantánea al slider
+
+    def _correr() -> bool:
+        try:
+            gain_prev = min(2.0, obtener_factor_volumen_vivo() / base)
+            with sd.OutputStream(
+                samplerate=int(sr),
+                channels=canales,
+                dtype="float32",
+                device=device,
+                blocksize=block,
+            ) as stream:
+                total = arr.shape[0]
+                pos = 0
+                while pos < total:
+                    if _playback_gen != mi_gen:
+                        return True
+                    if evento_detener is not None and evento_detener.is_set():
+                        return True
+                    fin = min(total, pos + block)
+                    trozo = arr[pos:fin]
+                    gain_obj = min(2.0, obtener_factor_volumen_vivo() / base)
+                    if abs(gain_obj - gain_prev) > 0.002:
+                        rampa = np.linspace(gain_prev, gain_obj, fin - pos, dtype=np.float32)[:, None]
+                        out = np.clip(trozo * rampa, -1.0, 1.0)
+                    elif abs(gain_obj - 1.0) > 0.002:
+                        out = np.clip(trozo * gain_obj, -1.0, 1.0)
+                    else:
+                        out = trozo
+                    gain_prev = gain_obj
+                    stream.write(out)
+                    pos = fin
+            return True
+        except Exception:
+            return False
+
+    if bloqueante:
+        return _correr()
+    threading.Thread(target=_correr, daemon=True, name="atenea-audio-vivo").start()
+    return True
+
+
 def _reproducir_un_buffer(datos: bytes) -> bool:
     if not datos or _evento_detener_audio.is_set():
         return False
 
     # Definido fuera del try: los respaldos pygame/winsound también lo necesitan
     # aunque falle sounddevice o la lectura de la configuración.
-    factor_vol = factor_volumen_voz()
+    factor_vol = obtener_factor_volumen_vivo()
 
-    # 1. Prioridad: sounddevice con el dispositivo de salida configurado en settings
+    # 1. Prioridad: sounddevice en streaming de 25 ms con volumen EN VIVO
     try:
-        import sounddevice as sd
         import soundfile as sf
 
         from app.desktop_app import resolver_dispositivo_audio
@@ -1379,19 +1499,15 @@ def _reproducir_un_buffer(datos: bytes) -> bool:
         dev_idx = resolver_dispositivo_audio(dev_out, es_entrada=False) if dev_out else None
 
         data, sr = sf.read(io.BytesIO(datos))
-        if factor_vol < 0.999:
-            data = (data * factor_vol).astype(data.dtype)
-        sd.play(data, sr, device=dev_idx)
-        # Esperar activamente a que termine de reproducir para encadenar chunks sin pisar ni cortar
-        while True:
-            if _evento_detener_audio.is_set():
-                sd.stop()
-                return True
-            stream = sd.get_stream()
-            if stream is None or not stream.active:
-                break
-            time.sleep(0.04)
-        return True
+        if reproducir_pcm_en_vivo(
+            data,
+            sr,
+            device=dev_idx,
+            evento_detener=_evento_detener_audio,
+            factor_preaplicado=1.0,
+            bloqueante=True,
+        ):
+            return True
     except Exception:
         pass
 
@@ -1478,6 +1594,9 @@ def reproducir_audio_local(datos: bytes) -> bool:
 
 def detener_audio() -> None:
     """Detiene cualquier reproducción de audio local en curso y vacía la cola."""
+    global _playback_gen
+    with _playback_lock:
+        _playback_gen += 1
     _evento_detener_audio.set()
     _reproduciendo_ahora.clear()
     try:

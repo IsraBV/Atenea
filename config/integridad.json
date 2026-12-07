@@ -2,7 +2,7 @@
   "algoritmo": "sha256",
   "archivos": {
     "api/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "api/local_server.py": "ce65a4786ec3f64161d3539005b1b1ef889ad572fed5be296dfb4deb997d6144",
+    "api/local_server.py": "9c87a3a34d929003af098c3435866118721fe15128562850b761ff0cc15f69e6",
     "app/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "app/desktop_app.py": "7e878c6654317df1a151ca3ab956f63586f14e7edeb145ce885b546d1bb4d1ec",
     "app/interfaz/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -13,7 +13,7 @@
     "app/native_views.py": "73d0ac07356e10afb19314c5889553ece2b328e77caf0c69dfa4b63d56c3ebd3",
     "app/ui/__init__.py": "02595339f50caa64665f7ed128e3d62ea5eb7741a7a3664e183bac4246a2dea3",
     "app/ui/api_client.py": "a042ead76c67b4ef92dc8d2c706d899f6e45fad638f000e521dbd3e8f04b8453",
-    "app/ui/chat_view.py": "f419ab6de753286229e7195eae54b002d36bbfc286cc01192ac84f6fdebae382",
+    "app/ui/chat_view.py": "cf6d7d28df36f604ee9de1c86dcb20fa0a346d9bf3fd0d16a08b12bd347ea2cb",
     "app/ui/config_panel.py": "75382394400d7c6d0103e4814c10eb8ac09e677fdcc2b88d536664e4bb3e8a51",
     "app/ui/icons.py": "87d81151ee492644944a863c55f08d26bcbd156e7e2fa55a86c89d2c074fe4f0",
     "app/ui/main_window.py": "11ede4f49a072e16f8bbe8dfd3e838bb9f226fcf587f1f85aa0b7d58a6ceaa3a",
@@ -26,9 +26,9 @@
     "app/voz/__init__.py": "a1c6c000dc64afa49af88f7c71191962a1279deb105557cd392645e017a8c692",
     "app/voz/discord_voz.py": "f33c6e3f81c5d9d1ed38196d6205e2bdd284a28696e1a1f238cc5294f6c46904",
     "app/voz/ocr_local.py": "88d960dc9371bf2313caa1df4ebd2db0aa50dce7bbdcdd2b803c626a9fa571ad",
-    "app/voz/overlay_local.py": "470feafda9a326b7e3dd1050c2804b998ce3bd125700c555d3ea2fa0bfcb0327",
+    "app/voz/overlay_local.py": "1ab05b4e48e6aeaf84aac437574bc1c7766b4e47be4b6516f7c46c0a52e1c3c3",
     "app/voz/stt_local.py": "88f488d5036af2f03394274264077145812c4f8cc80e4cd0dad0544a7689e772",
-    "app/voz/tts_local.py": "8fcff3de72000833a5dfe16b8932bcd46798b2dcf4d6e3b1f372e6263f4a58a6",
+    "app/voz/tts_local.py": "e40a936d60f9aa25a3acacbe597a85b668187dfd40c17b067cc192f18691d05b",
     "app/voz/vision_local.py": "818a2e59e4011d546683c27a208dda9b03f9452aa42c3df7922961772c903552",
     "brain/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "brain/base.py": "260900cc1d03e973ec6a23f7fdc41352ad3ce378427768fa8ccfb76884f1a077",
@@ -248,6 +248,6 @@
     "tools/piloto_massive.py": "9442ccbec296740f8d689588241b61fa5bf38740829a755fa63fd502b70d8025",
     "tools/redactar_con_llm.py": "dcd40fefb0e262abd922c0ba96e88e3536e5f1b46e9fc24145d8c23924e39902"
   },
-  "generado": "2026-12-07T01:06:15.121428+00:00",
+  "generado": "2026-12-07T01:13:14.624658+00:00",
   "version": 1
 }

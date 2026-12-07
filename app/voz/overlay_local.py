@@ -849,7 +849,17 @@ class OverlayLocal:
                 except Exception:
                     pass
             self.activar_voz(True, duracion=dur)
-            sd.play(data, sr, device=dev_idx)
+            from app.voz import tts_local
+
+            factor_pre = max(0.05, float(getattr(self, "_volumen_voz", 100)) / 100.0)
+            tts_local.fijar_volumen_vivo(int(getattr(self, "_volumen_voz", 100)))
+            tts_local.reproducir_pcm_en_vivo(
+                data,
+                sr,
+                device=dev_idx,
+                factor_preaplicado=factor_pre,
+                bloqueante=False,
+            )
             return dur
         except Exception:
             try:
@@ -934,12 +944,19 @@ class OverlayLocal:
         self._volumen_guardado_en = time.time()
         if isinstance(self.config, dict):
             self.config["tts_volumen"] = val
+        # Aplicar EN VIVO al instante (0 ms) al audio que esté sonando ahora mismo
+        try:
+            from app.voz import tts_local
+
+            tts_local.fijar_volumen_vivo(val)
+        except Exception:
+            pass
         if self._vol_debounce_timer is not None:
             try:
                 self._vol_debounce_timer.cancel()
             except Exception:
                 pass
-        timer = threading.Timer(0.12, lambda v=val: self._guardar_volumen_async(v))
+        timer = threading.Timer(0.06, lambda v=val: self._guardar_volumen_async(v))
         timer.daemon = True
         self._vol_debounce_timer = timer
         timer.start()
