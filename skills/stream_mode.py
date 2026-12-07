@@ -99,13 +99,25 @@ def modo_stream(parametros: Any, permisos: Any) -> str:
             estado_orbe.fijar_stream_overlay(False)
         except Exception:
             pass
-        return "Modo stream desactivado: oculté la esfera del overlay de OBS."
+        try:
+            from skills.stream_chat import desconectar_multiplataforma
 
-    # Activar el overlay de la esfera en OBS al entrar en Stream Mode
+            desconectar_multiplataforma()
+        except Exception:
+            pass
+        return "Modo stream desactivado: oculté la esfera del overlay de OBS y desconecté el chat multiplataforma."
+
+    # Activar el overlay de la esfera en OBS y el chat multiplataforma al entrar en Stream Mode
     try:
         from core import estado_orbe
 
         estado_orbe.fijar_stream_overlay(True)
+    except Exception:
+        pass
+    try:
+        from skills.stream_chat import conectar_guardados
+
+        conectar_guardados()
     except Exception:
         pass
 

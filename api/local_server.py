@@ -5593,6 +5593,57 @@ def crear_app(
         registrar_mensaje_chat(usuario, texto, plataforma=plataforma)
         return {"ok": True, "mensaje": "Mensaje registrado en el búfer de stream"}
 
+    @app.get("/obs/stream_overlay/estado", dependencies=dependencia)
+    def obs_stream_overlay_estado() -> dict[str, Any]:
+        from core import estado_orbe
+        from skills.stream_chat import chat_activo, estado_chat_multiplataforma
+
+        est_chat = estado_chat_multiplataforma()
+        return {
+            "ok": True,
+            "esfera_activa": bool(estado_orbe.stream_overlay_activo()),
+            "chat_activo": bool(chat_activo()),
+            "chat_estados": est_chat["estados"],
+            "chat_canales": est_chat["canales"],
+        }
+
+    @app.post("/obs/stream_overlay/toggle", dependencies=dependencia)
+    def obs_stream_overlay_toggle(peticion: dict[str, Any]) -> dict[str, Any]:
+        from core import estado_orbe
+        from skills.stream_chat import (
+            chat_activo,
+            conectar_guardados,
+            desconectar_multiplataforma,
+            estado_chat_multiplataforma,
+        )
+
+        objetivo = str(peticion.get("objetivo") or "").strip().lower()
+        activo_req = peticion.get("activo")
+
+        if objetivo == "esfera":
+            actual = bool(estado_orbe.stream_overlay_activo())
+            nuevo = (not actual) if activo_req is None else bool(activo_req)
+            estado_orbe.fijar_stream_overlay(nuevo)
+        elif objetivo == "chat":
+            actual = bool(chat_activo())
+            nuevo = (not actual) if activo_req is None else bool(activo_req)
+            if nuevo:
+                conectar_guardados()
+            else:
+                desconectar_multiplataforma()
+        else:
+            raise HTTPException(status_code=400, detail="objetivo invalido (esfera | chat)")
+
+        est_chat = estado_chat_multiplataforma()
+        return {
+            "ok": True,
+            "objetivo": objetivo,
+            "esfera_activa": bool(estado_orbe.stream_overlay_activo()),
+            "chat_activo": bool(chat_activo()),
+            "chat_estados": est_chat["estados"],
+            "chat_canales": est_chat["canales"],
+        }
+
     @app.get("/overlay/chat/mensajes", include_in_schema=False)
     def overlay_chat_mensajes(desde_id: int = 0, limite: int = 50) -> dict[str, Any]:
         from skills.stream_chat import estado_chat_multiplataforma, obtener_mensajes_recientes

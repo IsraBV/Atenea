@@ -938,6 +938,27 @@ class DockOverlayQt(QWidget):
         self.obs_sc_row = QHBoxLayout()
         self.obs_sc_row.setSpacing(6)
         po_lay.addLayout(self.obs_sc_row)
+
+        # Fila de toggles reales con estado vivo: Esfera OBS + Chat Multiplataforma
+        ov_row = QHBoxLayout()
+        ov_row.setSpacing(6)
+        lbl_ov = QLabel("Overlays:")
+        lbl_ov.setStyleSheet("color: #9EA4B0; font-size: 10.5px; font-weight: 600;")
+        ov_row.addWidget(lbl_ov)
+
+        self.btn_obs_esfera = QPushButton("○ Esfera · Inactiva")
+        self.btn_obs_esfera.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_obs_esfera.clicked.connect(lambda: self._al_accion_obs("toggle_esfera_obs", ""))
+        ov_row.addWidget(self.btn_obs_esfera)
+
+        self.btn_obs_chat = QPushButton("○ Chat · Inactivo")
+        self.btn_obs_chat.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_obs_chat.clicked.connect(lambda: self._al_accion_obs("toggle_chat_obs", ""))
+        ov_row.addWidget(self.btn_obs_chat)
+        ov_row.addStretch(1)
+        po_lay.addLayout(ov_row)
+        self.actualizar_estado_overlays_obs(False, False)
+
         raiz.addWidget(self.panel_obs)
 
         # ---- Subpanel Ajustes Rápidos (icono engranaje) ----
@@ -1597,6 +1618,29 @@ class DockOverlayQt(QWidget):
             self.btn_modo_stream.setText("Modo: Captura")
             self.btn_modo_stream.setIcon(svg_icon("camera", ACCENT_BRIGHT, 11))
             self.btn_modo_stream.setStyleSheet("padding: 4px 8px; font-size: 10.5px; border-radius: 9px;")
+
+    def actualizar_estado_overlays_obs(
+        self,
+        esfera_activa: bool,
+        chat_activo: bool,
+    ) -> None:
+        """Actualiza el indicador visual real (ON/OFF) de Esfera OBS y Chat Multiplataforma."""
+        estilo_on = (
+            "QPushButton { background-color: rgba(46, 204, 113, 0.22); "
+            "color: #6EE7B7; border: 1px solid rgba(53, 208, 127, 0.65); "
+            "border-radius: 9px; padding: 4px 10px; font-size: 10.5px; font-weight: 600; }"
+            "QPushButton:hover { background-color: rgba(46, 204, 113, 0.34); }"
+        )
+        estilo_off = (
+            "QPushButton { background-color: rgba(255, 255, 255, 0.06); "
+            "color: #9EA4B0; border: 1px solid rgba(255, 255, 255, 0.14); "
+            "border-radius: 9px; padding: 4px 10px; font-size: 10.5px; font-weight: 500; }"
+            "QPushButton:hover { background-color: rgba(255, 255, 255, 0.12); color: #FFFFFF; }"
+        )
+        self.btn_obs_esfera.setText("● Esfera · Activa" if esfera_activa else "○ Esfera · Inactiva")
+        self.btn_obs_esfera.setStyleSheet(estilo_on if esfera_activa else estilo_off)
+        self.btn_obs_chat.setText("● Chat · Activo" if chat_activo else "○ Chat · Inactivo")
+        self.btn_obs_chat.setStyleSheet(estilo_on if chat_activo else estilo_off)
 
     def actualizar_escenas_obs(
         self, escenas: list[str], escena_actual: str, conectado: bool

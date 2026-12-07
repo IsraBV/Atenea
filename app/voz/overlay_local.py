@@ -1957,12 +1957,15 @@ class OverlayLocal:
 
         def tarea() -> None:
             estado = _api_get(self._base, "/obs/estado", token)
+            est_ov = _api_get(self._base, "/obs/stream_overlay/estado", token)
             if not isinstance(estado, dict):
-                return
+                estado = {}
             self._obs_estado = estado
             escenas = estado.get("escenas") or []
             escena_actual = str(estado.get("escena_actual", "") or "")
             conectado = bool(estado.get("conectado", False))
+            esfera_activa = bool(est_ov.get("esfera_activa", False)) if isinstance(est_ov, dict) else False
+            chat_activo = bool(est_ov.get("chat_activo", False)) if isinstance(est_ov, dict) else False
 
             if self._root is None:
                 return
@@ -1970,6 +1973,7 @@ class OverlayLocal:
             def actualizar_ui() -> None:
                 if self._qt_dock is not None:
                     self._qt_dock.actualizar_escenas_obs(escenas, escena_actual, conectado)
+                    self._qt_dock.actualizar_estado_overlays_obs(esfera_activa, chat_activo)
                     return
                 if self._obs_sc_row is None:
                     return
@@ -2081,6 +2085,25 @@ class OverlayLocal:
                 self.mostrar(f"OBS: {msg}")
                 time.sleep(0.4)
                 self._actualizar_escenas_obs()
+            elif tipo in ("toggle_esfera_obs", "toggle_chat_obs"):
+                objetivo = "esfera" if tipo == "toggle_esfera_obs" else "chat"
+                res = _api_post(
+                    self._base,
+                    "/obs/stream_overlay/toggle",
+                    token,
+                    {"objetivo": objetivo},
+                )
+                if isinstance(res, dict) and res.get("ok"):
+                    esf_on = bool(res.get("esfera_activa", False))
+                    ch_on = bool(res.get("chat_activo", False))
+                    if self._root is not None and self._qt_dock is not None:
+                        self._root.after(
+                            0,
+                            lambda e=esf_on, c=ch_on: self._qt_dock.actualizar_estado_overlays_obs(e, c),
+                        )
+                    etq = "Esfera OBS" if objetivo == "esfera" else "Chat Multiplataforma"
+                    est_txt = "activado" if (esf_on if objetivo == "esfera" else ch_on) else "desactivado"
+                    self.mostrar(f"OBS: {etq} {est_txt}")
 
         threading.Thread(target=tarea, daemon=True).start()
 
