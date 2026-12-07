@@ -4525,6 +4525,18 @@ def crear_app(
                 "chat_id": chat_id,
                 "mensaje_id": msg_conf_id,
             }
+        # Solo hablar acuse previo ("un momento...") en acciones lentas; en comandos
+        # rápidos (abrir_aplicacion, spotify, volumen, OBS, etc.) hablaría dos veces
+        # ("Abriendo Spotify" + "Abrí Spotify").
+        _ACCIONES_LENTAS_ACK = {
+            "investigar_y_abrir",
+            "buscar_web",
+            "generar_modelo_3d",
+            "instalar_skill",
+            "escanear_seguridad",
+            "convertir_documento",
+            "crear_documento",
+        }
         acuse = acuse_para(propuesta.accion, propuesta.parametros)
         debe_reproducir_local = bool(peticion.origen_voz)
         if acuse and pid:
@@ -4533,7 +4545,8 @@ def crear_app(
                 orch._ultimo_mensaje_overlay = acuse
             except Exception:
                 pass
-            _acuse_en_segundo_plano(pid, acuse, reproducir_local=debe_reproducir_local)
+            if propuesta.accion in _ACCIONES_LENTAS_ACK:
+                _acuse_en_segundo_plano(pid, acuse, reproducir_local=debe_reproducir_local)
         _params = propuesta.parametros or {}
         _nombres_etapa = {
             "obs_cambiar_escena": f"Ran obs_cambiar_escena --scene=\"{_params.get('escena', '')}\"",
@@ -4641,7 +4654,9 @@ def crear_app(
                     reproducir_local=debe_reproducir_local,
                     emocion=emo_msg,
                 )
-                if b64:
+                # Si el servidor ya reprodujo el audio localmente (origen_voz), no devolver
+                # audio_b64 para evitar que el overlay lo reproduzca una segunda vez.
+                if b64 and not debe_reproducir_local:
                     d["audio_b64"] = _audio_para_ui(b64)
                     d["formato"] = fmt
             except Exception:
