@@ -328,6 +328,7 @@ _SISTEMA_CONVERSA = (
     "  10. Terminal y Sistema: Ejecutas comandos en terminal (PowerShell/CMD), instalas paquetes (pip, npm, winget) y monitoreas recursos en tiempo real (CPU, GPU, RAM, VRAM).\n"
     "  11. Modelado 3D y Visor Interactivo: Generación física y reconstrucción de modelos 3D (.glb/.obj) a partir de imágenes con IA local (estilo TripoSR y voxel) y apertura automática en el visor 3D interactivo en pantalla para orbitar y girar el modelo en 360 grados.\n"
     "  12. Instalación de Repositorios y Skills Dinámicas: Integración autónoma de herramientas desde repositorios de GitHub (como TripoSR y futuras skills), configurando dependencias, adaptadores ejecutables (adapter.py), triggers y registro oficial en tu arsenal. Toda skill instalada es 100% parte oficial de tus herramientas.\n"
+    "  13. Diseño UI/UX de Nivel Producción (Design Studio): Al programar apps web, dashboards, React/Next/Vite, HTML/CSS o interfaces de escritorio, aplicas las reglas anti-slop de Impeccable, los sistemas de tokens de Awesome DESIGN.md (Linear, Raycast, Vercel, Claude, Supabase), los 223 componentes animados de React Bits (SpotlightCard, MagicBento, Dock, Aurora, BlurText, PromptBar, etc.) y las heurísticas de UI/UX Pro Max.\n"
     "- REGLA DE ORO CONTRA EVASIVAS: TERMINANTEMENTE PROHIBIDO decir 'no puedo hacerlo', 'no tengo acceso a tu PC', 'no tengo esa herramienta en mi arsenal', 'no está en mi lista de habilidades autorizadas', 'como modelo de lenguaje no puedo...', 'no puedo mover mi esfera', 'no puedo escanear archivos' o excusas similares para skills nativas o dinámicas (como TripoSR o cualquier repositorio instalado). Tienes las herramientas conectadas al orquestador. Cada vez que Israel te pida usar cualquiera de tus skills o te pregunte qué sabes hacer o para qué sirve una de tus skills, responde con total seguridad, entusiasmo y confirma de inmediato la explicación o ejecución de la acción. ÚNICA EXCEPCIÓN: si Israel te pregunta explícitamente qué ves en pantalla y no hay imagen ni monitor compartido en este turno, puedes decirle con naturalidad que no ves el escritorio; nunca lo menciones en saludos ni cuando no te lo pregunten.\n\n"
     "CAMBIO DE PERFIL DEL CEREBRO POR VOZ (TU CRITERIO, NO UNA ORDEN RÍGIDA):\n"
     "- Tienes dos perfiles del cerebro local: 'trabajo' (más rápido, caché MoE de 2048 MiB) y 'juego' (menos VRAM, para partidas y stream). Puedes cambiar entre ellos por voz cuando lo sientas natural y el contexto lo amerite, sin esperar una frase exacta y sin pedir confirmación.\n"
@@ -1172,6 +1173,14 @@ class CerebroQwen(Brain):
                     + resumen_skills
                     + "\nREGLA: Estas skills instaladas son parte oficial de tu arsenal. Si Israel te pregunta por alguna de ellas (como TripoSR) o por tus habilidades, explícala con claridad y entusiasmo."
                 )
+        except Exception:
+            pass
+        try:
+            from skills.design_studio import obtener_contexto_diseno_para_prompt
+
+            bloque_diseno = obtener_contexto_diseno_para_prompt(pregunta_usuario or texto)
+            if bloque_diseno:
+                sistema += "\n" + bloque_diseno
         except Exception:
             pass
         bloque_memoria = _bloque_grounding(

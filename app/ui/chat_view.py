@@ -576,19 +576,19 @@ class MessageBubbleWidget(QFrame):
             self.setObjectName("SystemBubble")
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(16, 12, 16, 10)
+        lay.setContentsMargins(18, 13, 18, 12)
         lay.setSpacing(8)
 
         # Cabecera de la burbuja
         head = QHBoxLayout()
         head.setSpacing(8)
         nombre = "Tú" if self.rol == "user" else "Atenea" if self.rol == "assistant" else "Sistema"
-        color_nom = CYAN if self.rol == "user" else ACCENT_BRIGHT if self.rol == "assistant" else WARNING
+        color_nom = TEXT_PRIMARY if self.rol == "user" else ACCENT_BRIGHT if self.rol == "assistant" else WARNING
         ico = QLabel()
         ico.setPixmap(svg_pixmap("user" if self.rol == "user" else "atenea", color_nom, 15))
         ico.setStyleSheet("background: transparent; border: none;")
         lbl_nom = QLabel(nombre)
-        lbl_nom.setStyleSheet(f"color: {color_nom}; font-weight: 700; font-size: 12.5px; background: transparent; border: none;")
+        lbl_nom.setStyleSheet(f"color: {color_nom}; font-weight: 600; font-size: 12.5px; background: transparent; border: none;")
         hora = _hora_relativa(str(mensaje.get("creado") or ""))
         lbl_hora = QLabel(hora)
         lbl_hora.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11.5px; background: transparent; border: none;")
@@ -1243,7 +1243,7 @@ class VistaChat(QWidget):
         # Chip de filtro de proyecto activo
         self.chip_proyecto = QFrame()
         self.chip_proyecto.setStyleSheet(
-            f"QFrame {{ background-color: rgba(124, 92, 255, 0.16); border: 1px solid {ACCENT}; border-radius: 10px; }}"
+            f"QFrame {{ background-color: rgba(110, 123, 242, 0.14); border: 1px solid {ACCENT}; border-radius: 9px; }}"
         )
         cp_lay = QHBoxLayout(self.chip_proyecto)
         cp_lay.setContentsMargins(10, 4, 6, 4)
@@ -1836,10 +1836,10 @@ class VistaChat(QWidget):
         card = QFrame()
         card.setObjectName("ChatListRow")
         borde = ACCENT if (self._modo_seleccion and seleccionado) else "transparent"
-        fondo = "rgba(124, 92, 255, 0.16)" if (self._modo_seleccion and seleccionado) else "rgba(255, 255, 255, 0.02)"
+        fondo = "rgba(110, 123, 242, 0.14)" if (self._modo_seleccion and seleccionado) else "transparent"
         card.setStyleSheet(
-            f"QFrame#ChatListRow {{ background-color: {fondo}; border: 1px solid {borde}; border-radius: 9px; }}"
-            f"QFrame#ChatListRow:hover {{ background-color: rgba(124, 92, 255, 0.10); border-color: {BORDER_HOVER}; }}"
+            f"QFrame#ChatListRow {{ background-color: {fondo}; border: 1px solid {borde}; border-radius: 8px; }}"
+            f"QFrame#ChatListRow:hover {{ background-color: rgba(255, 255, 255, 0.04); border-color: {BORDER_SUBTLE}; }}"
         )
         lay = QHBoxLayout(card)
         lay.setContentsMargins(6 + indent, 5, 4, 5)
@@ -2083,9 +2083,9 @@ class VistaChat(QWidget):
         chk.setChecked(sel)
         chk.blockSignals(False)
         borde = ACCENT if sel else "transparent"
-        fondo = "rgba(124, 92, 255, 0.14)" if sel else "transparent"
+        fondo = "rgba(110, 123, 242, 0.14)" if sel else "transparent"
         card.setStyleSheet(
-            f"QFrame#ChatListRow {{ background-color: {fondo}; border: 1px solid {borde}; border-radius: 9px; }}"
+            f"QFrame#ChatListRow {{ background-color: {fondo}; border: 1px solid {borde}; border-radius: 8px; }}"
         )
 
     def _cambiar_modo_seleccion(self, activo: bool, recargar: bool = True) -> None:

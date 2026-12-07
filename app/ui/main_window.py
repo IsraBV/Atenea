@@ -52,6 +52,7 @@ from app.ui.widgets import (
     ConfirmModal,
     PillBadge,
     PuenteHilos,
+    SpotlightCard,
     ToastManager,
 )
 
@@ -185,27 +186,27 @@ class VentanaAtenea:
         sb_lay.setContentsMargins(12, 14, 12, 14)
         sb_lay.setSpacing(8)
 
-        # Marca + botón colapsar
+        # Marca + botón colapsar (estilo Linear: limpio, sin ruido)
         brand_row = QHBoxLayout()
-        brand_row.setSpacing(8)
+        brand_row.setSpacing(9)
         self._lbl_logo = QLabel()
-        self._lbl_logo.setPixmap(svg_pixmap("atenea", ACCENT_BRIGHT, 26))
+        self._lbl_logo.setPixmap(svg_pixmap("atenea", ACCENT_BRIGHT, 24))
         self._lbl_logo.setStyleSheet("background: transparent;")
-        self._lbl_brand = QLabel("ATENEA")
+        self._lbl_brand = QLabel("Atenea")
         self._lbl_brand.setStyleSheet(
-            f"color: {TEXT_PRIMARY}; font-size: 15px; font-weight: 800; letter-spacing: 2px; background: transparent;"
+            f"color: {TEXT_PRIMARY}; font-size: 15.5px; font-weight: 700; letter-spacing: -0.3px; background: transparent;"
         )
         btn_col = QPushButton()
         btn_col.setProperty("variant", "ghost")
-        btn_col.setIcon(svg_icon("menu_collapse", TEXT_SECONDARY, 16))
+        btn_col.setIcon(svg_icon("menu_collapse", TEXT_SECONDARY, 15))
         btn_col.setToolTip("Colapsar o expandir barra lateral")
-        btn_col.setFixedSize(30, 30)
+        btn_col.setFixedSize(28, 28)
         btn_col.clicked.connect(self._alternar_sidebar)
         brand_row.addWidget(self._lbl_logo)
         brand_row.addWidget(self._lbl_brand, 1)
         brand_row.addWidget(btn_col)
         sb_lay.addLayout(brand_row)
-        sb_lay.addSpacing(8)
+        sb_lay.addSpacing(10)
 
         # Botones de navegación (7 secciones)
         for nombre, icono in _SECCIONES:
@@ -219,21 +220,23 @@ class VentanaAtenea:
 
         sb_lay.addStretch(1)
 
-        # Tarjeta Usuario
-        self.card_usuario = QFrame()
-        self.card_usuario.setObjectName("Card")
+        # Tarjeta Usuario con efecto SpotlightCard (React Bits)
+        self.card_usuario = SpotlightCard(ACCENT_BRIGHT, radius=12)
         cu_lay = QHBoxLayout(self.card_usuario)
-        cu_lay.setContentsMargins(12, 9, 12, 9)
-        cu_lay.setSpacing(8)
+        cu_lay.setContentsMargins(11, 9, 11, 9)
+        cu_lay.setSpacing(9)
         cu_lay.setAlignment(Qt.AlignVCenter)
         u_ico = QLabel()
-        u_ico.setPixmap(svg_pixmap("user", CYAN, 18))
+        u_ico.setPixmap(svg_pixmap("user", TEXT_SECONDARY, 17))
         u_ico.setStyleSheet("background: transparent;")
         u_col = QVBoxLayout()
-        u_col.setSpacing(0)
+        u_col.setSpacing(1)
         u_nom = QLabel("Israel")
         u_nom.setStyleSheet(f"color: {TEXT_PRIMARY}; font-size: 12.5px; font-weight: 600; background: transparent;")
+        u_sub = QLabel("Workspace local")
+        u_sub.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11px; background: transparent;")
         u_col.addWidget(u_nom)
+        u_col.addWidget(u_sub)
         cu_lay.addWidget(u_ico)
         cu_lay.addLayout(u_col, 1)
         sb_lay.addWidget(self.card_usuario)
@@ -248,24 +251,30 @@ class VentanaAtenea:
 
         topbar = QWidget()
         topbar.setObjectName("TopbarRoot")
-        topbar.setFixedHeight(56)
+        topbar.setFixedHeight(52)
         tb_lay = QHBoxLayout(topbar)
-        tb_lay.setContentsMargins(16, 6, 16, 6)
+        tb_lay.setContentsMargins(18, 6, 16, 6)
         tb_lay.setSpacing(10)
 
-        self.orbe_top = AteneaOrbWidget(36, interactivo=True, mostrar_particulas=False)
+        self.orbe_top = AteneaOrbWidget(34, interactivo=True, mostrar_particulas=False)
         self.orbe_top.setToolTip("Click: Modo Esfera · Clic derecho: cambiar color")
         self.orbe_top.clicked.connect(self._alternar_esfera)
         self.orbe_top.color_cambiado.connect(self._cambiar_color_orbe_manual)
         tb_lay.addWidget(self.orbe_top)
+
+        self._lbl_seccion_top = QLabel("Chat")
+        self._lbl_seccion_top.setStyleSheet(
+            f"color: {TEXT_PRIMARY}; font-size: 13.5px; font-weight: 600; letter-spacing: -0.2px; background: transparent;"
+        )
+        tb_lay.addWidget(self._lbl_seccion_top)
 
         self.pill_emocion = PillBadge("Serena", CYAN)
         tb_lay.addWidget(self.pill_emocion)
         tb_lay.addStretch(1)
 
         btn_salir = QPushButton("Salir")
-        btn_salir.setProperty("variant", "danger")
-        btn_salir.setIcon(svg_icon("power", "#FFFFFF", 14))
+        btn_salir.setProperty("variant", "ghost")
+        btn_salir.setIcon(svg_icon("power", TEXT_SECONDARY, 14))
         btn_salir.setToolTip("Cerrar Atenea definitivamente")
         btn_salir.clicked.connect(self._salir)
 
@@ -310,6 +319,8 @@ class VentanaAtenea:
         widget = self._construir_vista_si_falta(nombre)
         if widget is None:
             return
+        if hasattr(self, "_lbl_seccion_top"):
+            self._lbl_seccion_top.setText(nombre)
         self.stack.setCurrentWidgetAnimated(widget)
         for k, b in self._nav_btns.items():
             activo = k == nombre

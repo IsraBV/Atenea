@@ -16,7 +16,7 @@ from PySide6.QtCore import (
     QTimer,
     Signal,
 )
-from PySide6.QtGui import QColor, QPainter
+from PySide6.QtGui import QColor, QPainter, QRadialGradient
 from PySide6.QtWidgets import (
     QAbstractButton,
     QDialog,
@@ -109,7 +109,7 @@ class ToggleSwitch(QAbstractButton):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         r = QRectF(1, 1, self.width() - 2, self.height() - 2)
-        bg_off = QColor("#201C36")
+        bg_off = QColor("#23252A")
         bg_on = QColor(ACCENT)
         t = max(0.0, min(1.0, self._pos))
         bg = QColor(
@@ -118,7 +118,7 @@ class ToggleSwitch(QAbstractButton):
             int(bg_off.blue() + (bg_on.blue() - bg_off.blue()) * t),
         )
         p.setBrush(bg)
-        borde = QColor(CYAN) if self.hasFocus() else QColor(BORDER_HOVER if t > 0.5 else BORDER_SUBTLE)
+        borde = QColor(ACCENT) if self.hasFocus() else QColor(BORDER_HOVER if t > 0.5 else BORDER_SUBTLE)
         p.setPen(borde)
         p.drawRoundedRect(r, 11, 11)
 
@@ -126,7 +126,7 @@ class ToggleSwitch(QAbstractButton):
         diam = self.height() - 2 * margen
         x = margen + t * (self.width() - 2 * margen - diam)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor("#FFFFFF" if t > 0.4 else "#B9B4D0"))
+        p.setBrush(QColor("#FFFFFF" if t > 0.4 else "#9EA4B0"))
         p.drawEllipse(QRectF(x, margen, diam, diam))
         p.end()
 
@@ -339,19 +339,73 @@ class ConfirmModal(QDialog):
         return dlg.exec() == QDialog.DialogCode.Accepted
 
 
+class SpotlightCard(QFrame):
+    """Tarjeta inspirada en React Bits SpotlightCard con halo sutil que sigue al cursor."""
+
+    def __init__(
+        self,
+        spotlight_color: str = ACCENT,
+        radius: int = 12,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("Card")
+        self.setMouseTracking(True)
+        self._spot_color = QColor(spotlight_color)
+        self._radius = radius
+        self._hover = False
+        self._mouse_pos = QPoint(0, 0)
+
+    def enterEvent(self, event) -> None:
+        self._hover = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hover = False
+        self.update()
+        super().leaveEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        self._mouse_pos = event.position().toPoint()
+        if self._hover:
+            self.update()
+        super().mouseMoveEvent(event)
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        if not self._hover:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        grad = QRadialGradient(self._mouse_pos.x(), self._mouse_pos.y(), 180)
+        c0 = QColor(self._spot_color)
+        c0.setAlpha(26)
+        c1 = QColor(self._spot_color)
+        c1.setAlpha(0)
+        grad.setColorAt(0.0, c0)
+        grad.setColorAt(1.0, c1)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(grad)
+        p.drawRoundedRect(QRectF(1, 1, self.width() - 2, self.height() - 2), self._radius, self._radius)
+        p.end()
+
+
 def etiqueta_seccion(titulo: str, subtitulo: str = "") -> QWidget:
     """Encabezado limpio reutilizable para tarjetas y secciones."""
     w = QWidget()
     w.setStyleSheet("background: transparent;")
     lay = QVBoxLayout(w)
-    lay.setContentsMargins(0, 0, 0, 4)
-    lay.setSpacing(2)
+    lay.setContentsMargins(0, 0, 0, 6)
+    lay.setSpacing(3)
     t = QLabel(titulo)
-    t.setStyleSheet(f"color: {TEXT_PRIMARY}; font-size: 15px; font-weight: 700; background: transparent;")
+    t.setStyleSheet(
+        f"color: {TEXT_PRIMARY}; font-size: 15px; font-weight: 600; letter-spacing: -0.2px; background: transparent;"
+    )
     lay.addWidget(t)
     if subtitulo:
         s = QLabel(subtitulo)
-        s.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12.5px; background: transparent;")
+        s.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12.5px; background: transparent;")
         s.setWordWrap(True)
         lay.addWidget(s)
     return w
