@@ -769,6 +769,15 @@ class OverlayLocal:
                 local = getattr(self, "_volumen_voz", None)
                 if local is not None:
                     self.config["tts_volumen"] = local
+            if time.time() - getattr(self, "_cfg_dock_guardada_en", 0.0) < 3.0:
+                for k_loc, attr_loc in (
+                    ("overlay_sensibilidad", "_sensibilidad_local"),
+                    ("tts_velocidad", "_velocidad_local"),
+                    ("overlay_dock_auto_ocultar", "_auto_ocultar_local"),
+                ):
+                    v_loc = getattr(self, attr_loc, None)
+                    if v_loc is not None:
+                        self.config[k_loc] = v_loc
         if (
             self._root is not None
             and self._ui_thread is not None
@@ -974,25 +983,47 @@ class OverlayLocal:
 
     def _fijar_sensibilidad_borde(self, px_val: int) -> None:
         s = max(2, min(16, int(px_val)))
+        self._sensibilidad_local = s
+        self._cfg_dock_guardada_en = time.time()
         if isinstance(self.config, dict):
             self.config["overlay_sensibilidad"] = s
 
         def _bg() -> None:
             token = self._token or self._cfg("auth_token", "") or _leer_token()
             if token:
-                _api_post(
+                ok = _api_post(
                     self._base,
-                    "/configuracion",
+                    "/configuracion/voz",
                     token,
-                    {"seccion": "voz", "datos": {"overlay_sensibilidad": s, "confirmar": True}},
+                    {"overlay_sensibilidad": s, "confirmar": True},
                     timeout=5.0,
                 )
+                if ok is not None:
+                    self._cfg_dock_guardada_en = time.time()
 
         threading.Thread(target=_bg, daemon=True, name="atenea-guardar-sens").start()
 
     def _fijar_auto_ocultar_dock(self, activo: bool) -> None:
+        val = bool(activo)
+        self._auto_ocultar_local = val
+        self._cfg_dock_guardada_en = time.time()
         if isinstance(self.config, dict):
-            self.config["overlay_dock_auto_ocultar"] = bool(activo)
+            self.config["overlay_dock_auto_ocultar"] = val
+
+        def _bg() -> None:
+            token = self._token or self._cfg("auth_token", "") or _leer_token()
+            if token:
+                ok = _api_post(
+                    self._base,
+                    "/configuracion/voz",
+                    token,
+                    {"overlay_dock_auto_ocultar": val, "confirmar": True},
+                    timeout=5.0,
+                )
+                if ok is not None:
+                    self._cfg_dock_guardada_en = time.time()
+
+        threading.Thread(target=_bg, daemon=True, name="atenea-guardar-auto-ocultar").start()
 
     def _fijar_volumen_voz(self, nuevo: int) -> None:
         val = max(0, min(100, int(nuevo)))
@@ -1019,19 +1050,23 @@ class OverlayLocal:
 
     def _fijar_velocidad_voz(self, vel: int) -> None:
         v = max(-5, min(5, int(vel)))
+        self._velocidad_local = v
+        self._cfg_dock_guardada_en = time.time()
         if isinstance(self.config, dict):
             self.config["tts_velocidad"] = v
 
         def _bg() -> None:
             token = self._token or self._cfg("auth_token", "") or _leer_token()
             if token:
-                _api_post(
+                ok = _api_post(
                     self._base,
-                    "/configuracion",
+                    "/configuracion/voz",
                     token,
-                    {"seccion": "voz", "datos": {"tts_velocidad": v, "confirmar": True}},
+                    {"tts_velocidad": v, "confirmar": True},
                     timeout=5.0,
                 )
+                if ok is not None:
+                    self._cfg_dock_guardada_en = time.time()
 
         threading.Thread(target=_bg, daemon=True, name="atenea-guardar-vel").start()
 
