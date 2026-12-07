@@ -661,3 +661,46 @@ def test_reglas_stream_mode_y_game_mode_con_puntuacion_whisper():
         p = reglas.interpretar(frase)
         assert p.accion == "modo_juego", f"Falló en {frase!r}: {p.accion}"
         assert p.parametros.get("accion") == "activar"
+
+
+def test_desklink_hub_emparejamiento_archivos_y_skills(tmp_path: Path):
+    from fastapi.testclient import TestClient
+    from core.dispositivos_hub import HubDispositivos
+    from skills.dispositivos import dispositivos_control, dispositivos_estado
+
+    hub = HubDispositivos(puerto=18766)
+    app_lan = hub._construir_app_lan()
+    client = TestClient(app_lan)
+
+    # 1. PIN incorrecto -> 403
+    r_bad = client.post("/api/emparejar", json={"pin": "000000", "nombre": "Test"})
+    assert r_bad.status_code == 403
+
+    # 2. PIN correcto -> entrega token de sesión
+    r_ok = client.post("/api/emparejar", json={"pin": hub.pin, "nombre": "iPhone Test", "plataforma": "iPhone"})
+    assert r_ok.status_code == 200
+    tok = r_ok.json()["token"]
+    assert tok
+
+    # 3. Compartir archivo desde PC y descargarlo desde el dispositivo
+    archivo = tmp_path / "demo.txt"
+    archivo.write_text("hola desklink", encoding="utf-8")
+    info = hub.compartir_archivo_pc(str(archivo))
+    r_dl = client.get(f"/api/descargar/{info['id']}?token={tok}")
+    assert r_dl.status_code == 200
+    assert r_dl.text == "hola desklink"
+
+    # 4. Alerta de llamada entrante desde dispositivo
+    r_call = client.post(
+        "/api/notificacion",
+        headers={"X-Desk-Token": tok},
+        json={"tipo": "llamada", "titulo": "Mamá", "cuerpo": "Llamando..."},
+    )
+    assert r_call.status_code == 200
+    assert hub.estado()["llamada_activa"]["titulo"] == "Mamá"
+
+    # 5. Skills registradas
+    est = dispositivos_estado()
+    assert est["status"] == "ok"
+    res_off = dispositivos_control(schemas.ParamDispositivosControl(accion="control_remoto_off"))
+    assert res_off["status"] == "ok"

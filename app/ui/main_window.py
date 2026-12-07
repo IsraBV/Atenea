@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 from app.ui.api_client import RAIZ, ApiLocal
 from app.ui.chat_view import VistaChat
 from app.ui.config_panel import PanelConfiguracion
+from app.ui.dispositivos_view import VistaDispositivos
 from app.ui.icons import svg_icon, svg_pixmap
 from app.ui.orb_widget import AteneaOrbWidget, ModoEsferaDialog, SplashAtenea
 from app.ui.theme import (
@@ -57,6 +58,7 @@ from app.ui.widgets import (
 _SECCIONES: tuple[tuple[str, str], ...] = (
     ("Chat", "chat"),
     ("Overlays/OBS", "obs"),
+    ("Dispositivos", "devices"),
     ("Rutinas", "rutinas"),
     ("Notas", "notas"),
     ("Recordatorios", "recordatorios"),
@@ -340,6 +342,8 @@ class VentanaAtenea:
         nueva: QWidget
         if nombre == "Overlays/OBS":
             nueva = VistaOBS(self.api, self._puente, avisar=lambda t: self._toast(t, "info"))
+        elif nombre == "Dispositivos":
+            nueva = VistaDispositivos(self.api, self._puente, avisar=lambda t: self._toast(t, "info"))
         elif nombre == "Rutinas":
             nueva = VistaRutinas(self._enviar_desde_rutina)
         elif nombre == "Notas":

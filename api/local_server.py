@@ -5118,6 +5118,74 @@ def crear_app(
             _AVISOS_SCHEDULER.clear()
         return {"ok": True, "avisos": avisos}
 
+    # --- Atenea DeskLink (Hub multi-dispositivo local estilo TwinDesk) --------
+    @app.get("/dispositivos/estado", dependencies=dependencia)
+    def dispositivos_estado_api() -> dict[str, Any]:
+        from core.dispositivos_hub import obtener_hub
+
+        return {"ok": True, **obtener_hub().estado()}
+
+    @app.post("/dispositivos/iniciar", dependencies=dependencia)
+    def dispositivos_iniciar_api() -> dict[str, Any]:
+        from core.dispositivos_hub import obtener_hub
+
+        return {"ok": True, **obtener_hub().iniciar()}
+
+    @app.post("/dispositivos/detener", dependencies=dependencia)
+    def dispositivos_detener_api() -> dict[str, Any]:
+        from core.dispositivos_hub import obtener_hub
+
+        return {"ok": True, **obtener_hub().detener()}
+
+    @app.post("/dispositivos/pin", dependencies=dependencia)
+    def dispositivos_pin_api() -> dict[str, Any]:
+        from core.dispositivos_hub import obtener_hub
+
+        hub = obtener_hub()
+        hub.regenerar_pin()
+        return {"ok": True, **hub.estado()}
+
+    @app.post("/dispositivos/permisos", dependencies=dependencia)
+    def dispositivos_permisos_api(p: dict[str, Any]) -> dict[str, Any]:
+        from core.dispositivos_hub import obtener_hub
+
+        hub = obtener_hub()
+        if "permitir_control_remoto" in p:
+            hub.permitir_control_remoto = bool(p["permitir_control_remoto"])
+        if "sync_portapapeles" in p:
+            hub.sync_portapapeles = bool(p["sync_portapapeles"])
+        return {"ok": True, **hub.estado()}
+
+    @app.post("/dispositivos/compartir", dependencies=dependencia)
+    def dispositivos_compartir_api(p: dict[str, Any]) -> dict[str, Any]:
+        from core.dispositivos_hub import enviar_archivo_adb, obtener_hub
+
+        ruta = str(p.get("ruta") or "").strip()
+        if not ruta:
+            raise HTTPException(status_code=422, detail="ruta requerida")
+        try:
+            info = obtener_hub().compartir_archivo_pc(ruta)
+            ok_adb, msg_adb = enviar_archivo_adb(ruta)
+            return {"ok": True, "archivo": info, "adb": ok_adb, "adb_msg": msg_adb}
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/dispositivos/portapapeles", dependencies=dependencia)
+    def dispositivos_clip_api(p: dict[str, Any]) -> dict[str, Any]:
+        from core.dispositivos_hub import obtener_hub
+
+        texto = str(p.get("texto") or "")
+        n = obtener_hub().enviar_portapapeles_a_dispositivos(texto)
+        return {"ok": True, "enviados": n}
+
+    @app.post("/dispositivos/llamada", dependencies=dependencia)
+    def dispositivos_llamada_api(p: dict[str, Any]) -> dict[str, Any]:
+        from core.dispositivos_hub import obtener_hub
+
+        accion = str(p.get("accion") or "contestar")
+        ok, msg = obtener_hub().gestionar_llamada(accion)
+        return {"ok": ok, "mensaje": msg}
+
     @app.on_event("startup")
     def al_iniciar() -> None:
         # Convertir la marca `running` de la sesión anterior en aviso pendiente.

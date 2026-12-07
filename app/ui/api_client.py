@@ -315,6 +315,41 @@ class ApiLocal:
         with fn_urlopen(peticion, timeout=180.0) as respuesta:  # nosec B310 - loopback
             return json.loads(respuesta.read().decode("utf-8", errors="replace"))
 
+    # --- Atenea DeskLink (Dispositivos) ---------------------------------------
+    def dispositivos_estado(self) -> dict[str, Any]:
+        return self._pedir("GET", "/dispositivos/estado")
+
+    def dispositivos_iniciar(self) -> dict[str, Any]:
+        return self._pedir("POST", "/dispositivos/iniciar", {})
+
+    def dispositivos_detener(self) -> dict[str, Any]:
+        return self._pedir("POST", "/dispositivos/detener", {})
+
+    def dispositivos_nuevo_pin(self) -> dict[str, Any]:
+        return self._pedir("POST", "/dispositivos/pin", {})
+
+    def dispositivos_permisos(
+        self,
+        *,
+        permitir_control_remoto: bool | None = None,
+        sync_portapapeles: bool | None = None,
+    ) -> dict[str, Any]:
+        datos: dict[str, Any] = {}
+        if permitir_control_remoto is not None:
+            datos["permitir_control_remoto"] = bool(permitir_control_remoto)
+        if sync_portapapeles is not None:
+            datos["sync_portapapeles"] = bool(sync_portapapeles)
+        return self._pedir("POST", "/dispositivos/permisos", datos)
+
+    def dispositivos_compartir_archivo(self, ruta: str) -> dict[str, Any]:
+        return self._pedir("POST", "/dispositivos/compartir", {"ruta": ruta})
+
+    def dispositivos_enviar_portapapeles(self, texto: str) -> dict[str, Any]:
+        return self._pedir("POST", "/dispositivos/portapapeles", {"texto": texto})
+
+    def dispositivos_llamada(self, accion: str) -> dict[str, Any]:
+        return self._pedir("POST", "/dispositivos/llamada", {"accion": accion})
+
 
 def _lista(datos: dict[str, Any], clave: str) -> list[dict[str, Any]]:
     valores = datos.get(clave)

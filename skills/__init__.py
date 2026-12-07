@@ -34,6 +34,7 @@ from skills.programming_learning import (
     verificar_aprendizaje_programacion,
 )
 from skills.clipboard import copiar_portapapeles, leer_portapapeles
+from skills.dispositivos import dispositivos_control, dispositivos_estado
 from skills.dev_tools import (
     abrir_en_vscode,
     actualizar_plan,
@@ -138,6 +139,8 @@ REGISTRO: dict[str, Skill] = {
     "buscar_memoria_profunda": buscar_memoria_profunda,
     "cancelar_tarea_programada": cancelar_tarea_programada,
     "leer_portapapeles": leer_portapapeles,
+    "dispositivos_estado": dispositivos_estado,
+    "dispositivos_control": dispositivos_control,
     "copiar_portapapeles": copiar_portapapeles,
     "ver_proceso_fondo": ver_proceso_fondo,
     "buscar_en_proyecto": buscar_en_proyecto,

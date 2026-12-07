@@ -54,6 +54,8 @@ ACCIONES: dict[str, Nivel] = {
     "cancelar_tarea_programada": Nivel.N1,
     "leer_portapapeles": Nivel.N1,
     "copiar_portapapeles": Nivel.N1,
+    "dispositivos_estado": Nivel.N0,
+    "dispositivos_control": Nivel.N1,
     "ver_proceso_fondo": Nivel.N1,
     "detener_proceso_fondo": Nivel.N2,
     "iniciar_proceso_fondo": Nivel.N3,
@@ -891,6 +893,11 @@ class ParamLeerCodigoApp(_Parametros):
     buscar: str = Field(default="", max_length=200)
 
 
+class ParamDispositivosControl(_Parametros):
+    accion: str = Field(min_length=2, max_length=64)
+    valor: str = Field(default="", max_length=4000)
+
+
 class ParamProponerAutorreparacion(_Parametros):
     titulo: str = Field(min_length=3, max_length=200)
     que_fallo: str = Field(min_length=3, max_length=4000)
@@ -983,6 +990,8 @@ MODELOS: dict[str, type[_Parametros]] = {
     "cancelar_tarea_programada": ParamCancelarTarea,
     "leer_portapapeles": SinParametros,
     "copiar_portapapeles": ParamCopiarPortapapeles,
+    "dispositivos_estado": SinParametros,
+    "dispositivos_control": ParamDispositivosControl,
     "iniciar_proceso_fondo": ParamIniciarProcesoFondo,
     "ver_proceso_fondo": ParamVerProcesoFondo,
     "detener_proceso_fondo": ParamDetenerProcesoFondo,
