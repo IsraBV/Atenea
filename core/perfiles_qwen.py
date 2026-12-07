@@ -40,9 +40,9 @@ PERFILES_VISIBLES: dict[str, str] = {
 # El total de la tarjeta incluye ~2.0 GB de otras apps ya abiertas.
 _OVERRIDES: dict[str, dict[str, Any]] = {
     TRABAJO: {
-        "moe_cache_mib": 2048,
-        "batch_size": 2048,
-        "ubatch_size": 2048,
+        "moe_cache_mib": 1024,
+        "batch_size": 1024,
+        "ubatch_size": 512,
         "ctx_size": 16384,
         "mmproj_offload": True,
     },

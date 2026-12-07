@@ -1591,7 +1591,7 @@ def crear_app(
             listo = False
         elif proceso_llama_activo:
             porcentaje = 50
-            mensaje = "Cargando modelo Qwen 35B MoE en RAM y VRAM (20.5 GB)..."
+            mensaje = "Cargando modelo Qwen4 35B MoE en RAM y VRAM (~22 GB residente)..."
             listo = False
         else:
             porcentaje = 25
@@ -1998,6 +1998,14 @@ def crear_app(
 
     def _sintetizar(texto: str, reproducir_local: bool = False, emocion: str | None = None) -> tuple[str, str]:
         """Devuelve (audio_b64, formato) o ('', '') si TTS apagado/falla."""
+        # En Razonamiento Máximo desactivamos modo voz (solo chat) para reservar ~7 GB VRAM al cerebro y 3 GB libres.
+        try:
+            from core import perfiles_qwen
+
+            if perfiles_qwen.es_razonamiento_maximo():
+                return "", ""
+        except Exception:
+            pass
         voz = config_panel.leer_voz(base_config)
         if not (bool(voz.get("tts_habilitado")) and texto):
             return "", ""
@@ -4933,6 +4941,13 @@ def crear_app(
 
     @app.post("/voz/hablar", dependencies=dependencia)
     def voz_hablar(p: dict[str, Any]) -> dict[str, Any]:
+        try:
+            from core import perfiles_qwen
+
+            if perfiles_qwen.es_razonamiento_maximo():
+                return {"ok": True, "audio_b64": "", "omitido": "razonamiento_maximo"}
+        except Exception:
+            pass
         voz = config_panel.leer_voz(base_config)
         texto = str(p.get("texto") or "").strip()[:2000]
         if not texto:

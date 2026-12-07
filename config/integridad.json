@@ -2,7 +2,7 @@
   "algoritmo": "sha256",
   "archivos": {
     "api/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "api/local_server.py": "5a2983ee0d40465be6224341755a494f8c6282a6653c9ae6089fe80b553995f1",
+    "api/local_server.py": "d935763e139480197a0bd1eb41f5d6034413f8ba8a360531640fcd00a6a0b376",
     "app/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "app/desktop_app.py": "b42421ec674d7fd30d8f2ccc6e00769ef4275ffe298eebda860576234a2dcca1",
     "app/interfaz/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -75,7 +75,7 @@
     "core/mcp_client.py": "8e98f1cdeedc3371c891ec0414cbceb7bc31b9c9a73033f8dbb5c6e0921b4e2a",
     "core/modo_confirmacion.py": "677f2049c3d16769354000e5502a0507ddad016a6dfd1d79b8749fa0d8be1059",
     "core/orchestrator.py": "7142b0e5563346315b9903313f6c7f76ee912dbb6649fb67a3217e22e6ccc275",
-    "core/perfiles_qwen.py": "3402cf9237e13e8ef9980efdde37a3c373cb4799d5aea9176f14254ca7c6e536",
+    "core/perfiles_qwen.py": "ad3ded7cc148c0cabba0870bbcdc9c0c27614739586a271e1de9768b6825e0ae",
     "core/permissions.py": "17146a55061fef9bedee746f4c9d961fc9e9282b7a3545cebd2dacef506fdc6c",
     "core/progreso.py": "0119e749f8c38f3321dd7019e39227ce5726236d27ac6a69961a7d5e4514eceb",
     "core/project_workspace.py": "55f179f8ff04688ea0a6a3ee8add04442b6251c12ce90553ba17b861d255d773",
@@ -255,6 +255,6 @@
     "tools/piloto_massive.py": "9442ccbec296740f8d689588241b61fa5bf38740829a755fa63fd502b70d8025",
     "tools/redactar_con_llm.py": "dcd40fefb0e262abd922c0ba96e88e3536e5f1b46e9fc24145d8c23924e39902"
   },
-  "generado": "2026-12-07T20:34:21.705050+00:00",
+  "generado": "2026-12-07T20:35:31.402865+00:00",
   "version": 1
 }
