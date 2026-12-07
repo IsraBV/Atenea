@@ -374,7 +374,7 @@ def _titulo_proceso(pasos: list[dict[str, Any]], *, en_vivo: bool) -> str:
 
 
 class PasoReasoningAccordion(QFrame):
-    """Acordeón colapsable de pasos / razonamiento (Thought & Steps)."""
+    """Acordeón colapsable de pasos / razonamiento (React Bits ThoughtLine + Stepper + StatusMark)."""
 
     def __init__(
         self,
@@ -384,46 +384,120 @@ class PasoReasoningAccordion(QFrame):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
+        self.setObjectName("ReasoningCard")
         self.setStyleSheet(
-            f"QFrame {{ background-color: {BG_ELEVATED}; border: 1px solid {BORDER_SUBTLE}; border-radius: 10px; }}"
+            f"QFrame#ReasoningCard {{ background-color: #111216; border: 1px solid {BORDER_SUBTLE}; border-radius: 12px; }}"
         )
         self._abierto = abierto
+        self._en_curso = False
+        self._shimmer_pos = -0.25
+        self._timer_shimmer = QTimer(self)
+        self._timer_shimmer.setInterval(32)
+        self._timer_shimmer.timeout.connect(self._tick_shimmer)
+
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(10, 6, 10, 6)
+        lay.setContentsMargins(12, 8, 12, 8)
         lay.setSpacing(6)
+
+        head = QHBoxLayout()
+        head.setContentsMargins(0, 0, 0, 0)
+        head.setSpacing(6)
 
         self._btn_toggle = QPushButton(titulo)
         self._btn_toggle.setProperty("variant", "ghost")
+        self._btn_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_toggle.setIcon(svg_icon("chevron_down" if abierto else "chevron_right", ACCENT_BRIGHT, 14))
         self._btn_toggle.setStyleSheet(
-            f"text-align: left; font-size: 12px; font-weight: 600; color: {ACCENT_BRIGHT}; padding: 2px 4px;"
+            f"text-align: left; font-size: 12px; font-weight: 600; color: {TEXT_PRIMARY}; padding: 2px 4px; border: none;"
         )
         self._btn_toggle.clicked.connect(self._alternar)
-        lay.addWidget(self._btn_toggle)
+        head.addWidget(self._btn_toggle, 1)
+
+        self._badge_resumen = QLabel("")
+        self._badge_resumen.setStyleSheet(
+            f"color: {TEXT_MUTED}; font-family: Consolas, monospace; font-size: 10.5px; "
+            "background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.07); "
+            "border-radius: 6px; padding: 1px 6px;"
+        )
+        self._badge_resumen.setVisible(False)
+        head.addWidget(self._badge_resumen)
+        lay.addLayout(head)
+
+        self._sep = QFrame()
+        self._sep.setFixedHeight(1)
+        self._sep.setStyleSheet(f"background-color: {BORDER_SUBTLE}; border: none;")
+        self._sep.setVisible(abierto)
+        lay.addWidget(self._sep)
 
         self._cuerpo_scroll = QScrollArea()
         self._cuerpo_scroll.setWidgetResizable(True)
         self._cuerpo_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self._cuerpo_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._cuerpo_scroll.setMaximumHeight(165)
         self._cuerpo_scroll.setStyleSheet("background: transparent; border: none;")
 
         self._cuerpo = QWidget()
         self._cuerpo.setStyleSheet("background: transparent;")
         self._cuerpo_lay = QVBoxLayout(self._cuerpo)
-        self._cuerpo_lay.setContentsMargins(6, 2, 4, 4)
+        self._cuerpo_lay.setContentsMargins(2, 4, 2, 4)
         self._cuerpo_lay.setSpacing(6)
         self._cuerpo_scroll.setWidget(self._cuerpo)
         self._cuerpo_scroll.setVisible(abierto)
         lay.addWidget(self._cuerpo_scroll)
         self.actualizar_pasos(pasos)
 
+    def _tick_shimmer(self) -> None:
+        self._shimmer_pos += 0.03
+        if self._shimmer_pos > 1.35:
+            self._shimmer_pos = -0.35
+        self.update()
+
+    def paintEvent(self, event: Any) -> None:
+        super().paintEvent(event)
+        if not self._en_curso:
+            return
+        from PySide6.QtCore import QRectF
+        from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath
+
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        w = float(self.width())
+        clip = QPainterPath()
+        clip.addRoundedRect(QRectF(1.0, 1.0, w - 2.0, self.height() - 2.0), 12.0, 12.0)
+        p.setClipPath(clip)
+        lg = QLinearGradient(0.0, 0.0, w, 0.0)
+        c0 = max(0.0, min(1.0, self._shimmer_pos - 0.18))
+        c1 = max(0.0, min(1.0, self._shimmer_pos))
+        c2 = max(0.0, min(1.0, self._shimmer_pos + 0.18))
+        lg.setColorAt(0.0, QColor(110, 123, 242, 0))
+        if c0 > 0.01:
+            lg.setColorAt(c0, QColor(110, 123, 242, 0))
+        lg.setColorAt(c1, QColor(165, 176, 255, 230))
+        if c2 < 0.99:
+            lg.setColorAt(c2, QColor(56, 189, 248, 0))
+        lg.setColorAt(1.0, QColor(56, 189, 248, 0))
+        p.fillRect(QRectF(1.0, 1.0, w - 2.0, 2.0), lg)
+        p.end()
+
+    def _ajustar_altura_scroll(self) -> None:
+        if not self._abierto:
+            self._cuerpo_scroll.setFixedHeight(0)
+            return
+        self._cuerpo_lay.invalidate()
+        self._cuerpo_lay.activate()
+        self._cuerpo.adjustSize()
+        alto = self._cuerpo.sizeHint().height() + 8
+        self._cuerpo_scroll.setFixedHeight(max(36, min(260, alto)))
+        self.updateGeometry()
+
     def _alternar(self) -> None:
         self._abierto = not self._abierto
+        self._sep.setVisible(self._abierto)
         self._cuerpo_scroll.setVisible(self._abierto)
         self._btn_toggle.setIcon(
             svg_icon("chevron_down" if self._abierto else "chevron_right", ACCENT_BRIGHT, 14)
         )
+        if self._abierto:
+            QTimer.singleShot(0, self._ajustar_altura_scroll)
 
     def actualizar_pasos(self, pasos: list[dict[str, Any]], titulo: str | None = None) -> None:
         firma = (
@@ -449,15 +523,23 @@ class PasoReasoningAccordion(QFrame):
             item = self._cuerpo_lay.takeAt(0)
             if item and item.widget():
                 item.widget().deleteLater()
-        for paso in pasos[-25:]:
-            if not isinstance(paso, dict):
-                continue
+
+        lista_valida = [p for p in pasos[-25:] if isinstance(p, dict)]
+        alguno_activo = False
+        total_ms = 0.0
+
+        for idx, paso in enumerate(lista_valida):
             estado = str(paso.get("estado") or "listo")
             activo = estado in {"en_curso", "search", "reading", "think"}
+            if activo:
+                alguno_activo = True
             texto = str(paso.get("texto") or paso.get("etapa") or "Paso")
             detalle = str(paso.get("detalle") or "")
             recurso = str(paso.get("recurso") or "")
             ms = paso.get("ms")
+            if isinstance(ms, (int, float)) and ms > 0:
+                total_ms += float(ms)
+
             color = (
                 CYAN
                 if activo
@@ -467,27 +549,57 @@ class PasoReasoningAccordion(QFrame):
                 if estado == "ack"
                 else SUCCESS
             )
+            bg_pill = (
+                "rgba(56, 189, 248, 0.12)"
+                if activo
+                else "rgba(239, 68, 68, 0.12)"
+                if estado == "error"
+                else "rgba(110, 123, 242, 0.14)"
+                if estado == "ack"
+                else "rgba(46, 204, 113, 0.11)"
+            )
+            bd_pill = (
+                "rgba(56, 189, 248, 0.30)"
+                if activo
+                else "rgba(239, 68, 68, 0.30)"
+                if estado == "error"
+                else "rgba(110, 123, 242, 0.32)"
+                if estado == "ack"
+                else "rgba(46, 204, 113, 0.28)"
+            )
+
             fila = QHBoxLayout()
-            fila.setSpacing(6)
-            tipo_p = str(paso.get("tipo") or "")
-            if tipo_p == "plan_paso":
-                simbolo = (
-                    "✓" if estado == "listo"
-                    else "◐" if estado == "en_curso"
-                    else "✕" if estado == "error"
-                    else "○"
-                )
-                color_plan = (
-                    SUCCESS if estado == "listo"
-                    else CYAN if estado == "en_curso"
-                    else DANGER if estado == "error"
-                    else TEXT_MUTED
-                )
-                dot = QLabel(simbolo)
-                dot.setStyleSheet(f"color: {color_plan}; font-size: 11px; font-weight: 700; background: transparent;")
-            else:
-                dot = QLabel("●")
-                dot.setStyleSheet(f"color: {color}; font-size: 9px; background: transparent;")
+            fila.setContentsMargins(4, 3, 4, 3)
+            fila.setSpacing(8)
+
+            # Columna timeline (StatusMark + línea vertical conectora)
+            col_tl = QVBoxLayout()
+            col_tl.setContentsMargins(0, 2, 0, 0)
+            col_tl.setSpacing(2)
+            col_tl.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
+
+            simbolo = (
+                "●" if activo
+                else "✕" if estado == "error"
+                else "!" if estado == "ack"
+                else "✓"
+            )
+            dot = QLabel(simbolo)
+            dot.setFixedSize(16, 16)
+            dot.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            dot.setStyleSheet(
+                f"color: {color}; font-size: 9.5px; font-weight: 700; "
+                f"background: {bg_pill}; border: 1px solid {bd_pill}; border-radius: 8px;"
+            )
+            col_tl.addWidget(dot, 0, Qt.AlignmentFlag.AlignHCenter)
+            if idx < len(lista_valida) - 1:
+                linea = QFrame()
+                linea.setFixedWidth(1)
+                linea.setMinimumHeight(10)
+                linea.setStyleSheet(f"background-color: {BORDER_SUBTLE}; border: none;")
+                col_tl.addWidget(linea, 1, Qt.AlignmentFlag.AlignHCenter)
+            fila.addLayout(col_tl)
+
             if paso.get("tipo") == "actividad":
                 partes = [texto]
                 if recurso:
@@ -497,36 +609,69 @@ class PasoReasoningAccordion(QFrame):
                 txt_str = "\n".join(partes)
             else:
                 txt_str = f"{texto}" + (f" — {detalle[:120]}" if detalle else "")
-            if isinstance(ms, (int, float)) and ms > 0 and not activo:
-                txt_str += f" ({int(ms)} ms)"
+
             lbl = QLabel(txt_str)
             lbl.setWordWrap(True)
             lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-            lbl.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11.5px; background: transparent;")
-            w = QWidget()
-            w.setMinimumHeight(20)
-            w.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
-            w.setStyleSheet("background: transparent;")
-            fila.addWidget(dot, 0, Qt.AlignmentFlag.AlignTop)
+            lbl.setStyleSheet(
+                f"color: {TEXT_PRIMARY if activo else TEXT_SECONDARY}; font-size: 12px; background: transparent; border: none;"
+            )
             fila.addWidget(lbl, 1)
+
+            # Derecha: duración en mono + pill de estado
+            der = QHBoxLayout()
+            der.setContentsMargins(0, 0, 0, 0)
+            der.setSpacing(6)
+            if isinstance(ms, (int, float)) and ms > 0 and not activo:
+                ms_txt = f"{ms / 1000.0:.1f}s" if ms >= 1000 else f"{int(ms)} ms"
+                lbl_ms = QLabel(ms_txt)
+                lbl_ms.setStyleSheet(
+                    f"color: {TEXT_MUTED}; font-family: Consolas, monospace; font-size: 10.5px; background: transparent; border: none;"
+                )
+                der.addWidget(lbl_ms, 0, Qt.AlignmentFlag.AlignTop)
+
             texto_estado = (
                 "En curso"
                 if activo
                 else "Error"
                 if estado == "error"
-                else "Esperando permiso"
+                else "Permiso"
                 if estado == "ack" and paso.get("categoria") == "terminal_propuesta"
                 else "Aviso"
                 if estado == "ack"
-                else "Completado"
+                else "Listo"
             )
             lbl_estado = QLabel(texto_estado)
             lbl_estado.setStyleSheet(
-                f"color: {color}; font-size: 10px; background: transparent;"
+                f"color: {color}; font-size: 10px; font-weight: 600; "
+                f"background: {bg_pill}; border: 1px solid {bd_pill}; border-radius: 6px; padding: 1px 7px;"
             )
-            fila.addWidget(lbl_estado, 0, Qt.AlignmentFlag.AlignTop)
+            der.addWidget(lbl_estado, 0, Qt.AlignmentFlag.AlignTop)
+            fila.addLayout(der)
+
+            w = QWidget()
+            w.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+            w.setStyleSheet("background: transparent;")
             w.setLayout(fila)
             self._cuerpo_lay.addWidget(w)
+
+        self._en_curso = alguno_activo
+        if alguno_activo and os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+            if not self._timer_shimmer.isActive():
+                self._timer_shimmer.start()
+        else:
+            self._timer_shimmer.stop()
+            self.update()
+
+        if total_ms > 0:
+            tot_txt = f"{total_ms / 1000.0:.1f}s" if total_ms >= 1000 else f"{int(total_ms)} ms"
+            self._badge_resumen.setText(tot_txt)
+            self._badge_resumen.setVisible(True)
+        else:
+            self._badge_resumen.setVisible(False)
+
+        if self._abierto:
+            QTimer.singleShot(0, self._ajustar_altura_scroll)
 
 
 def _texto_visible_usuario(mensaje: dict[str, Any]) -> str:
