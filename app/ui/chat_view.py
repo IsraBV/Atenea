@@ -1651,84 +1651,31 @@ class VistaChat(QWidget):
         hero.set_animaciones_activas(getattr(self, "_animaciones_hero", True))
         self._hero_aurora = hero
         hero.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
-        hero.setMinimumHeight(390)
+        hero.setMinimumHeight(240)
 
         h_lay = QVBoxLayout(hero)
-        h_lay.setContentsMargins(20, 26, 20, 24)
+        h_lay.setContentsMargins(24, 38, 24, 38)
         h_lay.setSpacing(12)
         h_lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         # Orbe vivo centrado
-        orbe = AteneaOrbWidget(56, interactivo=False, mostrar_particulas=True)
+        orbe = AteneaOrbWidget(60, interactivo=False, mostrar_particulas=True)
         h_lay.addWidget(orbe, 0, Qt.AlignmentFlag.AlignCenter)
 
         # Título ShinyText animado (React Bits)
-        titulo = ShinyTextLabel("¿En qué trabajamos hoy, Israel?", font_size=19)
+        titulo = ShinyTextLabel("¿En qué trabajamos hoy, Israel?", font_size=20)
         titulo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         h_lay.addWidget(titulo)
 
         # Subtítulo editorial limpio
-        lbl = QLabel(texto or "Design Studio · DeskLink · Voz local · Visión en tiempo real")
+        lbl = QLabel(texto or "Escribe para hablar con Atenea o usa el micrófono local.")
         lbl.setStyleSheet(
             f"color: {TEXT_SECONDARY}; font-size: 13px; background: transparent; border: none;"
         )
         lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lbl.setWordWrap(True)
         h_lay.addWidget(lbl)
-        h_lay.addSpacing(8)
 
-        # Rejilla 2x2 MagicBento (SpotlightCard + BorderGlow + ClickSpark)
-        grid_wrap = QWidget()
-        grid_wrap.setStyleSheet("background: transparent;")
-        grid_wrap.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
-        grid_wrap.setMaximumWidth(640)
-        grid = QGridLayout(grid_wrap)
-        grid.setContentsMargins(0, 0, 0, 0)
-        grid.setHorizontalSpacing(10)
-        grid.setVerticalSpacing(10)
-        grid.setColumnStretch(0, 1)
-        grid.setColumnStretch(1, 1)
-
-        tarjetas = [
-            (
-                "Programar Web / UI",
-                "Crea una interfaz moderna usando Impeccable + DESIGN.md + React Bits.",
-                "sparkles",
-                "Diseña una landing web moderna en React + Tailwind usando el sistema Linear de DESIGN.md y componentes de React Bits",
-                ACCENT_BRIGHT,
-                "Design Studio",
-            ),
-            (
-                "Visión en Pantalla",
-                "Observa lo que tengo abierto ahora mismo y ayúdame a resolverlo.",
-                "eye",
-                "Mira mi pantalla ahora mismo y dime qué observas",
-                CYAN,
-                "Visión",
-            ),
-            (
-                "Música y Control",
-                "Controla Spotify, volumen y aplicaciones de la PC con un clic.",
-                "music",
-                "Reproduce algo bueno en Spotify para programar",
-                SUCCESS,
-                "Spotify",
-            ),
-            (
-                "Dispositivos DeskLink",
-                "Revisa dispositivos vinculados en red local, portapapeles y archivos.",
-                "devices",
-                "Muéstrame el estado de mis dispositivos conectados en DeskLink",
-                "#A78BFA",
-                "LAN",
-            ),
-        ]
-        for idx, (tit, desc, ico, prompt, col, tag) in enumerate(tarjetas):
-            card = MagicBentoCard(tit, desc, ico, prompt, acento=col, tag=tag)
-            card.clicked.connect(self._lanzar_sugerencia_bento)
-            grid.addWidget(card, idx // 2, idx % 2)
-
-        h_lay.addWidget(grid_wrap)
         self._lay_msgs.insertWidget(0, hero)
         QTimer.singleShot(0, self._ajustar_altura_contenido)
 
