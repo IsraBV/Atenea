@@ -611,32 +611,99 @@ class ModoEsferaDialog(QDialog):
         super().__init__(parent)
         self._al_enviar = al_enviar
         self._al_mic = al_mic
-        self.setWindowTitle("Atenea · Modo Esfera")
+        self.setWindowTitle("Atenea · Avatar 3D VRM")
         self.setModal(False)
-        self.setStyleSheet("QDialog { background-color: #05040B; }")
+        self.setStyleSheet("QDialog { background-color: #07060D; }")
+        self._flotante: QDialog | None = None
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(36, 28, 36, 28)
-        lay.setSpacing(14)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
 
-        top = QHBoxLayout()
+        # Barra superior minimalista sobre fondo fusionado (#07060D)
+        top_wrap = QWidget(self)
+        top_wrap.setStyleSheet("background: #07060D;")
+        top = QHBoxLayout(top_wrap)
+        top.setContentsMargins(20, 12, 20, 6)
+        top.setSpacing(10)
+
         self.lbl_emocion = QLabel("●  Serena")
         self.lbl_emocion.setStyleSheet(
-            f"color: {CYAN}; font-size: 14px; font-weight: 700; background: {BG_SURFACE}; "
+            f"color: {CYAN}; font-size: 13.5px; font-weight: 700; background: rgba(18, 20, 32, 0.85); "
             f"border: 1px solid {BORDER_SUBTLE}; border-radius: 14px; padding: 6px 14px;"
         )
         top.addWidget(self.lbl_emocion)
         top.addStretch(1)
-        btn_salir = QPushButton("Salir de Esfera (Esc)")
+
+        btn_demo = QPushButton("Demo Voz")
+        btn_demo.setStyleSheet(
+            "QPushButton { background: rgba(18, 20, 32, 0.85); color: #F472B6; border: 1px solid rgba(244,114,182,0.35); "
+            "border-radius: 10px; padding: 6px 12px; font-size: 12px; font-weight: 600; }"
+            "QPushButton:hover { border-color: rgba(244,114,182,0.8); }"
+        )
+        btn_demo.setCheckable(True)
+        btn_demo.toggled.connect(self._alternar_demo)
+        top.addWidget(btn_demo)
+
+        btn_obs = QPushButton("Copiar URL OBS")
+        btn_obs.setStyleSheet(
+            "QPushButton { background: rgba(18, 20, 32, 0.85); color: #E2E8F0; border: 1px solid rgba(148,163,184,0.22); "
+            "border-radius: 10px; padding: 6px 12px; font-size: 12px; font-weight: 600; }"
+            "QPushButton:hover { border-color: rgba(244,114,182,0.65); }"
+        )
+        btn_obs.clicked.connect(self._copiar_url_obs)
+        top.addWidget(btn_obs)
+
+        btn_flot = QPushButton("Ventana flotante")
+        btn_flot.setStyleSheet(
+            "QPushButton { background: rgba(18, 20, 32, 0.85); color: #E2E8F0; border: 1px solid rgba(148,163,184,0.22); "
+            "border-radius: 10px; padding: 6px 12px; font-size: 12px; font-weight: 600; }"
+            "QPushButton:hover { border-color: rgba(244,114,182,0.65); }"
+        )
+        btn_flot.clicked.connect(self._abrir_flotante)
+        top.addWidget(btn_flot)
+
+        btn_salir = QPushButton("Volver al chat (Esc)")
         btn_salir.setIcon(svg_icon("close", TEXT_PRIMARY, 16))
+        btn_salir.setStyleSheet(
+            "QPushButton { background: rgba(18, 20, 32, 0.85); color: #F1F5F9; border: 1px solid rgba(148,163,184,0.22); "
+            "border-radius: 10px; padding: 6px 12px; font-size: 12px; font-weight: 600; }"
+            "QPushButton:hover { border-color: rgba(248,113,113,0.65); }"
+        )
         btn_salir.clicked.connect(self.close)
         top.addWidget(btn_salir)
-        lay.addLayout(top)
+        lay.addWidget(top_wrap)
 
-        lay.addStretch(1)
-        self.orbe = AteneaOrbWidget(340, interactivo=True, mostrar_particulas=True)
-        lay.addWidget(self.orbe, 0, Qt.AlignmentFlag.AlignCenter)
-        lay.addStretch(1)
+        # Conservamos self.orbe oculto para compatibilidad de señales/modo juego con main_window
+        self.orbe = AteneaOrbWidget(64, interactivo=True, mostrar_particulas=False)
+        self.orbe.hide()
+
+        # Visor 3D VRM nativo embebido a pantalla completa (Three.js + three-vrm, 100% local)
+        self.web_vrm = None
+        self.avatar_kira = None
+        try:
+            from PySide6.QtCore import QUrl
+            from PySide6.QtWebEngineWidgets import QWebEngineView
+
+            web = QWebEngineView(self)
+            web.page().setBackgroundColor(QColor(7, 6, 13, 255))
+            web.setStyleSheet("background: #07060D; border: none;")
+            web.load(QUrl("http://127.0.0.1:8765/overlay/vrm?embed=1"))
+            self.web_vrm = web
+            lay.addWidget(web, 1)
+        except Exception:
+            from app.ui.avatar_view import KiraAvatarWidget
+
+            self.avatar_kira = KiraAvatarWidget(transparente=False, parent=self)
+            lay.addWidget(self.avatar_kira, 1)
+
+        bottom_wrap = QWidget(self)
+        bottom_wrap.setStyleSheet("background: #07060D;")
+        bot_lay = QVBoxLayout(bottom_wrap)
+        bot_lay.setContentsMargins(24, 6, 24, 14)
+        bot_lay.setSpacing(6)
+        lay.addWidget(bottom_wrap)
+        lay = bot_lay
 
         barra = QFrame()
         barra.setStyleSheet(
@@ -672,6 +739,13 @@ class ModoEsferaDialog(QDialog):
 
     def actualizar_orbe(self, emocion: str, color: str, etiqueta: str, restante: int) -> None:
         self.orbe.set_emocion(emocion, color)
+        if getattr(self, "web_vrm", None) is not None:
+            emo_js = str(emocion or "serena").replace("'", "")
+            self.web_vrm.page().runJavaScript(
+                f"window.setAteneaEmotion && window.setAteneaEmotion('{emo_js}');"
+            )
+        elif getattr(self, "avatar_kira", None) is not None:
+            self.avatar_kira.set_emocion(emocion)
         suf = f"  ·  ⏱ {restante}s" if restante > 0 else ""
         self.lbl_emocion.setText(f"●  {etiqueta}{suf}")
         self.lbl_emocion.setStyleSheet(
@@ -692,13 +766,40 @@ class ModoEsferaDialog(QDialog):
         self.btn_mic.style().unpolish(self.btn_mic)
         self.btn_mic.style().polish(self.btn_mic)
 
+    def _alternar_demo(self, activo: bool) -> None:
+        if getattr(self, "web_vrm", None) is not None:
+            self.web_vrm.page().runJavaScript(
+                f"window.setAteneaDemo && window.setAteneaDemo({'true' if activo else 'false'});"
+            )
+        elif getattr(self, "avatar_kira", None) is not None:
+            self.avatar_kira.set_demo(activo)
+
+    def _copiar_url_obs(self) -> None:
+        from PySide6.QtWidgets import QApplication
+
+        cb = QApplication.clipboard()
+        if cb is not None:
+            cb.setText("http://127.0.0.1:8765/overlay/vrm?transparent=1")
+        self.lbl_emocion.setText("●  URL VRM OBS copiada")
+
+    def _abrir_flotante(self) -> None:
+        from app.ui.avatar_view import VentanaAvatarFlotante
+
+        if self._flotante is not None and self._flotante.isVisible():
+            self._flotante.close()
+            self._flotante = None
+            return
+        self._flotante = VentanaAvatarFlotante(self.parentWidget())
+        self._flotante.show()
+        self._flotante.raise_()
+        self.close()
+
     def _enviar(self) -> None:
         txt = self.entrada.text().strip()
         if not txt:
             return
         self.entrada.clear()
         self._al_enviar(txt)
-        self.close()
 
     def keyPressEvent(self, event) -> None:
         if event.key() == Qt.Key.Key_Escape:

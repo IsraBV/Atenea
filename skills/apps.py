@@ -225,9 +225,10 @@ def sanitizar_texto_salida(texto: str, *, conservar_eventos_voz: bool = False) -
     """
     if not isinstance(texto, str) or not texto:
         return ""
-    # Retirar etiquetas de control interno: [emocion: alegre], [orbe: ...], [CAPTURA ANTERIOR ...]
+    # Retirar etiquetas de control interno: [emocion: alegre], [Alegre], [orbe: ...], [CAPTURA ANTERIOR ...]
     t_limpio = re.sub(
         r"\[(?:emocion|orbe(?:_(?:pos|mover|tamano|esfera|deriva))?):\s*[^\]]+\]"
+        r"|\[(?:alegre|feliz|serena|neutral|triste|enojada|enfadada|pensativa|curiosa|sorpresa|sorprendida|tierna|orgullosa|nerviosa|firme|emocionada|divertida|juguetona|sarc[aá]stica)\]"
         r"|\[CAPTURA\s+(?:ANTERIOR|FRESCA)[^\]]*\]",
         "",
         texto,

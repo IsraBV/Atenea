@@ -6020,6 +6020,140 @@ def crear_app(
 </html>"""
         return HTMLResponse(content=html_chat)
 
+    _AVATAR_ASSETS_DIR = Path(__file__).resolve().parents[1] / "assets" / "avatar_kira"
+    _AVATAR_ARCHIVOS_PERMITIDOS = frozenset(
+        {
+            "neutral.webp",
+            "open.webp",
+            "happy.webp",
+            "thinking.webp",
+            "surprised.webp",
+            "sad.webp",
+            "angry.webp",
+            "blink.webp",
+            "blink_eyes.webp",
+            "mouth_patch.png",
+        }
+    )
+
+    @app.get("/overlay/avatar", response_class=HTMLResponse, include_in_schema=False)
+    def overlay_avatar_html() -> HTMLResponse:
+        """Avatar 2D fluido (WebGL2 Live2D-style, 60 FPS) controlado por Atenea.
+
+        Soporta ``?transparent=1`` para Browser Source transparente en OBS Studio
+        y ``?embed=1`` para incrustar en la app nativa de Atenea.
+        """
+        html_path = _AVATAR_ASSETS_DIR / "index.html"
+        if not html_path.exists():
+            return HTMLResponse(
+                content="<h3>Avatar Kira no encontrado en assets/avatar_kira/index.html</h3>",
+                status_code=404,
+            )
+        return HTMLResponse(content=html_path.read_text(encoding="utf-8"))
+
+    @app.get("/overlay/avatar/assets/{archivo}", include_in_schema=False)
+    def overlay_avatar_asset(archivo: str) -> Response:
+        nombre = str(archivo or "").strip()
+        if nombre not in _AVATAR_ARCHIVOS_PERMITIDOS:
+            raise HTTPException(status_code=404, detail="asset no encontrado")
+        ruta = _AVATAR_ASSETS_DIR / nombre
+        if not ruta.exists():
+            raise HTTPException(status_code=404, detail="archivo no existe")
+        media = "image/webp" if nombre.endswith(".webp") else "image/png"
+        return Response(
+            content=ruta.read_bytes(),
+            media_type=media,
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
+
+    @app.get("/overlay/avatar/estado", include_in_schema=False)
+    def overlay_avatar_estado() -> dict[str, Any]:
+        """Estado en tiempo real (~20 Hz) para animaciones, emociones y lip-sync del avatar."""
+        emocion = "serena"
+        hablando_orbe = False
+        pensando = False
+        escuchando = False
+        try:
+            est_orbe = estado_orbe.obtener_estado()
+            if isinstance(est_orbe, dict):
+                emocion = str(est_orbe.get("clave") or est_orbe.get("emocion") or "serena").lower()
+                hablando_orbe = bool(est_orbe.get("hablando", False))
+                pensando = bool(est_orbe.get("pensando", False))
+                escuchando = bool(est_orbe.get("escuchando", False))
+        except Exception:
+            pass
+        nivel_boca = 0.0
+        hablando_tts = False
+        try:
+            from app.voz import tts_local
+
+            nivel_boca, hablando_tts = tts_local.obtener_nivel_boca_actual()
+        except Exception:
+            pass
+        return {
+            "ok": True,
+            "emocion": emocion,
+            "hablando": bool(hablando_tts or hablando_orbe),
+            "pensando": pensando,
+            "escuchando": escuchando,
+            "boca": round(float(nivel_boca), 3),
+        }
+
+    _VRM_DIR = Path(__file__).resolve().parents[1] / "assets" / "avatar_vrm"
+    _VRM_VENDOR_PERMITIDOS = frozenset(
+        {
+            "three.module.min.js",
+            "GLTFLoader.js",
+            "BufferGeometryUtils.js",
+            "three-vrm.module.min.js",
+        }
+    )
+
+    @app.get("/overlay/vrm", response_class=HTMLResponse, include_in_schema=False)
+    def overlay_vrm_html() -> HTMLResponse:
+        """Visor 3D Anime VRM (60-144 FPS, SpringBones, vocales A/E/I/O/U, 100% local)."""
+        html_path = _VRM_DIR / "index.html"
+        if not html_path.exists():
+            return HTMLResponse(content="<h3>Visor VRM no encontrado</h3>", status_code=404)
+        return HTMLResponse(content=html_path.read_text(encoding="utf-8"))
+
+    @app.get("/overlay/vrm/vendor/{archivo}", include_in_schema=False)
+    def overlay_vrm_vendor(archivo: str) -> Response:
+        nombre = str(archivo or "").strip()
+        if nombre not in _VRM_VENDOR_PERMITIDOS:
+            raise HTTPException(status_code=404, detail="modulo no encontrado")
+        ruta = _VRM_DIR / "vendor" / nombre
+        if not ruta.exists():
+            raise HTTPException(status_code=404, detail="archivo no existe")
+        return Response(
+            content=ruta.read_bytes(),
+            media_type="application/javascript; charset=utf-8",
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
+
+    @app.get("/overlay/vrm/modelo", include_in_schema=False)
+    def overlay_vrm_modelo() -> Response:
+        ruta = _VRM_DIR / "atenea.vrm"
+        if not ruta.exists():
+            raise HTTPException(status_code=404, detail="Aún no hay un archivo atenea.vrm cargado")
+        return Response(
+            content=ruta.read_bytes(),
+            media_type="model/gltf-binary",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.post("/overlay/vrm/subir", include_in_schema=False)
+    async def overlay_vrm_subir(request: Request) -> dict[str, Any]:
+        datos = await request.body()
+        if not datos or len(datos) < 128:
+            raise HTTPException(status_code=400, detail="Archivo .vrm vacío o inválido")
+        if len(datos) > 120 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="El archivo .vrm excede 120 MB")
+        _VRM_DIR.mkdir(parents=True, exist_ok=True)
+        destino = _VRM_DIR / "atenea.vrm"
+        destino.write_bytes(datos)
+        return {"ok": True, "bytes": len(datos), "ruta": str(destino)}
+
     @app.get("/recordatorios", dependencies=dependencia)
     def listar_recordatorios() -> dict[str, Any]:
         from core.scheduler import obtener_planificador

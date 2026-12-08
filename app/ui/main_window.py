@@ -70,6 +70,17 @@ _SECCIONES: tuple[tuple[str, str], ...] = (
 def _asegurar_qapp() -> QApplication:
     app = QApplication.instance()
     if app is None:
+        os.environ.setdefault(
+            "QTWEBENGINE_CHROMIUM_FLAGS",
+            "--ignore-gpu-blocklist --enable-webgl --use-gl=angle --use-angle=d3d11 --no-sandbox",
+        )
+        try:
+            from PySide6.QtCore import QCoreApplication
+
+            QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts, True)
+            import PySide6.QtWebEngineWidgets  # noqa: F401
+        except Exception:
+            pass
         app = QApplication(sys.argv if sys.argv else ["Atenea"])
     app.setStyle("Fusion")
     app.setApplicationName("Atenea")
@@ -262,7 +273,7 @@ class VentanaAtenea:
         tb_lay.setSpacing(10)
 
         self.orbe_top = AteneaOrbWidget(34, interactivo=True, mostrar_particulas=False)
-        self.orbe_top.setToolTip("Click: Modo Esfera · Clic derecho: cambiar color")
+        self.orbe_top.setToolTip("Click: Avatar 2D de Atenea · Clic derecho: cambiar emoción")
         self.orbe_top.clicked.connect(self._alternar_esfera)
         self.orbe_top.color_cambiado.connect(self._cambiar_color_orbe_manual)
         tb_lay.addWidget(self.orbe_top)

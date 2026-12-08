@@ -348,9 +348,10 @@ def limpiar_texto_para_tts(texto: str) -> str:
         return ""
     t = texto.strip()
 
-    # 0. Limpiar etiquetas internas: [emocion: alegre], [orbe: ...], [orbe_pos: ...]
+    # 0. Limpiar etiquetas internas: [emocion: alegre], [Alegre], [orbe: ...], [orbe_pos: ...]
     t = re.sub(
-        r"\[(?:emocion|orbe(?:_(?:pos|mover|tamano|esfera|deriva))?):\s*[^\]]+\]",
+        r"\[(?:emocion|orbe(?:_(?:pos|mover|tamano|esfera|deriva))?):\s*[^\]]+\]"
+        r"|\[(?:alegre|feliz|serena|neutral|triste|enojada|enfadada|pensativa|curiosa|sorpresa|sorprendida|tierna|orgullosa|nerviosa|firme|emocionada|divertida|juguetona|sarc[aá]stica)\]",
         "",
         t,
         flags=re.IGNORECASE,
@@ -1617,6 +1618,77 @@ def _reproducir_un_buffer(datos: bytes) -> bool:
         return False
 
 
+_LIPSYNC_LOCK = threading.Lock()
+_LIPSYNC_INICIO: float = 0.0
+_LIPSYNC_ENVELOPE: list[float] = []
+_LIPSYNC_FPS: float = 30.0
+
+
+def _registrar_envolvente_boca(datos: bytes) -> None:
+    """Extrae la envolvente RMS a 30 FPS de un WAV en memoria para lip-sync del avatar 2D."""
+    global _LIPSYNC_INICIO, _LIPSYNC_ENVELOPE
+    if not datos or len(datos) < 64:
+        return
+    try:
+        import io
+        import wave
+        import numpy as np
+
+        if datos[:4] != b"RIFF":
+            return
+        with wave.open(io.BytesIO(datos), "rb") as wf:
+            nch = wf.getnchannels() or 1
+            sw = wf.getsampwidth()
+            sr = wf.getframerate() or 24000
+            raw = wf.readframes(wf.getnframes())
+        if sw == 2:
+            arr = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+        elif sw == 4:
+            arr = np.frombuffer(raw, dtype=np.int32).astype(np.float32) / 2147483648.0
+        else:
+            return
+        if nch > 1:
+            arr = arr.reshape(-1, nch).mean(axis=1)
+        paso = max(1, int(sr / _LIPSYNC_FPS))
+        n_frames = len(arr) // paso
+        if n_frames <= 0:
+            return
+        bloques = arr[: n_frames * paso].reshape(n_frames, paso)
+        rms = np.sqrt(np.mean(bloques * bloques, axis=1))
+        pico = float(np.percentile(rms, 95)) if len(rms) > 4 else float(np.max(rms))
+        escala = max(0.03, pico)
+        norm = np.clip((rms / escala) ** 0.72, 0.0, 1.0)
+        # Suavizado ligero para movimiento natural de mandíbula
+        env = [round(float(v), 3) for v in norm]
+        with _LIPSYNC_LOCK:
+            _LIPSYNC_ENVELOPE = env
+            _LIPSYNC_INICIO = time.monotonic()
+    except Exception:
+        pass
+
+
+def _limpiar_envolvente_boca() -> None:
+    global _LIPSYNC_INICIO, _LIPSYNC_ENVELOPE
+    with _LIPSYNC_LOCK:
+        _LIPSYNC_ENVELOPE = []
+        _LIPSYNC_INICIO = 0.0
+
+
+def obtener_nivel_boca_actual() -> tuple[float, bool]:
+    """Devuelve ``(nivel_boca 0..1, hablando_ahora)`` sincronizado al audio TTS actual."""
+    with _LIPSYNC_LOCK:
+        env = _LIPSYNC_ENVELOPE
+        ini = _LIPSYNC_INICIO
+    if not env or ini <= 0.0:
+        return 0.0, bool(_reproduciendo_ahora.is_set())
+    idx = int((time.monotonic() - ini) * _LIPSYNC_FPS)
+    if 0 <= idx < len(env):
+        return float(env[idx]), True
+    if idx >= len(env):
+        _limpiar_envolvente_boca()
+    return 0.0, bool(_reproduciendo_ahora.is_set())
+
+
 def _bucle_reproductor_local() -> None:
     while True:
         try:
@@ -1628,12 +1700,15 @@ def _bucle_reproductor_local() -> None:
                 _cola_audio_local.task_done()
                 continue
             _reproduciendo_ahora.set()
+            _registrar_envolvente_boca(item)
             try:
                 _reproducir_un_buffer(item)
             finally:
+                _limpiar_envolvente_boca()
                 _reproduciendo_ahora.clear()
                 _cola_audio_local.task_done()
         except Exception:
+            _limpiar_envolvente_boca()
             _reproduciendo_ahora.clear()
 
 
@@ -1665,6 +1740,7 @@ def detener_audio() -> None:
     with _playback_lock:
         _playback_gen += 1
     _evento_detener_audio.set()
+    _limpiar_envolvente_boca()
     _reproduciendo_ahora.clear()
     try:
         while not _cola_audio_local.empty():
@@ -1781,6 +1857,8 @@ def hablar(
 
             if reproducir_local:
                 reproducir_audio_local(audio_bytes)
+            else:
+                _registrar_envolvente_boca(audio_bytes)
 
             backend_usado = "chatterbox_turbo" if "chatterbox" in voz_solicitada.lower() else "xtts_v2"
             return {
@@ -1825,6 +1903,8 @@ def hablar(
 
             if reproducir_local:
                 reproducir_audio_local(audio_bytes)
+            else:
+                _registrar_envolvente_boca(audio_bytes)
 
             return {
                 "ok": True,

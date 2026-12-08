@@ -1,0 +1,537 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Atenea · Avatar Live2D</title>
+<style>
+  :root {
+    --bg: #07060d;
+    --panel: rgba(14, 15, 24, 0.78);
+    --line: rgba(148, 163, 184, 0.20);
+    --pink: #f472b6;
+    --accent: #a78bfa;
+    --cyan: #38bdf8;
+    --text: #f1f5f9;
+    --muted: #94a3b8;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    font-family: "Segoe UI Variable Text", "Inter", system-ui, sans-serif;
+    color: var(--text);
+    background:
+      radial-gradient(900px 700px at 50% 42%, rgba(167, 139, 250, 0.22), transparent 66%),
+      radial-gradient(760px 560px at 50% 92%, rgba(244, 114, 182, 0.20), transparent 62%),
+      radial-gradient(500px 420px at 18% 20%, rgba(56, 189, 248, 0.10), transparent 65%),
+      var(--bg);
+  }
+  body.transparent, body.transparent html {
+    background: transparent !important;
+  }
+  .stage {
+    position: relative;
+    width: 100vw; height: 100vh;
+    display: flex; align-items: flex-end; justify-content: center;
+    overflow: hidden;
+  }
+  canvas#ambient {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    pointer-events: none; z-index: 1;
+  }
+  body.transparent canvas#ambient { display: none; }
+  canvas#gl {
+    position: relative; z-index: 2;
+    width: min(98vh, 98vw);
+    height: min(98vh, 98vw);
+    display: block;
+    background: transparent;
+    filter: drop-shadow(0 24px 48px rgba(0, 0, 0, 0.55));
+  }
+  body.transparent canvas#gl {
+    width: min(100vw, 100vh);
+    height: min(100vw, 100vh);
+    filter: none;
+  }
+  .hud-top {
+    position: absolute; top: 16px; left: 18px; right: 18px;
+    display: flex; align-items: center; justify-content: space-between;
+    pointer-events: none; z-index: 6;
+  }
+  body.transparent .hud-top, body.transparent .hud-bottom,
+  body.immersive .hud-top, body.immersive .hud-bottom { display: none !important; }
+  .pill {
+    pointer-events: auto;
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 5px 12px; border-radius: 999px;
+    background: var(--panel); border: 1px solid var(--line);
+    backdrop-filter: blur(10px);
+    font-size: 12px; font-weight: 600; color: var(--text);
+  }
+  .dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: var(--cyan); box-shadow: 0 0 8px var(--cyan);
+    transition: background .2s, box-shadow .2s;
+  }
+  .dot.speaking { background: var(--pink); box-shadow: 0 0 10px var(--pink); }
+  .dot.thinking { background: var(--accent); box-shadow: 0 0 10px var(--accent); }
+  .dot.listening { background: #34d399; box-shadow: 0 0 10px #34d399; }
+
+  .hud-bottom {
+    position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: center;
+    padding: 7px 10px; border-radius: 14px;
+    background: var(--panel); border: 1px solid var(--line);
+    backdrop-filter: blur(12px);
+    z-index: 6; max-width: 94vw;
+  }
+  .btn {
+    appearance: none; cursor: pointer;
+    border: 1px solid var(--line); background: rgba(255,255,255,0.05);
+    color: var(--text); font-family: inherit; font-size: 11.5px; font-weight: 600;
+    padding: 5px 10px; border-radius: 9px; transition: .16s;
+  }
+  .btn:hover { border-color: rgba(244,114,182,0.55); background: rgba(244,114,182,0.14); }
+  .btn.active {
+    background: linear-gradient(135deg, #f472b6, #a78bfa);
+    color: #0f0a17; border-color: transparent;
+  }
+  .sep { width: 1px; height: 18px; background: var(--line); margin: 0 2px; }
+</style>
+</head>
+<body>
+<div class="stage">
+  <canvas id="ambient"></canvas>
+  <div class="hud-top">
+    <div class="pill"><span class="dot" id="dot"></span><span id="statusTxt">Atenea · Serena</span></div>
+    <div class="pill" id="fpsPill" style="color:var(--muted);font-weight:500;">Live2D · 60 FPS</div>
+  </div>
+  <canvas id="gl" width="1024" height="1024"></canvas>
+  <div class="hud-bottom" id="controls">
+    <button class="btn active" data-expr="neutral">Serena</button>
+    <button class="btn" data-expr="happy">Alegre</button>
+    <button class="btn" data-expr="thinking">Pensativa</button>
+    <button class="btn" data-expr="surprised">Sorpresa</button>
+    <button class="btn" data-expr="sad">Triste</button>
+    <button class="btn" data-expr="angry">Enojada</button>
+    <span class="sep"></span>
+    <button class="btn active" id="btnAuto">Auto Atenea: ON</button>
+    <button class="btn" id="btnDemo">Demo Voz</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const params = new URLSearchParams(location.search);
+  const transparent = params.get("transparent") === "1";
+  const immersive = params.get("immersive") === "1";
+  if (transparent) document.body.classList.add("transparent");
+  if (immersive) document.body.classList.add("immersive");
+
+  const canvas = document.getElementById("gl");
+  const ambCanvas = document.getElementById("ambient");
+  const ambCtx = ambCanvas.getContext("2d");
+
+  // Partículas ambientales sutiles para sensación inmersiva
+  const particles = Array.from({ length: 38 }, () => ({
+    x: Math.random(), y: Math.random(),
+    r: 1.2 + Math.random() * 2.6,
+    vy: 0.008 + Math.random() * 0.018,
+    vx: (Math.random() - 0.5) * 0.008,
+    a: 0.14 + Math.random() * 0.34,
+    pink: Math.random() > 0.45,
+  }));
+  function resizeAmb() {
+    ambCanvas.width = window.innerWidth;
+    ambCanvas.height = window.innerHeight;
+  }
+  resizeAmb();
+  window.addEventListener("resize", resizeAmb);
+
+  function drawAmbient(dt, speaking, emo) {
+    if (transparent || !ambCtx) return;
+    const W = ambCanvas.width, H = ambCanvas.height;
+    ambCtx.clearRect(0, 0, W, H);
+    // Halo suave detrás de Kira que pulsa al hablar
+    const glowR = Math.min(W, H) * (speaking ? 0.50 : 0.42);
+    const g = ambCtx.createRadialGradient(W * 0.5, H * 0.52, 20, W * 0.5, H * 0.52, glowR);
+    const col = emo === "happy" ? "rgba(244,114,182," : emo === "angry" ? "rgba(248,113,113," : emo === "thinking" ? "rgba(167,139,250," : "rgba(139,92,246,";
+    g.addColorStop(0, col + (speaking ? "0.24)" : "0.14)"));
+    g.addColorStop(1, col + "0)");
+    ambCtx.fillStyle = g;
+    ambCtx.fillRect(0, 0, W, H);
+
+    for (const p of particles) {
+      p.y -= p.vy * dt * (speaking ? 1.8 : 1.0);
+      p.x += p.vx * dt;
+      if (p.y < -0.05) { p.y = 1.05; p.x = Math.random(); }
+      if (p.x < -0.05) p.x = 1.05;
+      if (p.x > 1.05) p.x = -0.05;
+      ambCtx.beginPath();
+      ambCtx.arc(p.x * W, p.y * H, p.r, 0, Math.PI * 2);
+      ambCtx.fillStyle = (p.pink ? "rgba(244,114,182," : "rgba(167,139,250,") + p.a + ")";
+      ambCtx.fill();
+    }
+  }
+
+  // Intentar WebGL2 -> WebGL1 -> Canvas 2D fallback (nunca pantalla en blanco)
+  let gl = null;
+  try {
+    gl = canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: false, antialias: true })
+      || canvas.getContext("webgl", { alpha: true, premultipliedAlpha: false, antialias: true });
+  } catch (_) { gl = null; }
+  const ctx2d = gl ? null : canvas.getContext("2d");
+
+  const dotEl = document.getElementById("dot");
+  const statusEl = document.getElementById("statusTxt");
+  const fpsEl = document.getElementById("fpsPill");
+  const btnAuto = document.getElementById("btnAuto");
+  const btnDemo = document.getElementById("btnDemo");
+
+  const EMO_MAP = {
+    serena: "neutral", neutral: "neutral",
+    alegre: "happy", feliz: "happy", orgullosa: "happy", tierna: "happy",
+    sorpresa: "surprised", sorprendida: "surprised",
+    triste: "sad",
+    enojada: "angry", enfadada: "angry", nerviosa: "angry",
+    pensativa: "thinking", curiosa: "thinking",
+  };
+  const EXPR_LABELS = {
+    neutral: "Serena", happy: "Alegre", thinking: "Pensativa",
+    surprised: "Sorpresa", sad: "Triste", angry: "Enojada",
+  };
+
+  // --- Inicialización WebGL si está disponible ---
+  let prog = null, U = {}, indicesCount = 0;
+  const textures = {};
+  const images = {};
+
+  if (gl) {
+    const VS = `
+      attribute vec2 aPos;
+      attribute vec2 aUv;
+      varying vec2 vUv;
+      uniform float uBreath, uHeadX, uHeadY, uHeadZ, uHairX, uHairY, uMouth, uPop;
+      void main() {
+        vec2 uv = aUv;
+        vec2 p = aPos;
+        float chestMask = smoothstep(0.60, 0.92, uv.y);
+        float headMask  = 1.0 - smoothstep(0.62, 0.80, uv.y);
+        p.y += uBreath * (0.012 * chestMask + 0.006 * headMask);
+        p.x *= 1.0 + uBreath * 0.006 * chestMask;
+
+        vec2 pivot = vec2(0.0, -0.44);
+        vec2 rel = p - pivot;
+        float ang = uHeadZ * headMask;
+        float ca = cos(ang), sa = sin(ang);
+        p = pivot + vec2(rel.x * ca - rel.y * sa, rel.x * sa + rel.y * ca);
+
+        float faceCenter = exp(-pow((uv.x - 0.5) / 0.24, 2.0) - pow((uv.y - 0.50) / 0.22, 2.0));
+        p.x += uHeadX * (0.030 * headMask + 0.022 * faceCenter);
+        p.y += uHeadY * (0.026 * headMask + 0.018 * faceCenter);
+        p.x *= 1.0 + uHeadX * (uv.x - 0.5) * 0.058 * headMask;
+
+        float sideHair = smoothstep(0.14, 0.42, abs(uv.x - 0.5)) * (1.0 - smoothstep(0.86, 0.98, uv.y));
+        float lowerHair = smoothstep(0.35, 0.85, uv.y) * sideHair;
+        float topBang = exp(-pow((uv.x - 0.5) / 0.16, 2.0)) * smoothstep(0.18, 0.42, uv.y) * (1.0 - smoothstep(0.45, 0.56, uv.y));
+        p.x += uHairX * (0.028 * lowerHair + 0.015 * sideHair + 0.009 * topBang);
+        p.y += uHairY * (0.018 * lowerHair + 0.008 * sideHair);
+
+        float jawMask = exp(-pow((uv.x - 0.5) / 0.11, 2.0)) * smoothstep(0.57, 0.65, uv.y) * (1.0 - smoothstep(0.68, 0.75, uv.y));
+        p.y -= uMouth * 0.013 * jawMask;
+        p.y += uPop * 0.024 * headMask;
+
+        vUv = uv;
+        gl_Position = vec4(p, 0.0, 1.0);
+      }
+    `;
+    const FS = `
+      precision mediump float;
+      varying vec2 vUv;
+      uniform sampler2D uTexCurr, uTexPrev, uTexOpen, uTexBlink;
+      uniform float uBlend, uMouth, uBlink, uEyeX, uEyeY;
+      void main() {
+        vec2 uv = vUv;
+        vec2 eyeL = vec2(0.382, 0.488);
+        vec2 eyeR = vec2(0.618, 0.488);
+
+        vec2 sampleUv = uv;
+        float irisL = 1.0 - smoothstep(0.40, 0.72, length((uv - eyeL) / vec2(0.042, 0.032)));
+        float irisR = 1.0 - smoothstep(0.40, 0.72, length((uv - eyeR) / vec2(0.042, 0.032)));
+        sampleUv -= vec2(uEyeX * 0.008, uEyeY * 0.006) * max(irisL, irisR);
+
+        vec4 baseCol = mix(texture2D(uTexPrev, sampleUv), texture2D(uTexCurr, sampleUv), uBlend);
+        if (uBlink > 0.015) {
+          vec4 cBlink = texture2D(uTexBlink, uv);
+          float bw = clamp(uBlink, 0.0, 1.0) * cBlink.a;
+          baseCol.rgb = mix(baseCol.rgb, cBlink.rgb, bw);
+        }
+
+        if (uMouth > 0.015) {
+          vec2 mCenter = vec2(0.500, 0.618);
+          float mMask = 1.0 - smoothstep(0.35, 1.0, length((uv - mCenter) / vec2(0.078, 0.056)));
+          if (mMask > 0.005) {
+            vec2 mUv = vec2(uv.x, mCenter.y + (uv.y - mCenter.y) * mix(1.55, 0.96, uMouth));
+            vec4 cOpen = texture2D(uTexOpen, mUv);
+            float w = clamp(uMouth * 1.18, 0.0, 1.0) * mMask;
+            baseCol.rgb = mix(baseCol.rgb, cOpen.rgb, w);
+            baseCol.a = max(baseCol.a, cOpen.a * w);
+          }
+        }
+        if (baseCol.a < 0.01) discard;
+        gl_FragColor = baseCol;
+      }
+    `;
+    const compile = (type, src) => {
+      const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s;
+    };
+    prog = gl.createProgram();
+    gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS));
+    gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS));
+    gl.linkProgram(prog);
+    gl.useProgram(prog);
+
+    const GRID = 36, verts = [], uvs = [], idx = [];
+    for (let j = 0; j <= GRID; j++) {
+      const v = j / GRID, py = 1.0 - v * 2.0;
+      for (let i = 0; i <= GRID; i++) {
+        const u = i / GRID;
+        verts.push(u * 2.0 - 1.0, py); uvs.push(u, v);
+      }
+    }
+    for (let j = 0; j < GRID; j++) {
+      for (let i = 0; i < GRID; i++) {
+        const a = j * (GRID + 1) + i, b = a + 1, c = a + GRID + 1, d = c + 1;
+        idx.push(a, b, c, b, d, c);
+      }
+    }
+    indicesCount = idx.length;
+
+    const pb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, pb);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(verts), gl.STATIC_DRAW);
+    const aPos = gl.getAttribLocation(prog, "aPos"); gl.enableVertexAttribArray(aPos); gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+
+    const ub = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, ub);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(uvs), gl.STATIC_DRAW);
+    const aUv = gl.getAttribLocation(prog, "aUv"); gl.enableVertexAttribArray(aUv); gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, 0, 0);
+
+    const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
+
+    ["uTexCurr","uTexPrev","uTexOpen","uTexBlink","uBlend","uBreath","uHeadX","uHeadY","uHeadZ","uHairX","uHairY","uMouth","uBlink","uEyeX","uEyeY","uPop"]
+      .forEach(n => U[n] = gl.getUniformLocation(prog, n));
+  }
+
+  function loadAsset(name, url) {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => {
+        images[name] = img;
+        if (gl) {
+          const tex = gl.createTexture();
+          gl.bindTexture(gl.TEXTURE_2D, tex);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+          textures[name] = tex;
+        }
+        resolve();
+      };
+      img.onerror = () => resolve();
+      img.src = url;
+    });
+  }
+
+  const st = {
+    expr: "neutral", prevExpr: "neutral", blend: 1.0,
+    autoAtenea: true, demo: false, speaking: false, thinking: false, listening: false,
+    mouthTarget: 0.0, mouth: 0.0,
+    headX: 0, headY: 0, headZ: 0, vHeadX: 0, vHeadY: 0, vHeadZ: 0,
+    hairX: 0, hairY: 0, vHairX: 0, vHairY: 0,
+    eyeX: 0, eyeY: 0, eyeTargetX: 0, eyeTargetY: 0, nextGaze: 1.8,
+    blink: 0, blinkPhase: 0, blinking: false, nextBlink: 2.5, pop: 0,
+  };
+
+  function setExpr(name) {
+    if (!images[name] || name === st.expr) return;
+    st.prevExpr = st.expr; st.expr = name; st.blend = 0.0;
+    if (name === "surprised" || name === "happy") st.pop = 1.0;
+    document.querySelectorAll(".btn[data-expr]").forEach(b => b.classList.toggle("active", b.dataset.expr === name));
+  }
+
+  document.querySelectorAll(".btn[data-expr]").forEach(b => {
+    b.onclick = () => {
+      st.autoAtenea = false; btnAuto.textContent = "Auto Atenea: OFF"; btnAuto.classList.remove("active");
+      setExpr(b.dataset.expr);
+      statusEl.textContent = "Manual · " + (EXPR_LABELS[b.dataset.expr] || b.dataset.expr);
+    };
+  });
+  btnAuto.onclick = () => {
+    st.autoAtenea = !st.autoAtenea;
+    btnAuto.textContent = "Auto Atenea: " + (st.autoAtenea ? "ON" : "OFF");
+    btnAuto.classList.toggle("active", st.autoAtenea);
+  };
+  btnDemo.onclick = () => {
+    st.demo = !st.demo; btnDemo.classList.toggle("active", st.demo);
+    if (!st.demo) { st.mouthTarget = 0; st.speaking = false; }
+  };
+
+  async function pollAtenea() {
+    if (!st.autoAtenea) return;
+    try {
+      const r = await fetch("/overlay/avatar/estado", { cache: "no-store" });
+      if (!r.ok) return;
+      const d = await r.json();
+      st.speaking = !!d.hablando;
+      st.thinking = !!d.pensando;
+      st.listening = !!d.escuchando;
+      if (!st.demo) st.mouthTarget = Math.max(0, Math.min(1, Number(d.boca || 0)));
+      let targetExpr = EMO_MAP[String(d.emocion || "serena").toLowerCase()] || "neutral";
+      if (st.thinking) targetExpr = "thinking";
+      setExpr(targetExpr);
+      dotEl.className = "dot" + (st.speaking ? " speaking" : st.thinking ? " thinking" : st.listening ? " listening" : "");
+      statusEl.textContent = "Atenea · " + (st.speaking ? "Hablando" : st.thinking ? "Pensando" : st.listening ? "Escuchando" : (EXPR_LABELS[targetExpr] || "Serena"));
+    } catch (_) {}
+  }
+  setInterval(pollAtenea, 50);
+
+  let lastTs = performance.now(), t0 = lastTs, fpsCount = 0, fpsLast = lastTs;
+
+  function tick(now) {
+    const dt = Math.min(0.05, (now - lastTs) / 1000); lastTs = now;
+    const t = (now - t0) / 1000;
+
+    fpsCount++;
+    if (now - fpsLast >= 1000) {
+      if (fpsEl) fpsEl.textContent = (gl ? "Live2D WebGL2" : "Live2D 2D") + " · " + fpsCount + " FPS";
+      fpsCount = 0; fpsLast = now;
+    }
+
+    if (st.demo) {
+      const burst = Math.sin(t * 1.15) > -0.35 ? 1 : 0;
+      st.mouthTarget = burst * Math.abs(Math.sin(t * 10.5)) * (0.55 + 0.45 * Math.abs(Math.sin(t * 3.7)));
+      st.speaking = burst > 0;
+    }
+
+    const mouthSpeed = st.mouthTarget > st.mouth ? 26.0 : 16.0;
+    st.mouth += (st.mouthTarget - st.mouth) * Math.min(1, dt * mouthSpeed);
+    if (st.mouth < 0.005) st.mouth = 0;
+    st.blend = Math.min(1.0, st.blend + dt * 5.5);
+    st.pop *= Math.exp(-dt * 7.5);
+
+    const breath = Math.sin(t * (st.expr === "sad" ? 1.25 : st.expr === "angry" ? 2.4 : 1.75));
+    let tHeadX = Math.sin(t * 0.55) * 0.28 + Math.sin(t * 1.13) * 0.10;
+    let tHeadY = Math.sin(t * 0.82) * 0.16;
+    let tHeadZ = Math.sin(t * 0.47) * 0.045;
+    if (st.expr === "happy") { tHeadZ += Math.sin(t * 1.9) * 0.045; tHeadY += 0.14 + Math.abs(Math.sin(t * 2.2)) * 0.12; }
+    else if (st.expr === "thinking") { tHeadZ += 0.095; tHeadX += 0.25; tHeadY += 0.12; }
+    else if (st.expr === "sad") { tHeadY -= 0.34; tHeadZ -= 0.055; }
+    else if (st.expr === "angry") { tHeadZ -= 0.04; tHeadX += Math.sin(t * 14.0) * 0.05; }
+    else if (st.expr === "surprised") { tHeadY += 0.24; }
+    if (st.listening) { tHeadZ += 0.06; tHeadY += 0.08; }
+    if (st.speaking || st.mouth > 0.06) {
+      tHeadY += st.mouth * 0.22 * Math.sin(t * 5.2);
+      tHeadZ += st.mouth * 0.045 * Math.cos(t * 3.1);
+      tHeadX += st.mouth * 0.18 * Math.sin(t * 2.4);
+    }
+
+    const kH = 24.0, dH = 7.2;
+    st.vHeadX += ((tHeadX - st.headX) * kH - st.vHeadX * dH) * dt;
+    st.vHeadY += ((tHeadY - st.headY) * kH - st.vHeadY * dH) * dt;
+    st.vHeadZ += ((tHeadZ - st.headZ) * kH - st.vHeadZ * dH) * dt;
+    st.headX += st.vHeadX * dt; st.headY += st.vHeadY * dt; st.headZ += st.vHeadZ * dt;
+
+    const kP = 18.0, dP = 4.6;
+    st.vHairX += ((-st.vHeadX * 0.42 - st.headZ * 2.2 + Math.sin(t * 1.1) * 0.12 - st.hairX) * kP - st.vHairX * dP) * dt;
+    st.vHairY += ((-st.vHeadY * 0.35 - breath * 0.18 - st.hairY) * kP - st.vHairY * dP) * dt;
+    st.hairX += st.vHairX * dt; st.hairY += st.vHairY * dt;
+
+    st.nextGaze -= dt;
+    if (st.nextGaze <= 0) {
+      st.nextGaze = 1.6 + Math.random() * 2.8;
+      st.eyeTargetX = (Math.random() - 0.5) * (st.speaking || st.listening ? 0.35 : 1.1);
+      st.eyeTargetY = (Math.random() - 0.5) * (st.speaking || st.listening ? 0.25 : 0.7);
+    }
+    st.eyeX += (st.eyeTargetX - st.eyeX) * Math.min(1, dt * 6.0);
+    st.eyeY += (st.eyeTargetY - st.eyeY) * Math.min(1, dt * 6.0);
+
+    st.nextBlink -= dt;
+    if (!st.blinking && st.nextBlink <= 0 && st.expr !== "surprised") { st.blinking = true; st.blinkPhase = 0; }
+    if (st.blinking) {
+      st.blinkPhase += dt * 7.8;
+      if (st.blinkPhase >= Math.PI) {
+        st.blinking = false; st.blink = 0;
+        st.nextBlink = Math.random() < 0.18 ? 0.22 : (2.6 + Math.random() * 3.2);
+      } else st.blink = Math.sin(st.blinkPhase);
+    }
+
+    drawAmbient(dt, st.speaking || st.mouth > 0.08, st.expr);
+
+    if (gl && textures[st.expr]) {
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      const texC = textures[st.expr] || textures.neutral;
+      const texP = textures[st.prevExpr] || texC;
+      const texO = textures.open || texC;
+      const texB = textures.blink_eyes || texC;
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texC); gl.uniform1i(U.uTexCurr, 0);
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, texP); gl.uniform1i(U.uTexPrev, 1);
+      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, texO); gl.uniform1i(U.uTexOpen, 2);
+      gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, texB); gl.uniform1i(U.uTexBlink, 3);
+      gl.uniform1f(U.uBlend, st.blend); gl.uniform1f(U.uBreath, breath);
+      gl.uniform1f(U.uHeadX, st.headX); gl.uniform1f(U.uHeadY, st.headY); gl.uniform1f(U.uHeadZ, st.headZ);
+      gl.uniform1f(U.uHairX, st.hairX); gl.uniform1f(U.uHairY, st.hairY);
+      gl.uniform1f(U.uMouth, st.mouth); gl.uniform1f(U.uBlink, st.blink);
+      gl.uniform1f(U.uEyeX, st.eyeX); gl.uniform1f(U.uEyeY, st.eyeY); gl.uniform1f(U.uPop, st.pop);
+      gl.drawElements(gl.TRIANGLES, indicesCount, gl.UNSIGNED_SHORT, 0);
+    } else if (ctx2d && images[st.expr]) {
+      // Fallback 2D ultra-fluido si el driver WebGL no estuviera disponible
+      const W = canvas.width, H = canvas.height;
+      ctx2d.clearRect(0, 0, W, H);
+      ctx2d.save();
+      ctx2d.translate(W * 0.5 + st.headX * 16, H * 0.72 - breath * 6 - st.pop * 12);
+      ctx2d.rotate(st.headZ * 0.85);
+      ctx2d.scale(1 + breath * 0.008, 1 + breath * 0.012);
+      ctx2d.translate(-W * 0.5, -H * 0.72);
+      if (st.blend < 1 && images[st.prevExpr]) {
+        ctx2d.globalAlpha = 1; ctx2d.drawImage(images[st.prevExpr], 0, 0, W, H);
+        ctx2d.globalAlpha = st.blend;
+      }
+      ctx2d.drawImage(images[st.expr], 0, 0, W, H);
+      if (st.mouth > 0.02 && images.open) {
+        ctx2d.save();
+        ctx2d.beginPath(); ctx2d.ellipse(W * 0.5, H * 0.618, W * 0.075, H * 0.052, 0, 0, Math.PI * 2); ctx2d.clip();
+        ctx2d.globalAlpha = Math.min(1, st.mouth * 1.3);
+        ctx2d.drawImage(images.open, 0, 0, W, H);
+        ctx2d.restore();
+      }
+      ctx2d.restore();
+    }
+
+    requestAnimationFrame(tick);
+  }
+
+  const base = "/overlay/avatar/assets/";
+  Promise.all([
+    loadAsset("neutral", base + "neutral.webp"),
+    loadAsset("open", base + "open.webp"),
+    loadAsset("happy", base + "happy.webp"),
+    loadAsset("thinking", base + "thinking.webp"),
+    loadAsset("surprised", base + "surprised.webp"),
+    loadAsset("sad", base + "sad.webp"),
+    loadAsset("angry", base + "angry.webp"),
+    loadAsset("blink_eyes", base + "blink_eyes.webp"),
+  ]).then(() => {
+    pollAtenea();
+    requestAnimationFrame(tick);
+  });
+})();
+</script>
+</body>
+</html>
