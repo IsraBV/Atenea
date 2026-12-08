@@ -2,7 +2,7 @@
   "algoritmo": "sha256",
   "archivos": {
     "api/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "api/local_server.py": "6e55b3cc8403593f197880a7e529f70c85c103ebedcc2a56e06f09ecf0ff574f",
+    "api/local_server.py": "fb3ca75347f14c1d2be6306f4bf94d1774aecba6ad1116215ee3b4e210a8d661",
     "app/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "app/desktop_app.py": "d46ce7c62b2f3b1959c4a817683716362c54f37c6d350955c84afeea4e7f9145",
     "app/interfaz/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -47,7 +47,7 @@
     "brain/programacion/gamedev_skills.py": "cff4c81b9ca7803ed5ce3b388ff0a18d227d62e0e603b3e8f6f95159dd32a702",
     "brain/programacion/gsap_skills.py": "881da8db8e15407b4d834ac33aaef475312a3dd0b4b1cd6bb52a5a7f0e3d824d",
     "brain/programacion/reality_checker.py": "4ff38c33877471fdfebe0432a8137f6b94ca3ea3d30c294f2d15c3262e4be2fb",
-    "brain/qwen.py": "5e6cdcd91bc76916abb94aa560ffda2f93c91113e8e9faae27e07625d6f8be1a",
+    "brain/qwen.py": "7d4ee5b8abbbce9fefbd8a931358fe62ba61de542b7523a1c657b89816c85403",
     "brain/rules.py": "a826cfe9e1c5fd025b8e60db4320b8457e6ac1e35c9ea9583aa9cd5d3ee30be8",
     "core/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "core/ack.py": "0895c6245e3268d8cb6255ee293d7ef58fa6600a82d3b7c823b5ae1492cc55b5",
@@ -79,7 +79,7 @@
     "core/permissions.py": "17146a55061fef9bedee746f4c9d961fc9e9282b7a3545cebd2dacef506fdc6c",
     "core/progreso.py": "0119e749f8c38f3321dd7019e39227ce5726236d27ac6a69961a7d5e4514eceb",
     "core/project_workspace.py": "55f179f8ff04688ea0a6a3ee8add04442b6251c12ce90553ba17b861d255d773",
-    "core/prompt_rapido.py": "f4da733571b93b998d36e7992a753774974a8bb9928986e20f47fe18bb92c4ac",
+    "core/prompt_rapido.py": "e76b3727ee3a09f3c77663bc8152e4ca38f8b226f98510f5da7f3056556acfaa",
     "core/scheduler.py": "fdf377a42f783c5b1777de8313562b9134a71751834d4ca7f5e1e8f0e9081864",
     "core/schemas.py": "a26cd6b273b52645a7a6a9056a361659ee9e11f02a52040e68cbe4c8c707e139",
     "core/skill_router.py": "e7e9429f62deddc8d42e7847e4734987147b7deba43a1ba144b6696e55c508cd",
@@ -255,6 +255,6 @@
     "tools/piloto_massive.py": "9442ccbec296740f8d689588241b61fa5bf38740829a755fa63fd502b70d8025",
     "tools/redactar_con_llm.py": "dcd40fefb0e262abd922c0ba96e88e3536e5f1b46e9fc24145d8c23924e39902"
   },
-  "generado": "2026-12-08T17:11:33.202019+00:00",
+  "generado": "2026-12-08T17:20:44.682182+00:00",
   "version": 1
 }

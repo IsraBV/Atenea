@@ -5422,7 +5422,8 @@ def crear_app(
                         f"[{plat_s.upper()}] {usuario_s} dijo {contenido}\n"
                         f"Empieza tu respuesta exactamente leyendo el comentario así: \"{lectura_base}.\" "
                         "Después, solo si se presta o quieres contestarle, agrega 1 frase corta, "
-                        "natural y divertida para responderle. Si no hace falta contestar, di únicamente "
+                        "natural y divertida (puedes hacer bromas, echar carrilla ligera o responder "
+                        "con picardía). Si no hace falta contestar, di únicamente "
                         f"\"{lectura_base}.\""
                     )
                     res_s = _chat_interno(
