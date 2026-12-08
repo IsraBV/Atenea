@@ -1924,9 +1924,9 @@ def crear_app(
         return limpia, perfil
 
     _RE_ENTRAR_VOICE = re.compile(
-        r"\b(?:metete|métete|entra|unete|únete|unirte|enchufate|enchúfate|ve)\s+"
-        r"(?:al|a\s+el|en\s+el|para\s+el)\s+"
-        r"(?:voice\s*chat|chat\s+de\s+voz|canal\s+de\s+voz|canal\s+de\s+audio|voz)\b",
+        r"\b(?:metete|métete|entra|unete|únete|unirte|enchufate|enchúfate|conectate|conéctate|ve|ven)\s+"
+        r"(?:al|a\s+el|a\s+la|en\s+el|en\s+la|para\s+el|a)\s+"
+        r"(?:voice\s*chat|voice|chat\s+de\s+voz|canal\s+de\s+voz|canal\s+de\s+audio|canal|llamada|discord|voz)\b",
         re.IGNORECASE,
     )
 

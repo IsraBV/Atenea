@@ -267,6 +267,10 @@ class ConfigLLM:
     reasoning_budget: int = -1
     max_tokens_voz: int = 512
 
+    @property
+    def timeout_segundos(self) -> float:
+        return float(self.timeout)
+
     def __post_init__(self) -> None:
         object.__setattr__(self, "url", validar_url(self.url))
         if type(self.habilitado) is not bool:
@@ -772,7 +776,7 @@ class ClienteLLMLocal:
             conexion = HTTPConnection(
                 partes.hostname or "127.0.0.1",
                 partes.port or 1234,
-                timeout=max(float(self.config.timeout_segundos), 120.0),
+                timeout=max(float(self.config.timeout), 120.0),
             )
             try:
                 conexion.request("POST", ruta, body=datos_bytes, headers=cabeceras)

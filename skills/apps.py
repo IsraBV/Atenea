@@ -41,6 +41,34 @@ SITIOS_WEB_COMUNES: dict[str, str] = {
     "instagram.com": "https://www.instagram.com",
     "tiktok": "https://www.tiktok.com",
     "tiktok.com": "https://www.tiktok.com",
+    "classroom": "https://classroom.google.com",
+    "google classroom": "https://classroom.google.com",
+    "gmail": "https://mail.google.com",
+    "g-mail": "https://mail.google.com",
+    "email": "https://mail.google.com",
+    "e-mail": "https://mail.google.com",
+    "mail": "https://mail.google.com",
+    "correo": "https://mail.google.com",
+    "correos": "https://mail.google.com",
+    "mi correo": "https://mail.google.com",
+    "mis correos": "https://mail.google.com",
+    "el correo": "https://mail.google.com",
+    "los correos": "https://mail.google.com",
+    "correo electronico": "https://mail.google.com",
+    "correo electrónico": "https://mail.google.com",
+    "drive": "https://drive.google.com",
+    "google drive": "https://drive.google.com",
+    "docs": "https://docs.google.com",
+    "google docs": "https://docs.google.com",
+    "sheets": "https://sheets.google.com",
+    "slides": "https://slides.google.com",
+    "meet": "https://meet.google.com",
+    "calendar": "https://calendar.google.com",
+    "notion": "https://www.notion.so",
+    "claude": "https://claude.ai",
+    "figma": "https://www.figma.com",
+    "canva": "https://www.canva.com",
+    "espn": "https://www.espn.com.mx",
 }
 
 
@@ -76,6 +104,24 @@ def limpiar_nombre_app_o_web(nombre: str) -> str:
         "firefox": "Firefox",
         "obs": "OBS Studio",
         "nohboard": "NohBoard",
+        "classroom": "Google Classroom",
+        "google classroom": "Google Classroom",
+        "gmail": "Gmail",
+        "g-mail": "Gmail",
+        "email": "Gmail",
+        "e-mail": "Gmail",
+        "mail": "Gmail",
+        "correo": "Gmail",
+        "correos": "Gmail",
+        "mi correo": "Gmail",
+        "mis correos": "Gmail",
+        "drive": "Google Drive",
+        "google drive": "Google Drive",
+        "notion": "Notion",
+        "claude": "Claude",
+        "figma": "Figma",
+        "canva": "Canva",
+        "espn": "ESPN",
     }
     if n.lower() in mapeo:
         return mapeo[n.lower()]
@@ -203,11 +249,14 @@ def resolver_url(objetivo: str) -> str:
         return obj
     if obj.startswith("www."):
         return f"https://{obj}"
-    # Quitar posesivos y artículos comunes en peticiones por voz (ej: "mi youtube", "el twitch")
-    limpio = re.sub(r"^(?:(?:mi|el|la|los|las|tu|su)\s+)", "", obj, flags=re.IGNORECASE).strip()
-    clave = limpio.lower().replace(" ", "_")
+    # Quitar posesivos y artículos comunes en peticiones por voz (ej: "mi youtube", "mis correos", "el twitch")
+    limpio = re.sub(r"^(?:(?:mis?|el|la|los|las|tus?|sus?)\s+)", "", obj, flags=re.IGNORECASE).strip()
+    clave_esp = limpio.lower()
+    clave = clave_esp.replace(" ", "_")
     if clave in SITIOS_WEB_COMUNES:
         return SITIOS_WEB_COMUNES[clave]
+    if clave_esp in SITIOS_WEB_COMUNES:
+        return SITIOS_WEB_COMUNES[clave_esp]
     # Si parece un dominio web con extensión conocida (.com, .tv, .io, .org, .net, etc.)
     partes = limpio.split("/")
     host = partes[0].lower()
@@ -283,10 +332,10 @@ def abrir_aplicacion(parametros: Any, permisos: Any) -> str:
                 return f"Puse la playlist {match['nombre']}."
 
         if any(palabra in argumento.lower() for palabra in ("playlist", "lista", "biblioteca")):
-            _abrir_uri_local(f"spotify:search:playlist:{quote(arg_final, safe="")}")
+            _abrir_uri_local(f"spotify:search:playlist:{quote(arg_final, safe=' ')}")
             return f"Abriendo tu playlist '{arg_final}' en Spotify"
         else:
-            _abrir_uri_local(f"spotify:search:{quote(arg_final, safe="")}")
+            _abrir_uri_local(f"spotify:search:{quote(arg_final, safe=' ')}")
             return f"Abriendo {arg_final} en Spotify"
 
     # Si la app es un navegador web o se pide investigar/buscar en la web
@@ -301,10 +350,26 @@ def abrir_aplicacion(parametros: Any, permisos: Any) -> str:
     except Exception:
         app_instalada = None
 
-    if (es_navegador or url_sitio) and not app_instalada:
+    if es_navegador or (url_sitio and not app_instalada):
         url_dest = resolver_url(argumento) or argumento or url_sitio
         if url_dest and not url_dest.startswith("http://") and not url_dest.startswith("https://"):
             url_dest = f"https://www.google.com/search?q={quote(argumento)}"
+
+        # Si hay URL destino y el usuario pidió el navegador por defecto (o un sitio directo),
+        # usar os.startfile(url_dest) para abrir en una pestaña nueva del navegador ya abierto
+        # en lugar de lanzar una ventana duplicada.
+        if url_dest and (not es_navegador or app_id in ("navegador", "browser", "internet", "edge")):
+            try:
+                if hasattr(os, "startfile"):
+                    os.startfile(url_dest)  # nosec B606
+                else:
+                    import webbrowser
+                    webbrowser.open(url_dest)
+                if "search?q=" in url_dest:
+                    return f"Investigando '{argumento}' en el navegador"
+                return limpiar_nombre_app_o_web(argumento or app_id)
+            except Exception:
+                pass
 
         # Intentar ejecutar con el ejecutable del navegador si está configurado en permisos
         ejecutable = None

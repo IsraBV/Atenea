@@ -445,6 +445,8 @@ def buscar_mejor_playlist(buscado: str, biblioteca: list[dict[str, str]]) -> lis
     b = _normalizar(buscado)
     if not b:
         return []
+    b = re.sub(r"\s+guion\s+bajo\s+", "_", b)
+    b = re.sub(r"\s*_\s*", "_", b)
     b_sin_prefijo = b[2:].strip() if b.startswith(("i-", "i ")) else b
     scored = []
     for p in biblioteca:
@@ -627,23 +629,30 @@ def reproducir_playlist(nombre: str, client_id: str, solo_abrir: bool = False) -
                 },
             )
         except ErrorSpotify as exc:
-            # 404/no active device: reintentar abriendo app local y transfiriendo playback
+            # 404/no active device: reintentar abriendo app local y esperando a que aparezca el dispositivo Connect
             if "404" in str(exc) or "no active device" in str(exc).lower() or "not found" in str(exc).lower():
                 _abrir_uri_local(uri, reproducir_auto=False)
-                time.sleep(2.5)
+                device_id2 = device_id
+                for _ in range(3):
+                    time.sleep(1.5)
+                    try:
+                        devs2 = _http_json(f"{_API}/me/player/devices", cabeceras={"Authorization": f"Bearer {_token(client_id)}"})
+                        devices2 = devs2.get("devices", []) if isinstance(devs2, dict) else []
+                        elegido2 = next((d for d in devices2 if isinstance(d, dict) and d.get("is_active")), None) or next((d for d in devices2 if isinstance(d, dict) and d.get("id")), None)
+                        if isinstance(elegido2, dict) and elegido2.get("id"):
+                            device_id2 = str(elegido2.get("id"))
+                            break
+                    except Exception:
+                        pass
                 try:
-                    devs2 = _http_json(f"{_API}/me/player/devices", cabeceras={"Authorization": f"Bearer {_token(client_id)}"})
-                    devices2 = devs2.get("devices", []) if isinstance(devs2, dict) else []
-                    elegido2 = next((d for d in devices2 if isinstance(d, dict) and d.get("is_active")), None) or next((d for d in devices2 if isinstance(d, dict) and d.get("id")), None)
-                    device_id2 = str(elegido2.get("id") or "") if isinstance(elegido2, dict) else device_id
                     if device_id2:
                         _http_json(
                             f"{_API}/me/player",
                             metodo="PUT",
-                            datos=json.dumps({"device_ids": [device_id2], "play": True}).encode(),
+                            datos=json.dumps({"device_ids": [device_id2], "play": False}).encode(),
                             cabeceras={"Authorization": f"Bearer {_token(client_id)}", "Content-Type": "application/json"},
                         )
-                        time.sleep(0.5)
+                        time.sleep(0.4)
                     ruta2 = f"{_API}/me/player/play" + (f"?device_id={quote(device_id2)}" if device_id2 else "")
                     _http_json(
                         ruta2,
@@ -755,6 +764,34 @@ def reproducir_cancion(cancion: str, artista: str, client_id: str) -> str:
             return f"Reproduciendo {track['nombre']} de {track['artista']}. Abre Spotify si no inicia la reproducción."
         raise
 
+def _elegir_device_id(client_id: str) -> str:
+    """Obtiene el device_id activo (o el primero disponible) en Spotify Connect."""
+    try:
+        devs = _http_json(
+            f"{_API}/me/player/devices",
+            cabeceras={"Authorization": f"Bearer {_token(client_id)}"},
+        )
+        devices = devs.get("devices", []) if isinstance(devs, dict) else []
+        if not isinstance(devices, list):
+            return ""
+        activo = next((d for d in devices if isinstance(d, dict) and d.get("is_active")), None)
+        elegido = activo or next((d for d in devices if isinstance(d, dict) and d.get("id")), None)
+        return str(elegido.get("id") or "") if isinstance(elegido, dict) else ""
+    except Exception:
+        return ""
+
+
+def _uri_busqueda_spotify(termino: str) -> str:
+    """Construye spotify:search:<termino> conservando espacios literales.
+
+    En Windows, Spotify Desktop convierte '%20' en signos '+' visibles en la barra de búsqueda;
+    conservar el espacio literal evita los '+' al buscar.
+    """
+    limpio = re.sub(r"[\r\n\t]+", " ", str(termino or "")).strip()
+    limpio = re.sub(r"\s{2,}", " ", limpio)
+    return f"spotify:search:{quote(limpio, safe=' ')}"
+
+
 def agregar_cola(cancion: str, artista: str, client_id: str) -> str:
     """Busca una canción y la añade al final de la cola de reproducción actual."""
     cancion = _limpiar_termino(cancion)
@@ -762,13 +799,53 @@ def agregar_cola(cancion: str, artista: str, client_id: str) -> str:
     consulta = f"{cancion} {artista}".strip()
     track = buscar_cancion(consulta, client_id, cancion=cancion, artista=artista)
     uri_param = quote(track["uri"])
-    _http_json(
-        f"{_API}/me/player/queue?uri={uri_param}",
-        metodo="POST",
-        datos=b"",
-        cabeceras={"Authorization": f"Bearer {_token(client_id)}"},
-        permitir_vacio=True,
-    )
+    device_id = _elegir_device_id(client_id)
+    ruta = f"{_API}/me/player/queue?uri={uri_param}" + (f"&device_id={quote(device_id)}" if device_id else "")
+    try:
+        _http_json(
+            ruta,
+            metodo="POST",
+            datos=b"",
+            cabeceras={"Authorization": f"Bearer {_token(client_id)}"},
+            permitir_vacio=True,
+        )
+    except ErrorSpotify as exc:
+        msg_err = str(exc).lower()
+        if "404" in msg_err or "no active device" in msg_err or "not found" in msg_err:
+            # Despertar dispositivo disponible y reintentar una vez
+            if not device_id:
+                _abrir_uri_local("spotify:", reproducir_auto=False)
+                for _ in range(3):
+                    time.sleep(1.2)
+                    device_id = _elegir_device_id(client_id)
+                    if device_id:
+                        break
+            if device_id:
+                try:
+                    _http_json(
+                        f"{_API}/me/player",
+                        metodo="PUT",
+                        datos=json.dumps({"device_ids": [device_id], "play": False}).encode(),
+                        cabeceras={
+                            "Authorization": f"Bearer {_token(client_id)}",
+                            "Content-Type": "application/json",
+                        },
+                    )
+                    time.sleep(0.4)
+                except Exception:
+                    pass
+                ruta2 = f"{_API}/me/player/queue?uri={uri_param}&device_id={quote(device_id)}"
+                _http_json(
+                    ruta2,
+                    metodo="POST",
+                    datos=b"",
+                    cabeceras={"Authorization": f"Bearer {_token(client_id)}"},
+                    permitir_vacio=True,
+                )
+            else:
+                raise
+        else:
+            raise
     return f"Agregué {track['nombre']} de {track['artista']} a la cola de Spotify."
 
 
@@ -835,9 +912,9 @@ def reproducir(parametros: Any, permisos: Any) -> str:
                         return f"Abrí la playlist {m['nombre']} en Spotify."
                     _abrir_uri_local(m["uri"], reproducir_auto=True, track=str(m.get("track", "")))
                     return f"Abrí la playlist {m['nombre']} en Spotify."
-                _abrir_uri_local(f"spotify:search:{quote(playlist, safe="")}")
+                _abrir_uri_local(_uri_busqueda_spotify(playlist))
                 return f"No pude reproducirla por API. Abrí la búsqueda de '{playlist}' en Spotify."
-            _abrir_uri_local(f"spotify:search:{quote(consulta, safe="")}")
+            _abrir_uri_local(_uri_busqueda_spotify(consulta))
             return f"Abrí la búsqueda de '{consulta}' en la app de Spotify."
         raise
     try:

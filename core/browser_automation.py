@@ -207,13 +207,14 @@ def _consultar_api_github(q: str, max_results: int) -> list[dict[str, Any]]:
         q_final = f"{q_final} in:name,description"
     encoded = urllib.parse.quote(q_final)
     url = f"https://api.github.com/search/repositories?q={encoded}&sort=stars&order=desc&per_page={max(1, min(max_results * 2, 20))}"
-    req = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": "Atenea-Assistant-Local",
-            "Accept": "application/vnd.github.v3+json",
-        },
-    )
+    headers = {
+        "User-Agent": "Atenea-Assistant-Local",
+        "Accept": "application/vnd.github.v3+json",
+    }
+    gh_tok = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
+    if gh_tok.strip():
+        headers["Authorization"] = f"Bearer {gh_tok.strip()}"
+    req = urllib.request.Request(url, headers=headers)
     resultados: list[dict[str, Any]] = []
     spam_prefixes = ("cirosantilli/", "gege-circle/", "996icu/")
     try:
@@ -257,6 +258,17 @@ def buscar_repositorios_github(query: str, max_results: int = 5) -> list[dict[st
         q_corta = " ".join(palabras[:2])
         resultados = _consultar_api_github(q_corta, max_results)
 
+    if not resultados and q_limpia:
+        q_url = urllib.parse.quote(q_limpia)
+        resultados.append(
+            {
+                "titulo": f"Buscar '{q_limpia}' en GitHub",
+                "url": f"https://github.com/search?q={q_url}&type=repositories&s=stars&o=desc",
+                "estrellas": 0,
+                "descripcion": f"Resultados de repositorios en GitHub para {q_limpia}.",
+                "lenguaje": "GitHub",
+            }
+        )
     return resultados
 
 

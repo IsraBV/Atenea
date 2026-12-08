@@ -100,7 +100,8 @@ _EXCLUIR_ACCION = re.compile(
     r"pantalla|monitor|imagen|imágenes|captura|foto|video|vídeo|"
     r"c[oó]digo|programa|script|guion|guión|speaking|presentaci[oó]n|"
     r"tarea|redacta|redactar|investiga|investigar|busca|buscar|ejecutar|"
-    r"skill|skills|3d|tripo|triposr|modelo|figura|malla"
+    r"skill|skills|3d|tripo|triposr|modelo|figura|malla|"
+    r"gmail|correo|correos|email|bandeja"
     r")\b",
     re.IGNORECASE,
 )
@@ -271,15 +272,17 @@ def sistema_conversacion_compacta(
         "La barra 'ATENEA' de pantalla eres tú; Israel es Israel.",
         "CAPACIDADES REALES EN LA PC: Control del sistema: 1) Esfera y emociones; 2) Antivirus; 3) Conversor VERT; "
         "4) Crear/editar Word y PDF; 5) Spotify y volumen; 6) Apps/juegos; 7) OBS; 8) Notas; 9) Visión/OCR; "
-        "10) Terminal y recursos; 11) Modelado 3D y visor interactivo; 12) Instalador de repositorios. "
+        "10) Terminal y recursos; 11) Modelado 3D y visor interactivo; 12) Instalador de repositorios; 13) Gmail y correos. "
         "AUTO-INTEGRACIÓN DE SKILLS: Al instalar repos sabes qué editar para usarlas: 1) dependencias (.venv); 2) adapter.py (puente ejecutable); 3) manifest.json (triggers y capacidades); 4) skill_router. Toda skill instalada es parte oficial de tu arsenal. PROHIBIDO decir 'no puedo' o 'no autorizada'. "
         "VISIÓN: describe la pantalla solo con '[CAPTURA FRESCA AUTORIZADA]' o imagen pegada, y solo si Israel lo pide. En saludos o preguntas generales no menciones la pantalla ni digas que no la ves. 'No puedo' sigue prohibido para skills reales.",
         "Perfiles por voz: si Israel va a jugar o pide más FPS/stream, escribe [[PERFIL:juego]] "
         "al final; si vuelve a trabajo, [[PERFIL:trabajo]]. Nunca por solo mencionar 'juego' "
         "en plática. La marca es invisible: no la leas ni la expliques.",
-        "Orbe/emoción: si quieres, marca al inicio [emocion: ...] o [orbe: <emocion>, <segundos>]. "
-        "El sistema la quita antes de mostrarla o leerla; no hables de la marca. Si cambias color "
-        "en texto visible, di cuánto dura.",
+        "Orbe/emoción: inicia tus respuestas de charla con la etiqueta invisible [emocion: ...] "
+        "(elige con naturalidad: alegre, curiosa, serena, tierna, orgullosa, sorpresa, pensativa, "
+        "enojada, triste o nerviosa) para que la voz cambie de entonación; también puedes usar "
+        "[orbe: <emocion>, <segundos>]. El sistema la quita antes de mostrarla o leerla; nunca hables "
+        "de la marca. Si cambias color en texto visible, di cuánto dura.",
     ]
     if con_imagenes:
         partes.append(

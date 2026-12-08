@@ -878,16 +878,16 @@ def _obtener_modelo_chatterbox() -> Any:
 
 
 _MAPA_CFG_EMOCION: dict[str, float] = {
-    "triste": 0.82,
+    "triste": 0.85,
     "tierna": 0.80,
     "pensativa": 0.78,
-    "serena": 0.74,
-    "orgullosa": 0.74,
-    "curiosa": 0.70,
-    "enojada": 0.70,
-    "alegre": 0.66,
-    "sorpresa": 0.64,
-    "nerviosa": 0.62,
+    "serena": 0.72,
+    "orgullosa": 0.68,
+    "curiosa": 0.64,
+    "enojada": 0.58,
+    "alegre": 0.56,
+    "sorpresa": 0.54,
+    "nerviosa": 0.52,
 }
 
 
@@ -917,7 +917,7 @@ def _parametros_velocidad_chatterbox(
     cfg_base = _MAPA_CFG_EMOCION.get((emocion or "serena").lower(), 0.74)
     paso_cfg = 0.04 if v < 0 else 0.07
     cfg_weight = round(max(0.25, min(0.95, cfg_base - (v * paso_cfg))), 2)
-    exaggeration = round(max(0.25, min(0.85, float(exag_base) + (v * 0.02))), 2)
+    exaggeration = round(max(0.25, min(0.88, float(exag_base) + (v * 0.02))), 2)
     return cfg_weight, exaggeration
 
 
@@ -976,16 +976,16 @@ def _sintetizar_chatterbox(
 
     model = _obtener_modelo_chatterbox()
     mapa_exag = {
-        "alegre": 0.66,
-        "sorpresa": 0.70,
-        "orgullosa": 0.62,
-        "enojada": 0.66,
-        "tierna": 0.52,
-        "curiosa": 0.56,
-        "nerviosa": 0.60,
-        "triste": 0.40,
+        "sorpresa": 0.80,
+        "alegre": 0.78,
+        "enojada": 0.76,
+        "orgullosa": 0.72,
+        "curiosa": 0.68,
+        "nerviosa": 0.68,
+        "tierna": 0.60,
+        "serena": 0.50,
         "pensativa": 0.44,
-        "serena": 0.46,
+        "triste": 0.38,
     }
     exag_base = mapa_exag.get(emo, float(perfil.get("energia", 0.48)))
     cfg_weight, exaggeration = _parametros_velocidad_chatterbox(velocidad, exag_base, emocion=emo)
@@ -1011,6 +1011,12 @@ def _sintetizar_chatterbox(
             sr = int(getattr(model, "sr", 24000) or 24000)
             segmentos: list[np.ndarray] = []
 
+            def _sintetizar_una_clausula(texto_cl: str, kw: dict[str, Any]) -> np.ndarray:
+                w = model.generate(texto_cl, **kw)
+                w_np = w.squeeze().cpu().numpy() if hasattr(w, "squeeze") else w
+                s = _ajustar_ritmo_audio(w_np, sr, vel_factor)
+                return _suavizar_bordes_audio(s, sr, ms=6.0)
+
             for idx_or, oracion in enumerate(oraciones):
                 idioma_or = detectar_idioma(oracion)
                 lang_id = "en" if idioma_or == "en" else "es"
@@ -1025,14 +1031,44 @@ def _sintetizar_chatterbox(
                 if "cfg_weight" in sig.parameters:
                     kwargs_gen["cfg_weight"] = cfg_weight
 
-                wav = model.generate(oracion, **kwargs_gen)
-                if hasattr(wav, "squeeze"):
-                    wav_np = wav.squeeze().cpu().numpy()
-                else:
-                    wav_np = wav
+                seg = _sintetizar_una_clausula(oracion, kwargs_gen)
 
-                seg = _ajustar_ritmo_audio(wav_np, sr, vel_factor)
-                seg = _suavizar_bordes_audio(seg, sr, ms=6.0)
+                # Guardia contra corte prematuro (early EOS) de Chatterbox:
+                # AlignmentStreamAnalyzer fuerza EOS si detecta 2x repetición de un token de audio,
+                # cortando frases a la mitad. Si la duración es anormalmente corta para los caracteres
+                # de la oración, reintentamos con sampling ajustado y/o dividimos por pausas (, ;).
+                chars_utiles = sum(1 for c in oracion if c.isalnum())
+                dur_min_esperada = max(0.9, chars_utiles * 0.042) if chars_utiles >= 18 else 0.0
+                if dur_min_esperada > 0.0 and (len(seg) / float(sr)) < dur_min_esperada:
+                    mejor_seg = seg
+                    kw_retry = dict(kwargs_gen)
+                    kw_retry["repetition_penalty"] = 1.85
+                    kw_retry["temperature"] = min(0.92, temperatura + 0.06)
+                    try:
+                        seg_r1 = _sintetizar_una_clausula(oracion, kw_retry)
+                        if len(seg_r1) > len(mejor_seg):
+                            mejor_seg = seg_r1
+                    except Exception:
+                        pass
+
+                    if (len(mejor_seg) / float(sr)) < dur_min_esperada:
+                        sub_partes = [
+                            p.strip() for p in re.split(r"(?<=[,;:])\s+", oracion) if p.strip()
+                        ]
+                        if len(sub_partes) > 1:
+                            try:
+                                trozos: list[np.ndarray] = []
+                                for idx_sp, sp in enumerate(sub_partes):
+                                    trozos.append(_sintetizar_una_clausula(sp, kw_retry))
+                                    if idx_sp < len(sub_partes) - 1:
+                                        trozos.append(np.zeros(int(sr * 0.14), dtype=np.float32))
+                                seg_split = np.concatenate(trozos, axis=0)
+                                if len(seg_split) > len(mejor_seg):
+                                    mejor_seg = seg_split
+                            except Exception:
+                                pass
+                    seg = mejor_seg
+
                 segmentos.append(seg)
 
                 if idx_or < len(oraciones) - 1:

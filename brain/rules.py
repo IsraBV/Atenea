@@ -196,6 +196,59 @@ def interpretar_control_navegador(texto: str) -> Propuesta | None:
     return None
 
 
+def interpretar_gmail(texto: str) -> Propuesta | None:
+    """Enruta consultas directas de correo (revisar/checar/leer/buscar correos en Gmail)."""
+    t = normalizar(texto)
+    if not t:
+        return None
+    if not re.search(r"\b(?:gmail|correo|correos|email|emails|bandeja(?:\s+de\s+entrada)?)\b", t):
+        return None
+    # Si pide explícitamente abrir Gmail en el navegador, dejar que abrir_aplicacion lo maneje.
+    if re.search(r"\b(?:abre|abrir|lanza|lanzar)\b", t) and re.search(r"\b(?:navegador|edge|chrome|firefox|brave)\b", t):
+        return None
+    # No interceptar envío de correos aquí (N3 va por LLM/confirmación con destinatario y cuerpo)
+    if re.search(r"\b(?:envia|enviar|manda|mandar|escribe|escribir|redacta|redactar)\b", t):
+        return None
+
+    es_pedido_lectura = bool(
+        re.search(
+            r"\b(?:revisa|revisar|revisame|checa|checar|checame|consulta|consultar|lee|leer|leeme|"
+            r"muestra|mostrar|muestrame|dime|dame|ver|mira|mirar|busca|buscar|buscame|"
+            r"tengo|hay|llego|llegaron|ultimos)\b",
+            t,
+        )
+    )
+    if not es_pedido_lectura:
+        return None
+
+    # ¿Pide correos de alguien o sobre algún tema específico?
+    m_filtro = re.search(
+        r"\b(?:correos?|emails?|mensajes?)\s+(?:de|sobre|acerca\s+de|con|relacionados?\s+con)\s+(.+?)\s*$",
+        t,
+    )
+    if m_filtro:
+        termino = re.sub(r"\b(?:en\s+)?(?:mi\s+)?(?:gmail|correo|bandeja)\b", "", m_filtro.group(1)).strip(" .,?!")
+        if termino and termino not in ("entrada", "hoy", "ayer", "nuevos", "sin leer", "no leidos"):
+            return Propuesta(
+                accion="gmail_buscar",
+                parametros={"consulta": termino, "max_resultados": 5},
+                confianza=0.95,
+            )
+
+    if re.search(r"\b(?:nuevos?|sin\s+leer|no\s+leidos?|pendientes?)\b", t):
+        return Propuesta(
+            accion="gmail_buscar",
+            parametros={"consulta": "is:unread", "max_resultados": 5},
+            confianza=0.95,
+        )
+
+    return Propuesta(
+        accion="gmail_buscar",
+        parametros={"consulta": "in:inbox", "max_resultados": 5},
+        confianza=0.95,
+    )
+
+
 def interpretar_control_discord(texto: str) -> Propuesta | None:
     """Reconoce alternancias explícitas de micrófono o audio en Discord."""
     t = normalizar(texto)
@@ -355,7 +408,7 @@ _PATRON_ORDEN_INVESTIGAR = re.compile(
     r"(?:(?:por\s+favor|porfa|porfis|plis|pls|please)\b[\s,¿?¡!.]*)*"
     r"(?:(?:me\s+)?(?:puedes|podria|podrias|puede|quiere|quieres|ocupo|ocupa|necesito|necesita)\b[\s,¿?¡!.]*)*"
     r"(?:me\b[\s,¿?¡!.]*)*"
-    r"(?:investiga(?:r|me|rme|mos)?|averigua(?:r|me|rme)?|consulta(?:r|me|rme)?|busca(?:r|me|rme|mos)?)\b",
+    r"(?:investiga(?:r|me|rme|mos|lo|la|los|las)?|averigua(?:r|me|rme|lo|la)?|consulta(?:r|me|rme|lo|la)?|busca(?:r|me|rme|mos|lo|la)?)\b",
     re.IGNORECASE,
 )
 
@@ -380,7 +433,9 @@ NAVEGADORES_COMUNES = {"edge", "chrome", "firefox", "brave", "navegador", "brows
 SITIOS_WEB_APERTURA = {
     "twitch", "youtube", "yt", "google", "twitter", "x", "reddit",
     "netflix", "github", "kick", "whatsapp", "chatgpt", "facebook",
-    "instagram", "tiktok"
+    "instagram", "tiktok", "classroom", "gmail", "email", "mail", "correo", "correos", "drive", "docs",
+    "sheets", "slides", "meet", "calendar", "notion", "claude",
+    "figma", "canva", "espn",
 }
 
 
@@ -1606,6 +1661,11 @@ class CerebroReglas(Brain):
         nuevo = interpretar_medios(texto)
         if nuevo is not None:
             return nuevo
+
+        # --- Gmail: revisar/checar/buscar correos (N1) ---
+        prop_gmail = interpretar_gmail(texto)
+        if prop_gmail is not None:
+            return prop_gmail
 
         # --- inspección de una ruta explícita (relativa al proyecto si aplica) ---
         prop_ruta = interpretar_inspeccion_ruta(t, texto, carpeta_base)

@@ -29,6 +29,10 @@ _PERFILES_VALIDOS = frozenset({TRABAJO, JUEGO})
 # números los aplica el propio panel, así que sincronizar aquí NUNCA reinicia
 # el motor ni sobrescribe lo que eligió el usuario con los defaults del perfil.
 PERFILES_VISIBLES: dict[str, str] = {
+    "Modo Trabajo": TRABAJO,
+    "Trabajo": TRABAJO,
+    "Modo Juego": JUEGO,
+    "Juego": JUEGO,
     "RAM 64GB + Juegos": JUEGO,
     "Ultra Mínima VRAM": JUEGO,
     "Razonamiento Máximo": TRABAJO,
@@ -142,6 +146,13 @@ def sincronizar(nombre: str, *, motivo: str = "panel") -> bool:
         _en_juego = motor == JUEGO
         _iniciado = True
     _auditar(motor, f"{motivo}: nombre visible {visible}", True)
+    if motor == JUEGO or visible.lower() in {"razonamiento máximo", "razonamiento maximo"}:
+        try:
+            from app.voz import stt_local
+
+            stt_local.liberar_vram()
+        except Exception:
+            pass
     return True
 
 
@@ -305,6 +316,13 @@ def aplicar(perfil: str, *, forzar: bool = False, motivo: str = "manual") -> boo
             _servidor_listo = False
             _muestras = 0
     _auditar(perfil, motivo, exito)
+    if perfil == JUEGO:
+        try:
+            from app.voz import stt_local
+
+            stt_local.liberar_vram()
+        except Exception:
+            pass
     if not exito:
         _log.warning("Motor no listo para el perfil %s; se conserva %s", perfil, anterior)
     return exito

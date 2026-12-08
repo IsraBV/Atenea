@@ -16,6 +16,7 @@ from PySide6.QtCore import QEasingCurve, QPropertyAnimation, Qt, QTimer
 from PySide6.QtGui import QCloseEvent, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
+    QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -27,7 +28,7 @@ from PySide6.QtWidgets import (
 
 from app.ui.api_client import RAIZ, ApiLocal
 from app.ui.chat_view import VistaChat
-from app.ui.config_panel import PanelConfiguracion
+from app.ui.config_panel import PERFILES_CEREBRO, PanelConfiguracion
 from app.ui.dispositivos_view import VistaDispositivos
 from app.ui.icons import svg_icon, svg_pixmap
 from app.ui.orb_widget import AteneaOrbWidget, ModoEsferaDialog, SplashAtenea
@@ -275,6 +276,33 @@ class VentanaAtenea:
         self.pill_emocion = VoicePillBadge("Serena", CYAN)
         tb_lay.addWidget(self.pill_emocion)
         tb_lay.addStretch(1)
+
+        self.combo_modo_top = QComboBox()
+        self.combo_modo_top.addItems(["Modo Trabajo", "Modo Juego", "Razonamiento Máximo"])
+        self.combo_modo_top.setToolTip("Cambiar perfil del cerebro Qwen4 (Trabajo / Juego / Razonamiento Máximo)")
+        self.combo_modo_top.setFixedHeight(30)
+        self.combo_modo_top.setMinimumWidth(168)
+        self.combo_modo_top.setStyleSheet(
+            "QComboBox {"
+            "  background: rgba(255, 255, 255, 0.05);"
+            "  color: #E2E8F0;"
+            "  border: 1px solid rgba(148, 163, 184, 0.22);"
+            "  border-radius: 8px;"
+            "  padding: 2px 10px;"
+            "  font-size: 12px;"
+            "  font-weight: 600;"
+            "}"
+            "QComboBox:hover { border-color: rgba(139, 92, 246, 0.65); }"
+            "QComboBox::drop-down { border: none; width: 20px; }"
+            "QComboBox QAbstractItemView {"
+            "  background: #11131A;"
+            "  color: #E2E8F0;"
+            "  border: 1px solid rgba(148, 163, 184, 0.25);"
+            "  selection-background-color: rgba(139, 92, 246, 0.35);"
+            "}"
+        )
+        self.combo_modo_top.currentTextChanged.connect(self._cambiar_modo_desde_topbar)
+        tb_lay.addWidget(self.combo_modo_top)
 
         btn_salir = QPushButton("Salir")
         btn_salir.setProperty("variant", "ghost")
@@ -575,6 +603,7 @@ class VentanaAtenea:
             perfil_nombre = str(modelo.get("perfil_nombre") or ("Modo Juego" if perfil == "juego" else perfil.title()))
             en_juego = bool(modelo.get("modo_juego", False)) or perfil == "juego"
             servidor_listo = bool(modelo.get("servidor_listo", True))
+            self._sincronizar_combo_modo(perfil_nombre, en_juego)
             clave_modo = f"{perfil_nombre}|{int(en_juego)}"
             prev_clave = getattr(self, "_ultimo_modo_clave", None)
             if prev_clave is None:
@@ -609,6 +638,72 @@ class VentanaAtenea:
             if tecla != self._atajo_mic_actual:
                 self._atajo_mic_actual = tecla
                 self._enlazar_atajo_mic(tecla)
+
+    def _sincronizar_combo_modo(self, perfil_nombre: str, en_juego: bool) -> None:
+        combo = getattr(self, "combo_modo_top", None)
+        if combo is None or getattr(self, "_cambiando_modo_top", False):
+            return
+        low = str(perfil_nombre or "").strip().lower()
+        if "razonamiento" in low:
+            objetivo = "Razonamiento Máximo"
+        elif en_juego or "juego" in low or "vram" in low:
+            objetivo = "Modo Juego"
+        else:
+            objetivo = "Modo Trabajo"
+        if combo.currentText() != objetivo:
+            combo.blockSignals(True)
+            combo.setCurrentText(objetivo)
+            combo.blockSignals(False)
+
+    def _cambiar_modo_desde_topbar(self, nombre_modo: str) -> None:
+        preset = PERFILES_CEREBRO.get(nombre_modo)
+        if not preset or getattr(self, "_cambiando_modo_top", False):
+            return
+        self._cambiando_modo_top = True
+        datos = dict(preset)
+        datos["perfil"] = nombre_modo
+        datos["confirmar"] = True
+
+        modal = getattr(self, "_modal_cambio_modo", None)
+        if modal is None:
+            from app.ui.orb_widget import ModalCambioModoQt
+
+            modal = ModalCambioModoQt(self.root)
+            self._modal_cambio_modo = modal
+        modal.iniciar(nombre_modo, f"Aplicando {nombre_modo} al motor local…")
+
+        def tarea() -> None:
+            import time
+
+            try:
+                resp = self.api.guardar_configuracion("cerebro", datos)
+                if not resp.get("servidor_listo") and hasattr(self.api, "estado_carga"):
+                    self._puente.publicar(
+                        modal.actualizar_progreso,
+                        55,
+                        "Reiniciando motor local para aplicar el nuevo modo…",
+                    )
+                    for _ in range(90):
+                        try:
+                            est = self.api.estado_carga()
+                            pct = int(est.get("porcentaje") or 60)
+                            det = str(est.get("mensaje") or "Preparando modelo local…")
+                            if est.get("listo"):
+                                break
+                            self._puente.publicar(modal.actualizar_progreso, max(55, min(95, pct)), det)
+                        except Exception:
+                            pass
+                        time.sleep(0.4)
+                extra = " (solo chat, voz pausada)" if nombre_modo == "Razonamiento Máximo" else ""
+                self._puente.publicar(modal.marcar_lista, nombre_modo)
+                self._puente.publicar(self._toast, f"{nombre_modo} activado{extra}")
+            except Exception as exc:
+                self._puente.publicar(modal.marcar_error, str(exc))
+                self._puente.publicar(self._toast, f"No pude cambiar a {nombre_modo}: {exc}")
+            finally:
+                self._cambiando_modo_top = False
+
+        threading.Thread(target=tarea, daemon=True, name="atenea-modo-topbar").start()
 
     def _enlazar_atajo_mic(self, tecla: str) -> None:
         if self._shortcut_mic is not None:

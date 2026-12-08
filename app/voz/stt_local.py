@@ -5,6 +5,7 @@ al flujo normal (H4 + orquestador) y nunca ejecuta acciones por sí sola (R4).
 """
 from __future__ import annotations
 
+import gc
 import importlib.util
 import io
 import os
@@ -85,32 +86,80 @@ def _normalizar_nombre_modelo(modelo: str | None = None) -> str:
     return m
 
 
-def _obtener_modelo_faster_whisper(nombre_modelo: str = "large-v3-turbo") -> Any:
+def _debe_usar_cuda() -> bool:
+    """Usa CUDA en Modo Trabajo para transcripción instantánea (~0.15-0.25s).
+
+    En Modo Juego o Razonamiento Máximo mantiene Whisper en CPU (0 MB VRAM)
+    para no quitar memoria de video al juego ni al cerebro Qwen.
+    """
+    if os.environ.get("ATENEA_WHISPER_FORCE_CPU", "0") == "1":
+        return False
+    forzar_cuda = os.environ.get("ATENEA_WHISPER_FORCE_CUDA", "0") == "1"
+    if not forzar_cuda:
+        try:
+            from core import perfiles_qwen
+
+            if perfiles_qwen.es_modo_juego() or perfiles_qwen.es_razonamiento_maximo():
+                return False
+        except Exception:
+            pass
+    try:
+        import ctranslate2
+        import torch
+
+        return bool(torch.cuda.is_available() and ctranslate2.get_cuda_device_count() > 0)
+    except Exception:
+        return False
+
+
+def liberar_vram() -> bool:
+    """Libera Whisper de la VRAM (p. ej. al entrar a Modo Juego o Razonamiento Máximo)."""
+    global _MODELO_WHISPER, _NOMBRE_MODELO_WHISPER, _DISPOSITIVO_WHISPER
+    with _LOCK_WHISPER:
+        if _MODELO_WHISPER is None or _DISPOSITIVO_WHISPER != "cuda":
+            return False
+        _MODELO_WHISPER = None
+        _NOMBRE_MODELO_WHISPER = None
+        _DISPOSITIVO_WHISPER = None
+    gc.collect()
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except Exception:
+        pass
+    return True
+
+
+def _obtener_modelo_faster_whisper(nombre_modelo: str | None = None) -> Any:
     global _MODELO_WHISPER, _NOMBRE_MODELO_WHISPER, _DISPOSITIVO_WHISPER
     modelo_objetivo = _normalizar_nombre_modelo(nombre_modelo)
+    usar_cuda = _debe_usar_cuda()
+    dispositivo_deseado = "cuda" if usar_cuda else "cpu"
     with _LOCK_WHISPER:
-        if _MODELO_WHISPER is not None and _NOMBRE_MODELO_WHISPER == modelo_objetivo:
+        if (
+            _MODELO_WHISPER is not None
+            and _NOMBRE_MODELO_WHISPER == modelo_objetivo
+            and _DISPOSITIVO_WHISPER == dispositivo_deseado
+        ):
             return _MODELO_WHISPER
+        if _MODELO_WHISPER is not None:
+            era_cuda = _DISPOSITIVO_WHISPER == "cuda"
+            _MODELO_WHISPER = None
+            _NOMBRE_MODELO_WHISPER = None
+            _DISPOSITIVO_WHISPER = None
+            gc.collect()
+            if era_cuda:
+                try:
+                    import torch
+
+                    if torch.cuda.is_available():
+                        torch.cuda.empty_cache()
+                except Exception:
+                    pass
         try:
             from faster_whisper import WhisperModel
-            import torch
-
-            # Por defecto ejecutar Whisper en CPU int8 (0 MB de VRAM) para no acaparar
-            # ~2.2 GB permanentes de la GPU mientras juegas o corre llama-server.
-            # Solo usa CUDA si el usuario lo fuerza explícitamente con ATENEA_WHISPER_FORCE_CUDA=1.
-            usar_cuda = False
-            if (
-                torch.cuda.is_available()
-                and os.environ.get("ATENEA_WHISPER_FORCE_CUDA", "0") == "1"
-                and os.environ.get("ATENEA_WHISPER_FORCE_CPU", "0") != "1"
-            ):
-                try:
-                    import ctranslate2
-
-                    if ctranslate2.get_cuda_device_count() > 0:
-                        usar_cuda = True
-                except Exception:
-                    usar_cuda = False
 
             if usar_cuda:
                 try:
@@ -126,7 +175,7 @@ def _obtener_modelo_faster_whisper(nombre_modelo: str = "large-v3-turbo") -> Any
                 except Exception:
                     _MODELO_WHISPER = None
 
-            hilos = min(4, max(2, (os.cpu_count() or 4) // 2))
+            hilos = min(8, max(4, (os.cpu_count() or 8) // 2))
             _MODELO_WHISPER = WhisperModel(modelo_objetivo, device="cpu", compute_type="int8", cpu_threads=hilos)
             _DISPOSITIVO_WHISPER = "cpu"
             _NOMBRE_MODELO_WHISPER = modelo_objetivo
@@ -176,6 +225,13 @@ _CORRECCIONES_MUSICA: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\b(?:cubeless|kubeless)\b", re.IGNORECASE), "Quiuboles"),
     (re.compile(r"\b(?:ck|c[\s.-]?k)\b|\bc\.k\.", re.IGNORECASE), "C-Kan"),
     (re.compile(r"\bnidarius\b", re.IGNORECASE), "Dharius"),
+    (
+        re.compile(
+            r"\bt[\s,]*(?:que\s+embaixo|qion\s+bajo|que\s+quedo\s+bajo|guion\s+bajo|guión\s+bajo)[\s.]*t[eé]?\b",
+            re.IGNORECASE,
+        ),
+        "T_T",
+    ),
 )
 
 
@@ -215,7 +271,7 @@ def transcribir_audio(datos: bytes, formato: str = "wav", idioma: str = "auto") 
         lang = str(idioma).strip().lower()
 
     if nombre == "faster_whisper":
-        model = _obtener_modelo_faster_whisper("large-v3-turbo")
+        model = _obtener_modelo_faster_whisper(None)
         try:
             buffer = io.BytesIO(datos)
             # Glosario bilingüe de palabras clave con modismos mexicanos para sesgar el vocabulario en español e inglés sin provocar bucles
@@ -262,11 +318,12 @@ def transcribir_audio(datos: bytes, formato: str = "wav", idioma: str = "auto") 
             except Exception:
                 # Si falló en CUDA en caliente (DLL o VRAM), cambiar a CPU inmediatamente y reintentar
                 if _DISPOSITIVO_WHISPER == "cuda":
-                    hilos = min(4, max(2, (os.cpu_count() or 4) // 2))
-                    model = _obtener_modelo_faster_whisper.__wrapped__("large-v3-turbo") if hasattr(_obtener_modelo_faster_whisper, "__wrapped__") else None
+                    hilos = min(8, max(4, (os.cpu_count() or 8) // 2))
                     from faster_whisper import WhisperModel
-                    model = WhisperModel("large-v3-turbo", device="cpu", compute_type="int8", cpu_threads=hilos)
+                    modelo_fallback = _normalizar_nombre_modelo(None)
+                    model = WhisperModel(modelo_fallback, device="cpu", compute_type="int8", cpu_threads=hilos)
                     _MODELO_WHISPER = model
+                    _NOMBRE_MODELO_WHISPER = modelo_fallback
                     _DISPOSITIVO_WHISPER = "cpu"
                     buffer.seek(0)
                     segments, info = _ejecutar_transcribe(lang)
@@ -303,6 +360,8 @@ def transcribir_audio(datos: bytes, formato: str = "wav", idioma: str = "auto") 
             texto_completo = re.sub(r"\b(?:tuich|tuis)\b", "twitch", texto_completo, flags=re.IGNORECASE)
             texto_completo = re.sub(r"\b(?:iutub|yutub|llutub)\b", "youtube", texto_completo, flags=re.IGNORECASE)
             texto_completo = re.sub(r"\b(?:discor|discot)\b", "discord", texto_completo, flags=re.IGNORECASE)
+            texto_completo = re.sub(r"\b(?:g[\s-]?mail|yimeil|yimeyl|yemail)\b", "gmail", texto_completo, flags=re.IGNORECASE)
+            texto_completo = re.sub(r"\babrick\b", "abre", texto_completo, flags=re.IGNORECASE)
             texto_completo = re.sub(r"\b(?:estim)\b", "steam", texto_completo, flags=re.IGNORECASE)
             texto_completo = re.sub(r"\b(?:jim|llim)\b", "gym", texto_completo, flags=re.IGNORECASE)
             texto_completo = re.sub(r"\b(?:bad\s+buni|bad\s+boni)\b", "bad bunny", texto_completo, flags=re.IGNORECASE)
@@ -325,6 +384,8 @@ def transcribir_audio(datos: bytes, formato: str = "wav", idioma: str = "auto") 
             texto_completo = re.sub(r"\bavrir\b", "abrir", texto_completo, flags=re.IGNORECASE)
             texto_completo = re.sub(r"\bdesabrir?\b", "abrir", texto_completo, flags=re.IGNORECASE)
             texto_completo = re.sub(r"\bdesabres?\b", "abre", texto_completo, flags=re.IGNORECASE)
+            # Whisper small a veces transcribe "investígalo" como "investirlo" en seguimientos cortos
+            texto_completo = re.sub(r"^\s*investirlo([.!?]*)\s*$", r"investígalo\1", texto_completo, flags=re.IGNORECASE)
             texto_completo = aplicar_correcciones_musica(texto_completo)
             return {
                 "ok": True,
