@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atenea v2.1</title>
+<style>
+  html, body {
+    margin: 0; height: 100%; overflow: hidden;
+    background:
+      radial-gradient(920px 680px at 50% 42%, rgba(167, 139, 250, 0.18), transparent 66%),
+      radial-gradient(760px 560px at 50% 92%, rgba(244, 114, 182, 0.14), transparent 64%),
+      #07060d;
+    color: #e8e8ea; font-family: system-ui, sans-serif;
+  }
+  body.transparent, body.transparent html { background: transparent !important; }
+  body.transparent #status, body.transparent #panel { display: none !important; }
+  body.embed #status { opacity: 0.35; }
+  #c { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #panel {
+    position: fixed; top: 12px; left: 12px; width: 270px; max-height: calc(100% - 24px); overflow: auto;
+    background: rgba(16, 17, 26, 0.90); backdrop-filter: blur(12px);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    padding: 10px 12px; border-radius: 12px; font-size: 12.5px; z-index: 20;
+  }
+  #panel[hidden] { display: none; }
+  #panel h4 { margin: 12px 0 6px; font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; color: #9aa0ad; }
+  #panel .row { display: flex; flex-wrap: wrap; gap: 5px; }
+  #panel button { background: #343947; color: #e8e8ea; border: 0; border-radius: 6px; padding: 5px 8px; cursor: pointer; font-size: 12px; }
+  #panel button:hover { background: #454c5f; }
+  #panel label { display: block; width: 100%; }
+  #panel label span { float: right; color: #9aa0ad; }
+  #panel input[type=range] { width: 100%; accent-color: #f472b6; }
+  #panel input[type=text] { width: 100%; box-sizing: border-box; }
+  #panel .sl { width: 100%; }
+  #panel .sl-head { display: flex; align-items: center; gap: 6px; }
+  #panel .sl-head b { font-weight: 500; flex: 1; }
+  #panel .sl-head span { color: #9aa0ad; font-variant-numeric: tabular-nums; }
+  #panel button.reset { padding: 1px 6px; font-size: 11px; line-height: 1.3; opacity: .75; }
+  #panel button.reset:hover { opacity: 1; }
+  #panel button.reset-all { width: 100%; margin-bottom: 4px; }
+  .meter { width: 100%; height: 8px; background: #2a2e3a; border-radius: 4px; overflow: hidden; }
+  .meter div { height: 100%; width: 0; background: #6fd0a4; }
+  #status {
+    position: fixed; bottom: 10px; right: 14px; font-size: 12px; color: #9aa0ad;
+    background: rgba(14, 15, 24, 0.68); padding: 4px 10px; border-radius: 999px;
+    border: 1px solid rgba(148, 163, 184, 0.18); pointer-events: none;
+  }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "/overlay/vrm/vendor/three.module.min.js",
+    "three/addons/loaders/GLTFLoader.js": "/overlay/vrm/vendor/GLTFLoader.js",
+    "@pixiv/three-vrm": "/overlay/vrm/vendor/three-vrm.module.min.js"
+  }
+}
+</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="panel" hidden></div>
+<div id="status">Cargando Atenea v2.1…</div>
+<script type="module" src="/overlay/vrm/src/avatar.js"></script>
+</body>
+</html>

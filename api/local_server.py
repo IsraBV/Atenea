@@ -4189,6 +4189,7 @@ def crear_app(
             # decidir su propio color.
             _marca_orbe = aplicar_marca_orbe_respuesta(respuesta)
             emo_resp, dur_resp = emocion_y_duracion_respuesta(respuesta, aplicar_marca=False)
+            _registrar_directivas_avatar(respuesta, emo_resp)
             from skills.apps import sanitizar_texto_salida
             respuesta_para_tts = sanitizar_texto_salida(respuesta, conservar_eventos_voz=True)
             respuesta = sanitizar_texto_salida(respuesta)
@@ -4242,6 +4243,11 @@ def crear_app(
             r = {"ok": True, "decision": "aceptada", "mensaje": respuesta, "accion": "conversacion", "nivel": 0, "datos": None, "chat_id": chat_id, "proyecto": proyecto, "pasos": pasos_hist, "mensaje_id": msg_a_id, "user_mensaje_id": msg_u_id, "perfil_qwen": perfil_voz}
             r["emocion"] = emo_resp
             r["duracion_emocion"] = dur_resp
+            try:
+                if emo_resp and emo_resp != "serena":
+                    estado_orbe.fijar(emo_resp, int(dur_resp or 25))
+            except Exception:
+                pass
             if cambios_temporales:
                 r["grounding_cambios"] = list(cambios_temporales)
             if pensamiento:
@@ -4642,6 +4648,7 @@ def crear_app(
         emo_msg, dur_msg = emocion_y_duracion_respuesta(
             str(d.get("mensaje") or ""), aplicar_marca=False
         )
+        _registrar_directivas_avatar(str(d.get("mensaje") or ""), emo_msg)
         from skills.apps import sanitizar_texto_salida
         msg = sanitizar_texto_salida(str(d.get("mensaje") or ""))
         if not msg:
@@ -4654,6 +4661,12 @@ def crear_app(
             d["grounding_cambios"] = list(cambios_msg)
         d["emocion"] = emo_msg
         d["duracion_emocion"] = dur_msg
+        if emo_msg and emo_msg != "serena":
+            try:
+                from core import estado_orbe as _eo_act
+                _eo_act.fijar(emo_msg, int(dur_msg or 25))
+            except Exception:
+                pass
         pen = str(d.get("pensamiento") or "") if isinstance(d.get("pensamiento"), str) else ""
         pasos_hist = progreso.obtener_pasos(pid)
         if pid and progreso.cancelado(pid):
@@ -6066,40 +6079,99 @@ def crear_app(
             headers={"Cache-Control": "public, max-age=86400"},
         )
 
+    _director_estado: dict[str, Any] = {
+        "seq": 0,
+        "emocion": "serena",
+        "intensidad": 0.55,
+        "gesto": "",
+        "mirada": "camara",
+        "ts": 0.0,
+    }
+    _RE_DIR_EMO = re.compile(r"\[emocion:\s*([A-Za-zÁÉÍÓÚáéíóúÑñ_]+)(?::\s*([0-9.]+))?\s*\]", re.IGNORECASE)
+    _RE_DIR_GESTO = re.compile(r"\[gesto:\s*([A-Za-zÁÉÍÓÚáéíóúÑñ_]+)\s*\]", re.IGNORECASE)
+    _RE_DIR_MIRADA = re.compile(r"\[mirada:\s*([A-Za-zÁÉÍÓÚáéíóúÑñ_]+)\s*\]", re.IGNORECASE)
+
+    def _registrar_directivas_avatar(texto_crudo: str, emocion_fallback: str = "serena") -> None:
+        raw = str(texto_crudo or "")
+        m_emo = _RE_DIR_EMO.search(raw)
+        m_ges = _RE_DIR_GESTO.search(raw)
+        m_mir = _RE_DIR_MIRADA.search(raw)
+        emo = (m_emo.group(1).lower() if m_emo else str(emocion_fallback or "serena").lower())
+        try:
+            intens = float(m_emo.group(2)) if (m_emo and m_emo.group(2)) else 0.55
+        except Exception:
+            intens = 0.55
+        intens = max(0.1, min(1.0, intens))
+        gesto = m_ges.group(1).lower() if m_ges else ""
+        mirada = m_mir.group(1).lower() if m_mir else "camara"
+        if not gesto:
+            low = raw.lower()
+            if re.search(r"\b(hola|qué onda|que onda|buenas|hey|qué tal|que tal|adiós|adios|bye)\b", low):
+                gesto = "saludo"
+            elif re.search(r"\b(no sé|no se|quién sabe|quien sabe|ni idea|quizá|quiza)\b", low):
+                gesto = "encoger"
+            elif re.search(r"\b(nel|para nada|nunca|tampoco|negativo)\b", low):
+                gesto = "negar"
+            elif re.search(r"\b(claro|órale|orale|va que va|por supuesto|exacto|simón|simon|hecho)\b", low):
+                gesto = "asentir"
+            elif "?" in low:
+                gesto = "explicar"
+        _director_estado["seq"] = int(_director_estado.get("seq", 0)) + 1
+        _director_estado["emocion"] = emo
+        _director_estado["intensidad"] = round(intens, 2)
+        _director_estado["gesto"] = gesto
+        _director_estado["mirada"] = mirada
+        _director_estado["ts"] = time.time()
+
     @app.get("/overlay/avatar/estado", include_in_schema=False)
     def overlay_avatar_estado() -> dict[str, Any]:
-        """Estado en tiempo real (~20 Hz) para animaciones, emociones y lip-sync del avatar."""
+        """Estado en tiempo real (~30 Hz) para animaciones, emociones, director y lip-sync del avatar."""
         emocion = "serena"
         hablando_orbe = False
         pensando = False
         escuchando = False
         try:
-            est_orbe = estado_orbe.obtener_estado()
+            from core import estado_orbe
+
+            est_orbe = estado_orbe.estado_para_panel()
             if isinstance(est_orbe, dict):
                 emocion = str(est_orbe.get("clave") or est_orbe.get("emocion") or "serena").lower()
                 hablando_orbe = bool(est_orbe.get("hablando", False))
                 pensando = bool(est_orbe.get("pensando", False))
-                escuchando = bool(est_orbe.get("escuchando", False))
         except Exception:
             pass
         nivel_boca = 0.0
         hablando_tts = False
+        vocal_boca = "sil"
         try:
             from app.voz import tts_local
 
-            nivel_boca, hablando_tts = tts_local.obtener_nivel_boca_actual()
+            nivel_boca, hablando_tts, vocal_boca = tts_local.obtener_estado_boca_actual()
+            if not hablando_tts:
+                hablando_tts = bool(tts_local.esta_reproduciendo())
         except Exception:
             pass
+        hablando_final = bool(hablando_tts or hablando_orbe)
+        escuchando = (time.time() - ultimo_evento_voz[0] < 3.5) and not hablando_final
         return {
             "ok": True,
             "emocion": emocion,
-            "hablando": bool(hablando_tts or hablando_orbe),
+            "hablando": hablando_final,
             "pensando": pensando,
             "escuchando": escuchando,
             "boca": round(float(nivel_boca), 3),
+            "vocal": vocal_boca,
+            "director": {
+                "seq": _director_estado["seq"],
+                "emocion": _director_estado["emocion"],
+                "intensidad": _director_estado["intensidad"],
+                "gesto": _director_estado["gesto"],
+                "mirada": _director_estado["mirada"],
+            },
         }
 
     _VRM_DIR = Path(__file__).resolve().parents[1] / "assets" / "avatar_vrm"
+    _VRM_ATENEA_DIR = _VRM_DIR / "atenea"
     _VRM_VENDOR_PERMITIDOS = frozenset(
         {
             "three.module.min.js",
@@ -6108,11 +6180,26 @@ def crear_app(
             "three-vrm.module.min.js",
         }
     )
+    _VRM_SRC_PERMITIDOS = frozenset(
+        {
+            "avatar.js",
+            "states.js",
+            "procedural.js",
+            "face.js",
+            "lipsync.js",
+            "gestures.js",
+            "director.js",
+            "debug.js",
+            "util.js",
+        }
+    )
 
     @app.get("/overlay/vrm", response_class=HTMLResponse, include_in_schema=False)
     def overlay_vrm_html() -> HTMLResponse:
-        """Visor 3D Anime VRM (60-144 FPS, SpringBones, vocales A/E/I/O/U, 100% local)."""
-        html_path = _VRM_DIR / "index.html"
+        """Visor 3D Anime VRM v2.1 (modular, 60-144 FPS, SpringBones, visemas y director, 100% local)."""
+        html_path = _VRM_ATENEA_DIR / "index.html"
+        if not html_path.exists():
+            html_path = _VRM_DIR / "index.html"
         if not html_path.exists():
             return HTMLResponse(content="<h3>Visor VRM no encontrado</h3>", status_code=404)
         return HTMLResponse(content=html_path.read_text(encoding="utf-8"))
@@ -6131,11 +6218,33 @@ def crear_app(
             headers={"Cache-Control": "public, max-age=86400"},
         )
 
+    @app.get("/overlay/vrm/src/{archivo}", include_in_schema=False)
+    def overlay_vrm_src(archivo: str) -> Response:
+        nombre = str(archivo or "").strip()
+        if nombre not in _VRM_SRC_PERMITIDOS:
+            raise HTTPException(status_code=404, detail="modulo src no encontrado")
+        ruta = _VRM_ATENEA_DIR / "src" / nombre
+        if not ruta.exists():
+            ruta = _VRM_DIR / "src" / nombre
+        if not ruta.exists():
+            raise HTTPException(status_code=404, detail="archivo src no existe")
+        return Response(
+            content=ruta.read_bytes(),
+            media_type="application/javascript; charset=utf-8",
+            headers={"Cache-Control": "no-store"},
+        )
+
     @app.get("/overlay/vrm/modelo", include_in_schema=False)
     def overlay_vrm_modelo() -> Response:
-        ruta = _VRM_DIR / "atenea.vrm"
-        if not ruta.exists():
-            raise HTTPException(status_code=404, detail="Aún no hay un archivo atenea.vrm cargado")
+        candidatos = (
+            _VRM_ATENEA_DIR / "model" / "Atenea_v2_1.vrm",
+            _VRM_DIR / "Atenea_v2.vrm",
+            _VRM_DIR / "Atenea.vrm",
+            _VRM_DIR / "atenea.vrm",
+        )
+        ruta = next((p for p in candidatos if p.exists()), None)
+        if ruta is None:
+            raise HTTPException(status_code=404, detail="Aún no hay un archivo Atenea_v2_1.vrm cargado")
         return Response(
             content=ruta.read_bytes(),
             media_type="model/gltf-binary",

@@ -1621,21 +1621,105 @@ def _reproducir_un_buffer(datos: bytes) -> bool:
 _LIPSYNC_LOCK = threading.Lock()
 _LIPSYNC_INICIO: float = 0.0
 _LIPSYNC_ENVELOPE: list[float] = []
+_LIPSYNC_VISEMES: list[str] = []
 _LIPSYNC_FPS: float = 30.0
 
+_MAPA_VOCAL_VISEMA: dict[str, str] = {
+    "a": "aa", "á": "aa", "à": "aa", "ä": "aa",
+    "e": "ee", "é": "ee", "è": "ee", "ë": "ee",
+    "i": "ih", "í": "ih", "ì": "ih", "ï": "ih", "y": "ih",
+    "o": "oh", "ó": "oh", "ò": "oh", "ö": "oh",
+    "u": "ou", "ú": "ou", "ù": "ou", "ü": "ou",
+}
 
-def _registrar_envolvente_boca(datos: bytes) -> None:
-    """Extrae la envolvente RMS a 30 FPS de un WAV en memoria para lip-sync del avatar 2D."""
-    global _LIPSYNC_INICIO, _LIPSYNC_ENVELOPE
+
+def _texto_a_visemas(texto: str) -> list[tuple[str, float]]:
+    """Convierte texto en español a secuencia de ``(visema, peso_duracion)``.
+
+    Usa vocales reales (``aa``, ``ee``, ``ih``, ``oh``, ``ou``), cierres labiales
+    en ``m/p/b`` (``cl`` -> mouthClose 0.8), fricativas ``f/v`` (``fv`` -> mouthSmall 0.4),
+    consonantes suaves (``cons``) y pausas reales en espacios y puntuación (``sil``).
+    """
+    t = re.sub(r"\[[^\]]*\]", " ", str(texto or "")).lower().strip()
+    if not t:
+        return []
+    seq: list[tuple[str, float]] = []
+    for ch in t:
+        if ch in _MAPA_VOCAL_VISEMA:
+            seq.append((_MAPA_VOCAL_VISEMA[ch], 2.2))
+        elif ch in ("m", "p", "b"):
+            seq.append(("cl", 0.75))
+        elif ch in ("f", "v"):
+            seq.append(("fv", 0.75))
+        elif ch in (".", "!", "?", ";", "\n"):
+            seq.append(("sil", 3.6))
+        elif ch in (",", ":", "—", "-"):
+            seq.append(("sil", 2.0))
+        elif ch == " ":
+            if seq and seq[-1][0] != "sil":
+                seq.append(("sil", 0.55))
+        elif ch.isalpha():
+            seq.append(("cons", 0.45))
+    return seq
+
+
+def _expandir_visemas(seq: list[tuple[str, float]], n_frames: int) -> list[str]:
+    """Expande una secuencia ponderada de visemas exactamente a ``n_frames`` cuadros."""
+    if n_frames <= 0:
+        return []
+    if not seq:
+        ciclo = ("aa", "ee", "oh", "ih", "ou")
+        return [ciclo[(i // 4) % len(ciclo)] for i in range(n_frames)]
+    total = sum(w for _, w in seq) or 1.0
+    out: list[str] = []
+    acc = 0.0
+    idx = 0
+    for f in range(n_frames):
+        pos = (f + 0.5) / n_frames * total
+        while idx < len(seq) - 1 and acc + seq[idx][1] < pos:
+            acc += seq[idx][1]
+            idx += 1
+        out.append(seq[idx][0])
+    return out
+
+
+def _registrar_envolvente_boca(datos: bytes, texto: str = "", retardo_s: float = 0.0) -> None:
+    """Extrae envolvente RMS + visemas reales en español a 30 FPS para lip-sync preciso."""
+    global _LIPSYNC_INICIO, _LIPSYNC_ENVELOPE, _LIPSYNC_VISEMES
     if not datos or len(datos) < 64:
         return
     try:
         import io
+        import math
         import wave
         import numpy as np
 
+        vis_seq = _texto_a_visemas(texto)
+
         if datos[:4] != b"RIFF":
+            # MP3 (Edge-TTS ~48 kbps = ~6000 B/s): sincronizar a visemas y pausas del texto
+            dur = max(0.65, min(45.0, len(datos) / 6000.0))
+            n_frames = max(10, int(dur * _LIPSYNC_FPS))
+            vis = _expandir_visemas(vis_seq, n_frames)
+            env: list[float] = []
+            for i in range(n_frames):
+                t = i / _LIPSYNC_FPS
+                v = vis[i]
+                fade = min(1.0, (n_frames - i) / 4.0)
+                if v == "sil":
+                    env.append(0.0)
+                elif v == "cl":
+                    env.append(0.06)
+                else:
+                    base = {"aa": 0.86, "oh": 0.78, "ee": 0.68, "ou": 0.64, "ih": 0.56}.get(v, 0.7)
+                    mod = 0.82 + 0.18 * math.sin(t * 16.0 + i * 0.15)
+                    env.append(round(max(0.0, min(1.0, base * mod * fade)), 3))
+            with _LIPSYNC_LOCK:
+                _LIPSYNC_ENVELOPE = env
+                _LIPSYNC_VISEMES = vis
+                _LIPSYNC_INICIO = time.monotonic() + max(0.0, float(retardo_s))
             return
+
         with wave.open(io.BytesIO(datos), "rb") as wf:
             nch = wf.getnchannels() or 1
             sw = wf.getsampwidth()
@@ -1657,36 +1741,63 @@ def _registrar_envolvente_boca(datos: bytes) -> None:
         rms = np.sqrt(np.mean(bloques * bloques, axis=1))
         pico = float(np.percentile(rms, 95)) if len(rms) > 4 else float(np.max(rms))
         escala = max(0.03, pico)
-        norm = np.clip((rms / escala) ** 0.72, 0.0, 1.0)
-        # Suavizado ligero para movimiento natural de mandíbula
+        # Compuerta de silencio limpia para cerrar la boca exactamente en pausas reales del audio
+        umbral_sil = max(0.014, pico * 0.08)
+        norm = np.where(rms < umbral_sil, 0.0, np.clip((rms / escala) ** 0.72, 0.0, 1.0))
         env = [round(float(v), 3) for v in norm]
+
+        # Alinear los visemas hablados (sin silencios artificiales) sobre los frames activos del WAV
+        vis_activos = [(v, w) for v, w in vis_seq if v != "sil"]
+        indices_activos = [i for i, amp in enumerate(env) if amp > 0.03]
+        vis = ["sil"] * n_frames
+        if indices_activos:
+            vis_mapeados = _expandir_visemas(vis_activos, len(indices_activos))
+            for k, frame_i in enumerate(indices_activos):
+                v_code = vis_mapeados[k]
+                vis[frame_i] = v_code
+                if v_code == "cl":
+                    env[frame_i] = round(env[frame_i] * 0.18, 3)
+
         with _LIPSYNC_LOCK:
             _LIPSYNC_ENVELOPE = env
-            _LIPSYNC_INICIO = time.monotonic()
+            _LIPSYNC_VISEMES = vis
+            _LIPSYNC_INICIO = time.monotonic() + max(0.0, float(retardo_s))
     except Exception:
         pass
 
 
 def _limpiar_envolvente_boca() -> None:
-    global _LIPSYNC_INICIO, _LIPSYNC_ENVELOPE
+    global _LIPSYNC_INICIO, _LIPSYNC_ENVELOPE, _LIPSYNC_VISEMES
     with _LIPSYNC_LOCK:
         _LIPSYNC_ENVELOPE = []
+        _LIPSYNC_VISEMES = []
         _LIPSYNC_INICIO = 0.0
+
+
+def obtener_estado_boca_actual() -> tuple[float, bool, str]:
+    """Devuelve ``(nivel_boca 0..1, hablando_ahora, visema)`` sincronizado al audio TTS actual."""
+    with _LIPSYNC_LOCK:
+        env = _LIPSYNC_ENVELOPE
+        vis = _LIPSYNC_VISEMES
+        ini = _LIPSYNC_INICIO
+    if not env or ini <= 0.0:
+        return 0.0, bool(_reproduciendo_ahora.is_set()), "sil"
+    ahora = time.monotonic()
+    if ahora < ini:
+        return 0.0, True, "sil"
+    idx = int((ahora - ini) * _LIPSYNC_FPS)
+    if 0 <= idx < len(env):
+        v = vis[idx] if idx < len(vis) else "aa"
+        return float(env[idx]), True, v
+    if idx >= len(env):
+        _limpiar_envolvente_boca()
+    return 0.0, bool(_reproduciendo_ahora.is_set()), "sil"
 
 
 def obtener_nivel_boca_actual() -> tuple[float, bool]:
     """Devuelve ``(nivel_boca 0..1, hablando_ahora)`` sincronizado al audio TTS actual."""
-    with _LIPSYNC_LOCK:
-        env = _LIPSYNC_ENVELOPE
-        ini = _LIPSYNC_INICIO
-    if not env or ini <= 0.0:
-        return 0.0, bool(_reproduciendo_ahora.is_set())
-    idx = int((time.monotonic() - ini) * _LIPSYNC_FPS)
-    if 0 <= idx < len(env):
-        return float(env[idx]), True
-    if idx >= len(env):
-        _limpiar_envolvente_boca()
-    return 0.0, bool(_reproduciendo_ahora.is_set())
+    nivel, hablando, _ = obtener_estado_boca_actual()
+    return nivel, hablando
 
 
 def _bucle_reproductor_local() -> None:
@@ -1699,10 +1810,14 @@ def _bucle_reproductor_local() -> None:
             if _evento_detener_audio.is_set():
                 _cola_audio_local.task_done()
                 continue
+            if isinstance(item, tuple):
+                datos_audio, texto_audio = item[0], str(item[1] or "")
+            else:
+                datos_audio, texto_audio = item, ""
             _reproduciendo_ahora.set()
-            _registrar_envolvente_boca(item)
+            _registrar_envolvente_boca(datos_audio, texto=texto_audio)
             try:
-                _reproducir_un_buffer(item)
+                _reproducir_un_buffer(datos_audio)
             finally:
                 _limpiar_envolvente_boca()
                 _reproduciendo_ahora.clear()
@@ -1724,13 +1839,13 @@ def _asegurar_worker_reproduccion() -> None:
             _hilo_reproductor_local.start()
 
 
-def reproducir_audio_local(datos: bytes) -> bool:
+def reproducir_audio_local(datos: bytes, texto: str = "") -> bool:
     """Reproduce bytes de audio (WAV o MP3) localmente de forma secuencial y sin latencia."""
     if not datos:
         return False
     _asegurar_worker_reproduccion()
     _evento_detener_audio.clear()
-    _cola_audio_local.put(datos)
+    _cola_audio_local.put((datos, texto))
     return True
 
 
@@ -1856,9 +1971,9 @@ def hablar(
             audio_b64 = base64.b64encode(audio_bytes).decode("ascii")
 
             if reproducir_local:
-                reproducir_audio_local(audio_bytes)
+                reproducir_audio_local(audio_bytes, texto=limpio)
             else:
-                _registrar_envolvente_boca(audio_bytes)
+                _registrar_envolvente_boca(audio_bytes, texto=limpio, retardo_s=0.08)
 
             backend_usado = "chatterbox_turbo" if "chatterbox" in voz_solicitada.lower() else "xtts_v2"
             return {
@@ -1902,9 +2017,9 @@ def hablar(
             audio_b64 = base64.b64encode(audio_bytes).decode("ascii")
 
             if reproducir_local:
-                reproducir_audio_local(audio_bytes)
+                reproducir_audio_local(audio_bytes, texto=limpio)
             else:
-                _registrar_envolvente_boca(audio_bytes)
+                _registrar_envolvente_boca(audio_bytes, texto=limpio, retardo_s=0.08)
 
             return {
                 "ok": True,

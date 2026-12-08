@@ -2,7 +2,7 @@
   "algoritmo": "sha256",
   "archivos": {
     "api/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "api/local_server.py": "dbca40c75d5b4b9d03c4057007cd59b295acd511fe959397b3df4e86a06d110b",
+    "api/local_server.py": "28e3339cd4d9279ea8f9d261451339657c0892b0cf806fdfd7a92464275ad23e",
     "app/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "app/desktop_app.py": "d46ce7c62b2f3b1959c4a817683716362c54f37c6d350955c84afeea4e7f9145",
     "app/interfaz/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -32,7 +32,7 @@
     "app/voz/ocr_local.py": "88d960dc9371bf2313caa1df4ebd2db0aa50dce7bbdcdd2b803c626a9fa571ad",
     "app/voz/overlay_local.py": "c41da159a0f7c133257cbb4c63c04ebdff781d7d93f84eb4da539063bf0ede85",
     "app/voz/stt_local.py": "2a48808ed1ca90e817a5ca7dfe9292d2cfb91fbe4af833f97edb91ef3e10c8d5",
-    "app/voz/tts_local.py": "4f19c72147cc8f2e70e986e8420ce1f212c4310fdaa2da8fd6cdc17125e98f38",
+    "app/voz/tts_local.py": "dcd2d87ab976a2004f61e0e56152f730aa0e4de94e2f908d90134e7f98d08095",
     "app/voz/vision_local.py": "818a2e59e4011d546683c27a208dda9b03f9452aa42c3df7922961772c903552",
     "brain/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "brain/base.py": "260900cc1d03e973ec6a23f7fdc41352ad3ce378427768fa8ccfb76884f1a077",
@@ -103,7 +103,7 @@
     "scripts/run_pytest_rapido.py": "d9b1bee6076748ceb121c6698a360448538ae59660c4be815a49fefcdfdd8222",
     "skills/__init__.py": "9193293997eb20f65e3fceab09819a74ed76bbe0bfe45d60d53cfde580687585",
     "skills/antivirus.py": "88bcd573f4f3742b712c87c10d064c1ff629975c2dceda85fd18fefaa41a0e6f",
-    "skills/apps.py": "18a8bacb46eb7b5570467cb5211b0ee6a7d5842d945456f17f540bbe9f76cf83",
+    "skills/apps.py": "90de872f13f437f53dfe977805d9d08e4f8766b31387cd5022c54c00e35fc4a0",
     "skills/autoreparacion_skill.py": "3fa8e01be0f64250d52cf4c183baa2481c6b442777c3dcc06b8cb3e5c3a30371",
     "skills/browser_control.py": "cd9015e702d9a98cde55e66b3fe9455476baab38b0900f38a87cc02d2f74cde0",
     "skills/clipboard.py": "c09e2e2d922a9a162db098804f4fb9790c4669e4053373077e9384e53944075e",
@@ -257,6 +257,6 @@
     "tools/piloto_massive.py": "9442ccbec296740f8d689588241b61fa5bf38740829a755fa63fd502b70d8025",
     "tools/redactar_con_llm.py": "dcd40fefb0e262abd922c0ba96e88e3536e5f1b46e9fc24145d8c23924e39902"
   },
-  "generado": "2026-12-08T21:00:56.299322+00:00",
+  "generado": "2026-12-08T22:23:33.864325+00:00",
   "version": 1
 }
