@@ -92,3 +92,89 @@ def test_el_chat_comprime_antes_de_inferir_y_tiene_red_de_seguridad() -> None:
     indice_reintento = codigo.index("agresivo=True")
     assert indice_compresion < indice_llamada < indice_reintento
     assert "historial=hist_para_modelo" in codigo
+    # El agente tambien debe recibir el historial comprimido, no hist_filtrado.
+    assert "historial=hist_para_modelo,\n                                    imagenes=imagenes" in codigo
+
+
+def test_las_imagenes_reservan_contexto() -> None:
+    assert cc.tokens_de_imagenes(None) == 0
+    assert cc.tokens_de_imagenes(["texto", "data:text/plain;base64,xx"]) == 0
+    assert cc.tokens_de_imagenes(["data:image/png;base64,xx"]) == cc.TOKENS_POR_IMAGEN
+    assert (
+        cc.tokens_de_imagenes(
+            ["data:image/jpeg;base64,aa", "data:image/png;base64,bb"]
+        )
+        == 2 * cc.TOKENS_POR_IMAGEN
+    )
+
+
+def test_la_reserva_extra_comprime_antes() -> None:
+    # Un historial que cabria sin reserva se comprime cuando hay una imagen.
+    historial = [{"role": "user", "content": "detalle " * 2000}]
+    texto = "pregunta actual"
+    sin_reserva, comprimido_sin = cc.comprimir_historial(
+        historial,
+        system_text="sistema " * 200,
+        texto=texto,
+        ctx_size=8192,
+        max_tokens=512,
+    )
+    con_reserva, comprimido_con = cc.comprimir_historial(
+        historial,
+        system_text="sistema " * 200,
+        texto=texto,
+        ctx_size=8192,
+        max_tokens=512,
+        reserva_extra=cc.TOKENS_POR_IMAGEN,
+    )
+    assert comprimido_sin is False
+    assert comprimido_con is True
+    assert not sin_reserva[0]["content"].startswith("[RESUMEN DE LA CONVERSACIÓN ANTERIOR]")
+    assert con_reserva[0]["content"].startswith("[RESUMEN DE LA CONVERSACIÓN ANTERIOR]")
+
+
+def test_ctx_efectivo_no_presupuesta_mas_que_el_motor_en_marcha(monkeypatch) -> None:
+    # Config 16384 pero motor vivo en 8192: manda el motor hasta reiniciarlo.
+    monkeypatch.setattr(cc, "ctx_del_motor", lambda: 8192)
+    assert cc.ctx_efectivo(16384) == 8192
+    assert cc.ctx_efectivo(4096) == 4096
+    # Sin respuesta del motor se usa lo configurado.
+    monkeypatch.setattr(cc, "ctx_del_motor", lambda: None)
+    assert cc.ctx_efectivo(16384) == 16384
+
+
+def test_ctx_del_motor_lee_props_de_llama_server(monkeypatch) -> None:
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    monkeypatch.setattr(cc, "_cache_ctx", None)
+
+    class _Respuesta:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self) -> bytes:
+            return b'{"default_generation_settings": {"n_ctx": 8192}}'
+
+    monkeypatch.setattr(cc.urllib.request, "urlopen", lambda *_a, **_k: _Respuesta())
+    assert cc.ctx_del_motor() == 8192
+    assert cc.ctx_efectivo(16384) == 8192
+    monkeypatch.setattr(cc, "_cache_ctx", None)
+
+
+def test_la_api_reserva_espacio_para_las_imagenes(monkeypatch) -> None:
+    monkeypatch.setattr(
+        local_server.config_panel,
+        "leer_llm",
+        lambda _dir: {"ctx_size": 8192, "max_tokens": 3500, "max_tokens_voz": 512},
+    )
+    resultado, comprimido = local_server.historial_dentro_del_contexto(
+        _historial(),
+        texto="mira esta captura",
+        dir_config=RAIZ / "config",
+        origen_voz=False,
+        imagenes=["data:image/jpeg;base64,xx"],
+    )
+    assert comprimido is True
+    assert resultado[0]["content"].startswith("[RESUMEN DE LA CONVERSACIÓN ANTERIOR]")

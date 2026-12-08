@@ -11,6 +11,7 @@ visible tanto en la vista Overlays/OBS de Atenea como en el panel/dock de OBS
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -81,7 +82,57 @@ def _limpiar_buffer() -> None:
     global _BUFFER_CHAT
     with _LOCK:
         if len(_BUFFER_CHAT) > 150:
-            _BUFFER_CHAT = _BUFFER_CHAT[-150:]
+            # Nunca expulsar comentarios reales por ráfagas de entradas (JoinEvent):
+            # conservar hasta 150 comentarios + las últimas 25 entradas.
+            comentarios = [m for m in _BUFFER_CHAT if m.get("tipo") != "entrada"][-150:]
+            entradas = [m for m in _BUFFER_CHAT if m.get("tipo") == "entrada"][-25:]
+            combinados = comentarios + entradas
+            combinados.sort(key=lambda m: int(m.get("id") or 0))
+            _BUFFER_CHAT = combinados
+
+
+_TIPOS_EVENTO = frozenset({"mensaje", "entrada", "salida", "regalo", "sistema"})
+_CALLBACKS_MENSAJE: list[Any] = []
+_RE_PREFIJO_INTERACTIVO = re.compile(r"^\.(?!\.)\s*(.+)$", re.DOTALL)
+
+
+def extraer_mensaje_interactivo(texto: str) -> str | None:
+    """Devuelve el contenido si el comentario empieza con un solo punto (ej. '.hola').
+
+    Ignora puntos suspensivos ('...', '..hola'), texto vacío o mensajes de 1 carácter.
+    """
+    limpio = str(texto or "").strip()
+    if not limpio:
+        return None
+    m = _RE_PREFIJO_INTERACTIVO.match(limpio)
+    if not m:
+        return None
+    cuerpo = m.group(1).strip()
+    if len(cuerpo) < 2 or not any(c.isalnum() for c in cuerpo):
+        return None
+    return cuerpo[:300]
+
+
+def registrar_callback_mensaje(fn: Any) -> None:
+    """Suscribe un callback para mensajes nuevos del chat de stream."""
+    with _LOCK:
+        if fn not in _CALLBACKS_MENSAJE:
+            _CALLBACKS_MENSAJE.append(fn)
+
+
+def limpiar_callbacks_mensaje() -> None:
+    with _LOCK:
+        _CALLBACKS_MENSAJE.clear()
+
+
+def _color_usuario(usuario: str, plataforma: str) -> str:
+    """Color estable y distinto por usuario, legible sobre el overlay oscuro."""
+    clave = f"{str(plataforma or '').lower()}:{str(usuario or '').strip().lower()}"
+    digest = hashlib.sha256(clave.encode("utf-8")).digest()
+    tono = digest[0] * 360 // 256
+    saturacion = 76 + digest[1] % 14  # 76-89 %
+    luz = 66 + digest[2] % 10  # 66-75 %
+    return f"hsl({tono}, {saturacion}%, {luz}%)"
 
 
 def registrar_mensaje_chat(
@@ -89,25 +140,42 @@ def registrar_mensaje_chat(
     texto: str,
     plataforma: str = "twitch",
     color: str = "",
+    tipo: str = "mensaje",
 ) -> dict[str, Any]:
-    """Registra un mensaje entrante en el búfer unificado multiplataforma."""
+    """Registra un mensaje o evento en el búfer unificado multiplataforma.
+
+    ``tipo`` distingue mensajes normales de entradas al directo (TikTok) para
+    que el overlay pueda pintarlas como avisos sin mezclarlas con el chat.
+    """
     global _SEQ_MSG
     plat = str(plataforma or "twitch").strip().lower()
     if plat not in _COLORES_PLATAFORMA:
         plat = "panel"
+    tipo_limpio = str(tipo or "mensaje").strip().lower()
+    if tipo_limpio not in _TIPOS_EVENTO:
+        tipo_limpio = "mensaje"
     col = color or _COLORES_PLATAFORMA[plat]
+    usuario_limpio = str(usuario or "Espectador").strip()[:64] or "Espectador"
     with _LOCK:
         _SEQ_MSG += 1
         msg = {
             "id": _SEQ_MSG,
             "plataforma": plat,
+            "tipo": tipo_limpio,
             "color": col,
-            "usuario": str(usuario or "Espectador").strip()[:64],
+            "color_usuario": _color_usuario(usuario_limpio, plat),
+            "usuario": usuario_limpio,
             "texto": str(texto or "").strip()[:500],
             "timestamp": time.time(),
         }
         _BUFFER_CHAT.append(msg)
+        callbacks = list(_CALLBACKS_MENSAJE) if tipo_limpio == "mensaje" else []
     _limpiar_buffer()
+    for cb in callbacks:
+        try:
+            cb(dict(msg))
+        except Exception:
+            pass
     return msg
 
 
@@ -460,12 +528,39 @@ def _escuchar_kick_ws(canal: str, detener: threading.Event) -> None:
 
 
 # ------------------------------------------------------------------ TikTok Live
+def _usuario_tiktok(event: Any) -> str:
+    """Nombre visible del usuario de un evento de TikTokLive."""
+    user_obj = getattr(event, "user", None)
+    return str(
+        getattr(user_obj, "nickname", "")
+        or getattr(user_obj, "unique_id", "")
+        or getattr(user_obj, "uniqueId", "")
+        or "TikTok"
+    ).strip() or "TikTok"
+
+
+def _id_tiktok(event: Any) -> str:
+    """Identificador estable para no repetir la misma entrada varias veces."""
+    user_obj = getattr(event, "user", None)
+    return str(
+        getattr(user_obj, "unique_id", "")
+        or getattr(user_obj, "uniqueId", "")
+        or getattr(user_obj, "id", "")
+        or ""
+    ).strip()
+
+
 def _escuchar_tiktok(usuario: str, detener: threading.Event) -> None:
     handle = usuario.strip().lstrip("@#")
     _ESTADOS["tiktok"] = "conectando"
     try:
         from TikTokLive import TikTokLiveClient  # type: ignore[import-not-found]
         from TikTokLive.events import CommentEvent  # type: ignore[import-not-found]
+
+        try:
+            from TikTokLive.events import JoinEvent  # type: ignore[import-not-found]
+        except Exception:  # pragma: no cover - versiones antiguas sin JoinEvent
+            JoinEvent = None  # type: ignore[assignment]
     except Exception:
         # Sin dependencia opcional TikTokLive: dejamos registrado el usuario en espera
         _ESTADOS["tiktok"] = "falta TikTokLive"
@@ -490,19 +585,16 @@ def _escuchar_tiktok(usuario: str, detener: threading.Event) -> None:
 
     async def _run() -> None:
         reintentos = 0
+        # TikTok puede repetir JoinEvent al reconectar. Se recuerda cada usuario
+        # durante unos minutos para no llenar el overlay con entradas duplicadas.
+        ultimos_join: dict[str, float] = {}
         while not detener.is_set() and reintentos < 8:
             client = TikTokLiveClient(unique_id=f"@{handle}")
 
             @client.on(CommentEvent)
             async def on_comment(event: Any) -> None:
                 try:
-                    user_obj = getattr(event, "user", None)
-                    user = str(
-                        getattr(user_obj, "nickname", "")
-                        or getattr(user_obj, "unique_id", "")
-                        or getattr(user_obj, "uniqueId", "")
-                        or "TikTok"
-                    )
+                    user = _usuario_tiktok(event)
                     txt = str(
                         getattr(event, "comment", "")
                         or getattr(event, "content", "")
@@ -512,6 +604,34 @@ def _escuchar_tiktok(usuario: str, detener: threading.Event) -> None:
                         registrar_mensaje_chat(user, txt, plataforma="tiktok")
                 except Exception:
                     pass
+
+            if JoinEvent is not None:
+
+                @client.on(JoinEvent)
+                async def on_join(event: Any) -> None:
+                    try:
+                        nombre = _usuario_tiktok(event)
+                        clave = _id_tiktok(event) or nombre
+                        ahora = time.time()
+                        if clave:
+                            if ahora - ultimos_join.get(clave, 0.0) < 300.0:
+                                return
+                            ultimos_join[clave] = ahora
+                            if len(ultimos_join) > 400:
+                                for viejo in [
+                                    k
+                                    for k, v in ultimos_join.items()
+                                    if ahora - v > 600.0
+                                ]:
+                                    ultimos_join.pop(viejo, None)
+                        registrar_mensaje_chat(
+                            nombre,
+                            "se unió al directo",
+                            plataforma="tiktok",
+                            tipo="entrada",
+                        )
+                    except Exception:
+                        pass
 
             try:
                 # En TikTokLive >=6 'start()' devuelve la tarea del WebSocket; hay

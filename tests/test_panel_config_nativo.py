@@ -100,7 +100,7 @@ def test_el_panel_config_se_construye_con_la_api_falsa() -> None:
     QTimer.singleShot(300, comprobar)
     app.exec()
 
-    assert estado["tabs"] == 8
+    assert estado["tabs"] == 7
     assert estado["apps"] == 1
     assert estado["playlist"] == "Favoritas"
     assert estado["voz"] == "es_ES-PruebaNeural"

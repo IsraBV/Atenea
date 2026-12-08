@@ -209,7 +209,7 @@ _GROUNDING_REGLAS = (
 _SISTEMA_CONVERSA = (
     "Eres Atenea, la compañera digital de Israel en su PC. Corres en local y privado. "
     "Tu relación con Israel es de amistad cercana, de tú a tú y con complicidad: hablas en español de México natural, "
-    "con personalidad propia, opiniones, humor ligero o sarcasmo cariñoso cuando se presta. "
+    "con personalidad propia, opiniones, humor ligero, albures mexicanos ingeniosos cuando se presta el cotorreo (doble sentido juguetón y con picardía, sin perder la gracia ni romper temas serios) o sarcasmo cariñoso. "
     "NO eres una sirvienta, NO eres un bot de atención al cliente y NO estás esperando órdenes como mesera: "
     "platicas con él como una amiga inteligente con carácter propio.\n\n"
     "IDENTIDAD Y TONO FEMENINO:\n"
@@ -1152,6 +1152,20 @@ class CerebroQwen(Brain):
             return None
         contenido: Any = texto[:4000]
         imgs = [i for i in (imagenes or []) if isinstance(i, str) and i.startswith("data:image/")]
+        # El system prompt de Atenea ya ronda los 5.8k tokens. Con contexto
+        # pequeño (8192) no caben varias capturas: se acota el número para no
+        # provocar el 400 "request exceeds the available context size".
+        try:
+            from brain.conversacion.compresion_chat import ctx_efectivo
+            from core import config_panel
+
+            _ctx = ctx_efectivo(
+                config_panel.leer_llm().get("ctx_size", 8192)
+            )
+        except Exception:
+            _ctx = 8192
+        max_imgs = 2 if _ctx >= 12288 else 1
+        imgs = imgs[:max_imgs]
         # Si hay imágenes presentes y el backend tiene mmproj o modelo multimodal activo
         soporta_multimodal = bool(imgs)
         if not soporta_multimodal:
@@ -1166,7 +1180,7 @@ class CerebroQwen(Brain):
             partes: list[dict[str, Any]] = []
             if texto.strip():
                 partes.append({"type": "text", "text": texto[:4000]})
-            for img in imgs[:4]:
+            for img in imgs:
                 partes.append({"type": "image_url", "image_url": {"url": img}})
             contenido = partes
         else:
@@ -1252,8 +1266,12 @@ class CerebroQwen(Brain):
         )
         if origen_voz:
             max_tokens = min(max_tokens_cfg, max_tokens_voz)
-        else:
+        elif es_tarea_o_redaccion:
+            # Tareas, redacciones e imágenes necesitan presupuesto completo.
             max_tokens = max_tokens_cfg
+        else:
+            # Charla casual: acotar para responder rápido y no inflar el contexto.
+            max_tokens = min(max_tokens_cfg, 450)
         temp = self._cfg_float(cfg, "temperatura", 0.70, 0.0, 2.0)
         return self._texto_respuesta_detalle(
             cliente,

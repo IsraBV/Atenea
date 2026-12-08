@@ -54,7 +54,10 @@ _OVERRIDES: dict[str, dict[str, Any]] = {
         "moe_cache_mib": 0,
         "batch_size": 512,
         "ubatch_size": 128,
-        "ctx_size": 8192,
+        # El system prompt de Atenea ronda 5.8k tokens: con 8192 una captura de
+        # pantalla ya no cabe. 16384 no sube VRAM en "Ultra Mínima VRAM" porque
+        # el KV cache vive en RAM (--no-kv-offload).
+        "ctx_size": 16384,
         "mmproj_offload": False,
         "thinking_habilitado": False,
         "reasoning_budget": 0,

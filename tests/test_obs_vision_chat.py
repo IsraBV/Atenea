@@ -147,6 +147,40 @@ def test_stream_chat_registro_y_lectura():
     assert "¡Qué buena partida!" in resp
 
 
+def test_entradas_tiktok_y_color_estable_por_usuario():
+    """Las entradas al directo se distinguen y cada usuario recibe su color."""
+    _BUFFER_CHAT.clear()
+    mensaje = registrar_mensaje_chat("Ana", "hola", plataforma="tiktok")
+    entrada = registrar_mensaje_chat(
+        "Luis", "se unió al directo", plataforma="tiktok", tipo="entrada"
+    )
+    repetido = registrar_mensaje_chat("Ana", "otra vez", plataforma="tiktok")
+    raro = registrar_mensaje_chat("X", "y", tipo="desconocido")
+
+    assert mensaje["tipo"] == "mensaje"
+    assert entrada["tipo"] == "entrada"
+    assert raro["tipo"] == "mensaje"
+    assert mensaje["color_usuario"].startswith("hsl(")
+    assert entrada["color_usuario"].startswith("hsl(")
+    assert mensaje["color_usuario"] != entrada["color_usuario"]
+    assert repetido["color_usuario"] == mensaje["color_usuario"]
+
+
+def test_extrae_usuario_e_id_de_eventos_tiktok():
+    """JoinEvent y CommentEvent exponen el usuario en distintas variantes."""
+    from skills.stream_chat import _id_tiktok, _usuario_tiktok
+
+    evento = SimpleNamespace(
+        user=SimpleNamespace(nickname="Ana", unique_id="ana_123", id=42)
+    )
+    assert _usuario_tiktok(evento) == "Ana"
+    assert _id_tiktok(evento) == "ana_123"
+
+    solo_id = SimpleNamespace(user=SimpleNamespace(unique_id="", uniqueId="luis_9"))
+    assert _usuario_tiktok(solo_id) == "luis_9"
+    assert _id_tiktok(solo_id) == "luis_9"
+
+
 def test_kick_centrifugo_push_se_registra():
     """Un push de Centrifugo (formato nuevo de Kick) debe entrar al búfer unificado."""
     import json

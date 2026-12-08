@@ -10,6 +10,7 @@ import base64
 import json
 import logging
 import os
+import queue
 import re
 import secrets
 import subprocess  # nosec B404 - usado por el fallback de /obs/escena y el overlay
@@ -352,6 +353,7 @@ def historial_dentro_del_contexto(
     dir_config: Path,
     origen_voz: bool,
     agresivo: bool = False,
+    imagenes: list[Any] | None = None,
 ) -> tuple[list[dict[str, Any]], bool]:
     """Comprime el historial si el prompt se acerca al ``ctx_size`` del motor.
 
@@ -360,16 +362,27 @@ def historial_dentro_del_contexto(
     cuando, aun comprimido, el motor devolvió un error de contexto.
     """
     try:
-        from brain.conversacion.compresion_chat import comprimir_historial
+        from brain.conversacion.compresion_chat import (
+            RESERVA_SISTEMA_EXTRA,
+            comprimir_historial,
+            ctx_efectivo,
+            tokens_de_imagenes,
+        )
         from brain.qwen import _SISTEMA_CONVERSA
 
         cfg = config_panel.leer_llm(dir_config)
-        ctx_size = max(2048, int(cfg.get("ctx_size", 8192) or 8192))
+        # ``/props`` manda: si el motor en marcha sigue en 8192 no se presupuesta
+        # como si ya tuviera 16384 (evita seguir provocando el 400 hasta que se
+        # reinicie el llama-server).
+        ctx_size = ctx_efectivo(cfg.get("ctx_size", 8192))
         max_tokens = max(128, int(cfg.get("max_tokens", 3500) or 3500))
         if origen_voz:
             max_tokens = min(
                 max_tokens, max(32, int(cfg.get("max_tokens_voz", 512) or 512))
             )
+        # Las imágenes y los bloques extra del system (skills, diseño, memoria,
+        # programación) también ocupan contexto y antes no se contaban.
+        reserva_extra = tokens_de_imagenes(imagenes) + RESERVA_SISTEMA_EXTRA
         resultado, comprimido = comprimir_historial(
             historial,
             system_text=_SISTEMA_CONVERSA,
@@ -377,6 +390,7 @@ def historial_dentro_del_contexto(
             ctx_size=ctx_size,
             max_tokens=max_tokens,
             agresivo=agresivo,
+            reserva_extra=reserva_extra,
         )
         if comprimido:
             # WARNING para que quede constancia: el logger de uvicorn descarta
@@ -2910,6 +2924,19 @@ def crear_app(
         ):
             usar_agente = True
 
+        # En Modo Juego desactivamos el bucle agéntico pesado (catálogo de 3300+ tokens):
+        # los comandos directos de Israel (Spotify, volumen, OBS, Discord, apps, navegador, etc.)
+        # se ejecutan en 0 ms por reglas deterministas y todo lo demás va directo a cotorreo rápido.
+        _en_modo_juego_turno = False
+        try:
+            from core import perfiles_qwen as _pq_mj
+
+            _en_modo_juego_turno = bool(_pq_mj.es_modo_juego())
+        except Exception:
+            _en_modo_juego_turno = False
+        if _en_modo_juego_turno:
+            usar_agente = False
+
         # guarda mensaje usuario
         meta_u: dict[str, Any] = {}
         if imagenes:
@@ -3544,6 +3571,7 @@ def crear_app(
         if (
             not es_orden_accion
             and not usar_agente
+            and not _en_modo_juego_turno
             and not usa_cerebro_inyectado
             and not peticion.es_chat_seguidores
             and not correccion_visual
@@ -3686,10 +3714,11 @@ def crear_app(
                     if parte
                 )
                 hist_para_modelo, _hubo_compresion = historial_dentro_del_contexto(
-                    hist_filtrado,
+                    hist_filtrado[-6:] if _en_modo_juego_turno else hist_filtrado,
                     texto=texto_para_contexto,
                     dir_config=base_config,
                     origen_voz=bool(peticion.origen_voz),
+                    imagenes=imagenes,
                 )
                 # Un cambio de perfil (por ejemplo, Modo Juego) puede dejar el motor
                 # caído. Se reutiliza el único llama-server; nunca se levanta uno
@@ -3762,7 +3791,10 @@ def crear_app(
 
                                 res_ag = orch.ejecutar_agente(
                                     texto,
-                                    historial=hist_filtrado,
+                                    # El agente también recibe el historial ya
+                                    # comprimido: antes usaba hist_filtrado sin
+                                    # recortar y podía rebasar el contexto.
+                                    historial=hist_para_modelo,
                                     imagenes=imagenes,
                                     archivos=[
                                         str(f.get("nombre", ""))
@@ -4074,6 +4106,7 @@ def crear_app(
                             dir_config=base_config,
                             origen_voz=bool(peticion.origen_voz),
                             agresivo=True,
+                            imagenes=imagenes,
                         )
                         if hist_reducido != hist_para_modelo:
                             logger.warning(
@@ -5337,6 +5370,98 @@ def crear_app(
             except Exception:  # noqa: BLE001, S110  # nosec B110 - preload best-effort
                 pass
 
+        # Interacción de Atenea con comentarios de espectadores que empiezan con '.' (ej. '.hola')
+        # SIEMPRE con es_chat_seguidores=True (jamás ejecuta órdenes del sistema/apps/música).
+        _cola_stream_dot: queue.Queue[tuple[str, str, str]] = queue.Queue(maxsize=3)
+        _ultimo_stream_global: list[float] = [0.0]
+        _ultimo_stream_usuario: dict[str, float] = {}
+        _lock_stream_dot = threading.Lock()
+
+        def _al_recibir_comentario_stream(msg: dict[str, Any]) -> None:
+            try:
+                if str(msg.get("tipo") or "mensaje").lower() != "mensaje":
+                    return
+                usuario_s = str(msg.get("usuario") or "").strip()
+                if not usuario_s or usuario_s.lower() == "atenea":
+                    return
+                plat_s = str(msg.get("plataforma") or "twitch").strip().lower()
+                if plat_s not in ("twitch", "kick", "tiktok", "panel"):
+                    return
+                from skills.stream_chat import extraer_mensaje_interactivo
+
+                contenido = extraer_mensaje_interactivo(str(msg.get("texto") or ""))
+                if not contenido:
+                    return
+                ahora_s = time.time()
+                clave_u = f"{plat_s}:{usuario_s.lower()}"
+                with _lock_stream_dot:
+                    if ahora_s - _ultimo_stream_global[0] < 6.0:
+                        return
+                    if ahora_s - _ultimo_stream_usuario.get(clave_u, 0.0) < 15.0:
+                        return
+                    _ultimo_stream_global[0] = ahora_s
+                    _ultimo_stream_usuario[clave_u] = ahora_s
+                    if len(_ultimo_stream_usuario) > 300:
+                        for viejo in [k for k, v in _ultimo_stream_usuario.items() if ahora_s - v > 120.0]:
+                            _ultimo_stream_usuario.pop(viejo, None)
+                try:
+                    _cola_stream_dot.put_nowait((plat_s, usuario_s, contenido))
+                except queue.Full:
+                    pass
+            except Exception:
+                pass
+
+        def _worker_interaccion_stream() -> None:
+            while True:
+                plat_s, usuario_s, contenido = _cola_stream_dot.get()
+                try:
+                    pid_s = f"st{uuid.uuid4().hex[:10]}"
+                    progreso.iniciar(pid_s)
+                    prompt_seg = (
+                        f"[{plat_s.upper()}] El espectador {usuario_s} escribió en el chat: {contenido}\n"
+                        "Responde en 1 o 2 frases cortas, naturales y divertidas dirigiéndote a "
+                        f"{usuario_s} por su nombre."
+                    )
+                    res_s = _chat_interno(
+                        PeticionTexto(
+                            texto=prompt_seg,
+                            origen_voz=False,
+                            es_chat_seguidores=True,
+                            progreso_id=pid_s,
+                        ),
+                        pid_s,
+                    )
+                    resp_txt = str(res_s.get("mensaje") or "").strip() if isinstance(res_s, dict) else ""
+                    if resp_txt:
+                        try:
+                            from skills.stream_chat import registrar_mensaje_chat
+
+                            registrar_mensaje_chat("Atenea", resp_txt, plataforma="panel", tipo="mensaje")
+                        except Exception:
+                            pass
+                    b64_s = str(res_s.get("audio_b64") or "") if isinstance(res_s, dict) else ""
+                    if b64_s:
+                        try:
+                            from app.voz import tts_local
+
+                            tts_local.reproducir_audio_local(base64.b64decode(b64_s))
+                        except Exception:
+                            pass
+                except Exception as exc:
+                    logger.debug("Error respondiendo comentario de stream: %s", exc)
+                finally:
+                    _cola_stream_dot.task_done()
+
+        try:
+            from skills.stream_chat import registrar_callback_mensaje
+
+            registrar_callback_mensaje(_al_recibir_comentario_stream)
+            threading.Thread(
+                target=_worker_interaccion_stream, daemon=True, name="atenea-stream-interact"
+            ).start()
+        except Exception:
+            pass
+
         threading.Thread(
             target=_auto_lanzar_overlay, daemon=True, name="atenea-startup-overlay"
         ).start()
@@ -5346,6 +5471,12 @@ def crear_app(
 
     @app.on_event("shutdown")
     def al_apagar() -> None:
+        try:
+            from skills.stream_chat import limpiar_callbacks_mensaje
+
+            limpiar_callbacks_mensaje()
+        except Exception:
+            pass
         try:
             from core import perfiles_qwen
 
@@ -5745,8 +5876,35 @@ def crear_app(
   .tag.kick   { background: rgba(83,252,24,.14);  color: #53FC18; border: 1px solid rgba(83,252,24,.38); }
   .tag.tiktok { background: rgba(254,44,85,.16);  color: #FF6B8A; border: 1px solid rgba(254,44,85,.4); }
   .tag.panel  { background: rgba(110,123,242,.18);color: #A5AEFF; border: 1px solid rgba(110,123,242,.4); }
-  .user { font-weight: 600; margin-right: 6px; color: #FFFFFF; }
+  .user { font-weight: 700; margin-right: 6px; color: #FFFFFF; }
   .text { color: #D4D7DF; }
+  .msg.entrada {
+    background: linear-gradient(90deg, rgba(83,252,24,.12), rgba(17,18,22,.9) 58%);
+    border-color: rgba(83,252,24,.38);
+    border-left: 3px solid #53FC18;
+  }
+  .msg.entrada.tiktok {
+    background: linear-gradient(90deg, rgba(254,44,85,.16), rgba(37,244,238,.06) 42%, rgba(17,18,22,.92) 72%);
+    border-color: rgba(254,44,85,.42);
+    border-left: 3px solid #FE2C55;
+  }
+  .msg.entrada .user { text-shadow: 0 0 10px currentColor; }
+  .join-bar {
+    display: none; align-items: center; gap: 6px;
+    margin: 0 12px 10px 12px; padding: 5px 11px;
+    border-radius: 999px;
+    background: rgba(15, 16, 22, 0.78);
+    border: 1px dashed rgba(254, 44, 85, 0.42);
+    font-size: 11.5px; line-height: 1.25;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    transition: opacity .35s ease;
+  }
+  .join-bar.visible { display: flex; animation: joinPop .25s ease; }
+  @keyframes joinPop { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+  .join-icon { margin-right: 2px; font-size: 12px; }
+  .join-user { font-weight: 700; }
+  .join-text { color: #9CA3AF; font-weight: 500; }
+  .msg.entrada.tiktok .join-text { color: #FECDD3; }
   .empty { margin: auto; text-align: center; color: var(--muted); font-size: 12.5px; }
 </style>
 </head>
@@ -5759,15 +5917,28 @@ def crear_app(
     <span id="p-tiktok" class="pill tiktok"><i></i>TikTok</span>
   </div>
   <div id="feed" class="feed"><div class="empty">Esperando mensajes de Twitch, Kick o TikTok…</div></div>
+  <div id="join-bar" class="join-bar"></div>
 </div>
 <script>
   if (new URLSearchParams(location.search).get("transparent") === "1") {
     document.body.classList.add("transparent");
   }
   let ultimoId = 0;
+  let joinTimer = null;
   const feed = document.getElementById("feed");
+  const joinBar = document.getElementById("join-bar");
   function esc(s) {
     return String(s || "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+  }
+  function colorPorUsuario(usuario, plat) {
+    const str = String(plat || "") + ":" + String(usuario || "").trim().toLowerCase();
+    let h = 2166136261;
+    for (let i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    const hue = Math.abs(h) % 360;
+    return "hsl(" + hue + ", 82%, 70%)";
   }
   async function sondear() {
     try {
@@ -5785,20 +5956,41 @@ def crear_app(
       });
       const msgs = d.mensajes || [];
       if (msgs.length) {
-        const empty = feed.querySelector(".empty");
-        if (empty) empty.remove();
+        let huboComentarios = false;
         for (const m of msgs) {
           ultimoId = Math.max(ultimoId, m.id || 0);
           const plat = (m.plataforma || "panel").toLowerCase();
+          const tipo = (m.tipo || "mensaje").toLowerCase();
+          const colorUsuario = m.color_usuario || colorPorUsuario(m.usuario, plat);
+          if (tipo === "entrada") {
+            if (joinBar) {
+              joinBar.className = "join-bar visible";
+              joinBar.style.opacity = "1";
+              joinBar.innerHTML =
+                '<span class="join-icon">👋</span>' +
+                '<span class="tag ' + esc(plat) + '">' + esc(plat) + '</span>' +
+                '<span class="join-user" style="color:' + esc(colorUsuario) + '">' + esc(m.usuario) + '</span>' +
+                '<span class="join-text">' + esc(m.texto || "se unió al directo") + '</span>';
+              if (joinTimer) clearTimeout(joinTimer);
+              joinTimer = setTimeout(() => { joinBar.style.opacity = "0.45"; }, 10000);
+            }
+            continue;
+          }
+          const empty = feed.querySelector(".empty");
+          if (empty) empty.remove();
           const div = document.createElement("div");
           div.className = "msg";
+          div.style.borderLeft = "3px solid " + colorUsuario;
           div.innerHTML = '<span class="tag ' + esc(plat) + '">' + esc(plat) + '</span>' +
-            '<span class="user">' + esc(m.usuario) + '</span>' +
+            '<span class="user" style="color:' + esc(colorUsuario) + '">' + esc(m.usuario) + '</span>' +
             '<span class="text">' + esc(m.texto) + '</span>';
           feed.appendChild(div);
+          huboComentarios = true;
         }
-        while (feed.children.length > 80) feed.removeChild(feed.firstChild);
-        feed.scrollTop = feed.scrollHeight;
+        if (huboComentarios) {
+          while (feed.children.length > 80) feed.removeChild(feed.firstChild);
+          feed.scrollTop = feed.scrollHeight;
+        }
       }
     } catch (_) {}
   }

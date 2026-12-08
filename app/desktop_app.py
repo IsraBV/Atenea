@@ -402,12 +402,13 @@ def construir_args_llama_server(
     fit_habilitado = bool(llm_cfg.get("fit_habilitado", False))
     fit_target = max(512, int(llm_cfg.get("fit_target", 4096) or 4096))
     # El perfil juego ahorra VRAM con moe_cache_mib=0 y batch 512/128, pero NO
-    # puede recortar el contexto: el system prompt, la memoria y el historial de
-    # Atenea superan los 4096 tokens. Con -c 4096 llama-server devuelve 400
+    # puede recortar el contexto: el system prompt de Atenea ronda 5.8k tokens y
+    # con -c 8192 una captura de pantalla ya no cabe. llama-server devuelve 400
     # ("request exceeds the available context size") y el orquestador lo
-    # convertia en un falso "modelo local no activo". El KV cache queda igual
-    # que en el perfil trabajo (8192).
-    ctx_size = max(2048, int(llm_cfg.get("ctx_size", 8192) or 8192))
+    # convertia en un falso "modelo local no activo". Se usan 16384 en ambos
+    # perfiles; en "Ultra Mínima VRAM" el KV cache vive en RAM (--no-kv-offload),
+    # asi que subir contexto no consume VRAM.
+    ctx_size = max(2048, int(llm_cfg.get("ctx_size", 16384) or 16384))
     batch_size = max(128, int(llm_cfg.get("batch_size", 512) or 512))
     ubatch_size = max(64, int(llm_cfg.get("ubatch_size", 128) or 128))
     flash_attn = "on" if bool(llm_cfg.get("flash_attn", True)) else "off"

@@ -17,8 +17,8 @@ from skills.files import buscar_archivos, buscar_en_archivos, leer_archivo
 
 def test_perfiles_contexto_y_modo_juego():
     assert PERFILES_CEREBRO["Razonamiento Máximo"]["ctx_size"] == 16384
-    assert PERFILES_CEREBRO["RAM 64GB + Juegos"]["ctx_size"] == 8192
-    assert PERFILES_CEREBRO["Ultra Mínima VRAM"]["ctx_size"] == 8192
+    assert PERFILES_CEREBRO["RAM 64GB + Juegos"]["ctx_size"] == 16384
+    assert PERFILES_CEREBRO["Ultra Mínima VRAM"]["ctx_size"] == 16384
 
     prev = perfiles_qwen.estado()["perfil_nombre"]
     try:

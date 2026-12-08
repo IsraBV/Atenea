@@ -22,11 +22,19 @@ def estado_limpio(monkeypatch: pytest.MonkeyPatch):
 def test_overrides_son_distintos_y_no_alteran_personalidad() -> None:
     trabajo = pq._OVERRIDES[pq.TRABAJO]
     juego = pq._OVERRIDES[pq.JUEGO]
-    assert trabajo == {"moe_cache_mib": 4096, "batch_size": 2048, "ubatch_size": 2048}
+    assert trabajo == {
+        "moe_cache_mib": 1024,
+        "batch_size": 1024,
+        "ubatch_size": 512,
+        "ctx_size": 16384,
+        "mmproj_offload": True,
+    }
     assert juego == {
         "moe_cache_mib": 0,
         "batch_size": 512,
         "ubatch_size": 128,
+        "ctx_size": 16384,
+        "mmproj_offload": False,
         "thinking_habilitado": False,
         "reasoning_budget": 0,
     }

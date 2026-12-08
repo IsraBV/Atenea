@@ -417,6 +417,33 @@ def test_api_proyectos_crear_y_borrar(tmp_path):
     assert pid not in ids2
 
 
+def test_overlay_chat_expone_entradas_tiktok_y_colores(tmp_path):
+    """El overlay OBS recibe el tipo de evento y el color por usuario."""
+    from skills.stream_chat import _BUFFER_CHAT, registrar_mensaje_chat
+
+    _BUFFER_CHAT.clear()
+    try:
+        registrar_mensaje_chat("ana", "hola", plataforma="tiktok")
+        registrar_mensaje_chat(
+            "luis", "se unió al directo", plataforma="tiktok", tipo="entrada"
+        )
+        cliente, _, _ = _cliente(tmp_path)
+
+        html = cliente.get("/overlay/chat").text
+        assert "color_usuario" in html
+        assert ".msg.entrada" in html
+        assert "join-text" in html
+        assert "tipo === \"entrada\"" in html
+
+        datos = cliente.get("/overlay/chat/mensajes").json()
+        ultimo = datos["mensajes"][-1]
+        assert ultimo["tipo"] == "entrada"
+        assert ultimo["usuario"] == "luis"
+        assert ultimo["color_usuario"].startswith("hsl(")
+    finally:
+        _BUFFER_CHAT.clear()
+
+
 def test_api_overlay_y_config_voz(tmp_path):
     cliente, _, _ = _cliente(tmp_path)
 
