@@ -2,7 +2,7 @@
   "algoritmo": "sha256",
   "archivos": {
     "api/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "api/local_server.py": "5a4334749afafb7e8305da99dbb0f077396ec335efe72516b7d45c5a2d86a1dd",
+    "api/local_server.py": "6e55b3cc8403593f197880a7e529f70c85c103ebedcc2a56e06f09ecf0ff574f",
     "app/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "app/desktop_app.py": "d46ce7c62b2f3b1959c4a817683716362c54f37c6d350955c84afeea4e7f9145",
     "app/interfaz/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -255,6 +255,6 @@
     "tools/piloto_massive.py": "9442ccbec296740f8d689588241b61fa5bf38740829a755fa63fd502b70d8025",
     "tools/redactar_con_llm.py": "dcd40fefb0e262abd922c0ba96e88e3536e5f1b46e9fc24145d8c23924e39902"
   },
-  "generado": "2026-12-08T17:09:11.250877+00:00",
+  "generado": "2026-12-08T17:11:33.202019+00:00",
   "version": 1
 }

@@ -5417,10 +5417,13 @@ def crear_app(
                 try:
                     pid_s = f"st{uuid.uuid4().hex[:10]}"
                     progreso.iniciar(pid_s)
+                    lectura_base = f"{usuario_s} dijo {contenido}"
                     prompt_seg = (
-                        f"[{plat_s.upper()}] El espectador {usuario_s} escribió en el chat: {contenido}\n"
-                        "Responde en 1 o 2 frases cortas, naturales y divertidas dirigiéndote a "
-                        f"{usuario_s} por su nombre."
+                        f"[{plat_s.upper()}] {usuario_s} dijo {contenido}\n"
+                        f"Empieza tu respuesta exactamente leyendo el comentario así: \"{lectura_base}.\" "
+                        "Después, solo si se presta o quieres contestarle, agrega 1 frase corta, "
+                        "natural y divertida para responderle. Si no hace falta contestar, di únicamente "
+                        f"\"{lectura_base}.\""
                     )
                     res_s = _chat_interno(
                         PeticionTexto(
@@ -5432,14 +5435,29 @@ def crear_app(
                         pid_s,
                     )
                     resp_txt = str(res_s.get("mensaje") or "").strip() if isinstance(res_s, dict) else ""
+                    empieza_con_dijo = resp_txt.lower().startswith(f"{usuario_s.lower()} dijo")
+                    # Publicar en el chat del overlay solo si Atenea agregó una contestación propia
                     if resp_txt:
-                        try:
-                            from skills.stream_chat import registrar_mensaje_chat
+                        cuerpo_propio = resp_txt
+                        if empieza_con_dijo:
+                            cuerpo_propio = resp_txt[len(lectura_base):].lstrip(" .,:;¡!¿?-")
+                        if cuerpo_propio:
+                            try:
+                                from skills.stream_chat import registrar_mensaje_chat
 
-                            registrar_mensaje_chat("Atenea", resp_txt, plataforma="panel", tipo="mensaje")
+                                registrar_mensaje_chat("Atenea", cuerpo_propio, plataforma="panel", tipo="mensaje")
+                            except Exception:
+                                pass
+                    b64_s = str(res_s.get("audio_b64") or "") if isinstance(res_s, dict) else ""
+                    if not empieza_con_dijo:
+                        try:
+                            _sintetizar(
+                                _texto_para_hablar(f"{lectura_base}.", True),
+                                reproducir_local=True,
+                                emocion="curiosa",
+                            )
                         except Exception:
                             pass
-                    b64_s = str(res_s.get("audio_b64") or "") if isinstance(res_s, dict) else ""
                     if b64_s:
                         try:
                             from app.voz import tts_local
