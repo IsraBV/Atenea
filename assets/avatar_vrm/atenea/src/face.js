@@ -12,16 +12,16 @@ export const RECIPES = {
   angry:      { angry: 0.5 },
   annoyed:    { browAngry: 0.4, mouthAngry: 0.2 },
   relaxed:    { relaxed: 0.5 },
-  surprised:  { surprised: 0.5, eyeWideLeft: 0.5, eyeWideRight: 0.5, browInnerUp: 0.3, mouthLarge: 0.2 },
-  worried:    { browInnerUp: 0.7, browSorrow: 0.2 },
-  focused:    { browDownLeft: 0.3, browDownRight: 0.3, eyeSquintLeft: 0.15, eyeSquintRight: 0.15 },
-  smirk:      { mouthSmileLeft: 0.5, browOuterUpLeft: 0.3, eyeSquintLeft: 0.15 },
-  doubt:      { browSurprised: 0.4, mouthSmall: 0.2 },
+  surprised:  { surprised: 0.48, eyeWideLeft: 0.45, eyeWideRight: 0.45, mouthLarge: 0.18 },
+  worried:    { browInnerUp: 0.7, browSorrow: 0.25 },
+  focused:    { browDownLeft: 0.35, browDownRight: 0.35, eyeSquintLeft: 0.15, eyeSquintRight: 0.15 },
+  smirk:      { mouthSmileLeft: 0.5, browOuterUpLeft: 0.35, eyeSquintLeft: 0.15 },
+  doubt:      { browSurprised: 0.38, mouthSmall: 0.2 },
   thinking:   { browSorrow: 0.3, eyeFun: 0.1 },
-  curious:    { browSurprised: 0.32, browInnerUp: 0.2, mouthSmile: 0.15 },
-  proud:      { happy: 0.42, mouthSmile: 0.25, browJoy: 0.25 },
+  curious:    { browSurprised: 0.28, browInnerUp: 0.25, mouthSmile: 0.15 },
+  proud:      { happy: 0.42, mouthSmile: 0.2 },
   tender:     { mouthSmile: 0.35, browJoy: 0.25, eyeJoy: 0.25 },
-  nervous:    { browInnerUp: 0.55, browSorrow: 0.25, mouthSmall: 0.18 },
+  nervous:    { browInnerUp: 0.6, browSorrow: 0.2, mouthSmall: 0.18 },
 };
 
 // Expresiones que traen forma de boca propia: se atenúan mientras habla
@@ -34,12 +34,13 @@ const MOUTHY = new Set([
 const LIP_NAMES = [
   'aa', 'ih', 'ou', 'ee', 'oh', 'mouthClose', 'mouthLarge', 'mouthSmall',
   'mouthFunnel', 'mouthPucker', 'mouthRollLower', 'mouthPressLeft', 'mouthPressRight',
-  'mouthSmileLeft', 'mouthSmileRight',
+  'mouthSmileLeft', 'mouthSmileRight', 'browInnerUp', 'browOuterUpLeft', 'browOuterUpRight',
 ];
 
 export class Face {
   constructor(vrm) {
     this.em = vrm.expressionManager;
+    this._fixBrowMorphs(vrm);
     this.target = {};
     this.cur = {};
     this.lip = {};
@@ -55,6 +56,148 @@ export class Face {
     this.missing = [...names, 'blink'].filter((n) => !this.em.getExpression(n));
     this.all = [...names].filter((n) => this.em.getExpression(n));
     if (this.missing.length) console.warn('[face] expresiones que faltan en el modelo:', this.missing);
+  }
+
+  /**
+   * Corrige los morph targets de las cejas (FaceBrow) al cargar el VRM:
+   *  1) Reconstruye `browInnerUp` (en el VRM original bajaba las cejas y las hundía -3mm en la frente).
+   *  2) Suaviza las bajadas extremas de cejas (angry/sad/browDown) y asegura que ningún vértice
+   *     se hunda detrás de la malla de piel de la frente (`Face_00_SKIN`).
+   */
+  _fixBrowMorphs(vrm) {
+    let browMesh = null;
+    let skinMesh = null;
+    vrm?.scene?.traverse((o) => {
+      if (!o.isMesh) return;
+      const mn = o.material?.name || '';
+      if (!browMesh && /FaceBrow/i.test(mn) && o.geometry?.morphAttributes?.position) browMesh = o;
+      if (!skinMesh && /Face.*SKIN/i.test(mn) && o.geometry?.attributes?.position) skinMesh = o;
+    });
+    if (!browMesh || !skinMesh) return;
+
+    const browPos = browMesh.geometry.attributes.position;
+    const skinPos = skinMesh.geometry.attributes.position;
+    const skinIdx = skinMesh.geometry.index;
+    const dict = browMesh.morphTargetDictionary || browMesh.geometry.morphTargetDictionary || {};
+    const morphs = browMesh.geometry.morphAttributes.position;
+
+    // Triángulos frontales de la frente/ojos en Face_00_SKIN para intersección exacta en Z
+    const tris = [];
+    const triCount = skinIdx ? skinIdx.count : skinPos.count;
+    for (let i = 0; i < triCount; i += 3) {
+      const a = skinIdx ? skinIdx.getX(i) : i;
+      const b = skinIdx ? skinIdx.getX(i + 1) : i + 1;
+      const c = skinIdx ? skinIdx.getX(i + 2) : i + 2;
+      const z0 = skinPos.getZ(a), z1 = skinPos.getZ(b), z2 = skinPos.getZ(c);
+      if (Math.max(z0, z1, z2) < 0.04) continue;
+      const y0 = skinPos.getY(a), y1 = skinPos.getY(b), y2 = skinPos.getY(c);
+      if (Math.max(y0, y1, y2) < 1.44 || Math.min(y0, y1, y2) > 1.54) continue;
+      tris.push(
+        skinPos.getX(a), y0, z0,
+        skinPos.getX(b), y1, z1,
+        skinPos.getX(c), y2, z2,
+      );
+    }
+
+    // Profundidad Z exacta de la superficie de la piel en (x, y) por coordenadas baricéntricas
+    const skinZAt = (x, y) => {
+      let bestZ = -Infinity;
+      let nearD = Infinity, nearZ = -Infinity;
+      for (let i = 0; i < tris.length; i += 9) {
+        const x0 = tris[i], y0 = tris[i + 1], z0 = tris[i + 2];
+        const x1 = tris[i + 3], y1 = tris[i + 4], z1 = tris[i + 5];
+        const x2 = tris[i + 6], y2 = tris[i + 7], z2 = tris[i + 8];
+        const denom = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2);
+        if (Math.abs(denom) > 1e-12) {
+          const u = ((y1 - y2) * (x - x2) + (x2 - x1) * (y - y2)) / denom;
+          const v = ((y2 - y0) * (x - x2) + (x0 - x2) * (y - y2)) / denom;
+          const w = 1 - u - v;
+          if (u >= -1e-3 && v >= -1e-3 && w >= -1e-3) {
+            const z = u * z0 + v * z1 + w * z2;
+            if (z > bestZ) bestZ = z;
+          }
+        }
+        const cx = (x0 + x1 + x2) / 3 - x, cy = (y0 + y1 + y2) / 3 - y;
+        const d = cx * cx + cy * cy;
+        if (d < nearD) { nearD = d; nearZ = Math.max(z0, z1, z2); }
+      }
+      return bestZ > -Infinity ? bestZ : nearZ;
+    };
+
+    // 0) Asegurar que la malla base de las cejas nunca arranque pegada (< 2.4 mm) a la piel
+    const BASE_CLEARANCE = 0.0024;
+    let baseChanged = false;
+    for (let i = 0; i < browPos.count; i++) {
+      const bx = browPos.getX(i), by = browPos.getY(i), bz = browPos.getZ(i);
+      const minZ = skinZAt(bx, by) + BASE_CLEARANCE;
+      if (bz < minZ) {
+        browPos.setZ(i, minZ);
+        baseChanged = true;
+      }
+    }
+    if (baseChanged) browPos.needsUpdate = true;
+
+    // 1) Reconstruir browInnerUp para que realmente suba el borde interno sin hundirse
+    const innerIdx = dict.browInnerUp;
+    if (innerIdx !== undefined && morphs[innerIdx]) {
+      const attr = morphs[innerIdx];
+      let minAbsX = Infinity, maxAbsX = -Infinity;
+      for (let i = 0; i < browPos.count; i++) {
+        const ax = Math.abs(browPos.getX(i));
+        if (ax < minAbsX) minAbsX = ax;
+        if (ax > maxAbsX) maxAbsX = ax;
+      }
+      const span = Math.max(0.01, maxAbsX - minAbsX);
+      for (let i = 0; i < browPos.count; i++) {
+        const t = clamp(1 - (Math.abs(browPos.getX(i)) - minAbsX) / (span * 0.7), 0, 1);
+        const w = smoothstep(t);
+        attr.setXYZ(i, 0, 0.0065 * w, 0.0018 * w);
+      }
+      attr.needsUpdate = true;
+    }
+
+    // 2) En todos los morphs que mueven cejas, limitar caídas excesivas y asegurar holgura
+    //    tanto a peso 0.5 como a peso 1.0 sobre la curvatura real de la frente
+    const CLEARANCE = 0.0032; // 3.2 mm por delante de la superficie de la piel
+    for (const [name, idx] of Object.entries(dict)) {
+      if (!/(BRW|brow|ALL_Angry|ALL_Sorrow|ALL_Surprised|ALL_Joy|ALL_Fun)/i.test(name)) continue;
+      const attr = morphs[idx];
+      if (!attr) continue;
+      let anyChanged = false;
+      for (let i = 0; i < browPos.count; i++) {
+        let dx = attr.getX(i), dy = attr.getY(i), dz = attr.getZ(i);
+        if (dx * dx + dy * dy + dz * dz < 1e-10) continue;
+
+        let vChanged = false;
+        if (dy < -0.003) {
+          dy = -0.003 + (dy + 0.003) * 0.4;
+          vChanged = true;
+        }
+        const bx = browPos.getX(i), by = browPos.getY(i), bz = browPos.getZ(i);
+        const need1 = skinZAt(bx + dx, by + dy) + CLEARANCE - bz;
+        const needHalf = (skinZAt(bx + dx * 0.5, by + dy * 0.5) + CLEARANCE - bz) * 2;
+        const minDz = Math.max(need1, needHalf);
+        if (dz < minDz) {
+          dz = minDz;
+          vChanged = true;
+        }
+        if (vChanged) {
+          attr.setXYZ(i, dx, dy, dz);
+          anyChanged = true;
+        }
+      }
+      if (anyChanged) attr.needsUpdate = true;
+    }
+
+    // 3) Pequeño polygonOffset en el material de cejas para eliminar cualquier z-fighting con la frente
+    const mats = Array.isArray(browMesh.material) ? browMesh.material : [browMesh.material];
+    for (const m of mats) {
+      if (!m) continue;
+      m.polygonOffset = true;
+      m.polygonOffsetFactor = -2;
+      m.polygonOffsetUnits = -2;
+      m.needsUpdate = true;
+    }
   }
 
   setEmotion(name, intensity = 1) {

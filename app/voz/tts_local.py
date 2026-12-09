@@ -1262,6 +1262,9 @@ def voces() -> list[str]:
     return resultado
 
 
+_ULTIMOS_WORD_BOUNDARIES: list[tuple[float, float, str]] = []
+
+
 async def _sintetizar_edge_tts_async(
     texto: str,
     voz_id: str,
@@ -1269,19 +1272,39 @@ async def _sintetizar_edge_tts_async(
     pitch_str: str = "+0Hz",
     volume_str: str = "+0%",
 ) -> bytes:
+    global _ULTIMOS_WORD_BOUNDARIES
     import edge_tts
 
-    communicate = edge_tts.Communicate(
-        texto,
-        voz_id,
-        rate=rate_str,
-        pitch=pitch_str,
-        volume=volume_str,
-    )
+    try:
+        communicate = edge_tts.Communicate(
+            texto,
+            voz_id,
+            rate=rate_str,
+            pitch=pitch_str,
+            volume=volume_str,
+            boundary="WordBoundary",
+        )
+    except TypeError:
+        communicate = edge_tts.Communicate(
+            texto,
+            voz_id,
+            rate=rate_str,
+            pitch=pitch_str,
+            volume=volume_str,
+        )
     chunks: list[bytes] = []
+    boundaries: list[tuple[float, float, str]] = []
     async for chunk in communicate.stream():
-        if chunk.get("type") == "audio":
+        ctype = chunk.get("type")
+        if ctype == "audio":
             chunks.append(chunk["data"])
+        elif ctype == "WordBoundary":
+            off_s = float(chunk.get("offset", 0)) / 10_000_000.0
+            dur_s = float(chunk.get("duration", 0)) / 10_000_000.0
+            wtxt = str(chunk.get("text") or "").strip()
+            if wtxt and dur_s > 0.0:
+                boundaries.append((off_s, dur_s, wtxt))
+    _ULTIMOS_WORD_BOUNDARIES = boundaries
     return b"".join(chunks)
 
 
@@ -1683,8 +1706,13 @@ def _expandir_visemas(seq: list[tuple[str, float]], n_frames: int) -> list[str]:
     return out
 
 
-def _registrar_envolvente_boca(datos: bytes, texto: str = "", retardo_s: float = 0.0) -> None:
-    """Extrae envolvente RMS + visemas reales en español a 30 FPS para lip-sync preciso."""
+def _registrar_envolvente_boca(
+    datos: bytes,
+    texto: str = "",
+    retardo_s: float = 0.0,
+    word_boundaries: list[tuple[float, float, str]] | None = None,
+) -> None:
+    """Extrae envolvente RMS + visemas reales en español a 30 FPS sincronizados palabra por palabra."""
     global _LIPSYNC_INICIO, _LIPSYNC_ENVELOPE, _LIPSYNC_VISEMES
     if not datos or len(datos) < 64:
         return
@@ -1697,11 +1725,44 @@ def _registrar_envolvente_boca(datos: bytes, texto: str = "", retardo_s: float =
         vis_seq = _texto_a_visemas(texto)
 
         if datos[:4] != b"RIFF":
-            # MP3 (Edge-TTS ~48 kbps = ~6000 B/s): sincronizar a visemas y pausas del texto
+            # MP3 (Edge-TTS): usar tiempos exactos WordBoundary si están disponibles!
+            wb = word_boundaries if word_boundaries is not None else list(_ULTIMOS_WORD_BOUNDARIES)
+            if wb:
+                dur = max(0.65, max(off + d for off, d, _ in wb) + 0.15)
+                n_frames = max(12, int(dur * _LIPSYNC_FPS))
+                env = [0.0] * n_frames
+                vis = ["sil"] * n_frames
+                for off_s, dur_s, wtxt in wb:
+                    f0 = max(0, int(off_s * _LIPSYNC_FPS))
+                    f1 = min(n_frames, max(f0 + 1, int((off_s + dur_s) * _LIPSYNC_FPS)))
+                    w_vis = _texto_a_visemas(wtxt)
+                    w_exp = _expandir_visemas(w_vis, f1 - f0)
+                    for k, fi in enumerate(range(f0, f1)):
+                        v = w_exp[k]
+                        vis[fi] = v
+                        # Envolvente natural de sílaba dentro de la palabra exacta
+                        prog = (k + 0.5) / max(1, (f1 - f0))
+                        arch = math.sin(prog * math.pi) ** 0.45
+                        if v == "sil":
+                            env[fi] = 0.0
+                        elif v == "cl":
+                            env[fi] = 0.08
+                        elif v == "fv":
+                            env[fi] = round(0.45 * arch, 3)
+                        else:
+                            base = {"aa": 0.92, "oh": 0.82, "ee": 0.74, "ou": 0.68, "ih": 0.62}.get(v, 0.52)
+                            env[fi] = round(max(0.0, min(1.0, base * arch)), 3)
+                with _LIPSYNC_LOCK:
+                    _LIPSYNC_ENVELOPE = env
+                    _LIPSYNC_VISEMES = vis
+                    _LIPSYNC_INICIO = time.monotonic() + max(0.0, float(retardo_s))
+                return
+
+            # Fallback MP3 sin WordBoundary: duración estimada + visemas del texto
             dur = max(0.65, min(45.0, len(datos) / 6000.0))
             n_frames = max(10, int(dur * _LIPSYNC_FPS))
             vis = _expandir_visemas(vis_seq, n_frames)
-            env: list[float] = []
+            env = []
             for i in range(n_frames):
                 t = i / _LIPSYNC_FPS
                 v = vis[i]
@@ -1739,14 +1800,15 @@ def _registrar_envolvente_boca(datos: bytes, texto: str = "", retardo_s: float =
             return
         bloques = arr[: n_frames * paso].reshape(n_frames, paso)
         rms = np.sqrt(np.mean(bloques * bloques, axis=1))
+        # Tasa de cruces por cero (ZCR) para detectar fricativas reales (s, f, ch) en el audio
+        zcr = np.mean(np.abs(np.diff(np.signbit(bloques), axis=1)), axis=1)
         pico = float(np.percentile(rms, 95)) if len(rms) > 4 else float(np.max(rms))
         escala = max(0.03, pico)
-        # Compuerta de silencio limpia para cerrar la boca exactamente en pausas reales del audio
-        umbral_sil = max(0.014, pico * 0.08)
-        norm = np.where(rms < umbral_sil, 0.0, np.clip((rms / escala) ** 0.72, 0.0, 1.0))
+        umbral_sil = max(0.015, pico * 0.09)
+        norm = np.where(rms < umbral_sil, 0.0, np.clip((rms / escala) ** 0.68, 0.0, 1.0))
         env = [round(float(v), 3) for v in norm]
 
-        # Alinear los visemas hablados (sin silencios artificiales) sobre los frames activos del WAV
+        # Alinear visemas hablados sobre los frames activos del WAV + refinar fricativas/cierres reales
         vis_activos = [(v, w) for v, w in vis_seq if v != "sil"]
         indices_activos = [i for i, amp in enumerate(env) if amp > 0.03]
         vis = ["sil"] * n_frames
@@ -1754,9 +1816,12 @@ def _registrar_envolvente_boca(datos: bytes, texto: str = "", retardo_s: float =
             vis_mapeados = _expandir_visemas(vis_activos, len(indices_activos))
             for k, frame_i in enumerate(indices_activos):
                 v_code = vis_mapeados[k]
+                # Si el audio tiene fricativa aguda real (ZCR alto con energía moderada), marcar 'fv'
+                if zcr[frame_i] > 0.19 and env[frame_i] < 0.55 and v_code not in ("aa", "oh"):
+                    v_code = "fv"
                 vis[frame_i] = v_code
                 if v_code == "cl":
-                    env[frame_i] = round(env[frame_i] * 0.18, 3)
+                    env[frame_i] = round(env[frame_i] * 0.16, 3)
 
         with _LIPSYNC_LOCK:
             _LIPSYNC_ENVELOPE = env

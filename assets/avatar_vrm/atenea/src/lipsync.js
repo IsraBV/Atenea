@@ -118,20 +118,21 @@ export class LipSync {
         code = VOWELS[Math.floor((this._t * 4.6) % VOWELS.length)].n;
       }
 
-      this.open = damp(this.open, energy, energy > this.open ? 22 : 12, dt);
+      this.open = damp(this.open, energy, energy > this.open ? 28 : 15, dt);
       if (this.open < 0.004) this.open = 0;
-      const o = this.open < 0.05 ? 0 : Math.pow(this.open, 1.2);
+      const o = this.open < 0.035 ? 0 : Math.pow(this.open, 1.05);
 
       const isFric = code === 'fv' ? 1 : 0;
       const isPress = code === 'cl' ? 1 : 0;
-      this.fric = damp(this.fric, isFric, 18, dt);
-      this.press = damp(this.press, isPress, isPress > this.press ? 30 : 18, dt);
+      this.fric = damp(this.fric, isFric, 22, dt);
+      this.press = damp(this.press, isPress, isPress > this.press ? 34 : 20, dt);
 
       const w = {
         aa: 0, ee: 0, ih: 0, oh: 0, ou: 0,
         mouthClose: 0, mouthLarge: 0, mouthSmall: 0,
         mouthFunnel: 0, mouthPucker: 0, mouthRollLower: 0,
         mouthPressLeft: 0, mouthPressRight: 0, mouthSmileLeft: 0, mouthSmileRight: 0,
+        browInnerUp: 0, browOuterUpLeft: 0, browOuterUpRight: 0,
       };
 
       let jawFactor = 0;
@@ -140,29 +141,34 @@ export class LipSync {
         w[code] = o * lipMax;
         jawFactor = JAW_BY_VOWEL[code];
         if (code === 'ou') {
-          w.mouthPucker = o * 0.45 * k;
-          w.mouthFunnel = o * 0.35 * k;
+          w.mouthPucker = o * 0.55 * k;
+          w.mouthFunnel = o * 0.42 * k;
         } else if (code === 'oh') {
-          w.mouthFunnel = o * 0.30 * k;
+          w.mouthFunnel = o * 0.42 * k;
         } else if (code === 'ee' || code === 'ih') {
-          w.mouthSmileLeft = o * 0.25 * k;
-          w.mouthSmileRight = o * 0.25 * k;
+          w.mouthSmileLeft = o * 0.30 * k;
+          w.mouthSmileRight = o * 0.30 * k;
         }
-        w.mouthLarge = clamp((this.open - 0.85) * 1.5, 0, 0.12);
+        w.mouthLarge = clamp((this.open - 0.78) * 1.4, 0, 0.16);
+        // Micro-énfasis de cejas en sílabas fuertes para que toda la cara hable
+        const browPulse = clamp((this.open - 0.58) * 0.65, 0, 0.24);
+        w.browInnerUp = browPulse;
+        w.browOuterUpLeft = browPulse * 0.7;
+        w.browOuterUpRight = browPulse * 0.7;
       } else if (code === 'cons' && o > 0.03) {
-        w[this.lastVowel] = o * lipMax * 0.35;
+        w[this.lastVowel] = o * lipMax * 0.38;
         jawFactor = (JAW_BY_VOWEL[this.lastVowel] ?? 0.4) * 0.45;
       }
 
-      w.mouthRollLower = this.fric * 0.55 * k;
-      const pr = this.press * 0.65 * k;
+      w.mouthRollLower = this.fric * 0.65 * k;
+      const pr = this.press * 0.72 * k;
       w.mouthPressLeft = pr;
       w.mouthPressRight = pr;
-      w.mouthClose = this.press * 0.45 * k;
+      w.mouthClose = this.press * 0.48 * k;
 
       this.weights = w;
       const tgtJaw = clamp(o * jawFactor * (1 - 0.5 * this.fric) * (1 - this.press), 0, 1);
-      this.jaw = damp(this.jaw, tgtJaw, tgtJaw > this.jaw ? 22 : 14, dt);
+      this.jaw = damp(this.jaw, tgtJaw, tgtJaw > this.jaw ? 26 : 16, dt);
       return;
     }
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import math
 import os
 import queue
 import re
@@ -6264,6 +6265,42 @@ def crear_app(
         destino = _VRM_DIR / "atenea.vrm"
         destino.write_bytes(datos)
         return {"ok": True, "bytes": len(datos), "ruta": str(destino)}
+
+    _VRM_CFG_PATH = _VRM_ATENEA_DIR / "avatar_cfg.json"
+
+    @app.get("/overlay/vrm/config", include_in_schema=False)
+    def overlay_vrm_config_get() -> Response:
+        data: dict[str, float] = {}
+        if _VRM_CFG_PATH.exists():
+            try:
+                raw = json.loads(_VRM_CFG_PATH.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    for k, v in raw.items():
+                        if isinstance(k, str) and isinstance(v, (int, float)) and math.isfinite(v):
+                            data[k] = float(v)
+            except Exception:
+                data = {}
+        return Response(
+            content=json.dumps(data),
+            media_type="application/json; charset=utf-8",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.post("/overlay/vrm/config", include_in_schema=False)
+    async def overlay_vrm_config_post(request: Request) -> dict[str, Any]:
+        try:
+            raw = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="JSON inválido") from exc
+        if not isinstance(raw, dict):
+            raise HTTPException(status_code=400, detail="Se esperaba un objeto JSON")
+        clean: dict[str, float] = {}
+        for k, v in raw.items():
+            if isinstance(k, str) and len(k) <= 64 and isinstance(v, (int, float)) and math.isfinite(v):
+                clean[k] = float(v)
+        _VRM_ATENEA_DIR.mkdir(parents=True, exist_ok=True)
+        _VRM_CFG_PATH.write_text(json.dumps(clean, indent=2, ensure_ascii=False), encoding="utf-8")
+        return {"ok": True, "config": clean}
 
     @app.get("/recordatorios", dependencies=dependencia)
     def listar_recordatorios() -> dict[str, Any]:

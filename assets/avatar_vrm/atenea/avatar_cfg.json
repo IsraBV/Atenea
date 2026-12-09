@@ -1,0 +1,19 @@
+{
+  "armDrop": 1.27,
+  "armFwd": -0.2,
+  "elbow": 0.69,
+  "fingerCurl": 1.35,
+  "gestureAmp": 2.0,
+  "stance": 1.0,
+  "breathHz": 0.25,
+  "breathAmp": 1.0,
+  "noiseAmp": 1.0,
+  "lipGain": 1.05,
+  "lipGate": 0.02,
+  "lipRange": 0.18,
+  "lipMax": 0.52,
+  "centroidShift": -800.0,
+  "jawMax": 0.0,
+  "consonantAmp": 1.15,
+  "roamSpeed": 0.0
+}

@@ -18,12 +18,59 @@ const MODEL = '/overlay/vrm/modelo';
 
 // Valores ajustables (tecla H o ?debug=1 para abrir el panel de ajuste)
 export const cfg = {
-  armDrop: 1.32, armFwd: 0.10, elbow: 0.45, fingerCurl: 1, gestureAmp: 0.8, stance: 1,
+  armDrop: 1.27, armFwd: 0.06, elbow: 0.32, fingerCurl: 1, gestureAmp: 1.0, stance: 1,
   breathHz: 0.25, breathAmp: 1, noiseAmp: 1,
-  lipGain: 1, lipGate: 0.02, lipRange: 0.18, lipMax: 0.45, centroidShift: 0,
-  jawMax: 0.18, consonantAmp: 1,
-  roamSpeed: 0.42,
+  lipGain: 1.05, lipGate: 0.02, lipRange: 0.18, lipMax: 0.52, centroidShift: 0,
+  jawMax: 0.25, consonantAmp: 1.15,
+  roamSpeed: 0,
 };
+export const DEFAULT_CFG = { ...cfg };
+
+const CFG_STORAGE_KEY = 'atenea_vrm_cfg';
+const CFG_ENDPOINT = '/overlay/vrm/config';
+
+function applyCfgPatch(patch) {
+  if (!patch || typeof patch !== 'object') return;
+  for (const k of Object.keys(cfg)) {
+    const v = patch[k];
+    if (typeof v === 'number' && Number.isFinite(v)) cfg[k] = v;
+  }
+}
+
+async function loadSavedCfg() {
+  try {
+    const local = localStorage.getItem(CFG_STORAGE_KEY);
+    if (local) applyCfgPatch(JSON.parse(local));
+  } catch (_) {}
+  try {
+    const r = await fetch(CFG_ENDPOINT, { cache: 'no-store' });
+    if (r.ok) {
+      const data = await r.json();
+      if (data && typeof data === 'object' && Object.keys(data).length) {
+        applyCfgPatch(data);
+        try { localStorage.setItem(CFG_STORAGE_KEY, JSON.stringify(cfg)); } catch (_) {}
+      }
+    }
+  } catch (_) {}
+}
+
+export async function saveCfg() {
+  let localOk = false;
+  let serverOk = false;
+  try {
+    localStorage.setItem(CFG_STORAGE_KEY, JSON.stringify(cfg));
+    localOk = true;
+  } catch (_) {}
+  try {
+    const r = await fetch(CFG_ENDPOINT, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(cfg),
+    });
+    serverOk = r.ok;
+  } catch (_) {}
+  return { ok: serverOk || localOk, server: serverOk };
+}
 
 const canvas = document.getElementById('c');
 const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: 'high-performance' });
@@ -33,7 +80,7 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(28, 1, 0.1, 20);
 
-const camState = { yaw: 0, pitch: 0.02, dist: 2.05, targetY: 1.24 };
+const camState = { yaw: 0, pitch: 0.02, dist: 1.72, targetY: 1.32 };
 function updateCamera() {
   const x = Math.sin(camState.yaw) * Math.cos(camState.pitch) * camState.dist;
   const y = camState.targetY + Math.sin(camState.pitch) * camState.dist;
@@ -43,10 +90,14 @@ function updateCamera() {
 }
 updateCamera();
 
+const mouse = { x: 0, y: 0, lastMove: 0 };
 let dragging = false, lastX = 0, lastY = 0;
 canvas.addEventListener('pointerdown', (e) => { dragging = true; lastX = e.clientX; lastY = e.clientY; });
 window.addEventListener('pointerup', () => { dragging = false; });
 window.addEventListener('pointermove', (e) => {
+  mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
+  mouse.y = (e.clientY / window.innerHeight) * 2 - 1;
+  mouse.lastMove = performance.now();
   if (!dragging) return;
   camState.yaw -= (e.clientX - lastX) * 0.006;
   camState.pitch = Math.max(-0.4, Math.min(0.45, camState.pitch + (e.clientY - lastY) * 0.005));
@@ -108,6 +159,9 @@ vrm.scene.traverse((o) => {
 });
 scene.add(vrm.scene);
 
+// Cargar configuración guardada antes de inicializar los módulos y el panel
+await loadSavedCfg();
+
 // Módulos
 const jawBone = vrm.humanoid?.getNormalizedBoneNode('jaw') || null;
 const states = new States();
@@ -144,7 +198,7 @@ const atenea = {
   parseTags,
 };
 window.atenea = atenea;
-window.setAteneaEmotion = (emo, intensity = 1) => director.applyServerDirective(null, emo);
+window.setAteneaEmotion = (emo, intensity = 1) => director.setEmotion(emo, intensity);
 window.setAteneaDemo = (on) => lip.setServerInput({ ...lip.server, demo: !!on });
 
 if (status) {
@@ -152,11 +206,12 @@ if (status) {
     ? `⚠ Faltan expresiones: ${face.missing.join(', ')}`
     : 'Atenea v2.3 · Lista';
 }
-initDebug({ atenea, cfg, lip, states });
+initDebug({ atenea, cfg, defaults: DEFAULT_CFG, saveCfg, lip, states });
 const panelEl = document.getElementById('panel');
 if (panelEl) panelEl.hidden = params.get('debug') !== '1';
 
 // Polling autónomo 30 Hz hacia el servidor local de Atenea
+let lastServerState = null;
 async function pollAtenea() {
   try {
     const r = await fetch('/overlay/avatar/estado', { cache: 'no-store' });
@@ -174,7 +229,10 @@ async function pollAtenea() {
         demo: lip.server.demo,
       });
       const nextState = hablando ? 'speaking' : pensando ? 'thinking' : escuchando ? 'listening' : 'idle';
-      states.set(nextState);
+      if (nextState !== lastServerState) {
+        lastServerState = nextState;
+        states.set(nextState);
+      }
     }
     director.applyServerDirective(d.director, d.emocion || 'serena');
   } catch (_) {}
@@ -195,8 +253,11 @@ renderer.setAnimationLoop(() => {
     camDist: camState.dist,
     stateName: states.name,
     gestureMask,
+    gesture: gestures.current(),
+    mouseX: mouse.x,
+    mouseY: mouse.y,
+    mouseActive: (performance.now() - mouse.lastMove) < 3500,
   });
-  gestures.applyTorsoOverlay(vrm, dt);
   gestures.maybeTriggerEmphasis(lip.open, states.name === 'speaking');
   face.update(dt, states.cfg);
   if (jawBone) jawBone.rotation.x = lip.jaw * cfg.jawMax; // + = abre la boca

@@ -147,6 +147,7 @@ class VentanaAtenea:
         self._atajo_mic_actual = ""
         self._shortcut_mic: QShortcut | None = None
         self._esfera: ModoEsferaDialog | None = None
+        self._avatar_flotante: QDialog | None = None
         self._splash: SplashAtenea | None = None
         self._modo_juego_activo = False
         self._vistas_construidas: dict[str, QWidget] = {}
@@ -473,15 +474,60 @@ class VentanaAtenea:
         self.vista_chat.entrada.setFocus()
 
     # --- Modo Esfera -----------------------------------------------------------
+    def _abrir_avatar_flotante(self) -> None:
+        from app.ui.avatar_view import VentanaAvatarFlotante
+
+        if self._avatar_flotante is not None and self._avatar_flotante.isVisible():
+            self._avatar_flotante.raise_()
+            return
+        flot = VentanaAvatarFlotante(self.root, al_regresar=self._alternar_esfera)
+        flot.finished.connect(lambda _r: setattr(self, "_avatar_flotante", None))
+        self._avatar_flotante = flot
+        flot.show()
+        flot.raise_()
+
     def _alternar_esfera(self) -> None:
+        if self._avatar_flotante is not None and self._avatar_flotante.isVisible():
+            self._avatar_flotante.close()
+            self._avatar_flotante = None
         if self._esfera is not None and self._esfera.isVisible():
             self._esfera.close()
             self._esfera = None
             return
+
+        prev_idx = self.stack.currentIndex()
+        chat_idx = self.stack.indexOf(self.vista_chat)
+        subpanel = getattr(self.vista_chat, "subpanel", None)
+        subpanel_vis = subpanel.isVisible() if subpanel is not None else False
+        placeholder = QWidget(self.stack)
+
+        if chat_idx >= 0:
+            self.stack.removeWidget(self.vista_chat)
+            self.stack.insertWidget(chat_idx, placeholder)
+        if subpanel is not None:
+            subpanel.hide()
+
+        def _restaurar_chat(widget: QWidget) -> None:
+            idx = self.stack.indexOf(placeholder)
+            if idx >= 0:
+                self.stack.removeWidget(placeholder)
+                placeholder.deleteLater()
+                self.stack.insertWidget(idx, widget)
+            else:
+                self.stack.insertWidget(0, widget)
+            if subpanel is not None:
+                subpanel.setVisible(subpanel_vis)
+            widget.show()
+            if 0 <= prev_idx < self.stack.count():
+                self.stack.setCurrentIndex(prev_idx)
+
         dlg = ModoEsferaDialog(
             self.root,
             al_enviar=self.vista_chat.enviar_texto_directo,
             al_mic=self.vista_chat.alternar_microfono,
+            chat_widget=self.vista_chat,
+            al_cerrar_chat=_restaurar_chat,
+            al_abrir_flotante=self._abrir_avatar_flotante,
         )
         dlg.orbe.color_cambiado.connect(self._cambiar_color_orbe_manual)
         dlg.finished.connect(lambda _r: setattr(self, "_esfera", None))

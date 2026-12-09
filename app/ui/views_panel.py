@@ -254,14 +254,30 @@ class VistaOBS(QWidget):
         bs_hdr.addWidget(self.orbe_obs_preview)
         bs_lay.addLayout(bs_hdr)
         fila_url = QHBoxLayout()
+        lbl_esf = QLabel("Esfera:")
+        lbl_esf.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; font-weight: 600;")
         self.url_overlay = QLineEdit("http://127.0.0.1:8765/overlay")
         self.url_overlay.setReadOnly(True)
         btn_copiar_url = QPushButton("Copiar URL")
         btn_copiar_url.setIcon(svg_icon("copy", TEXT_PRIMARY, 14))
         btn_copiar_url.clicked.connect(self._copiar_url)
+        fila_url.addWidget(lbl_esf)
         fila_url.addWidget(self.url_overlay, 1)
         fila_url.addWidget(btn_copiar_url)
         bs_lay.addLayout(fila_url)
+
+        fila_vrm = QHBoxLayout()
+        lbl_vrm = QLabel("Avatar 3D:")
+        lbl_vrm.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; font-weight: 600;")
+        self.url_vrm_obs = QLineEdit("http://127.0.0.1:8765/overlay/vrm?transparent=1")
+        self.url_vrm_obs.setReadOnly(True)
+        btn_copiar_vrm = QPushButton("Copiar URL 3D")
+        btn_copiar_vrm.setIcon(svg_icon("copy", TEXT_PRIMARY, 14))
+        btn_copiar_vrm.clicked.connect(self._copiar_url_vrm)
+        fila_vrm.addWidget(lbl_vrm)
+        fila_vrm.addWidget(self.url_vrm_obs, 1)
+        fila_vrm.addWidget(btn_copiar_vrm)
+        bs_lay.addLayout(fila_vrm)
         bs_lay.addStretch(1)
 
         fila_media.addWidget(card_ov, 1)
@@ -463,6 +479,12 @@ class VistaOBS(QWidget):
         if cb is not None:
             cb.setText(self.url_overlay.text())
         self._avisar("URL de Browser Source copiada")
+
+    def _copiar_url_vrm(self) -> None:
+        cb = QGuiApplication.clipboard()
+        if cb is not None:
+            cb.setText(self.url_vrm_obs.text())
+        self._avisar("URL del Avatar 3D VRM para OBS copiada")
 
     def actualizar_orbe_preview(self, emocion: str, color: str = "", hablando: bool = False) -> None:
         self.orbe_obs_preview.set_emocion(emocion, color)

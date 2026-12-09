@@ -948,11 +948,17 @@ MathSin = math.sin
 
 
 class VentanaAvatarFlotante(QDialog):
-    """Ventana flotante transparente y arrastrable estilo VTube Studio (OpenGL 3.3 nativo)."""
+    """Ventana flotante transparente y arrastrable estilo VTube Studio."""
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        *,
+        al_regresar: Callable[[], None] | None = None,
+    ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Atenea · Avatar 2D Flotante")
+        self._al_regresar = al_regresar
+        self.setWindowTitle("Atenea · Avatar 3D Flotante")
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.WindowStaysOnTopHint
@@ -967,23 +973,38 @@ class VentanaAvatarFlotante(QDialog):
         lay.setSpacing(0)
 
         barra = QWidget()
-        barra.setFixedHeight(26)
+        barra.setFixedHeight(30)
         barra.setStyleSheet(
-            "background: rgba(15, 16, 24, 0.72); border-top-left-radius: 12px; "
-            "border-top-right-radius: 12px; border-bottom: 1px solid rgba(255,255,255,0.08);"
+            "background: rgba(15, 16, 24, 0.82); border-top-left-radius: 12px; "
+            "border-top-right-radius: 12px; border-bottom: 1px solid rgba(255,255,255,0.10);"
         )
         b_lay = QHBoxLayout(barra)
-        b_lay.setContentsMargins(10, 2, 6, 2)
-        lbl = QLabel("Atenea · Avatar 2D (arrastra aquí)")
+        b_lay.setContentsMargins(10, 3, 6, 3)
+        b_lay.setSpacing(6)
+        lbl = QLabel("Atenea · Avatar 3D (arrastra aquí)")
         lbl.setStyleSheet("color: #CBD5E1; font-size: 11px; font-weight: 600; background: transparent;")
+        b_lay.addWidget(lbl, 1)
+
+        if self._al_regresar is not None:
+            btn_reg = QPushButton("⤢ Regresar")
+            btn_reg.setToolTip("Volver al modo inmersivo")
+            btn_reg.setStyleSheet(
+                "QPushButton { background: rgba(110, 123, 242, 0.25); color: #E2E8F0; "
+                "border: 1px solid rgba(110, 123, 242, 0.5); border-radius: 6px; "
+                "padding: 2px 8px; font-size: 11px; font-weight: 600; }"
+                "QPushButton:hover { background: rgba(110, 123, 242, 0.5); color: #FFFFFF; }"
+            )
+            btn_reg.clicked.connect(self._regresar_inmersivo)
+            b_lay.addWidget(btn_reg)
+
         btn_x = QPushButton("✕")
+        btn_x.setToolTip("Cerrar ventana flotante")
         btn_x.setFixedSize(22, 22)
         btn_x.setStyleSheet(
             "QPushButton { background: transparent; color: #94A3B8; border: none; font-size: 12px; }"
             "QPushButton:hover { color: #F87171; }"
         )
         btn_x.clicked.connect(self.close)
-        b_lay.addWidget(lbl, 1)
         b_lay.addWidget(btn_x)
         lay.addWidget(barra)
 
@@ -1000,6 +1021,18 @@ class VentanaAvatarFlotante(QDialog):
         except Exception:
             self.avatar = KiraAvatarWidget(transparente=True, parent=self)
             lay.addWidget(self.avatar, 1)
+
+    def _regresar_inmersivo(self) -> None:
+        cb = self._al_regresar
+        self.close()
+        if cb is not None:
+            cb()
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() == Qt.Key.Key_Escape:
+            self._regresar_inmersivo() if self._al_regresar is not None else self.close()
+            return
+        super().keyPressEvent(event)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton:

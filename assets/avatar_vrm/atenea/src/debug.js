@@ -2,10 +2,11 @@ import { RECIPES } from './face.js';
 
 // Panel de pruebas y ajuste. Tecla H para ocultar/mostrar.
 // Cada slider tiene un botón ↺ que lo regresa a su valor inicial.
-export function initDebug({ atenea, cfg, lip, states }) {
+export function initDebug({ atenea, cfg, defaults = null, saveCfg = null, lip, states }) {
   const p = document.getElementById('panel');
   if (!p) return;
   const resetters = [];
+  let markDirty = () => {};
 
   const section = (title) => {
     const h = document.createElement('h4'); h.textContent = title; p.appendChild(h);
@@ -16,7 +17,7 @@ export function initDebug({ atenea, cfg, lip, states }) {
   };
 
   const slider = (parent, label, obj, key, min, max, step) => {
-    const initial = obj[key];
+    const initial = (obj === cfg && defaults && key in defaults) ? defaults[key] : obj[key];
     const w = document.createElement('div'); w.className = 'sl';
     const head = document.createElement('div'); head.className = 'sl-head';
     const name = document.createElement('b'); name.textContent = label;
@@ -25,11 +26,14 @@ export function initDebug({ atenea, cfg, lip, states }) {
     reset.className = 'reset'; reset.textContent = '↺'; reset.title = `Restablecer (${initial})`;
     const input = document.createElement('input');
     Object.assign(input, { type: 'range', min, max, step });
-    const set = (v) => { obj[key] = v; input.value = v; val.textContent = +v.toFixed(3); };
-    input.oninput = () => set(parseFloat(input.value));
-    reset.onclick = () => set(initial);
-    resetters.push(() => set(initial));
-    set(initial);
+    const set = (v, dirty = false) => {
+      obj[key] = v; input.value = v; val.textContent = +v.toFixed(3);
+      if (dirty && obj === cfg) markDirty();
+    };
+    input.oninput = () => set(parseFloat(input.value), true);
+    reset.onclick = () => set(initial, true);
+    resetters.push(() => set(initial, true));
+    set(obj[key], false);
     head.append(name, val, reset);
     w.append(head, input);
     parent.appendChild(w);
@@ -42,6 +46,11 @@ export function initDebug({ atenea, cfg, lip, states }) {
   const s2 = section('Emoción');
   slider(s2, 'Intensidad', emo, 'intensity', 0, 1, 0.05);
   for (const e of Object.keys(RECIPES)) button(s2, e, () => atenea.emotion(e, emo.intensity));
+
+  const sg = section('Gestos');
+  for (const g of ['saludo', 'explicar', 'enfasis_der', 'enfasis_izq', 'encoger', 'senalar', 'menton', 'asentir', 'negar']) {
+    button(sg, g, () => atenea.gesture(g));
+  }
 
   const s3 = section('Audio (prueba de lip sync)');
   const tags = document.createElement('input');
@@ -56,6 +65,32 @@ export function initDebug({ atenea, cfg, lip, states }) {
   const bar = document.createElement('div'); meter.appendChild(bar); s3.appendChild(meter);
 
   const s4 = section('Ajustes');
+  if (saveCfg) {
+    const saveBtn = button(s4, '💾 Guardar configuración', async () => {
+      saveBtn.disabled = true;
+      saveBtn.classList.remove('saved', 'dirty');
+      saveBtn.textContent = 'Guardando…';
+      const res = await saveCfg();
+      saveBtn.disabled = false;
+      if (res?.ok) {
+        saveBtn.classList.add('saved');
+        saveBtn.textContent = res.server ? '✓ Guardado' : '✓ Guardado (local)';
+        setTimeout(() => {
+          saveBtn.classList.remove('saved');
+          if (!saveBtn.classList.contains('dirty')) saveBtn.textContent = '💾 Guardar configuración';
+        }, 2000);
+      } else {
+        saveBtn.textContent = '⚠ Error al guardar';
+        setTimeout(() => { saveBtn.textContent = '💾 Guardar configuración'; }, 2500);
+      }
+    });
+    saveBtn.className = 'save-cfg';
+    markDirty = () => {
+      saveBtn.classList.remove('saved');
+      saveBtn.classList.add('dirty');
+      saveBtn.textContent = '💾 Guardar configuración *';
+    };
+  }
   button(s4, '↺ Restablecer todo', () => resetters.forEach((fn) => fn())).className = 'reset-all';
   slider(s4, 'Brazos abajo', cfg, 'armDrop', 0.6, 1.5, 0.01);
   slider(s4, 'Brazos adelante', cfg, 'armFwd', -0.2, 0.5, 0.01);

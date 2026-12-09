@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QProgressBar,
     QPushButton,
+    QSplitter,
     QVBoxLayout,
     QWidget,
 )
@@ -607,10 +608,16 @@ class ModoEsferaDialog(QDialog):
         *,
         al_enviar: Callable[[str], None],
         al_mic: Callable[[], None],
+        chat_widget: QWidget | None = None,
+        al_cerrar_chat: Callable[[QWidget], None] | None = None,
+        al_abrir_flotante: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(parent)
         self._al_enviar = al_enviar
         self._al_mic = al_mic
+        self._chat_widget = chat_widget
+        self._al_cerrar_chat = al_cerrar_chat
+        self._al_abrir_flotante = al_abrir_flotante
         self.setWindowTitle("Atenea · Avatar 3D VRM")
         self.setModal(False)
         self.setStyleSheet("QDialog { background-color: #07060D; }")
@@ -645,15 +652,6 @@ class ModoEsferaDialog(QDialog):
         btn_demo.toggled.connect(self._alternar_demo)
         top.addWidget(btn_demo)
 
-        btn_obs = QPushButton("Copiar URL OBS")
-        btn_obs.setStyleSheet(
-            "QPushButton { background: rgba(18, 20, 32, 0.85); color: #E2E8F0; border: 1px solid rgba(148,163,184,0.22); "
-            "border-radius: 10px; padding: 6px 12px; font-size: 12px; font-weight: 600; }"
-            "QPushButton:hover { border-color: rgba(244,114,182,0.65); }"
-        )
-        btn_obs.clicked.connect(self._copiar_url_obs)
-        top.addWidget(btn_obs)
-
         btn_flot = QPushButton("Ventana flotante")
         btn_flot.setStyleSheet(
             "QPushButton { background: rgba(18, 20, 32, 0.85); color: #E2E8F0; border: 1px solid rgba(148,163,184,0.22); "
@@ -678,9 +676,10 @@ class ModoEsferaDialog(QDialog):
         self.orbe = AteneaOrbWidget(64, interactivo=True, mostrar_particulas=False)
         self.orbe.hide()
 
-        # Visor 3D VRM nativo embebido a pantalla completa (Three.js + three-vrm, 100% local)
+        # Visor 3D VRM nativo embebido (Three.js + three-vrm, 100% local)
         self.web_vrm = None
         self.avatar_kira = None
+        avatar_widget: QWidget
         try:
             from PySide6.QtCore import QUrl
             from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -690,52 +689,83 @@ class ModoEsferaDialog(QDialog):
             web.setStyleSheet("background: #07060D; border: none;")
             web.load(QUrl("http://127.0.0.1:8765/overlay/vrm?embed=1"))
             self.web_vrm = web
-            lay.addWidget(web, 1)
+            avatar_widget = web
         except Exception:
             from app.ui.avatar_view import KiraAvatarWidget
 
             self.avatar_kira = KiraAvatarWidget(transparente=False, parent=self)
-            lay.addWidget(self.avatar_kira, 1)
+            avatar_widget = self.avatar_kira
 
-        bottom_wrap = QWidget(self)
-        bottom_wrap.setStyleSheet("background: #07060D;")
-        bot_lay = QVBoxLayout(bottom_wrap)
-        bot_lay.setContentsMargins(24, 6, 24, 14)
-        bot_lay.setSpacing(6)
-        lay.addWidget(bottom_wrap)
-        lay = bot_lay
+        self.btn_mic: QPushButton | None = None
+        self.entrada: QLineEdit | None = None
 
-        barra = QFrame()
-        barra.setStyleSheet(
-            f"QFrame {{ background-color: {BG_SURFACE}; border: 1px solid {BORDER_HOVER}; border-radius: 20px; }}"
-        )
-        barra.setMaximumWidth(720)
-        b_lay = QHBoxLayout(barra)
-        b_lay.setContentsMargins(12, 10, 12, 10)
-        b_lay.setSpacing(10)
+        if chat_widget is not None:
+            splitter = QSplitter(Qt.Orientation.Horizontal, self)
+            splitter.setHandleWidth(3)
+            splitter.setStyleSheet(
+                "QSplitter::handle { background: rgba(148, 163, 184, 0.14); }"
+                "QSplitter::handle:hover { background: rgba(244, 114, 182, 0.55); }"
+            )
+            splitter.addWidget(avatar_widget)
 
-        self.btn_mic = QPushButton("Hablar")
-        self.btn_mic.setIcon(svg_icon("mic", TEXT_PRIMARY, 18))
-        self.btn_mic.clicked.connect(self._al_mic)
-        b_lay.addWidget(self.btn_mic)
+            chat_wrap = QFrame(splitter)
+            chat_wrap.setMinimumWidth(380)
+            chat_wrap.setStyleSheet(
+                f"QFrame {{ background-color: {BG_BASE}; border-left: 1px solid {BORDER_SUBTLE}; }}"
+            )
+            chat_lay = QVBoxLayout(chat_wrap)
+            chat_lay.setContentsMargins(0, 0, 0, 0)
+            chat_lay.setSpacing(0)
+            chat_widget.setParent(chat_wrap)
+            chat_widget.show()
+            chat_lay.addWidget(chat_widget, 1)
 
-        self.entrada = QLineEdit()
-        self.entrada.setPlaceholderText("Háblale o escribe a Atenea…")
-        self.entrada.setMinimumWidth(360)
-        self.entrada.returnPressed.connect(self._enviar)
-        b_lay.addWidget(self.entrada, 1)
+            splitter.addWidget(chat_wrap)
+            splitter.setStretchFactor(0, 3)
+            splitter.setStretchFactor(1, 2)
+            splitter.setSizes([900, 520])
+            lay.addWidget(splitter, 1)
+        else:
+            lay.addWidget(avatar_widget, 1)
 
-        btn_send = QPushButton("Enviar")
-        btn_send.setProperty("variant", "primary")
-        btn_send.setIcon(svg_icon("send", "#FFFFFF", 16))
-        btn_send.clicked.connect(self._enviar)
-        b_lay.addWidget(btn_send)
+            bottom_wrap = QWidget(self)
+            bottom_wrap.setStyleSheet("background: #07060D;")
+            bot_lay = QVBoxLayout(bottom_wrap)
+            bot_lay.setContentsMargins(24, 6, 24, 14)
+            bot_lay.setSpacing(6)
+            lay.addWidget(bottom_wrap)
 
-        lay.addWidget(barra, 0, Qt.AlignmentFlag.AlignCenter)
-        ayuda = QLabel("Escape para volver · Todo procesado 100 % en local")
-        ayuda.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px; background: transparent;")
-        ayuda.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        lay.addWidget(ayuda)
+            barra = QFrame()
+            barra.setStyleSheet(
+                f"QFrame {{ background-color: {BG_SURFACE}; border: 1px solid {BORDER_HOVER}; border-radius: 20px; }}"
+            )
+            barra.setMaximumWidth(720)
+            b_lay = QHBoxLayout(barra)
+            b_lay.setContentsMargins(12, 10, 12, 10)
+            b_lay.setSpacing(10)
+
+            self.btn_mic = QPushButton("Hablar")
+            self.btn_mic.setIcon(svg_icon("mic", TEXT_PRIMARY, 18))
+            self.btn_mic.clicked.connect(self._al_mic)
+            b_lay.addWidget(self.btn_mic)
+
+            self.entrada = QLineEdit()
+            self.entrada.setPlaceholderText("Háblale o escribe a Atenea…")
+            self.entrada.setMinimumWidth(360)
+            self.entrada.returnPressed.connect(self._enviar)
+            b_lay.addWidget(self.entrada, 1)
+
+            btn_send = QPushButton("Enviar")
+            btn_send.setProperty("variant", "primary")
+            btn_send.setIcon(svg_icon("send", "#FFFFFF", 16))
+            btn_send.clicked.connect(self._enviar)
+            b_lay.addWidget(btn_send)
+
+            bot_lay.addWidget(barra, 0, Qt.AlignmentFlag.AlignCenter)
+            ayuda = QLabel("Escape para volver · Todo procesado 100 % en local")
+            ayuda.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px; background: transparent;")
+            ayuda.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            bot_lay.addWidget(ayuda)
 
     def actualizar_orbe(self, emocion: str, color: str, etiqueta: str, restante: int) -> None:
         self.orbe.set_emocion(emocion, color)
@@ -755,10 +785,13 @@ class ModoEsferaDialog(QDialog):
 
     def marcar_grabando(self, grabando: bool) -> None:
         if grabando:
+            self.orbe.set_emocion("escuchando")
+        if self.btn_mic is None:
+            return
+        if grabando:
             self.btn_mic.setText("Detener")
             self.btn_mic.setProperty("variant", "danger")
             self.btn_mic.setIcon(svg_icon("mic_off", "#FFFFFF", 18))
-            self.orbe.set_emocion("escuchando")
         else:
             self.btn_mic.setText("Hablar")
             self.btn_mic.setProperty("variant", "")
@@ -774,15 +807,21 @@ class ModoEsferaDialog(QDialog):
         elif getattr(self, "avatar_kira", None) is not None:
             self.avatar_kira.set_demo(activo)
 
-    def _copiar_url_obs(self) -> None:
-        from PySide6.QtWidgets import QApplication
+    def _restaurar_chat(self) -> None:
+        if self._chat_widget is not None and self._al_cerrar_chat is not None:
+            widget = self._chat_widget
+            self._chat_widget = None
+            self._al_cerrar_chat(widget)
 
-        cb = QApplication.clipboard()
-        if cb is not None:
-            cb.setText("http://127.0.0.1:8765/overlay/vrm?transparent=1")
-        self.lbl_emocion.setText("●  URL VRM OBS copiada")
+    def closeEvent(self, event) -> None:
+        self._restaurar_chat()
+        super().closeEvent(event)
 
     def _abrir_flotante(self) -> None:
+        if self._al_abrir_flotante is not None:
+            self.close()
+            self._al_abrir_flotante()
+            return
         from app.ui.avatar_view import VentanaAvatarFlotante
 
         if self._flotante is not None and self._flotante.isVisible():
@@ -795,6 +834,8 @@ class ModoEsferaDialog(QDialog):
         self.close()
 
     def _enviar(self) -> None:
+        if self.entrada is None:
+            return
         txt = self.entrada.text().strip()
         if not txt:
             return

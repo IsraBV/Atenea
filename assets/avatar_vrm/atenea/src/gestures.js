@@ -1,26 +1,111 @@
 /**
- * gestures.js — Gestos expresivos con máscara de torso (spine, chest, upperChest,
- * hombros, brazos y manos) + soporte de AnimationMixer para clips .vrma / retargeteados.
- * Nunca pelea con la respiración ni la cabeza procedurales.
- * Enfriamiento natural de 3-6 s entre gestos espontáneos.
+ * gestures.js — Gestos expresivos como POSES OBJETIVO por brazo.
+ *
+ * No toca huesos directamente: devuelve una pose (parámetros de brazo, pecho y
+ * cabeza) y un peso suavizado. procedural.js la mezcla con su postura base y la
+ * pasa por resortes, así no hay dos capas peleando por el mismo hueso (eso
+ * causaba que los gestos aparecieran "de golpe").
+ *
+ * Parámetros de brazo (radianes, mismos que procedural.js):
+ *   drop, fwd, elbow, twist, lift, roll (palma arriba), flex (muñeca), dev
+ *   open (0..1 abrir mano), point (0..1 señalar con el índice)
+ *   w    (peso propio del brazo; permite que el brazo secundario llegue tarde)
+ *   add  (capa directa sin resorte, p. ej. el vaivén del saludo)
+ *
+ * Mantiene AnimationMixer para clips .vrma / retargeteados.
  */
 import * as THREE from "three";
 
-const GESTURE_DURATIONS = {
-  saludo:      1.9,
-  asentir:     1.1,
-  negar:       1.2,
-  encoger:     1.5,
-  menton:      2.4,
-  senalar:     1.6,
-  explicar:    2.0,
-  enfasis_izq: 1.2,
-  enfasis_der: 1.2,
-};
+const smooth = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
+/** Envolvente con entrada/salida suaves. a = fracción de entrada, r = fracción de salida. */
+const env = (p, a = 0.22, r = 0.28) => (p < a ? smooth(p / a) : p > 1 - r ? smooth((1 - p) / r) : 1);
+/** Envolvente desplazada en el tiempo (el brazo secundario llega y se va un poco después). */
+const envLag = (p, lag, a, r) => env(Math.max(0, p - lag) / (1 - lag), a, r);
 
-function expSmooth(cur, tgt, k, dt) {
-  return cur + (tgt - cur) * (1 - Math.exp(-k * dt));
-}
+// Cada gesto: duración (s) y pose(p, side) con p en [0,1].
+const GESTURES = {
+  saludo: {
+    dur: 2.3,
+    pose: (p) => ({
+      r: {
+        twist: 1.35, drop: 0.7, fwd: 0.3, elbow: 1.85, roll: 0, flex: -0.1, lift: 0.1, open: 1,
+        add: { dev: Math.sin(p * Math.PI * 7) * 0.32 * env(p, 0.3, 0.3) },
+      },
+      l: { w: 0.35, fwd: 0.15, elbow: 0.55 },
+      chestRoll: 0.025, headRoll: 0.07, headPitch: -0.02,
+    }),
+  },
+  asentir: {
+    dur: 1.1,
+    pose: (p) => ({ headPitch: Math.sin(p * Math.PI * 4) * 0.09 * env(p, 0.15, 0.25) + 0.02 }),
+  },
+  negar: {
+    dur: 1.2,
+    pose: (p) => ({ headYaw: Math.sin(p * Math.PI * 4) * 0.14 * env(p, 0.15, 0.25), headPitch: 0.02 }),
+  },
+  encoger: {
+    dur: 1.6,
+    pose: (p) => {
+      const arm = { drop: 1.15, fwd: 0.22, elbow: 1.15, roll: 1.15, flex: -0.25, dev: 0.12, lift: 0.32, open: 1 };
+      return {
+        r: arm,
+        l: { ...arm, w: envLag(p, 0.05, 0.25, 0.3) / Math.max(0.01, env(p, 0.25, 0.3)) },
+        headRoll: 0.08, chestPitch: -0.02, headPitch: -0.02,
+      };
+    },
+  },
+  menton: {
+    dur: 2.6,
+    pose: () => ({
+      r: { drop: 1.18, fwd: 0.7, elbow: 2.3, twist: 0.25, roll: 0.35, flex: 0.35, dev: -0.1, lift: 0.08 },
+      l: { drop: 1.3, fwd: 0.35, elbow: 1.35, roll: 0.25, flex: 0.1, w: 0.8 },
+      headPitch: 0.06, headRoll: 0.08, chestPitch: 0.02,
+    }),
+  },
+  senalar: {
+    dur: 1.7,
+    pose: () => ({
+      r: { drop: 0.6, fwd: 0.95, elbow: 0.35, roll: 0.25, flex: -0.12, lift: 0.08, point: 1 },
+      l: { w: 0.3, elbow: 0.5 },
+      chestYaw: 0.06, headYaw: -0.04,
+    }),
+  },
+  explicar: {
+    dur: 2.3,
+    pose: (p) => {
+      const beat = Math.sin(p * Math.PI * 4) * 0.12;
+      return {
+        r: { drop: 1.2, fwd: 0.35, elbow: 1.4 + beat, roll: 1.05, flex: -0.2 - beat, dev: 0.12, open: 1 },
+        l: {
+          drop: 1.26, fwd: 0.25, elbow: 1.2 - beat * 0.6, roll: 0.9, flex: -0.12, dev: 0.1, open: 0.8,
+          w: envLag(p, 0.08, 0.25, 0.3) / Math.max(0.01, env(p, 0.25, 0.3)),
+        },
+        chestYaw: 0.03, headRoll: 0.03,
+      };
+    },
+  },
+  enfasis_der: {
+    dur: 1.2,
+    pose: (p) => {
+      // anticipación (sube un poco) -> golpe descendente -> recuperación
+      const chop = p < 0.35 ? -0.18 * smooth(p / 0.35) : 0.22 * Math.sin(Math.min(1, (p - 0.35) / 0.3) * Math.PI);
+      return {
+        r: { drop: 1.18, fwd: 0.32, elbow: 1.35 - chop, roll: 0.75, flex: chop * 1.2, dev: 0.08, open: 0.8 },
+        chestYaw: 0.035, headPitch: Math.max(0, chop) * 0.15,
+      };
+    },
+  },
+  enfasis_izq: {
+    dur: 1.2,
+    pose: (p) => {
+      const chop = p < 0.35 ? -0.18 * smooth(p / 0.35) : 0.22 * Math.sin(Math.min(1, (p - 0.35) / 0.3) * Math.PI);
+      return {
+        l: { drop: 1.18, fwd: 0.32, elbow: 1.35 - chop, roll: 0.75, flex: chop * 1.2, dev: 0.08, open: 0.8 },
+        chestYaw: -0.035, headPitch: Math.max(0, chop) * 0.15,
+      };
+    },
+  },
+};
 
 export class GestureController {
   constructor() {
@@ -30,10 +115,12 @@ export class GestureController {
     this.duration = 0;
     this.cooldown = 0;
     this.maskWeight = 0;
+    this.pose = null;
     this.lastEmphasisSide = "der";
     this.params = {
-      cooldownMin: 3.0,
-      cooldownMax: 6.0,
+      cooldownMin: 4.0,
+      cooldownMax: 9.0,
+      emphasisChance: 0.35,
       enabled: true,
     };
   }
@@ -45,35 +132,34 @@ export class GestureController {
   play(name, { force = false } = {}) {
     if (!this.params.enabled) return false;
     const key = String(name || "").toLowerCase();
-    if (!(key in GESTURE_DURATIONS)) return false;
+    if (!(key in GESTURES)) return false;
     if (!force && (this.activeGesture || this.cooldown > 0)) return false;
     this.activeGesture = key;
     this.elapsed = 0;
-    this.duration = GESTURE_DURATIONS[key];
+    this.duration = GESTURES[key].dur;
     return true;
   }
 
-  /** Dispara gestos de énfasis al ritmo de sílabas acentuadas si pasó el cooldown. */
+  /** Gestos de énfasis ocasionales en sílabas fuertes (los beats pequeños los hace procedural.js). */
   maybeTriggerEmphasis(speechEnergy, isSpeaking) {
     if (!this.params.enabled || !isSpeaking || this.activeGesture || this.cooldown > 0) return;
     if (speechEnergy > 0.66) {
+      if (Math.random() > this.params.emphasisChance) { this.cooldown = 1.5; return; }
       this.lastEmphasisSide = this.lastEmphasisSide === "der" ? "izq" : "der";
-      const pick = Math.random() < 0.35 ? "explicar" : `enfasis_${this.lastEmphasisSide}`;
+      const r = Math.random();
+      const pick = r < 0.4 ? "explicar" : r < 0.5 ? "encoger" : `enfasis_${Math.random() < 0.7 ? "der" : this.lastEmphasisSide}`;
       this.play(pick, { force: true });
     }
   }
 
   /**
-   * Actualiza AnimationMixer (si hay clips) y devuelve el peso de máscara de brazos [0..1]
-   * para aplicarlo tras la postura base o durante el paso de clips.
+   * Avanza el tiempo del gesto y del AnimationMixer.
+   * Devuelve el peso [0..1] con el que procedural.js mezcla la pose del gesto.
    */
   updateMixer(dt) {
-    if (this.mixer) {
-      this.mixer.update(dt);
-    }
-    if (this.cooldown > 0) {
-      this.cooldown = Math.max(0, this.cooldown - dt);
-    }
+    if (this.mixer) this.mixer.update(dt);
+    if (this.cooldown > 0) this.cooldown = Math.max(0, this.cooldown - dt);
+
     if (this.activeGesture) {
       this.elapsed += dt;
       if (this.elapsed >= this.duration) {
@@ -83,105 +169,22 @@ export class GestureController {
         this.cooldown = this.params.cooldownMin + Math.random() * span;
       }
     }
-    const targetMask = this.activeGesture ? this._envelope() : 0;
-    this.maskWeight = expSmooth(this.maskWeight, targetMask, 10, dt);
-    if (this.maskWeight < 0.004) this.maskWeight = 0;
+    if (this.activeGesture) {
+      const p = this.elapsed / this.duration;
+      this.pose = GESTURES[this.activeGesture].pose(p);
+      this.maskWeight = env(p);
+    } else {
+      this.maskWeight = 0;
+    }
+    if (this.maskWeight <= 0) this.pose = null;
     return this.maskWeight;
   }
 
-  /** Aplica el gesto activo exclusivamente sobre la máscara de torso/brazos/manos. */
-  applyTorsoOverlay(vrm, dt) {
-    if (!this.activeGesture || this.maskWeight < 0.01) return;
-    const hum = vrm?.humanoid;
-    if (!hum) return;
-
-    const env = this.maskWeight;
-    const p = this.duration > 0 ? this.elapsed / this.duration : 0;
-    const lArm = hum.getNormalizedBoneNode("leftUpperArm");
-    const rArm = hum.getNormalizedBoneNode("rightUpperArm");
-    const lFore = hum.getNormalizedBoneNode("leftLowerArm");
-    const rFore = hum.getNormalizedBoneNode("rightLowerArm");
-    const lHand = hum.getNormalizedBoneNode("leftHand");
-    const rHand = hum.getNormalizedBoneNode("rightHand");
-    const lSh = hum.getNormalizedBoneNode("leftShoulder");
-    const rSh = hum.getNormalizedBoneNode("rightShoulder");
-    const head = hum.getNormalizedBoneNode("head");
-
-    const blendRot = (bone, axis, val, k = 12) => {
-      if (!bone) return;
-      bone.rotation[axis] = expSmooth(bone.rotation[axis], val, k, dt);
-    };
-
-    switch (this.activeGesture) {
-      case "saludo": {
-        const wave = Math.sin(p * Math.PI * 6) * 0.24;
-        blendRot(rArm, "z", 1.32 - 0.55 * env);
-        blendRot(rArm, "y", 0.35 * env);
-        blendRot(rFore, "y", 1.05 * env);
-        blendRot(rHand, "z", wave * env, 18);
-        break;
-      }
-      case "asentir": {
-        if (head) head.rotation.x += Math.sin(p * Math.PI * 4) * 0.10 * env;
-        break;
-      }
-      case "negar": {
-        if (head) head.rotation.y += Math.sin(p * Math.PI * 4) * 0.14 * env;
-        break;
-      }
-      case "encoger": {
-        blendRot(lSh, "z", 0.10 * env);
-        blendRot(rSh, "z", -0.10 * env);
-        blendRot(lArm, "z", -1.32 + 0.18 * env);
-        blendRot(rArm, "z", 1.32 - 0.18 * env);
-        blendRot(lFore, "y", -0.75 * env);
-        blendRot(rFore, "y", 0.75 * env);
-        break;
-      }
-      case "menton": {
-        blendRot(rArm, "z", 1.32 - 0.32 * env);
-        blendRot(rArm, "y", 0.42 * env);
-        blendRot(rFore, "y", 1.15 * env);
-        break;
-      }
-      case "senalar": {
-        blendRot(rArm, "z", 1.32 - 0.36 * env);
-        blendRot(rArm, "y", 0.45 * env);
-        blendRot(rFore, "y", 0.55 * env);
-        break;
-      }
-      case "explicar": {
-        const pulse = Math.sin(p * Math.PI * 2) * 0.06;
-        blendRot(lArm, "z", -1.32 + (0.14 + pulse) * env);
-        blendRot(rArm, "z", 1.32 - (0.14 + pulse) * env);
-        blendRot(lArm, "y", -0.24 * env);
-        blendRot(rArm, "y", 0.24 * env);
-        blendRot(lFore, "y", -0.72 * env);
-        blendRot(rFore, "y", 0.72 * env);
-        break;
-      }
-      case "enfasis_izq": {
-        const beat = Math.sin(p * Math.PI * 2) * 0.08;
-        blendRot(lArm, "z", -1.32 + 0.16 * env);
-        blendRot(lArm, "y", -(0.26 + beat) * env);
-        blendRot(lFore, "y", -0.78 * env);
-        break;
-      }
-      case "enfasis_der": {
-        const beat = Math.sin(p * Math.PI * 2) * 0.08;
-        blendRot(rArm, "z", 1.32 - 0.16 * env);
-        blendRot(rArm, "y", (0.26 + beat) * env);
-        blendRot(rFore, "y", 0.78 * env);
-        break;
-      }
-    }
+  /** Pose actual para procedural.js: { w, pose } o null. */
+  current() {
+    return this.pose ? { w: this.maskWeight, pose: this.pose } : null;
   }
 
-  _envelope() {
-    if (!this.duration) return 0;
-    const p = Math.max(0, Math.min(1, this.elapsed / this.duration));
-    if (p < 0.22) return p / 0.22;
-    if (p > 0.75) return (1 - p) / 0.25;
-    return 1;
-  }
+  /** Compatibilidad: los gestos ya no escriben huesos aquí (los aplica procedural.js). */
+  applyTorsoOverlay() {}
 }

@@ -30,6 +30,11 @@ export class Director {
   constructor({ face, states, procedural, gestures = null }) {
     Object.assign(this, { face, states, procedural, gestures });
     this.lastSeq = 0;
+    this.lastFallback = null;
+  }
+  setEmotion(emo, intensity = 1) {
+    const key = EMOCIONES[norm(String(emo || 'serena'))] ?? emo;
+    this.face.setEmotion(key, intensity);
   }
   run(actions) {
     for (const a of actions) {
@@ -53,18 +58,21 @@ export class Director {
   }
   applyServerDirective(dir, fallbackEmotion = 'serena') {
     const mapEmo = (e) => EMOCIONES[norm(String(e || 'serena'))] ?? 'serena';
-    if (!dir || typeof dir !== 'object') {
-      this.face.setEmotion(mapEmo(fallbackEmotion), 1);
-      return;
+    const fb = mapEmo(fallbackEmotion);
+    if (dir && typeof dir === 'object') {
+      const seq = Number(dir.seq || 0);
+      if (seq > 0 && seq !== this.lastSeq) {
+        this.lastSeq = seq;
+        this.lastFallback = fb;
+        this.face.setEmotion(mapEmo(dir.emocion || fallbackEmotion), Number(dir.intensidad || 0.85));
+        if (dir.gesto) this.gestures?.play(norm(dir.gesto), { force: true });
+        if (dir.mirada) this.procedural.forceGaze(MIRADAS[norm(dir.mirada)] ?? 'camera', 3);
+        return;
+      }
     }
-    const seq = Number(dir.seq || 0);
-    if (seq > 0 && seq !== this.lastSeq) {
-      this.lastSeq = seq;
-      this.face.setEmotion(mapEmo(dir.emocion || fallbackEmotion), Number(dir.intensidad || 0.85));
-      if (dir.gesto) this.gestures?.play(norm(dir.gesto), { force: true });
-      if (dir.mirada) this.procedural.forceGaze(MIRADAS[norm(dir.mirada)] ?? 'camera', 3);
-    } else if (fallbackEmotion) {
-      this.face.setEmotion(mapEmo(fallbackEmotion), 1);
+    if (fb !== this.lastFallback) {
+      this.lastFallback = fb;
+      this.face.setEmotion(fb, 1);
     }
   }
 }
