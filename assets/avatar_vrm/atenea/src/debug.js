@@ -67,6 +67,8 @@ export function initDebug({ atenea, cfg, lip, states }) {
   slider(s4, 'Respiración', cfg, 'breathAmp', 0, 3, 0.1);
   slider(s4, 'Micro-movimiento', cfg, 'noiseAmp', 0, 3, 0.1);
   slider(s4, 'Boca: apertura máx.', cfg, 'lipMax', 0.1, 0.9, 0.01);
+  slider(s4, 'Mandíbula: apertura', cfg, 'jawMax', 0, 0.5, 0.01);
+  slider(s4, 'Consonantes (labios)', cfg, 'consonantAmp', 0, 2, 0.05);
   slider(s4, 'Lip sync: ganancia', cfg, 'lipGain', 0.3, 4, 0.05);
   slider(s4, 'Lip sync: umbral', cfg, 'lipGate', 0, 0.08, 0.001);
   slider(s4, 'Lip sync: rango', cfg, 'lipRange', 0.03, 0.5, 0.005);

@@ -20,7 +20,8 @@ const MODEL = '/overlay/vrm/modelo';
 export const cfg = {
   armDrop: 1.32, armFwd: 0.10, elbow: 0.45, fingerCurl: 1, gestureAmp: 0.8, stance: 1,
   breathHz: 0.25, breathAmp: 1, noiseAmp: 1,
-  lipGain: 1, lipGate: 0.02, lipRange: 0.18, lipMax: 0.55, centroidShift: 0,
+  lipGain: 1, lipGate: 0.02, lipRange: 0.18, lipMax: 0.45, centroidShift: 0,
+  jawMax: 0.18, consonantAmp: 1,
   roamSpeed: 0.42,
 };
 
@@ -53,9 +54,10 @@ window.addEventListener('pointermove', (e) => {
   updateCamera();
 });
 canvas.addEventListener('wheel', (e) => {
-  camState.dist = Math.max(0.85, Math.min(3.5, camState.dist + e.deltaY * 0.0012));
+  e.preventDefault();
+  camState.dist = Math.max(1.15, Math.min(3.6, camState.dist + e.deltaY * 0.0012));
   updateCamera();
-}, { passive: true });
+}, { passive: false });
 
 const keyLight = new THREE.DirectionalLight(0xfff5f8, 1.85);
 keyLight.position.set(1.1, 1.8, 2.2);
@@ -67,12 +69,17 @@ const fillLight = new THREE.HemisphereLight(0xe9d5ff, 0x1e1b2e, 0.85);
 scene.add(fillLight);
 
 function resize() {
-  const w = window.innerWidth, h = window.innerHeight;
+  const w = Math.max(1, canvas.clientWidth || window.innerWidth);
+  const h = Math.max(1, canvas.clientHeight || window.innerHeight);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
 }
 window.addEventListener('resize', resize);
+if (typeof ResizeObserver !== 'undefined') {
+  new ResizeObserver(resize).observe(canvas);
+}
 resize();
 
 const status = document.getElementById('status');
@@ -82,10 +89,27 @@ const gltf = await loader.loadAsync(MODEL, (e) => {
   if (e.total && status) status.textContent = `Cargando Atenea v2.1… ${Math.round((e.loaded / e.total) * 100)}%`;
 });
 const vrm = gltf.userData.vrm;
-vrm.scene.traverse((o) => { o.frustumCulled = false; });
+const maxAniso = renderer.capabilities.getMaxAnisotropy();
+vrm.scene.traverse((o) => {
+  o.frustumCulled = false;
+  const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
+  for (const m of mats) {
+    for (const key of ['map', 'shadeMultiplyTexture', 'normalMap', 'emissiveMap', 'rimMultiplyTexture', 'matcapTexture']) {
+      const tex = m[key];
+      if (tex && tex.isTexture) {
+        tex.generateMipmaps = true;
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.anisotropy = maxAniso;
+        tex.needsUpdate = true;
+      }
+    }
+  }
+});
 scene.add(vrm.scene);
 
 // Módulos
+const jawBone = vrm.humanoid?.getNormalizedBoneNode('jaw') || null;
 const states = new States();
 const lip = new LipSync(cfg);
 const procedural = new Procedural(vrm, scene, cfg);
@@ -126,7 +150,7 @@ window.setAteneaDemo = (on) => lip.setServerInput({ ...lip.server, demo: !!on })
 if (status) {
   status.textContent = face.missing.length
     ? `⚠ Faltan expresiones: ${face.missing.join(', ')}`
-    : 'Atenea v2.1 · Lista';
+    : 'Atenea v2.3 · Lista';
 }
 initDebug({ atenea, cfg, lip, states });
 const panelEl = document.getElementById('panel');
@@ -175,6 +199,7 @@ renderer.setAnimationLoop(() => {
   gestures.applyTorsoOverlay(vrm, dt);
   gestures.maybeTriggerEmphasis(lip.open, states.name === 'speaking');
   face.update(dt, states.cfg);
+  if (jawBone) jawBone.rotation.x = lip.jaw * cfg.jawMax; // + = abre la boca
   vrm.update(dt); // aplica huesos, mirada, expresiones y spring bones
   renderer.render(scene, camera);
 });

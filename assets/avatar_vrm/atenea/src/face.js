@@ -1,24 +1,27 @@
 import { clamp, rand, damp, smoothstep } from './util.js';
 
-// Recetas de emoción. Usan las expresiones de Atenea_v2_1 (cejas / ojos / boca por separado).
+// Recetas de emoción v2.3 (cejas / ojos / boca separados L/R).
 export const RECIPES = {
   neutral:    {},
   serena:     { relaxed: 0.22 },
   listening:  { browSurprised: 0.15 },
   smile_soft: { mouthSmile: 0.3, browJoy: 0.2 },
   happy:      { happy: 0.5 },
-  laugh:      { happy: 0.5, eyeJoy: 0.4 },
+  laugh:      { happy: 0.5, eyeJoy: 0.4, eyeSquintLeft: 0.3, eyeSquintRight: 0.3 },
   sad:        { sad: 0.5 },
   angry:      { angry: 0.5 },
   annoyed:    { browAngry: 0.4, mouthAngry: 0.2 },
   relaxed:    { relaxed: 0.5 },
-  surprised:  { surprised: 0.6, mouthLarge: 0.2 },
+  surprised:  { surprised: 0.5, eyeWideLeft: 0.5, eyeWideRight: 0.5, browInnerUp: 0.3, mouthLarge: 0.2 },
+  worried:    { browInnerUp: 0.7, browSorrow: 0.2 },
+  focused:    { browDownLeft: 0.3, browDownRight: 0.3, eyeSquintLeft: 0.15, eyeSquintRight: 0.15 },
+  smirk:      { mouthSmileLeft: 0.5, browOuterUpLeft: 0.3, eyeSquintLeft: 0.15 },
   doubt:      { browSurprised: 0.4, mouthSmall: 0.2 },
   thinking:   { browSorrow: 0.3, eyeFun: 0.1 },
-  curious:    { browSurprised: 0.32, mouthSmile: 0.15 },
+  curious:    { browSurprised: 0.32, browInnerUp: 0.2, mouthSmile: 0.15 },
   proud:      { happy: 0.42, mouthSmile: 0.25, browJoy: 0.25 },
   tender:     { mouthSmile: 0.35, browJoy: 0.25, eyeJoy: 0.25 },
-  nervous:    { browSurprised: 0.28, browSorrow: 0.25, mouthSmall: 0.18 },
+  nervous:    { browInnerUp: 0.55, browSorrow: 0.25, mouthSmall: 0.18 },
 };
 
 // Expresiones que traen forma de boca propia: se atenúan mientras habla
@@ -26,8 +29,13 @@ export const RECIPES = {
 const MOUTHY = new Set([
   'happy', 'angry', 'sad', 'relaxed', 'surprised',
   'mouthSmile', 'mouthFun', 'mouthSorrow', 'mouthAngry', 'mouthSurprised',
+  'mouthSmileLeft', 'mouthSmileRight',
 ]);
-const LIP_NAMES = ['aa', 'ih', 'ou', 'ee', 'oh', 'mouthClose', 'mouthLarge', 'mouthSmall'];
+const LIP_NAMES = [
+  'aa', 'ih', 'ou', 'ee', 'oh', 'mouthClose', 'mouthLarge', 'mouthSmall',
+  'mouthFunnel', 'mouthPucker', 'mouthRollLower', 'mouthPressLeft', 'mouthPressRight',
+  'mouthSmileLeft', 'mouthSmileRight',
+];
 
 export class Face {
   constructor(vrm) {

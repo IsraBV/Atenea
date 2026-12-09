@@ -114,66 +114,64 @@ export class GestureController {
 
     switch (this.activeGesture) {
       case "saludo": {
-        const wave = Math.sin(p * Math.PI * 6) * 0.28;
-        blendRot(rArm, "z", 1.24 - 0.95 * env);
-        blendRot(rArm, "x", 0.55 * env);
-        blendRot(rFore, "y", -0.85 * env);
-        blendRot(rFore, "z", 0.55 * env);
+        const wave = Math.sin(p * Math.PI * 6) * 0.24;
+        blendRot(rArm, "z", 1.32 - 0.55 * env);
+        blendRot(rArm, "y", 0.35 * env);
+        blendRot(rFore, "y", 1.05 * env);
         blendRot(rHand, "z", wave * env, 18);
         break;
       }
       case "asentir": {
-        if (head) head.rotation.x += Math.sin(p * Math.PI * 4) * 0.12 * env;
+        if (head) head.rotation.x += Math.sin(p * Math.PI * 4) * 0.10 * env;
         break;
       }
       case "negar": {
-        if (head) head.rotation.y += Math.sin(p * Math.PI * 4) * 0.16 * env;
+        if (head) head.rotation.y += Math.sin(p * Math.PI * 4) * 0.14 * env;
         break;
       }
       case "encoger": {
-        blendRot(lSh, "z", 0.16 * env);
-        blendRot(rSh, "z", -0.16 * env);
-        blendRot(lArm, "z", -1.24 + 0.35 * env);
-        blendRot(rArm, "z", 1.24 - 0.35 * env);
-        blendRot(lFore, "y", 0.65 * env);
-        blendRot(rFore, "y", -0.65 * env);
+        blendRot(lSh, "z", 0.10 * env);
+        blendRot(rSh, "z", -0.10 * env);
+        blendRot(lArm, "z", -1.32 + 0.18 * env);
+        blendRot(rArm, "z", 1.32 - 0.18 * env);
+        blendRot(lFore, "y", -0.75 * env);
+        blendRot(rFore, "y", 0.75 * env);
         break;
       }
       case "menton": {
-        blendRot(rArm, "z", 1.24 - 0.55 * env);
-        blendRot(rArm, "x", 0.72 * env);
-        blendRot(rFore, "y", -1.15 * env);
-        blendRot(rFore, "z", 0.35 * env);
+        blendRot(rArm, "z", 1.32 - 0.32 * env);
+        blendRot(rArm, "y", 0.42 * env);
+        blendRot(rFore, "y", 1.15 * env);
         break;
       }
       case "senalar": {
-        blendRot(rArm, "z", 1.24 - 0.62 * env);
-        blendRot(rArm, "x", 0.78 * env);
-        blendRot(rFore, "y", -0.35 * env);
+        blendRot(rArm, "z", 1.32 - 0.36 * env);
+        blendRot(rArm, "y", 0.45 * env);
+        blendRot(rFore, "y", 0.55 * env);
         break;
       }
       case "explicar": {
-        const pulse = Math.sin(p * Math.PI * 2) * 0.12;
-        blendRot(lArm, "z", -1.24 + (0.38 + pulse) * env);
-        blendRot(rArm, "z", 1.24 - (0.38 + pulse) * env);
-        blendRot(lArm, "x", 0.42 * env);
-        blendRot(rArm, "x", 0.42 * env);
-        blendRot(lFore, "y", 0.62 * env);
-        blendRot(rFore, "y", -0.62 * env);
+        const pulse = Math.sin(p * Math.PI * 2) * 0.06;
+        blendRot(lArm, "z", -1.32 + (0.14 + pulse) * env);
+        blendRot(rArm, "z", 1.32 - (0.14 + pulse) * env);
+        blendRot(lArm, "y", -0.24 * env);
+        blendRot(rArm, "y", 0.24 * env);
+        blendRot(lFore, "y", -0.72 * env);
+        blendRot(rFore, "y", 0.72 * env);
         break;
       }
       case "enfasis_izq": {
-        const beat = Math.sin(p * Math.PI * 2) * 0.18;
-        blendRot(lArm, "z", -1.24 + 0.42 * env);
-        blendRot(lArm, "x", (0.48 + beat) * env);
-        blendRot(lFore, "y", 0.68 * env);
+        const beat = Math.sin(p * Math.PI * 2) * 0.08;
+        blendRot(lArm, "z", -1.32 + 0.16 * env);
+        blendRot(lArm, "y", -(0.26 + beat) * env);
+        blendRot(lFore, "y", -0.78 * env);
         break;
       }
       case "enfasis_der": {
-        const beat = Math.sin(p * Math.PI * 2) * 0.18;
-        blendRot(rArm, "z", 1.24 - 0.42 * env);
-        blendRot(rArm, "x", (0.48 + beat) * env);
-        blendRot(rFore, "y", -0.68 * env);
+        const beat = Math.sin(p * Math.PI * 2) * 0.08;
+        blendRot(rArm, "z", 1.32 - 0.16 * env);
+        blendRot(rArm, "y", (0.26 + beat) * env);
+        blendRot(rFore, "y", 0.78 * env);
         break;
       }
     }

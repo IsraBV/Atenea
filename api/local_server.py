@@ -6237,6 +6237,8 @@ def crear_app(
     @app.get("/overlay/vrm/modelo", include_in_schema=False)
     def overlay_vrm_modelo() -> Response:
         candidatos = (
+            _VRM_ATENEA_DIR / "model" / "Atenea_v2_3.vrm",
+            _VRM_ATENEA_DIR / "model" / "Atenea_v2_2.vrm",
             _VRM_ATENEA_DIR / "model" / "Atenea_v2_1.vrm",
             _VRM_DIR / "Atenea_v2.vrm",
             _VRM_DIR / "Atenea.vrm",
