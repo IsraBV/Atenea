@@ -41,6 +41,11 @@ _RELLENO_PANTALLA = (
     "A ver, déjame ver qué hay por acá.",
     "A ver, deja miro qué tienes abierto.",
 )
+_VIDEO = (
+    "Vale, deja me veo el video.",
+    "Va, dame un momento mientras lo veo.",
+    "Vale, ahorita le echo un ojo al video.",
+)
 _GENERICO = ("Vale, dame un segundo.", "Va, en eso estoy.", "Vale, ya me pongo a ello.")
 
 
@@ -72,6 +77,8 @@ def acuse_para(accion: str, parametros: dict[str, Any] | None) -> str:
         return random.choice(_ARCHIVOS_EDITAR)  # nosec B311
     if accion in {"captura_pantalla", "grabar_pantalla", "instalar_software"}:
         return random.choice(_GENERICO)  # nosec B311
+    if accion == "analizar_video":
+        return random.choice(_VIDEO)  # nosec B311
     if accion == "obs_cambiar_escena":
         esc = str(p.get("escena", "") or "").strip()
         return f"Va, cambiando a la escena {esc} en OBS." if esc else "Va, cambiando la escena en OBS."

@@ -52,6 +52,36 @@ def datos_locales_aislados(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def chat_stream_sin_red(tmp_path, monkeypatch):
+    """Aísla los canales del stream y evita abrir sockets reales en pruebas.
+
+    Sin esto, un test que llama ``leer_chat_stream(canal="test_stream")``
+    sobrescribía ``config/stream_chat.json`` con el canal de prueba.
+    """
+    from skills import stream_chat as sc
+
+    monkeypatch.setattr(sc, "_ARCHIVO_CANALES", tmp_path / "stream_chat.json")
+    monkeypatch.setattr(sc, "_CANALES", {p: "" for p in sc._PLATAFORMAS})
+    monkeypatch.setattr(sc, "_ESTADOS", {p: "desconectado" for p in sc._PLATAFORMAS})
+    monkeypatch.setattr(sc, "_HILOS", {p: None for p in sc._PLATAFORMAS})
+    monkeypatch.setattr(sc, "_CANAL_ACTUAL", "")
+    monkeypatch.setattr(sc, "_SUPERVISION_ACTIVA", False)
+    monkeypatch.setattr(sc, "_FALLOS_SUPERVISOR", {p: 0 for p in sc._PLATAFORMAS})
+    monkeypatch.setattr(sc, "_PROXIMO_REINICIO", {p: 0.0 for p in sc._PLATAFORMAS})
+    # El vigilante de estados consulta servicios externos; en pruebas no debe
+    # tocar la red ni alterar los estados que fijan los tests.
+    monkeypatch.setattr(sc, "_vigilar_estados", lambda: None)
+
+    def _objetivo_falso(plat: str):
+        def _escuchar(canal: str, detener) -> None:
+            detener.wait(5.0)
+
+        return _escuchar
+
+    monkeypatch.setattr(sc, "_objetivo_plataforma", _objetivo_falso)
+
+
+@pytest.fixture(autouse=True)
 def propuestas_panel_aisladas(monkeypatch):
     """El chat solo propone apps en RAM; esa RAM no debe filtrarse entre pruebas.
 

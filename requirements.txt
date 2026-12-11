@@ -7,6 +7,8 @@ nvidia-ml-py
 websockets>=14.0
 # Chat de TikTok en directo para el overlay unificado (comentarios en vivo).
 TikTokLive>=6.0
+# Lectura local de links de video: metadatos, subtitulos y descarga temporal.
+yt-dlp>=2025.1
 python-docx>=1.1.2
 Pillow>=10.0
 pyautogui>=0.9.54

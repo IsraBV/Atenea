@@ -618,55 +618,95 @@ class ModoEsferaDialog(QDialog):
         self._chat_widget = chat_widget
         self._al_cerrar_chat = al_cerrar_chat
         self._al_abrir_flotante = al_abrir_flotante
-        self.setWindowTitle("Atenea · Avatar 3D VRM")
+        self.setWindowTitle("Atenea · Modo Inmersivo 3D")
         self.setModal(False)
+        self.setWindowFlags(
+            Qt.WindowType.Window
+            | Qt.WindowType.WindowMinimizeButtonHint
+            | Qt.WindowType.WindowMaximizeButtonHint
+            | Qt.WindowType.WindowCloseButtonHint
+        )
+        self.setMinimumSize(940, 580)
+        self.resize(1280, 760)
         self.setStyleSheet("QDialog { background-color: #07060D; }")
         self._flotante: QDialog | None = None
+        self._chat_prev_style: str = ""
+        self._splitter: QSplitter | None = None
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
 
-        # Barra superior minimalista sobre fondo fusionado (#07060D)
-        top_wrap = QWidget(self)
-        top_wrap.setStyleSheet("background: #07060D;")
+        # Barra superior Obsidian-Violet con acento rosa a juego con el escenario 3D
+        top_wrap = QFrame(self)
+        top_wrap.setStyleSheet(
+            "QFrame { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, "
+            "stop:0 #0A0816, stop:0.5 #120D24, stop:1 #0C0818); "
+            "border-bottom: 1px solid rgba(167, 139, 250, 0.16); }"
+        )
         top = QHBoxLayout(top_wrap)
-        top.setContentsMargins(20, 12, 20, 6)
+        top.setContentsMargins(18, 10, 18, 10)
         top.setSpacing(10)
 
         self.lbl_emocion = QLabel("●  Serena")
         self.lbl_emocion.setStyleSheet(
-            f"color: {CYAN}; font-size: 13.5px; font-weight: 700; background: rgba(18, 20, 32, 0.85); "
-            f"border: 1px solid {BORDER_SUBTLE}; border-radius: 14px; padding: 6px 14px;"
+            f"color: {CYAN}; font-size: 13px; font-weight: 700; "
+            "background: rgba(22, 18, 40, 0.88); "
+            "border: 1px solid rgba(167, 139, 250, 0.28); border-radius: 14px; padding: 5px 14px;"
         )
         top.addWidget(self.lbl_emocion)
         top.addStretch(1)
 
-        btn_demo = QPushButton("Demo Voz")
-        btn_demo.setStyleSheet(
-            "QPushButton { background: rgba(18, 20, 32, 0.85); color: #F472B6; border: 1px solid rgba(244,114,182,0.35); "
-            "border-radius: 10px; padding: 6px 12px; font-size: 12px; font-weight: 600; }"
-            "QPushButton:hover { border-color: rgba(244,114,182,0.8); }"
+        btn_icon_css = (
+            "QPushButton { background: rgba(22, 18, 40, 0.88); color: #E9E5F5; "
+            "border: 1px solid rgba(167, 139, 250, 0.24); border-radius: 10px; "
+            "font-size: 15px; font-weight: 600; padding: 0; }"
+            "QPushButton:hover { background: rgba(38, 30, 68, 0.92); "
+            "border-color: rgba(167, 139, 250, 0.72); color: #FFFFFF; }"
+            "QPushButton:checked { background: rgba(167, 139, 250, 0.22); "
+            "border-color: rgba(167, 139, 250, 0.65); color: #FFFFFF; }"
         )
-        btn_demo.setCheckable(True)
-        btn_demo.toggled.connect(self._alternar_demo)
-        top.addWidget(btn_demo)
 
-        btn_flot = QPushButton("Ventana flotante")
-        btn_flot.setStyleSheet(
-            "QPushButton { background: rgba(18, 20, 32, 0.85); color: #E2E8F0; border: 1px solid rgba(148,163,184,0.22); "
-            "border-radius: 10px; padding: 6px 12px; font-size: 12px; font-weight: 600; }"
-            "QPushButton:hover { border-color: rgba(244,114,182,0.65); }"
-        )
+        self._chat_outer: QWidget | None = None
+        self._last_splitter_sizes: list[int] = [780, 560]
+
+        self.btn_toggle_chat: QPushButton | None = None
+        if chat_widget is not None:
+            btn_chat = QPushButton()
+            btn_chat.setFixedSize(34, 34)
+            btn_chat.setCheckable(True)
+            btn_chat.setChecked(True)
+            btn_chat.setIcon(svg_icon("chat", "#E9E5F5", 16))
+            btn_chat.setToolTip("Ocultar chat")
+            btn_chat.setStyleSheet(btn_icon_css)
+            btn_chat.toggled.connect(self._alternar_chat)
+            top.addWidget(btn_chat)
+            self.btn_toggle_chat = btn_chat
+
+        self.btn_fullscreen = QPushButton("⛶")
+        self.btn_fullscreen.setFixedSize(34, 34)
+        self.btn_fullscreen.setToolTip("Pantalla completa (F11)")
+        self.btn_fullscreen.setStyleSheet(btn_icon_css)
+        self.btn_fullscreen.clicked.connect(self._alternar_fullscreen)
+        top.addWidget(self.btn_fullscreen)
+
+        btn_flot = QPushButton()
+        btn_flot.setFixedSize(34, 34)
+        btn_flot.setIcon(svg_icon("overlay", "#E9E5F5", 16))
+        btn_flot.setToolTip("Ventana flotante")
+        btn_flot.setStyleSheet(btn_icon_css)
         btn_flot.clicked.connect(self._abrir_flotante)
         top.addWidget(btn_flot)
 
-        btn_salir = QPushButton("Volver al chat (Esc)")
-        btn_salir.setIcon(svg_icon("close", TEXT_PRIMARY, 16))
+        btn_salir = QPushButton("←")
+        btn_salir.setFixedSize(34, 34)
+        btn_salir.setToolTip("Volver al chat (Esc)")
         btn_salir.setStyleSheet(
-            "QPushButton { background: rgba(18, 20, 32, 0.85); color: #F1F5F9; border: 1px solid rgba(148,163,184,0.22); "
-            "border-radius: 10px; padding: 6px 12px; font-size: 12px; font-weight: 600; }"
-            "QPushButton:hover { border-color: rgba(248,113,113,0.65); }"
+            "QPushButton { background: rgba(22, 18, 40, 0.88); color: #F1F5F9; "
+            "border: 1px solid rgba(167, 139, 250, 0.24); border-radius: 10px; "
+            "font-size: 16px; font-weight: 700; padding: 0; }"
+            "QPushButton:hover { border-color: rgba(244, 114, 182, 0.82); "
+            "background: rgba(54, 22, 52, 0.88); color: #FFFFFF; }"
         )
         btn_salir.clicked.connect(self.close)
         top.addWidget(btn_salir)
@@ -700,31 +740,61 @@ class ModoEsferaDialog(QDialog):
         self.entrada: QLineEdit | None = None
 
         if chat_widget is not None:
-            splitter = QSplitter(Qt.Orientation.Horizontal, self)
-            splitter.setHandleWidth(3)
+            body_wrap = QWidget(self)
+            body_wrap.setStyleSheet("background: #07060D;")
+            body_lay = QHBoxLayout(body_wrap)
+            body_lay.setContentsMargins(0, 0, 0, 0)
+            body_lay.setSpacing(0)
+
+            splitter = QSplitter(Qt.Orientation.Horizontal, body_wrap)
+            splitter.setChildrenCollapsible(False)
+            splitter.setHandleWidth(6)
             splitter.setStyleSheet(
-                "QSplitter::handle { background: rgba(148, 163, 184, 0.14); }"
+                "QSplitter { background: #07060D; }"
+                "QSplitter::handle { background: rgba(167, 139, 250, 0.08); margin: 16px 2px; border-radius: 2px; }"
                 "QSplitter::handle:hover { background: rgba(244, 114, 182, 0.55); }"
             )
+            avatar_widget.setMinimumWidth(340)
             splitter.addWidget(avatar_widget)
 
-            chat_wrap = QFrame(splitter)
-            chat_wrap.setMinimumWidth(380)
-            chat_wrap.setStyleSheet(
-                f"QFrame {{ background-color: {BG_BASE}; border-left: 1px solid {BORDER_SUBTLE}; }}"
+            # Contenedor externo con margen para que el chat flote como tarjeta obsidian-violet
+            chat_outer = QWidget(splitter)
+            chat_outer.setMinimumWidth(420)
+            chat_outer.setStyleSheet("background: #07060D;")
+            outer_lay = QVBoxLayout(chat_outer)
+            outer_lay.setContentsMargins(6, 10, 14, 14)
+            outer_lay.setSpacing(0)
+
+            chat_card = QFrame(chat_outer)
+            chat_card.setObjectName("ImmersiveChatCard")
+            chat_card.setStyleSheet(
+                "QFrame#ImmersiveChatCard { "
+                "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, "
+                "stop:0 #120F22, stop:0.5 #0B0916, stop:1 #130B1D); "
+                "border: 1px solid rgba(167, 139, 250, 0.24); "
+                "border-radius: 18px; }"
             )
-            chat_lay = QVBoxLayout(chat_wrap)
-            chat_lay.setContentsMargins(0, 0, 0, 0)
+            chat_lay = QVBoxLayout(chat_card)
+            chat_lay.setContentsMargins(6, 8, 6, 8)
             chat_lay.setSpacing(0)
-            chat_widget.setParent(chat_wrap)
+
+            self._chat_prev_style = chat_widget.styleSheet()
+            chat_widget.setParent(chat_card)
+            chat_widget.setStyleSheet("background: transparent;")
             chat_widget.show()
             chat_lay.addWidget(chat_widget, 1)
 
-            splitter.addWidget(chat_wrap)
-            splitter.setStretchFactor(0, 3)
-            splitter.setStretchFactor(1, 2)
-            splitter.setSizes([900, 520])
-            lay.addWidget(splitter, 1)
+            outer_lay.addWidget(chat_card, 1)
+            self._chat_outer = chat_outer
+            splitter.addWidget(chat_outer)
+            splitter.setStretchFactor(0, 11)
+            splitter.setStretchFactor(1, 9)
+            splitter.setSizes([780, 560])
+            splitter.splitterMoved.connect(self._reajustar_chat)
+            self._splitter = splitter
+
+            body_lay.addWidget(splitter, 1)
+            lay.addWidget(body_wrap, 1)
         else:
             lay.addWidget(avatar_widget, 1)
 
@@ -807,10 +877,54 @@ class ModoEsferaDialog(QDialog):
         elif getattr(self, "avatar_kira", None) is not None:
             self.avatar_kira.set_demo(activo)
 
+    def _alternar_chat(self, visible: bool) -> None:
+        if self._chat_outer is None:
+            return
+        if not visible:
+            if self._splitter is not None:
+                sizes = self._splitter.sizes()
+                if len(sizes) == 2 and sizes[1] > 0:
+                    self._last_splitter_sizes = sizes
+            self._chat_outer.hide()
+            if self.btn_toggle_chat is not None:
+                self.btn_toggle_chat.setToolTip("Mostrar chat")
+        else:
+            self._chat_outer.show()
+            if self._splitter is not None and len(self._last_splitter_sizes) == 2:
+                self._splitter.setSizes(self._last_splitter_sizes)
+            if self.btn_toggle_chat is not None:
+                self.btn_toggle_chat.setToolTip("Ocultar chat")
+            QTimer.singleShot(20, self._reajustar_chat)
+
+    def _alternar_fullscreen(self) -> None:
+        if self.isFullScreen():
+            self.showMaximized()
+            self.btn_fullscreen.setText("⛶")
+            self.btn_fullscreen.setToolTip("Pantalla completa (F11)")
+        else:
+            self.showFullScreen()
+            self.btn_fullscreen.setText("🗗")
+            self.btn_fullscreen.setToolTip("Salir de pantalla completa (F11)")
+        QTimer.singleShot(40, self._reajustar_chat)
+
+    def _reajustar_chat(self, *_args) -> None:
+        cw = self._chat_widget
+        if cw is not None and hasattr(cw, "_ajustar_ancho_burbujas"):
+            try:
+                cw._ajustar_ancho_burbujas()
+            except Exception:
+                pass
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if self._chat_widget is not None:
+            QTimer.singleShot(0, self._reajustar_chat)
+
     def _restaurar_chat(self) -> None:
         if self._chat_widget is not None and self._al_cerrar_chat is not None:
             widget = self._chat_widget
             self._chat_widget = None
+            widget.setStyleSheet(self._chat_prev_style)
             self._al_cerrar_chat(widget)
 
     def closeEvent(self, event) -> None:
@@ -843,8 +957,14 @@ class ModoEsferaDialog(QDialog):
         self._al_enviar(txt)
 
     def keyPressEvent(self, event) -> None:
+        if event.key() == Qt.Key.Key_F11:
+            self._alternar_fullscreen()
+            return
         if event.key() == Qt.Key.Key_Escape:
-            self.close()
+            if self.isFullScreen():
+                self._alternar_fullscreen()
+            else:
+                self.close()
             return
         super().keyPressEvent(event)
 

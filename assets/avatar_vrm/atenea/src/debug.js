@@ -1,7 +1,7 @@
 import { RECIPES } from './face.js';
 
-// Panel de pruebas y ajuste. Tecla H para ocultar/mostrar.
-// Cada slider tiene un botón ↺ que lo regresa a su valor inicial.
+// Panel de pruebas y ajuste v2.4. Tecla H para ocultar/mostrar.
+// Incluye 24 gestos IK (+ espejo), 25 emociones, ensayo sin audio, Demo Voz y Guardar configuración.
 export function initDebug({ atenea, cfg, defaults = null, saveCfg = null, lip, states }) {
   const p = document.getElementById('panel');
   if (!p) return;
@@ -42,15 +42,29 @@ export function initDebug({ atenea, cfg, defaults = null, saveCfg = null, lip, s
   const s1 = section('Estado');
   for (const s of ['idle', 'listening', 'thinking', 'speaking']) button(s1, s, () => atenea.state(s));
 
+  const sg = section('Gestos (24)');
+  const mirrorBox = document.createElement('label'); mirrorBox.className = 'chk';
+  const mirrorIn = document.createElement('input'); mirrorIn.type = 'checkbox';
+  mirrorBox.append(mirrorIn, ' Espejo (lado izquierdo)');
+  sg.appendChild(mirrorBox);
+  for (const g of atenea.vocab.gestures) {
+    const b = button(sg, g.tag, () => atenea.gesture(g.tag, { mirror: mirrorIn.checked }));
+    b.title = `${g.help} · ${g.when}`;
+  }
+
   const emo = { intensity: 1 };
-  const s2 = section('Emoción');
+  const s2 = section('Emoción (25)');
   slider(s2, 'Intensidad', emo, 'intensity', 0, 1, 0.05);
   for (const e of Object.keys(RECIPES)) button(s2, e, () => atenea.emotion(e, emo.intensity));
 
-  const sg = section('Gestos');
-  for (const g of ['saludo', 'explicar', 'enfasis_der', 'enfasis_izq', 'encoger', 'senalar', 'menton', 'asentir', 'negar']) {
-    button(sg, g, () => atenea.gesture(g));
-  }
+  const sr = section('Ensayo de texto (sin audio)');
+  const ta = document.createElement('textarea'); ta.rows = 4;
+  ta.value = '[emocion:alegre:0.6] [gesto:saludo] ¡Hola! Qué gusto verte. [gesto:explicar] Hoy te voy a contar algo. [emocion:sorpresa] [gesto:sorpresa] ¡No te lo vas a creer!';
+  sr.appendChild(ta);
+  const dur = { s: 8 }; slider(sr, 'Duración simulada (s)', dur, 's', 2, 20, 0.5);
+  button(sr, '▶ Ensayar', () => atenea.rehearse(ta.value, dur.s));
+  const logEl = document.createElement('div'); logEl.className = 'log'; sr.appendChild(logEl);
+  setInterval(() => { logEl.textContent = atenea.log().slice(-5).join(' → '); }, 400);
 
   const s3 = section('Audio (prueba de lip sync)');
   const tags = document.createElement('input');
@@ -61,6 +75,14 @@ export function initDebug({ atenea, cfg, defaults = null, saveCfg = null, lip, s
   file.onchange = async () => { if (file.files[0]) atenea.speak(await file.files[0].arrayBuffer(), tags.value); };
   s3.appendChild(file);
   button(s3, 'Detener', () => atenea.stop());
+  let demoOn = false;
+  const demoBtn = button(s3, 'Demo Voz', () => {
+    demoOn = !demoOn;
+    window.setAteneaDemo?.(demoOn);
+    demoBtn.textContent = demoOn ? 'Demo Voz ●' : 'Demo Voz';
+    demoBtn.style.background = demoOn ? '#db2777' : '';
+    demoBtn.style.color = demoOn ? '#fff' : '';
+  });
   const meter = document.createElement('div'); meter.className = 'meter';
   const bar = document.createElement('div'); meter.appendChild(bar); s3.appendChild(meter);
 
@@ -96,9 +118,10 @@ export function initDebug({ atenea, cfg, defaults = null, saveCfg = null, lip, s
   slider(s4, 'Brazos adelante', cfg, 'armFwd', -0.2, 0.5, 0.01);
   slider(s4, 'Codo', cfg, 'elbow', 0, 1, 0.01);
   slider(s4, 'Dedos', cfg, 'fingerCurl', 0, 2, 0.05);
-  slider(s4, 'Gestos al hablar', cfg, 'gestureAmp', 0, 2, 0.05);
+  slider(s4, 'Gestos al hablar (balanceo)', cfg, 'gestureAmp', 0, 2, 0.05);
+  slider(s4, 'Gestos automáticos: probabilidad', cfg, 'autoGestureChance', 0, 1, 0.05);
+  slider(s4, 'Gestos: pausa mínima (s)', cfg, 'gestureMinGap', 0, 10, 0.5);
   slider(s4, 'Peso / contrapposto', cfg, 'stance', 0, 2, 0.05);
-  slider(s4, 'Velocidad caminata', cfg, 'roamSpeed', 0, 0.9, 0.05);
   slider(s4, 'Respiración', cfg, 'breathAmp', 0, 3, 0.1);
   slider(s4, 'Micro-movimiento', cfg, 'noiseAmp', 0, 3, 0.1);
   slider(s4, 'Boca: apertura máx.', cfg, 'lipMax', 0.1, 0.9, 0.01);
@@ -111,5 +134,9 @@ export function initDebug({ atenea, cfg, defaults = null, saveCfg = null, lip, s
 
   const tick = () => { bar.style.width = `${Math.round(lip.open * 100)}%`; requestAnimationFrame(tick); };
   tick();
-  window.addEventListener('keydown', (e) => { if (e.key.toLowerCase() === 'h' && e.target.tagName !== 'INPUT') p.hidden = !p.hidden; });
+  window.addEventListener('keydown', (e) => {
+    if (e.key.toLowerCase() === 'h' && e.target.tagName !== 'INPUT' && e.target.tagName !== 'TEXTAREA') {
+      p.hidden = !p.hidden;
+    }
+  });
 }

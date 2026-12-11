@@ -1,78 +1,130 @@
-// Traduce etiquetas del LLM a acciones. Ejemplo:
-//   "[emocion:alegre:0.5] [mirada:camara] ¡Hola! Qué gusto verte."
-const norm = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+import { parseTags, autoActions } from './text.js';
 
-const EMOCIONES = {
-  alegre: 'happy', feliz: 'happy', risa: 'laugh', sonrisa: 'smile_soft',
-  triste: 'sad', enojada: 'angry', enojado: 'angry', enfadada: 'angry',
-  molesta: 'annoyed', molesto: 'annoyed',
-  sorpresa: 'surprised', sorprendida: 'surprised',
-  relajada: 'relaxed', relajado: 'relaxed', serena: 'serena',
-  duda: 'doubt', curiosa: 'curious', pensando: 'thinking', pensativa: 'thinking',
-  orgullosa: 'proud', tierna: 'tender', nerviosa: 'nervous', neutral: 'neutral',
-};
-const ESTADOS = { idle: 'idle', reposo: 'idle', escuchando: 'listening', pensando: 'thinking', hablando: 'speaking' };
-const MIRADAS = { camara: 'camera', lejos: 'away', arriba: 'away', divagar: 'wander' };
-
-export function parseTags(text = '') {
-  const actions = [];
-  const clean = text
-    .replace(/\[([^\]:\s]+):([^\]:]+)(?::([\d.]+))?\]/g, (_, type, value, amount) => {
-      actions.push({ type: norm(type), value: norm(value), amount: amount !== undefined ? parseFloat(amount) : undefined });
-      return '';
-    })
-    .replace(/\s{2,}/g, ' ')
-    .trim();
-  return { text: clean, actions };
-}
-
+// El director convierte el texto del LLM en una línea de tiempo de acciones sobre la voz:
+//   prepare(textoCrudo) -> devuelve el texto LIMPIO para el TTS y deja las acciones listas
+//   begin(duraciónAudio) -> al empezar el audio; cada acción cae en proporción a su posición en la frase
+//   update(dt)           -> se llama en cada cuadro
+// Si el modelo no puso gestos, elige uno por palabras clave (con probabilidad y tiempo mínimo entre gestos).
 export class Director {
-  constructor({ face, states, procedural, gestures = null }) {
-    Object.assign(this, { face, states, procedural, gestures });
-    this.lastSeq = 0;
-    this.lastFallback = null;
+  constructor({ face, states, procedural, gestures, cfg }) {
+    Object.assign(this, { face, states, procedural, gestures, cfg });
+    this.now = 0; this.next = null; this.playing = null; this.rehearsing = null;
+    this.idleIn = null; this.spoke = false;
+    this.lastAny = -99; this.lastByName = {};
+    this.lastSeq = 0; this.lastFallback = null;
+    this.log = [];     // últimas acciones ejecutadas (para depurar)
   }
-  setEmotion(emo, intensity = 1) {
-    const key = EMOCIONES[norm(String(emo || 'serena'))] ?? emo;
-    this.face.setEmotion(key, intensity);
-  }
-  run(actions) {
-    for (const a of actions) {
-      switch (a.type) {
-        case 'emocion':
-          this.face.setEmotion(EMOCIONES[a.value] ?? a.value, a.amount ?? 1);
-          break;
-        case 'estado':
-          this.states.set(ESTADOS[a.value] ?? a.value);
-          break;
-        case 'mirada':
-          this.procedural.forceGaze(MIRADAS[a.value] ?? a.value, a.amount ?? 3);
-          break;
-        case 'gesto':
-          this.gestures?.play(a.value, { force: true });
-          break;
-        default:
-          console.warn('[director] etiqueta desconocida:', a);
+
+  prepare(raw) {
+    const r = parseTags(raw);
+    let actions = r.actions.slice();
+    if (this.cfg.autoGesture !== false) {
+      const hasG = actions.some((a) => a.type === 'gesto'), hasE = actions.some((a) => a.type === 'emocion');
+      for (const a of autoActions(r.text, { first: !this.spoke })) {
+        if (a.type === 'gesto' && hasG) continue;
+        if (a.type === 'emocion' && hasE) continue;
+        if (a.type === 'gesto') {
+          const chance = a.value === 'saludo' && !this.spoke ? 1 : (this.cfg.autoGestureChance ?? 0.8);
+          if (Math.random() > chance) continue;
+        }
+        actions.push(a);
       }
     }
+    actions.sort((x, y) => x.frac - y.frac);
+    this.next = { text: r.text, actions, hasEmotion: actions.some((a) => a.type === 'emocion') };
+    this.warnings = r.warnings;
+    return r.text;
   }
-  applyServerDirective(dir, fallbackEmotion = 'serena') {
-    const mapEmo = (e) => EMOCIONES[norm(String(e || 'serena'))] ?? 'serena';
-    const fb = mapEmo(fallbackEmotion);
+
+  _time(frac, dur) { return frac <= 0.001 ? 0 : Math.min(Math.max(0, dur - 0.4), 0.12 + frac * 0.86 * dur); }
+
+  begin(duration = 0) {
+    const n = this.next ?? { actions: [], hasEmotion: false }; this.next = null;
+    this.idleIn = null; this.spoke = true;
+    this.states.set('speaking');
+    this.playing = { events: n.actions.map((a) => ({ ...a, t: this._time(a.frac, duration) })), clock: 0, hasEmotion: n.hasEmotion, i: 0 };
+    this._runDue();
+  }
+  end() { this.playing = null; this.idleIn = 1.2; }   // un respiro entre frases: no vuelve a neutral al instante
+  rehearse(raw, seconds = 6) { this.prepare(raw); this.begin(seconds); this.rehearsing = seconds + 0.3; }
+
+  update(dt) {
+    this.now += dt;
+    if (this.playing) { this.playing.clock += dt; this._runDue(); }
+    if (this.rehearsing !== null) { this.rehearsing -= dt; if (this.rehearsing <= 0) { this.rehearsing = null; this.end(); } }
+    if (this.idleIn !== null) { this.idleIn -= dt; if (this.idleIn <= 0) { this.idleIn = null; this.states.set('idle'); } }
+  }
+
+  _runDue() {
+    const p = this.playing; if (!p) return;
+    while (p.i < p.events.length && p.events[p.i].t <= p.clock) this._run(p.events[p.i++], p);
+  }
+
+  _run(a, p) {
+    const gap = this.cfg.gestureMinGap ?? 3.5;
+    switch (a.type) {
+      case 'gesto': {
+        if (a.auto && (this.now - this.lastAny < gap || this.now - (this.lastByName[a.value] ?? -99) < 10)) return; // no gesticular de más
+        const def = this.gestures.play(a.value, { mirror: a.side === 'izq' });
+        if (!def) return;
+        this.lastAny = this.now; this.lastByName[a.value] = this.now;
+        if (def.emo && !p.hasEmotion && this.cfg.gestureEmotion !== false) this.face.setEmotion(def.emo[0], def.emo[1], { ttl: def.dur });
+        if (def.gaze) this.procedural.forceGaze(def.gaze[0], def.gaze[1]);
+        break;
+      }
+      case 'emocion': {
+        const r = this.face.setEmotion(a.value, a.amount ?? 1, { ttl: a.ttl });
+        if (r?._gaze) this.procedural.forceGaze(r._gaze, 3.5);
+        break;
+      }
+      case 'estado': this.states.set(a.value); break;
+      case 'mirada': this.procedural.forceGaze(a.value, a.amount ?? 3); break;
+    }
+    this.log.push(`${a.auto ? '(auto) ' : ''}${a.type}:${a.value}`); if (this.log.length > 12) this.log.shift();
+  }
+
+  /** Aplica una emoción aceptando alias en español/inglés (ej. 'alegre', 'serena', 'picara'). */
+  setEmotion(emo, intensity = 1) {
+    const name = String(emo || 'neutral').trim();
+    const r = parseTags(`[emocion:${name}:${intensity}]`);
+    const act = r.actions.find((a) => a.type === 'emocion');
+    if (act) {
+      const res = this.face.setEmotion(act.value, act.amount ?? intensity, { ttl: act.ttl });
+      if (res?._gaze) this.procedural.forceGaze(res._gaze, 3.5);
+    } else {
+      this.face.setEmotion(name, intensity);
+    }
+  }
+
+  /** Aplica directivas en tiempo real del servidor local (/overlay/avatar/estado) sin pisar clics manuales. */
+  applyServerDirective(dir, fallbackEmotion = 'neutral') {
+    const fb = String(fallbackEmotion || 'neutral').toLowerCase().trim();
     if (dir && typeof dir === 'object') {
       const seq = Number(dir.seq || 0);
       if (seq > 0 && seq !== this.lastSeq) {
         this.lastSeq = seq;
         this.lastFallback = fb;
-        this.face.setEmotion(mapEmo(dir.emocion || fallbackEmotion), Number(dir.intensidad || 0.85));
-        if (dir.gesto) this.gestures?.play(norm(dir.gesto), { force: true });
-        if (dir.mirada) this.procedural.forceGaze(MIRADAS[norm(dir.mirada)] ?? 'camera', 3);
+        const rawText = String(dir.texto || '').trim();
+        if (rawText) {
+          const clean = this.prepare(rawText);
+          const estDur = Math.max(1.8, Math.min(18, (clean.length || 20) / 14));
+          this.begin(estDur);
+          return;
+        }
+        const tags = [];
+        if (dir.emocion) tags.push(`[emocion:${dir.emocion}:${Number(dir.intensidad || 0.75)}]`);
+        if (dir.gesto) tags.push(`[gesto:${dir.gesto}]`);
+        if (dir.mirada) tags.push(`[mirada:${dir.mirada}]`);
+        if (tags.length) {
+          this.prepare(tags.join(' '));
+          this.begin(2.5);
+        }
         return;
       }
     }
-    if (fb !== this.lastFallback) {
+    if (fb && fb !== this.lastFallback) {
       this.lastFallback = fb;
-      this.face.setEmotion(fb, 1);
+      this.setEmotion(fb, 1);
     }
   }
 }

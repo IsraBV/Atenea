@@ -5,8 +5,10 @@ import { Procedural } from './procedural.js';
 import { Face } from './face.js';
 import { LipSync } from './lipsync.js';
 import { States } from './states.js';
-import { Director, parseTags } from './director.js';
-import { GestureController } from './gestures.js';
+import { Gestures } from './gestures.js';
+import { Director } from './director.js';
+import { parseTags, SentenceStream } from './text.js';
+import { buildSystemPrompt, QWEN_PARAMS, emotionList, gestureList } from './qwen.js';
 import { initDebug } from './debug.js';
 
 const params = new URLSearchParams(location.search);
@@ -18,11 +20,11 @@ const MODEL = '/overlay/vrm/modelo';
 
 // Valores ajustables (tecla H o ?debug=1 para abrir el panel de ajuste)
 export const cfg = {
-  armDrop: 1.27, armFwd: 0.06, elbow: 0.32, fingerCurl: 1, gestureAmp: 1.0, stance: 1,
+  armDrop: 1.32, armFwd: 0.10, elbow: 0.45, fingerCurl: 1, gestureAmp: 0.8, stance: 1,
   breathHz: 0.25, breathAmp: 1, noiseAmp: 1,
-  lipGain: 1.05, lipGate: 0.02, lipRange: 0.18, lipMax: 0.52, centroidShift: 0,
-  jawMax: 0.25, consonantAmp: 1.15,
-  roamSpeed: 0,
+  lipGain: 1.05, lipGate: 0.02, lipRange: 0.18, lipMax: 0.45, centroidShift: 0,
+  jawMax: 0.18, consonantAmp: 1,
+  autoGesture: true, autoGestureChance: 0.8, gestureMinGap: 3.5, gestureEmotion: true,
 };
 export const DEFAULT_CFG = { ...cfg };
 
@@ -33,7 +35,8 @@ function applyCfgPatch(patch) {
   if (!patch || typeof patch !== 'object') return;
   for (const k of Object.keys(cfg)) {
     const v = patch[k];
-    if (typeof v === 'number' && Number.isFinite(v)) cfg[k] = v;
+    if (typeof cfg[k] === 'boolean' && typeof v === 'boolean') cfg[k] = v;
+    else if (typeof v === 'number' && Number.isFinite(v)) cfg[k] = v;
   }
 }
 
@@ -80,7 +83,7 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(28, 1, 0.1, 20);
 
-const camState = { yaw: 0, pitch: 0.02, dist: 1.72, targetY: 1.32 };
+const camState = { yaw: 0, pitch: 0.02, dist: 1.85, targetY: 1.30 };
 function updateCamera() {
   const x = Math.sin(camState.yaw) * Math.cos(camState.pitch) * camState.dist;
   const y = camState.targetY + Math.sin(camState.pitch) * camState.dist;
@@ -90,14 +93,10 @@ function updateCamera() {
 }
 updateCamera();
 
-const mouse = { x: 0, y: 0, lastMove: 0 };
 let dragging = false, lastX = 0, lastY = 0;
 canvas.addEventListener('pointerdown', (e) => { dragging = true; lastX = e.clientX; lastY = e.clientY; });
 window.addEventListener('pointerup', () => { dragging = false; });
 window.addEventListener('pointermove', (e) => {
-  mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
-  mouse.y = (e.clientY / window.innerHeight) * 2 - 1;
-  mouse.lastMove = performance.now();
   if (!dragging) return;
   camState.yaw -= (e.clientX - lastX) * 0.006;
   camState.pitch = Math.max(-0.4, Math.min(0.45, camState.pitch + (e.clientY - lastY) * 0.005));
@@ -137,7 +136,7 @@ const status = document.getElementById('status');
 const loader = new GLTFLoader();
 loader.register((parser) => new VRMLoaderPlugin(parser));
 const gltf = await loader.loadAsync(MODEL, (e) => {
-  if (e.total && status) status.textContent = `Cargando Atenea v2.1… ${Math.round((e.loaded / e.total) * 100)}%`;
+  if (e.total && status) status.textContent = `Cargando Atenea v2.4… ${Math.round((e.loaded / e.total) * 100)}%`;
 });
 const vrm = gltf.userData.vrm;
 const maxAniso = renderer.capabilities.getMaxAnisotropy();
@@ -162,39 +161,63 @@ scene.add(vrm.scene);
 // Cargar configuración guardada antes de inicializar los módulos y el panel
 await loadSavedCfg();
 
-// Módulos
-const jawBone = vrm.humanoid?.getNormalizedBoneNode('jaw') || null;
+// Módulos v2.4
 const states = new States();
 const lip = new LipSync(cfg);
 const procedural = new Procedural(vrm, scene, cfg);
 const face = new Face(vrm);
-const gestures = new GestureController();
-gestures.bindVrm(vrm);
-const director = new Director({ face, states, procedural, gestures });
-
+const jawBone = vrm.humanoid?.getNormalizedBoneNode('jaw') || null;
+const gestures = new Gestures();
+const director = new Director({ face, states, procedural, gestures, cfg });
 procedural.onGazeShift = () => face.triggerBlink();
 states.onChange = (name, s) => {
   if (s.emotion) face.setEmotion(s.emotion, 1);
-  if (status) status.textContent = `Atenea v2.1 · ${name}`;
+  if (status) status.textContent = `Atenea v2.4 · ${name}`;
 };
-lip.onStart = () => states.set('speaking');
-lip.onEnd = () => states.set('idle');
+lip.onStart = (info) => director.begin(info?.duration ?? 0);
+lip.onEnd = () => director.end();
 
-// API pública
-async function speak(audio, text = '') {
-  const { actions } = parseTags(text);
-  director.run(actions);
+// API pública v2.4
+async function speak(audio, raw = '') {
+  director.prepare(raw);
   await lip.speak(audio);
+}
+const queue = []; let pumping = false;
+function enqueue(raw, tts) {
+  const clean = parseTags(raw).text;
+  queue.push({ raw, audio: clean ? Promise.resolve(tts(clean)) : Promise.resolve(null) });
+  pump();
+}
+async function pump() {
+  if (pumping) return; pumping = true;
+  while (queue.length) {
+    const job = queue.shift();
+    try { const audio = await job.audio; if (audio) { director.prepare(job.raw); await lip.speak(audio); } }
+    catch (e) { console.error('[atenea] error en TTS/audio:', e); }
+  }
+  pumping = false;
+}
+async function stream(chunks, tts) {
+  const ss = new SentenceStream();
+  for await (const c of chunks) for (const s of ss.push(c)) enqueue(s, tts);
+  for (const s of ss.flush()) enqueue(s, tts);
 }
 const atenea = {
   speak,
-  stop: () => lip.stop(),
+  say: enqueue,
+  stream,
+  stop: () => { queue.length = 0; lip.stop(); director.next = null; },
   listen: () => states.set('listening'),
   think: () => states.set('thinking'),
   idle: () => states.set('idle'),
   state: (n) => states.set(n),
   emotion: (n, i = 1) => face.setEmotion(n, i),
-  gesture: (n) => gestures.play(n, { force: true }),
+  gesture: (n, o) => gestures.play(n, o),
+  rehearse: (t, s) => director.rehearse(t, s),
+  prompt: buildSystemPrompt,
+  params: QWEN_PARAMS,
+  vocab: { gestures: gestureList(), emotions: emotionList() },
+  log: () => director.log,
   parseTags,
 };
 window.atenea = atenea;
@@ -202,9 +225,9 @@ window.setAteneaEmotion = (emo, intensity = 1) => director.setEmotion(emo, inten
 window.setAteneaDemo = (on) => lip.setServerInput({ ...lip.server, demo: !!on });
 
 if (status) {
-  status.textContent = face.missing.length
+  status.textContent = !jawBone ? '⚠ El modelo no tiene hueso jaw' : face.missing.length
     ? `⚠ Faltan expresiones: ${face.missing.join(', ')}`
-    : 'Atenea v2.3 · Lista';
+    : 'Atenea v2.4 · Lista';
 }
 initDebug({ atenea, cfg, defaults: DEFAULT_CFG, saveCfg, lip, states });
 const panelEl = document.getElementById('panel');
@@ -234,31 +257,21 @@ async function pollAtenea() {
         states.set(nextState);
       }
     }
-    director.applyServerDirective(d.director, d.emocion || 'serena');
+    director.applyServerDirective(d.director, d.emocion || 'neutral');
   } catch (_) {}
 }
 setInterval(pollAtenea, 33);
 
-// Bucle principal. El orden importa.
+// Bucle principal v2.4. El orden importa.
 const clock = new THREE.Clock();
 let t = 0;
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 1 / 30); // evita saltos en spring bones
   t += dt;
-  const gestureMask = gestures.updateMixer(dt);
   lip.update(dt);
   face.setLipsync(lip.weights, lip.open);
-  procedural.update(dt, t, states.cfg, lip.open, {
-    camera,
-    camDist: camState.dist,
-    stateName: states.name,
-    gestureMask,
-    gesture: gestures.current(),
-    mouseX: mouse.x,
-    mouseY: mouse.y,
-    mouseActive: (performance.now() - mouse.lastMove) < 3500,
-  });
-  gestures.maybeTriggerEmphasis(lip.open, states.name === 'speaking');
+  director.update(dt);
+  procedural.update(dt, t, states.cfg, lip.open, gestures.update(dt), face.headBias);
   face.update(dt, states.cfg);
   if (jawBone) jawBone.rotation.x = lip.jaw * cfg.jawMax; // + = abre la boca
   vrm.update(dt); // aplica huesos, mirada, expresiones y spring bones

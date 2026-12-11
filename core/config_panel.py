@@ -295,6 +295,13 @@ _VOZ_DEFAULTS: dict[str, Any] = {
     "iniciativa_confianza_minima": 0.75,
     "iniciativa_cooldown_minutos": 30,
     "iniciativa_no_interrumpir_juego": True,
+    # Comentarios espontáneos sobre la pantalla compartida durante el directo.
+    "comentario_pantalla_habilitado": True,
+    "comentario_pantalla_intervalo_segundos": 4,
+    "comentario_pantalla_cooldown_segundos": 90,
+    "comentario_pantalla_cambio_minimo": 0.08,
+    "comentario_pantalla_silencio_usuario_segundos": 12,
+    "comentario_pantalla_max_por_hora": 30,
     "ocr_habilitado": False,
     "ocr_fps_habilitado": False,
     "ocr_chat_habilitado": False,
@@ -474,6 +481,44 @@ def guardar_voz(valores: dict[str, Any], dir_config: Path | None = None) -> dict
             actual[k] = max(64, min(7680, int(actual.get(k, 1280))))
         except Exception:
             actual[k] = 1280
+    try:
+        actual["comentario_pantalla_intervalo_segundos"] = max(
+            3, min(5, int(actual.get("comentario_pantalla_intervalo_segundos", 4)))
+        )
+    except Exception:
+        actual["comentario_pantalla_intervalo_segundos"] = 4
+    try:
+        actual["comentario_pantalla_cooldown_segundos"] = max(
+            45, min(600, int(actual.get("comentario_pantalla_cooldown_segundos", 90)))
+        )
+    except Exception:
+        actual["comentario_pantalla_cooldown_segundos"] = 90
+    try:
+        actual["comentario_pantalla_cambio_minimo"] = max(
+            0.01, min(0.50, float(actual.get("comentario_pantalla_cambio_minimo", 0.08)))
+        )
+    except Exception:
+        actual["comentario_pantalla_cambio_minimo"] = 0.08
+    try:
+        actual["comentario_pantalla_silencio_usuario_segundos"] = max(
+            5,
+            min(
+                120,
+                int(
+                    actual.get(
+                        "comentario_pantalla_silencio_usuario_segundos", 12
+                    )
+                ),
+            ),
+        )
+    except Exception:
+        actual["comentario_pantalla_silencio_usuario_segundos"] = 12
+    try:
+        actual["comentario_pantalla_max_por_hora"] = max(
+            1, min(120, int(actual.get("comentario_pantalla_max_por_hora", 30)))
+        )
+    except Exception:
+        actual["comentario_pantalla_max_por_hora"] = 30
 
     ruta = base / "settings.toml"
     contenido = ruta.read_text(encoding="utf-8") if ruta.exists() else ""

@@ -28,6 +28,11 @@ _DESCRIPCIONES: dict[str, str] = {
         "Busca videos en YouTube o reproduce el primer resultado en el perfil aislado "
         "de Edge o Brave."
     ),
+    "analizar_video": (
+        "Analiza un link de video (YouTube, TikTok, Instagram, etc.) en local: lee "
+        "metadatos, subtítulos o transcribe el audio y muestrea fotogramas para "
+        "explicar de qué trata. No reproduce ni abre nada."
+    ),
     "control_discord_escritorio": (
         "Con confirmación, envía a la ventana enfocada de Discord el atajo estándar "
         "para alternar el micrófono o la salida de audio. No lee ni envía mensajes."
@@ -344,6 +349,7 @@ _DOMINIOS_TOOLS: dict[str, frozenset[str]] = {
         "control_multimedia",
         "spotify_reproducir",
         "control_youtube",
+        "analizar_video",
         "control_discord_escritorio",
         "control_orbe",
         "captura_pantalla",
@@ -419,11 +425,13 @@ def detectar_dominios_texto(texto: str) -> set[str]:
         "spotify", "música", "musica", "volumen", "youtube", "discord", "obs", "stream",
         "juego", "pantalla", "captura", "graba", "abre ", "abrir ", "ram", "cpu", "gpu",
         "luz", "esp32", "3d", "glb", "triposr", "winget", "hora",
+        "video", "vídeo", "clip", "youtu.be", "youtube.com", "tiktok.com",
     )):
         activos.add("escritorio")
     if any(k in low for k in (
         "internet", "web", "busca en", "investiga", "navegador", "edge", "brave", "pestaña",
-        "url", "http", "gmail", "correo", "email", "mail", "mcp",
+        "url", "http", "gmail", "correo", "email", "mail", "mcp", "link",
+        "youtu.be", "youtube.com", "tiktok.com", "instagram.com", "vimeo.com",
     )):
         activos.add("web_correo")
     if any(k in low for k in (

@@ -31,11 +31,49 @@ DIR_CONFIG = RAIZ / "config"
 _PROYECTO_AUTORIZADO_TEMPORAL: ContextVar[Path | None] = ContextVar(
     "atenea_proyecto_autorizado_temporal", default=None
 )
+_PERMISOS_CHAT: ContextVar[dict[str, bool] | None] = ContextVar(
+    "atenea_permisos_chat", default=None
+)
+
+# Claves que el usuario puede ajustar por conversación desde la barra del chat.
+PERMISOS_CHAT_CLAVES = (
+    "leer_archivos",
+    "editar_archivos",
+    "ejecutar_comandos",
+    "investigar_web",
+)
 
 
 def proyecto_autorizado_actual() -> Path | None:
     """Devuelve el alcance de carpeta aprobado solo para la tarea actual."""
     return _PROYECTO_AUTORIZADO_TEMPORAL.get()
+
+
+def permisos_chat_actual() -> dict[str, bool] | None:
+    """Overrides de permisos de la conversación que atiende este turno."""
+    return _PERMISOS_CHAT.get()
+
+
+@contextmanager
+def alcance_permisos_chat(permisos: dict[str, bool] | None) -> Iterator[None]:
+    """Aplica los permisos de un chat solo durante esta petición.
+
+    El chat de Israel y el de cada seguidor guardan su propia copia. Al salir
+    del contexto se restaura el valor anterior, así que dos conversaciones que
+    se atienden en paralelo (o una después de otra en el mismo hilo) nunca
+    comparten permisos.
+    """
+    limpios: dict[str, bool] | None = None
+    if permisos is not None:
+        limpios = {
+            clave: bool(permisos.get(clave, True))
+            for clave in PERMISOS_CHAT_CLAVES
+        }
+    token = _PERMISOS_CHAT.set(limpios)
+    try:
+        yield
+    finally:
+        _PERMISOS_CHAT.reset(token)
 
 
 def _ruta_dentro_de(ruta: Path, raiz: Path) -> bool:
@@ -623,8 +661,92 @@ class Permisos:
         return dispositivo
 
     # ------------------------------------------------------- comprobaciones
+    _ACCIONES_LECTURA_ARCHIVOS = frozenset(
+        {
+            "listar_archivos",
+            "leer_archivo",
+            "buscar_archivos",
+            "buscar_en_archivos",
+            "buscar_en_proyecto",
+            "analizar_proyecto",
+            "git_inspeccionar",
+            "explorar_repositorio",
+            "inspeccionar_skill",
+            "leer_codigo_app",
+            "buscar_en_codigo_app",
+            "verificar_codigo_proyecto",
+        }
+    )
+    _ACCIONES_EDICION_ARCHIVOS = frozenset(
+        {
+            "editar_archivo",
+            "sobrescribir_archivo",
+            "eliminar_archivo",
+            "crear_documento",
+            "convertir_documentos",
+            "aplicar_cambios_proyecto",
+            "revertir_cambios_proyecto",
+        }
+    )
+    _ACCIONES_COMANDOS = frozenset(
+        {"ejecutar_terminal", "ejecutar_pruebas_proyecto"}
+    )
+    _ACCIONES_WEB = frozenset(
+        {
+            "buscar_internet",
+            "investigar_programacion",
+            "investigar_y_abrir",
+            "research_and_open",
+            "abrir_pestanas",
+            "open_tabs",
+            "navegar_navegador",
+            "leer_pagina_navegador",
+            "interactuar_pagina_navegador",
+        }
+    )
+
+    def _permiso_chat(self, clave: str) -> bool:
+        """Permiso efectivo del chat actual; sin override se permite."""
+        overrides = _PERMISOS_CHAT.get()
+        if overrides is not None and clave in overrides:
+            return bool(overrides[clave])
+        return True
+
+    def denegacion_chat(self, accion: str) -> str:
+        """Mensaje de bloqueo si el chat actual apagó la capacidad requerida."""
+        if accion in self._ACCIONES_LECTURA_ARCHIVOS and not self._permiso_chat(
+            "leer_archivos"
+        ):
+            return (
+                "Leer archivos está desactivado en este chat. "
+                "Actívalo en la barra de permisos del chat."
+            )
+        if accion in self._ACCIONES_EDICION_ARCHIVOS and not self._permiso_chat(
+            "editar_archivos"
+        ):
+            return (
+                "Editar archivos está desactivado en este chat. "
+                "Actívalo en la barra de permisos del chat."
+            )
+        if accion in self._ACCIONES_COMANDOS and not self._permiso_chat(
+            "ejecutar_comandos"
+        ):
+            return (
+                "Ejecutar comandos está desactivado en este chat. "
+                "Actívalo en la barra de permisos del chat."
+            )
+        if accion in self._ACCIONES_WEB and not self._permiso_chat("investigar_web"):
+            return (
+                "Investigar en internet está desactivado en este chat. "
+                "Actívalo en la barra de permisos del chat."
+            )
+        return ""
+
     def comprobar(self, accion: str, parametros: Any) -> None:
         """Lanza PermissionDenied si la accion no cumple la politica vigente."""
+        denegado = self.denegacion_chat(accion)
+        if denegado:
+            raise PermissionDenied(denegado)
         if accion == "listar_archivos":
             self.validar_ruta(parametros.carpeta)
         elif accion == "leer_archivo":
@@ -765,7 +887,11 @@ class Permisos:
             and self.config.multimedia_sin_confirmacion
         ):
             return False
-        if nivel == Nivel.N1 and accion in {"abrir_aplicacion", "obs_cambiar_escena", "obs_control", "modo_stream", "modo_juego"} and self.config.voz_n1_sin_confirmacion:
+        if nivel == Nivel.N1 and accion in {"abrir_aplicacion", "obs_cambiar_escena", "obs_control", "modo_stream", "modo_juego", "analizar_video"} and self.config.voz_n1_sin_confirmacion:
+            # ``analizar_video`` es solo lectura (descarga temporal, STT y visión
+            # local): no modifica la PC. Sin esta excepción, un link en modo
+            # estricto se quedaba esperando confirmación y la UI perdía la
+            # respuesta cuando el análisis tardaba más que su timeout.
             return False
         return self.config.modo_estricto and nivel > Nivel.N0
 

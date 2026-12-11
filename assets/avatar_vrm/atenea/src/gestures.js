@@ -1,190 +1,133 @@
-/**
- * gestures.js — Gestos expresivos como POSES OBJETIVO por brazo.
- *
- * No toca huesos directamente: devuelve una pose (parámetros de brazo, pecho y
- * cabeza) y un peso suavizado. procedural.js la mezcla con su postura base y la
- * pasa por resortes, así no hay dos capas peleando por el mismo hueso (eso
- * causaba que los gestos aparecieran "de golpe").
- *
- * Parámetros de brazo (radianes, mismos que procedural.js):
- *   drop, fwd, elbow, twist, lift, roll (palma arriba), flex (muñeca), dev
- *   open (0..1 abrir mano), point (0..1 señalar con el índice)
- *   w    (peso propio del brazo; permite que el brazo secundario llegue tarde)
- *   add  (capa directa sin resorte, p. ej. el vaivén del saludo)
- *
- * Mantiene AnimationMixer para clips .vrma / retargeteados.
- */
-import * as THREE from "three";
+import { smoothstep } from './util.js';
+import { GESTURES } from './gestures_data.js';
+import { GESTURE_ALIASES, buildIndex, resolve } from './vocab.js';
 
-const smooth = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
-/** Envolvente con entrada/salida suaves. a = fracción de entrada, r = fracción de salida. */
-const env = (p, a = 0.22, r = 0.28) => (p < a ? smooth(p / a) : p > 1 - r ? smooth((1 - p) / r) : 1);
-/** Envolvente desplazada en el tiempo (el brazo secundario llega y se va un poco después). */
-const envLag = (p, lag, a, r) => env(Math.max(0, p - lag) / (1 - lag), a, r);
+// Motor de gestos: animaciones por claves con interpolación monotónica (PCHIP, sin rebotes ni
+// atravesar el cuerpo), capas que se mezclan y se ceden el brazo con un fundido suave.
+// Los datos (gestures_data.js) los generó la herramienta de cinemática inversa contra la malla de Atenea.
+const TAU = Math.PI * 2;
+const NEG = [1, 2, 4, 5, 7, 8];            // posiciones (en u0..h2) que cambian de signo al espejar
+const FADE = 0.18, YIELD = 0.25;
+export const GESTURE_NAMES = Object.keys(GESTURES);
+export const gestureIndex = buildIndex(GESTURE_ALIASES, GESTURE_NAMES);
 
-// Cada gesto: duración (s) y pose(p, side) con p en [0,1].
-const GESTURES = {
-  saludo: {
-    dur: 2.3,
-    pose: (p) => ({
-      r: {
-        twist: 1.35, drop: 0.7, fwd: 0.3, elbow: 1.85, roll: 0, flex: -0.1, lift: 0.1, open: 1,
-        add: { dev: Math.sin(p * Math.PI * 7) * 0.32 * env(p, 0.3, 0.3) },
-      },
-      l: { w: 0.35, fwd: 0.15, elbow: 0.55 },
-      chestRoll: 0.025, headRoll: 0.07, headPitch: -0.02,
-    }),
-  },
-  asentir: {
-    dur: 1.1,
-    pose: (p) => ({ headPitch: Math.sin(p * Math.PI * 4) * 0.09 * env(p, 0.15, 0.25) + 0.02 }),
-  },
-  negar: {
-    dur: 1.2,
-    pose: (p) => ({ headYaw: Math.sin(p * Math.PI * 4) * 0.14 * env(p, 0.15, 0.25), headPitch: 0.02 }),
-  },
-  encoger: {
-    dur: 1.6,
-    pose: (p) => {
-      const arm = { drop: 1.15, fwd: 0.22, elbow: 1.15, roll: 1.15, flex: -0.25, dev: 0.12, lift: 0.32, open: 1 };
-      return {
-        r: arm,
-        l: { ...arm, w: envLag(p, 0.05, 0.25, 0.3) / Math.max(0.01, env(p, 0.25, 0.3)) },
-        headRoll: 0.08, chestPitch: -0.02, headPitch: -0.02,
-      };
-    },
-  },
-  menton: {
-    dur: 2.6,
-    pose: () => ({
-      r: { drop: 1.18, fwd: 0.7, elbow: 2.3, twist: 0.25, roll: 0.35, flex: 0.35, dev: -0.1, lift: 0.08 },
-      l: { drop: 1.3, fwd: 0.35, elbow: 1.35, roll: 0.25, flex: 0.1, w: 0.8 },
-      headPitch: 0.06, headRoll: 0.08, chestPitch: 0.02,
-    }),
-  },
-  senalar: {
-    dur: 1.7,
-    pose: () => ({
-      r: { drop: 0.6, fwd: 0.95, elbow: 0.35, roll: 0.25, flex: -0.12, lift: 0.08, point: 1 },
-      l: { w: 0.3, elbow: 0.5 },
-      chestYaw: 0.06, headYaw: -0.04,
-    }),
-  },
-  explicar: {
-    dur: 2.3,
-    pose: (p) => {
-      const beat = Math.sin(p * Math.PI * 4) * 0.12;
-      return {
-        r: { drop: 1.2, fwd: 0.35, elbow: 1.4 + beat, roll: 1.05, flex: -0.2 - beat, dev: 0.12, open: 1 },
-        l: {
-          drop: 1.26, fwd: 0.25, elbow: 1.2 - beat * 0.6, roll: 0.9, flex: -0.12, dev: 0.1, open: 0.8,
-          w: envLag(p, 0.08, 0.25, 0.3) / Math.max(0.01, env(p, 0.25, 0.3)),
-        },
-        chestYaw: 0.03, headRoll: 0.03,
-      };
-    },
-  },
-  enfasis_der: {
-    dur: 1.2,
-    pose: (p) => {
-      // anticipación (sube un poco) -> golpe descendente -> recuperación
-      const chop = p < 0.35 ? -0.18 * smooth(p / 0.35) : 0.22 * Math.sin(Math.min(1, (p - 0.35) / 0.3) * Math.PI);
-      return {
-        r: { drop: 1.18, fwd: 0.32, elbow: 1.35 - chop, roll: 0.75, flex: chop * 1.2, dev: 0.08, open: 0.8 },
-        chestYaw: 0.035, headPitch: Math.max(0, chop) * 0.15,
-      };
-    },
-  },
-  enfasis_izq: {
-    dur: 1.2,
-    pose: (p) => {
-      const chop = p < 0.35 ? -0.18 * smooth(p / 0.35) : 0.22 * Math.sin(Math.min(1, (p - 0.35) / 0.3) * Math.PI);
-      return {
-        l: { drop: 1.18, fwd: 0.32, elbow: 1.35 - chop, roll: 0.75, flex: chop * 1.2, dev: 0.08, open: 0.8 },
-        chestYaw: -0.035, headPitch: Math.max(0, chop) * 0.15,
-      };
-    },
-  },
-};
-
-export class GestureController {
-  constructor() {
-    this.mixer = null;
-    this.activeGesture = null;
-    this.elapsed = 0;
-    this.duration = 0;
-    this.cooldown = 0;
-    this.maskWeight = 0;
-    this.pose = null;
-    this.lastEmphasisSide = "der";
-    this.params = {
-      cooldownMin: 4.0,
-      cooldownMax: 9.0,
-      emphasisChance: 0.35,
-      enabled: true,
-    };
-  }
-
-  bindVrm(vrm) {
-    this.mixer = vrm?.scene ? new THREE.AnimationMixer(vrm.scene) : null;
-  }
-
-  play(name, { force = false } = {}) {
-    if (!this.params.enabled) return false;
-    const key = String(name || "").toLowerCase();
-    if (!(key in GESTURES)) return false;
-    if (!force && (this.activeGesture || this.cooldown > 0)) return false;
-    this.activeGesture = key;
-    this.elapsed = 0;
-    this.duration = GESTURES[key].dur;
-    return true;
-  }
-
-  /** Gestos de énfasis ocasionales en sílabas fuertes (los beats pequeños los hace procedural.js). */
-  maybeTriggerEmphasis(speechEnergy, isSpeaking) {
-    if (!this.params.enabled || !isSpeaking || this.activeGesture || this.cooldown > 0) return;
-    if (speechEnergy > 0.66) {
-      if (Math.random() > this.params.emphasisChance) { this.cooldown = 1.5; return; }
-      this.lastEmphasisSide = this.lastEmphasisSide === "der" ? "izq" : "der";
-      const r = Math.random();
-      const pick = r < 0.4 ? "explicar" : r < 0.5 ? "encoger" : `enfasis_${Math.random() < 0.7 ? "der" : this.lastEmphasisSide}`;
-      this.play(pick, { force: true });
+// ---------- spline PCHIP (idéntica a la usada en la validación) ----------
+function makeSpline(rows) {
+  const n = rows.length, m = rows[0].length - 1, ts = rows.map((r) => r[0]);
+  const h = [], dl = [];
+  for (let i = 0; i < n - 1; i++) { h.push(ts[i + 1] - ts[i]); dl.push(Array.from({ length: m }, (_, c) => (rows[i + 1][c + 1] - rows[i][c + 1]) / h[i])); }
+  const tan = rows.map(() => new Array(m).fill(0));
+  if (n === 2) { for (let c = 0; c < m; c++) tan[0][c] = tan[1][c] = dl[0][c]; }
+  else if (n > 2) {
+    for (let i = 1; i < n - 1; i++) for (let c = 0; c < m; c++) {
+      const a = dl[i - 1][c], b = dl[i][c];
+      if (a * b <= 0) tan[i][c] = 0;
+      else { const w1 = 2 * h[i] + h[i - 1], w2 = h[i] + 2 * h[i - 1]; tan[i][c] = (w1 + w2) / (w1 / a + w2 / b); }
+    }
+    const end = (d0, d1, h0, h1) => { let v = ((2 * h0 + h1) * d0 - h0 * d1) / (h0 + h1);
+      if (Math.sign(v) !== Math.sign(d0)) v = 0; else if (Math.sign(d0) !== Math.sign(d1) && Math.abs(v) > Math.abs(3 * d0)) v = 3 * d0; return v; };
+    for (let c = 0; c < m; c++) {
+      tan[0][c] = end(dl[0][c], dl[1][c], h[0], h[1]);
+      tan[n - 1][c] = end(dl[n - 2][c], dl[n - 3][c], h[n - 2], h[n - 3]);
     }
   }
+  return (t, out = new Array(m)) => {
+    if (t <= ts[0]) { for (let c = 0; c < m; c++) out[c] = rows[0][c + 1]; return out; }
+    if (t >= ts[n - 1]) { for (let c = 0; c < m; c++) out[c] = rows[n - 1][c + 1]; return out; }
+    let i = 0; while (t > ts[i + 1]) i++;
+    const x = (t - ts[i]) / h[i], h00 = 2 * x ** 3 - 3 * x ** 2 + 1, h10 = x ** 3 - 2 * x ** 2 + x, h01 = -2 * x ** 3 + 3 * x ** 2, h11 = x ** 3 - x ** 2;
+    for (let c = 0; c < m; c++) out[c] = h00 * rows[i][c + 1] + h10 * h[i] * tan[i][c] + h01 * rows[i + 1][c + 1] + h11 * h[i] * tan[i + 1][c];
+    return out;
+  };
+}
 
-  /**
-   * Avanza el tiempo del gesto y del AnimationMixer.
-   * Devuelve el peso [0..1] con el que procedural.js mezcla la pose del gesto.
-   */
-  updateMixer(dt) {
-    if (this.mixer) this.mixer.update(dt);
-    if (this.cooldown > 0) this.cooldown = Math.max(0, this.cooldown - dt);
+// ---------- espejo (versión "_izq") ----------
+function mirrorArm(rows) { return rows.map((r) => r.map((v, i) => (i >= 1 && i <= 9 && NEG.includes(i - 1)) || i === 10 ? -v : v)); }
+const mirrorHT = (rows) => rows.map(([t, p, y, r]) => [t, p, -y, -r]);
+function mirrorOsc(o) {
+  let ch = o.ch, amp = o.amp;
+  const m = /^([RL])\.([ulh])([0-2])$/.exec(ch);
+  if (m) { ch = `${m[1] === 'R' ? 'L' : 'R'}.${m[2]}${m[3]}`; if (m[3] !== '0') amp = -amp; }
+  else if (/^[TH]\.[yr]$/.test(ch)) amp = -amp;
+  return { ...o, ch, amp };
+}
+function mirrorDef(d) {
+  const o = { ...d };
+  if (d.arms) { o.arms = {}; if (d.arms.right) o.arms.left = mirrorArm(d.arms.right); if (d.arms.left) o.arms.right = mirrorArm(d.arms.left); }
+  if (d.head) o.head = mirrorHT(d.head);
+  if (d.torso) o.torso = mirrorHT(d.torso);
+  if (d.osc) o.osc = d.osc.map(mirrorOsc);
+  return o;
+}
+const cache = new Map();
+function compiled(name, mirror) {
+  const key = name + (mirror ? ':m' : '');
+  if (cache.has(key)) return cache.get(key);
+  const def = mirror ? mirrorDef(GESTURES[name]) : GESTURES[name];
+  const c = { def, name, arms: {}, head: def.head && makeSpline(def.head), torso: def.torso && makeSpline(def.torso), shrug: def.shrug && makeSpline(def.shrug) };
+  for (const s of ['left', 'right']) if (def.arms?.[s]) c.arms[s] = makeSpline(def.arms[s]);
+  cache.set(key, c); return c;
+}
 
-    if (this.activeGesture) {
-      this.elapsed += dt;
-      if (this.elapsed >= this.duration) {
-        this.activeGesture = null;
-        this.elapsed = 0;
-        const span = Math.max(0.5, this.params.cooldownMax - this.params.cooldownMin);
-        this.cooldown = this.params.cooldownMin + Math.random() * span;
+export class Gestures {
+  constructor() { this.active = []; this.history = []; }
+  has(name) { return GESTURE_NAMES.includes(name); }
+  list() { return GESTURE_NAMES.map((n) => ({ name: n, dur: GESTURES[n].dur, desc: GESTURES[n].desc, triggers: GESTURES[n].triggers, arms: Object.keys(GESTURES[n].arms ?? {}) })); }
+  info(name) { return GESTURES[name]; }
+  // name: nombre, alias o con sufijo _izq/_der. opts.mirror fuerza espejo. Devuelve la definición o null.
+  play(name, opts = {}) {
+    let n = String(name ?? ''), mirror = !!opts.mirror;
+    const m = /^(.*?)[_\s]*(izq|izquierda|izquierdo|left|der|derecha|derecho|right)$/i.exec(n);
+    if (m && resolve(m[1], gestureIndex)) { n = m[1]; mirror = mirror || /^(izq|izquierd|left)/i.test(m[2]); }
+    const canon = resolve(n, gestureIndex);
+    if (!canon) { console.warn('[gestures] gesto desconocido:', name); return null; }
+    const c = compiled(canon, mirror);
+    const used = new Set([...Object.keys(c.arms), ...(c.head ? ['head'] : []), ...(c.torso ? ['torso'] : []), ...(c.shrug ? ['shrug'] : [])]);
+    for (const a of this.active) for (const ch of used) if (a.yield[ch] === undefined && a.uses.has(ch)) a.yield[ch] = 0; // el gesto anterior cede ese canal
+    this.active.push({ c, t: 0, uses: used, yield: {}, speed: opts.speed ?? 1 });
+    this.history.push({ name: canon, at: performance?.now?.() ?? Date.now() });
+    return c.def;
+  }
+  stop() { for (const a of this.active) for (const ch of a.uses) if (a.yield[ch] === undefined) a.yield[ch] = 0; }
+  get busy() { return this.active.length > 0; }
+  _osc(c, t, vecs) {
+    for (const o of c.def.osc ?? []) {
+      if (t < o.t0 || t > o.t1) continue;
+      let r = Math.max(0, Math.min(1, Math.min((t - o.t0) / o.ramp, (o.t1 - t) / o.ramp))); r = r * r * (3 - 2 * r);
+      const v = o.amp * r * Math.sin(TAU * o.hz * (t - o.t0) + o.ph);
+      let m;
+      if ((m = /^([RL])\.([ulh])([0-2])$/.exec(o.ch))) { const side = m[1] === 'R' ? 'right' : 'left'; const idx = { u: 0, l: 3, h: 6 }[m[2]] + +m[3]; if (vecs.arms[side]) vecs.arms[side][idx] += v; }
+      else if ((m = /^([TH])\.([pyr])$/.exec(o.ch))) vecs[m[1] === 'T' ? 'torso' : 'head'][{ p: 0, y: 1, r: 2 }[m[2]]] += v;
+      else if (o.ch === 'S') vecs.shrug += v;
+    }
+  }
+  // Devuelve null si no hay gestos; si no: { arms:{left:[capas],right:[capas]}, head:[p,y,r], torso:[p,y,r], shrug }
+  update(dt) {
+    if (!this.active.length) return null;
+    const out = { arms: { left: [], right: [] }, head: [0, 0, 0], torso: [0, 0, 0], shrug: 0 };
+    this.active = this.active.filter((a) => {
+      a.t += dt * a.speed;
+      const dur = a.c.def.dur;
+      for (const ch of Object.keys(a.yield)) a.yield[ch] += dt;
+      if (a.t >= dur) return false;
+      if (Object.keys(a.yield).length === a.uses.size && Object.values(a.yield).every((y) => y >= YIELD)) return false;
+      const env = smoothstep(a.t / FADE) * smoothstep((dur - a.t) / FADE);
+      const vecs = { arms: {}, head: [0, 0, 0], torso: [0, 0, 0], shrug: 0 };
+      for (const s of ['left', 'right']) if (a.c.arms[s]) vecs.arms[s] = a.c.arms[s](a.t);
+      if (a.c.head) a.c.head(a.t).forEach((v, i) => (vecs.head[i] = v));
+      if (a.c.torso) a.c.torso(a.t).forEach((v, i) => (vecs.torso[i] = v));
+      if (a.c.shrug) vecs.shrug = a.c.shrug(a.t)[0];
+      this._osc(a.c, a.t, vecs);
+      const ym = (ch) => (a.yield[ch] === undefined ? 1 : 1 - smoothstep(a.yield[ch] / YIELD));
+      for (const s of ['left', 'right']) {
+        const v = vecs.arms[s]; if (!v) continue;
+        out.arms[s].push({ u: v.slice(0, 3), l: v.slice(3, 6), h: v.slice(6, 9), shz: v[9], curl: v.slice(10, 14), w: env * ym(s) });
       }
-    }
-    if (this.activeGesture) {
-      const p = this.elapsed / this.duration;
-      this.pose = GESTURES[this.activeGesture].pose(p);
-      this.maskWeight = env(p);
-    } else {
-      this.maskWeight = 0;
-    }
-    if (this.maskWeight <= 0) this.pose = null;
-    return this.maskWeight;
+      const wh = env * ym('head'), wt = env * ym('torso'), ws = env * ym('shrug');
+      for (let i = 0; i < 3; i++) { out.head[i] += vecs.head[i] * wh; out.torso[i] += vecs.torso[i] * wt; }
+      out.shrug += vecs.shrug * ws;
+      return true;
+    });
+    return out;
   }
-
-  /** Pose actual para procedural.js: { w, pose } o null. */
-  current() {
-    return this.pose ? { w: this.maskWeight, pose: this.pose } : null;
-  }
-
-  /** Compatibilidad: los gestos ya no escriben huesos aquí (los aplica procedural.js). */
-  applyTorsoOverlay() {}
 }

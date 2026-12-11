@@ -11,8 +11,8 @@ import json
 import logging
 import math
 import os
-import queue
 import re
+from collections import deque
 import secrets
 import subprocess  # nosec B404 - usado por el fallback de /obs/escena y el overlay
 import sys
@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, Response, StreamingResponse
 from pydantic import AliasChoices, BaseModel, Field, field_validator
 
 try:
@@ -48,6 +48,7 @@ from core.orchestrator import AccionInexistente, Orquestador, ParametrosInvalido
 from core.permissions import (
     DIR_CONFIG,
     PermissionDenied,
+    alcance_permisos_chat,
     autorizar_proyecto_temporalmente,
     cargar_config,
 )
@@ -90,6 +91,12 @@ class PeticionTexto(BaseModel):
     proyecto_id: str | None = None
     origen_voz: bool = False
     es_chat_seguidores: bool = False
+    # El worker del stream reproduce el audio él mismo; si se deja el TTS
+    # automático de /chat se sintetiza dos veces la misma respuesta.
+    sin_tts: bool = False
+    # Los chats de seguidores no deben robar el "chat activo" que usa la voz:
+    # cada seguidor tiene el suyo y no es el chat de Israel en el panel.
+    no_fijar_chat_activo: bool = False
     progreso_id: str | None = Field(default=None, max_length=64)
 
     @field_validator("texto")
@@ -1582,9 +1589,7 @@ def crear_app(
         try:
             from app.voz import tts_local
 
-            xtts = getattr(tts_local, "_xtts_model", None)
-            cache_latents = getattr(tts_local, "_xtts_latents_cache", {})
-            tts_listo = xtts is not None and bool(cache_latents)
+            tts_listo = getattr(tts_local, "_chatterbox_model", None) is not None
         except Exception:
             pass
 
@@ -1657,9 +1662,19 @@ def crear_app(
                 pass
         return _carpeta_valida(ruta)
 
+    def _es_chat_de_seguidor(chat_obj: Any) -> bool:
+        try:
+            from memory.stream_chats import es_chat_seguidor
+
+            return es_chat_seguidor(chat_obj)
+        except Exception:
+            return False
+
     def _resolver_chat(peticion: PeticionTexto) -> dict[str, Any]:
         cid = str(peticion.chat_id or "").strip()
         pid = str(peticion.proyecto_id or "").strip() or None
+        fijar_activo = not bool(getattr(peticion, "no_fijar_chat_activo", False))
+        origen_seguidor = bool(getattr(peticion, "es_chat_seguidores", False))
 
         # Si el usuario escribió en la app sin ningún chat abierto (chat_id vacío
         # y no viene de voz/overlay), crear SIEMPRE un chat nuevo en vez de
@@ -1667,12 +1682,26 @@ def crear_app(
         if not cid and not peticion.origen_voz:
             titulo = (str(peticion.texto or "").strip()[:60] or "Nuevo chat")
             chat_obj = chats.crear_chat(proyecto_id=pid, titulo=titulo)
-            ultimo_chat_activo[0] = chat_obj["id"]
+            if fijar_activo:
+                ultimo_chat_activo[0] = chat_obj["id"]
         else:
             if not cid and ultimo_chat_activo[0]:
-                cid = str(ultimo_chat_activo[0]).strip()
+                candidato = str(ultimo_chat_activo[0]).strip()
+                # Un chat de seguidor puede estar marcado como activo solo por
+                # haberlo abierto para leerlo; la voz de Israel nunca debe caer
+                # ahí. Los chats de seguidores se resuelven con su propio id.
+                if origen_seguidor or not _es_chat_de_seguidor(
+                    chats.obtener_chat(candidato)
+                ):
+                    cid = candidato
 
             chat_obj = chats.obtener_chat(cid) if cid else None
+            if chat_obj is not None and not origen_seguidor and _es_chat_de_seguidor(
+                chat_obj
+            ):
+                # Israel habló con un chat de seguidor abierto: se abre uno suyo
+                # en vez de mezclar su conversación con la del seguidor.
+                chat_obj = None
             if chat_obj is None:
                 # Nunca secuestrar un chat de proyecto cuando llega voz sin chat_id/proyecto_id.
                 existentes = (
@@ -1680,14 +1709,20 @@ def crear_app(
                     if peticion.origen_voz
                     else []
                 )
+                if existentes and not origen_seguidor:
+                    existentes = [
+                        c for c in existentes if not _es_chat_de_seguidor(c)
+                    ]
                 if existentes:
                     chat_obj = existentes[0]
-                    ultimo_chat_activo[0] = chat_obj["id"]
+                    if fijar_activo:
+                        ultimo_chat_activo[0] = chat_obj["id"]
                 else:
                     titulo = (str(peticion.texto or "").strip()[:60] or "Nuevo chat")
                     chat_obj = chats.crear_chat(proyecto_id=pid, titulo=titulo)
-                    ultimo_chat_activo[0] = chat_obj["id"]
-            else:
+                    if fijar_activo:
+                        ultimo_chat_activo[0] = chat_obj["id"]
+            elif fijar_activo:
                 ultimo_chat_activo[0] = chat_obj["id"]
 
         # Modo proyecto: si el proyecto aún no tiene carpeta, se toma de la
@@ -1785,17 +1820,63 @@ def crear_app(
         chat_obj = chats.obtener_chat(chat_id)
         if not chat_obj:
             raise HTTPException(status_code=404, detail="chat no encontrado")
-        ultimo_chat_activo[0] = chat_obj["id"]
+        # Abrir un chat de seguidor es solo para leerlo: no se convierte en el
+        # chat activo de Israel ni en el destino de su voz.
+        if not _es_chat_de_seguidor(chat_obj):
+            ultimo_chat_activo[0] = chat_obj["id"]
         msgs = chats.listar_mensajes(chat_id)
         proyecto = chats.obtener_proyecto(chat_obj["proyecto_id"]) if chat_obj.get("proyecto_id") else None
-        return {"chat": chat_obj, "mensajes": msgs, "proyecto": proyecto}
+        return {
+            "chat": chat_obj,
+            "mensajes": msgs,
+            "proyecto": proyecto,
+            "permisos": chats.obtener_permisos_chat(chat_id),
+        }
+
+    @app.get("/chats/{chat_id}/permisos", dependencies=dependencia)
+    def obtener_permisos_chat(chat_id: str) -> dict[str, Any]:
+        chat_obj = chats.obtener_chat(chat_id)
+        if not chat_obj:
+            raise HTTPException(status_code=404, detail="chat no encontrado")
+        return {
+            "ok": True,
+            "chat_id": chat_id,
+            "permisos": chats.obtener_permisos_chat(chat_id),
+            "global": {
+                "terminal_habilitada": bool(orch.permisos.config.terminal_habilitada),
+                "internet_habilitado": bool(orch.permisos.config.internet_habilitado),
+            },
+        }
+
+    @app.post("/chats/{chat_id}/permisos", dependencies=dependencia)
+    def guardar_permisos_chat(chat_id: str, p: dict[str, Any]) -> dict[str, Any]:
+        chat_obj = chats.obtener_chat(chat_id)
+        if not chat_obj:
+            raise HTTPException(status_code=404, detail="chat no encontrado")
+        permisos = p.get("permisos") if isinstance(p.get("permisos"), dict) else p
+        guardados = chats.guardar_permisos_chat(chat_id, permisos)
+        orch.auditar(
+            accion="_permisos_chat",
+            parametros={
+                "chat_id": chat_id,
+                "permisos": guardados,
+                "origen": "panel_chat",
+            },
+            nivel=1,
+            decision="aceptada",
+            resultado="permisos de la conversación actualizados",
+        )
+        return {"ok": True, "chat_id": chat_id, "permisos": guardados}
 
     @app.post("/chats/activo", dependencies=dependencia)
     def fijar_chat_activo(p: dict[str, Any]) -> dict[str, Any]:
         cid = str(p.get("chat_id") or "").strip()
-        if cid and chats.obtener_chat(cid):
+        chat_obj = chats.obtener_chat(cid) if cid else None
+        if chat_obj and _es_chat_de_seguidor(chat_obj):
+            return {"ok": True, "chat_id": cid, "fijado": False}
+        if chat_obj:
             ultimo_chat_activo[0] = cid
-            return {"ok": True, "chat_id": cid}
+            return {"ok": True, "chat_id": cid, "fijado": True}
         return {"ok": False}
 
     @app.post("/chat/mensaje_asistente", dependencies=dependencia)
@@ -1809,8 +1890,14 @@ def crear_app(
         cid = str(p.get("chat_id", "")).strip()
         if not cid and ultimo_chat_activo[0]:
             cid = str(ultimo_chat_activo[0]).strip()
+        if cid and _es_chat_de_seguidor(chats.obtener_chat(cid)):
+            cid = ""
         if not cid:
-            existentes = chats.listar_chats(incluir_sin_proyecto=False)
+            existentes = [
+                c
+                for c in chats.listar_chats(incluir_sin_proyecto=False)
+                if not _es_chat_de_seguidor(c)
+            ]
             if existentes:
                 cid = str(existentes[0].get("id") or "")
                 ultimo_chat_activo[0] = cid or None
@@ -2209,6 +2296,25 @@ def crear_app(
         carpeta_autorizada_temporalmente: Path | None = None,
         mensaje_usuario_reanudado: str = "",
     ) -> dict[str, Any]:
+        """Resuelve el chat y aplica SUS permisos durante todo el turno."""
+        chat_obj = _resolver_chat(peticion)
+        with alcance_permisos_chat(chats.obtener_permisos_chat(chat_obj["id"])):
+            return _chat_interno_con_chat(
+                peticion,
+                pid,
+                chat_obj,
+                carpeta_autorizada_temporalmente=carpeta_autorizada_temporalmente,
+                mensaje_usuario_reanudado=mensaje_usuario_reanudado,
+            )
+
+    def _chat_interno_con_chat(
+        peticion: PeticionTexto,
+        pid: str | None,
+        chat_obj: dict[str, Any],
+        *,
+        carpeta_autorizada_temporalmente: Path | None = None,
+        mensaje_usuario_reanudado: str = "",
+    ) -> dict[str, Any]:
         """Chat con el cerebro propio: N0 responde, N1+ espera confirmacion."""
         if peticion.origen_voz:
             ultimo_evento_voz[0] = time.time()
@@ -2236,7 +2342,6 @@ def crear_app(
             except Exception:  # nosec B110 - el grounding nunca tumba el chat
                 pass
 
-        chat_obj = _resolver_chat(peticion)
         chat_id = chat_obj["id"]
         proyecto = chats.obtener_proyecto(chat_obj["proyecto_id"]) if chat_obj.get("proyecto_id") else None
         contexto_proyecto = chats.contexto_proyecto(chat_obj["proyecto_id"]) if chat_obj.get("proyecto_id") else ""
@@ -2938,6 +3043,18 @@ def crear_app(
         if _en_modo_juego_turno:
             usar_agente = False
 
+        # Un link de video no es una ruta de proyecto: si el agente lo tomara
+        # como tarea de código, intentaría validar "s:\\youtu.be\\..." y
+        # rechazaría el turno. Se deja pasar al atajo determinista de video.
+        if usar_agente:
+            try:
+                from core.video_url import parece_peticion_video
+
+                if parece_peticion_video(texto):
+                    usar_agente = False
+            except Exception:  # noqa: BLE001, S110 - el guardia no debe romper el chat
+                pass
+
         # guarda mensaje usuario
         meta_u: dict[str, Any] = {}
         if imagenes:
@@ -3411,7 +3528,11 @@ def crear_app(
                     }
                     voz = config_panel.leer_voz(base_config)
                     debe_reproducir_local = bool(peticion.origen_voz)
-                    if pid and bool(voz.get("tts_habilitado")):
+                    if (
+                        pid
+                        and bool(voz.get("tts_habilitado"))
+                        and not getattr(peticion, "sin_tts", False)
+                    ):
                         _respuesta_en_segundo_plano(
                             pid,
                             _texto_para_hablar(msg_esf, peticion.origen_voz),
@@ -4046,9 +4167,15 @@ def crear_app(
                             "No pude completar la revisión con mis herramientas. "
                             "No hice ningún cambio."
                         )
+                from core import perfiles_qwen as _pq_chat
                 from core import prompt_rapido
+                en_modo_juego_chat = False
+                try:
+                    en_modo_juego_chat = bool(_pq_chat.es_modo_juego())
+                except Exception:
+                    en_modo_juego_chat = False
                 es_charla = bool(
-                    prompt_rapido.es_charla_rapida(texto)
+                    (prompt_rapido.es_charla_rapida(texto) or en_modo_juego_chat)
                     and not imagenes
                     and not contexto_pantallas
                     and not contexto_proyecto
@@ -4191,6 +4318,8 @@ def crear_app(
             _marca_orbe = aplicar_marca_orbe_respuesta(respuesta)
             emo_resp, dur_resp = emocion_y_duracion_respuesta(respuesta, aplicar_marca=False)
             _registrar_directivas_avatar(respuesta, emo_resp)
+            if not getattr(peticion, "es_chat_seguidores", False):
+                _ejecutar_acciones_libres_respuesta(str(peticion.texto_usuario or texto), respuesta)
             from skills.apps import sanitizar_texto_salida
             respuesta_para_tts = sanitizar_texto_salida(respuesta, conservar_eventos_voz=True)
             respuesta = sanitizar_texto_salida(respuesta)
@@ -4271,7 +4400,11 @@ def crear_app(
             except Exception:
                 pass
             voz = config_panel.leer_voz(base_config)
-            if bool(voz.get("tts_habilitado")) and respuesta:
+            if (
+                bool(voz.get("tts_habilitado"))
+                and respuesta
+                and not getattr(peticion, "sin_tts", False)
+            ):
                 try:
                     fuente_tts = respuesta_para_tts or respuesta
                     texto_hablar = _texto_para_hablar(fuente_tts, peticion.origen_voz)
@@ -4569,6 +4702,7 @@ def crear_app(
         # rápidos (abrir_aplicacion, spotify, volumen, OBS, etc.) hablaría dos veces
         # ("Abriendo Spotify" + "Abrí Spotify").
         _ACCIONES_LENTAS_ACK = {
+            "analizar_video",
             "investigar_y_abrir",
             "buscar_web",
             "generar_modelo_3d",
@@ -4686,7 +4820,8 @@ def crear_app(
         voz = config_panel.leer_voz(base_config)
         debe_reproducir_local = bool(peticion.origen_voz)
         emo_msg = d.get("emocion") or detectar_emocion_texto(msg)
-        if pid and msg and bool(voz.get("tts_habilitado")):
+        sin_tts = bool(getattr(peticion, "sin_tts", False))
+        if pid and msg and bool(voz.get("tts_habilitado")) and not sin_tts:
             # El texto sale ya; el audio llega por el canal de progreso y suena localmente si es comando por voz
             _respuesta_en_segundo_plano(
                 pid,
@@ -4694,7 +4829,7 @@ def crear_app(
                 reproducir_local=debe_reproducir_local,
                 emocion=emo_msg,
             )
-        elif bool(voz.get("tts_habilitado")) and msg:
+        elif bool(voz.get("tts_habilitado")) and msg and not sin_tts:
             try:
                 b64, fmt = _sintetizar(
                     _texto_para_hablar(msg, peticion.origen_voz),
@@ -5375,7 +5510,7 @@ def crear_app(
             time.sleep(2.0)
             try:
                 from app.voz import tts_local
-                tts_local.precargar_xtts()
+                tts_local.precargar_chatterbox()
             except Exception:  # noqa: BLE001, S110  # nosec B110 - preload best-effort
                 pass
             try:
@@ -5386,7 +5521,12 @@ def crear_app(
 
         # Interacción de Atenea con comentarios de espectadores que empiezan con '.' (ej. '.hola')
         # SIEMPRE con es_chat_seguidores=True (jamás ejecuta órdenes del sistema/apps/música).
-        _cola_stream_dot: queue.Queue[tuple[str, str, str]] = queue.Queue(maxsize=3)
+        # Cola propia (deque + Condition) en vez de queue.Queue: si un seguidor
+        # manda varios mensajes seguidos se conserva el más reciente, y si hay
+        # ráfaga se descarta el más viejo en lugar del que acaba de llegar.
+        _MAX_COLA_STREAM = 10
+        _cola_stream_dot: deque[tuple[str, str, str]] = deque()
+        _cond_cola_stream = threading.Condition()
         _ultimo_stream_global: list[float] = [0.0]
         _ultimo_stream_usuario: dict[str, float] = {}
         _lock_stream_dot = threading.Lock()
@@ -5409,81 +5549,149 @@ def crear_app(
                 ahora_s = time.time()
                 clave_u = f"{plat_s}:{usuario_s.lower()}"
                 with _lock_stream_dot:
-                    if ahora_s - _ultimo_stream_global[0] < 6.0:
+                    if ahora_s - _ultimo_stream_global[0] < 2.0:
                         return
-                    if ahora_s - _ultimo_stream_usuario.get(clave_u, 0.0) < 15.0:
+                    if ahora_s - _ultimo_stream_usuario.get(clave_u, 0.0) < 6.0:
                         return
                     _ultimo_stream_global[0] = ahora_s
                     _ultimo_stream_usuario[clave_u] = ahora_s
                     if len(_ultimo_stream_usuario) > 300:
                         for viejo in [k for k, v in _ultimo_stream_usuario.items() if ahora_s - v > 120.0]:
                             _ultimo_stream_usuario.pop(viejo, None)
-                try:
-                    _cola_stream_dot.put_nowait((plat_s, usuario_s, contenido))
-                except queue.Full:
-                    pass
+                with _cond_cola_stream:
+                    # Si el mismo usuario ya tiene un mensaje esperando, se
+                    # reemplaza por el nuevo: no tiene sentido leerle uno viejo.
+                    for indice, (plat_cola, usuario_cola, _texto_cola) in enumerate(_cola_stream_dot):
+                        if plat_cola == plat_s and usuario_cola.lower() == usuario_s.lower():
+                            del _cola_stream_dot[indice]
+                            break
+                    while len(_cola_stream_dot) >= _MAX_COLA_STREAM:
+                        _cola_stream_dot.popleft()
+                    _cola_stream_dot.append((plat_s, usuario_s, contenido))
+                    _cond_cola_stream.notify()
             except Exception:
-                pass
+                logger.warning("Error encolando comentario de stream", exc_info=True)
 
         def _worker_interaccion_stream() -> None:
             while True:
-                plat_s, usuario_s, contenido = _cola_stream_dot.get()
+                with _cond_cola_stream:
+                    while not _cola_stream_dot:
+                        _cond_cola_stream.wait()
+                    plat_s, usuario_s, contenido = _cola_stream_dot.popleft()
                 try:
                     pid_s = f"st{uuid.uuid4().hex[:10]}"
                     progreso.iniciar(pid_s)
+                    try:
+                        from memory.stream_chats import chat_para_seguidor
+
+                        chat_seg = chat_para_seguidor(chats, plat_s, usuario_s)
+                        chat_seg_id = str(chat_seg.get("id") or "")
+                    except Exception:
+                        logger.warning(
+                            "No se pudo resolver el chat del seguidor", exc_info=True
+                        )
+                        chat_seg_id = ""
                     lectura_base = f"{usuario_s} dijo {contenido}"
                     prompt_seg = (
-                        f"[{plat_s.upper()}] {usuario_s} dijo {contenido}\n"
-                        f"Empieza tu respuesta exactamente leyendo el comentario así: \"{lectura_base}.\" "
-                        "Después, solo si se presta o quieres contestarle, agrega 1 frase corta, "
-                        "natural y divertida (puedes hacer bromas, echar carrilla ligera o responder "
-                        "con picardía). Si no hace falta contestar, di únicamente "
-                        f"\"{lectura_base}.\""
+                        f"[CHAT STREAM - {plat_s.upper()}] El seguidor {usuario_s} comentó: «{contenido}».\n"
+                        "IMPORTANTE: El sistema YA va a leer en voz alta quién comentó y qué escribió; "
+                        f"NO repitas su comentario ni empieces con '{usuario_s} dijo'. "
+                        "NO puedes activar ni prometer ninguna skill, comando ni acción de PC (solo puedes platicar y bromear). "
+                        "Entiende dichos y modismos mexicanos sin tomarlos literales (ej. '¿te comió la lengua el gato?' = ¿por qué estás callada?, "
+                        "'qué onda', 'no manches', 'echar carrilla'). "
+                        "Si se presta a bromear, echar carrilla ligera o contestar con picardía, responde de forma natural y con chispa "
+                        f"en 1 a 3 frases dirigidas a {usuario_s}. Si no amerita contestación, responde exactamente: SILENCIO"
                     )
-                    res_s = _chat_interno(
-                        PeticionTexto(
-                            texto=prompt_seg,
-                            origen_voz=False,
-                            es_chat_seguidores=True,
-                            progreso_id=pid_s,
-                        ),
-                        pid_s,
-                    )
-                    resp_txt = str(res_s.get("mensaje") or "").strip() if isinstance(res_s, dict) else ""
-                    empieza_con_dijo = resp_txt.lower().startswith(f"{usuario_s.lower()} dijo")
-                    # Publicar en el chat del overlay solo si Atenea agregó una contestación propia
+                    hist_seg: list[dict[str, str]] = []
+                    if chat_seg_id:
+                        try:
+                            prevs = chats.obtener_mensajes(chat_seg_id)[-4:]
+                            hist_seg = [
+                                {"role": "user" if m.get("rol") == "user" else "assistant", "content": str(m.get("texto") or "")[:240]}
+                                for m in prevs
+                                if isinstance(m, dict) and m.get("texto")
+                            ]
+                        except Exception:
+                            hist_seg = []
+                    resp_txt = ""
+                    try:
+                        # Ruta compacta (~300 tokens, ~3-4s), cero skills/herramientas
+                        compacta = orch.responder_conversacion_compacta(
+                            prompt_seg,
+                            historial=hist_seg,
+                            origen_voz=True,
+                            es_seguidores=True,
+                            solo_charla=True,
+                            max_tokens_texto=180,
+                        )
+                        if compacta is not None:
+                            resp_txt = str(compacta[0] or "").strip()
+                    except Exception:
+                        logger.warning("Error consultando cerebro compacto para comentario de stream", exc_info=True)
+
                     if resp_txt:
-                        cuerpo_propio = resp_txt
-                        if empieza_con_dijo:
-                            cuerpo_propio = resp_txt[len(lectura_base):].lstrip(" .,:;¡!¿?-")
-                        if cuerpo_propio:
-                            try:
-                                from skills.stream_chat import registrar_mensaje_chat
-
-                                registrar_mensaje_chat("Atenea", cuerpo_propio, plataforma="panel", tipo="mensaje")
-                            except Exception:
-                                pass
-                    b64_s = str(res_s.get("audio_b64") or "") if isinstance(res_s, dict) else ""
-                    if not empieza_con_dijo:
                         try:
-                            _sintetizar(
-                                _texto_para_hablar(f"{lectura_base}.", True),
-                                reproducir_local=True,
-                                emocion="curiosa",
+                            _registrar_directivas_avatar(resp_txt, "curiosa")
+                            from skills.apps import sanitizar_texto_salida
+
+                            resp_txt = sanitizar_texto_salida(resp_txt, conservar_eventos_voz=True).strip()
+                        except Exception:
+                            pass
+
+                    # Limpiar cualquier eco accidental de "{usuario} dijo {contenido}" para NUNCA leerlo 2 veces
+                    fallo_llm = (not resp_txt) or resp_txt.startswith("No pude responder")
+                    if not fallo_llm:
+                        limpio = resp_txt.strip(" \"'«»“”")
+                        if limpio.upper() == "SILENCIO":
+                            resp_txt = ""
+                        else:
+                            # Si el modelo igual repitió "<usuario> dijo <texto>." al inicio, recortarlo
+                            m_eco = re.match(
+                                r"^(?:[\"«“']?\s*)?"
+                                + re.escape(usuario_s)
+                                + r"\s+dijo\s*:?\s*(?:[\"«“']?\s*)?"
+                                + re.escape(contenido)
+                                + r"[.,:;!?\-\"»”'\s]*",
+                                limpio,
+                                flags=re.IGNORECASE,
                             )
-                        except Exception:
-                            pass
-                    if b64_s:
-                        try:
-                            from app.voz import tts_local
+                            if m_eco:
+                                resp_txt = limpio[m_eco.end():].strip()
+                            else:
+                                # También detectar si repitió el nombre sin emojis + "dijo"
+                                nombre_solo = re.sub(r"[^\w\sáéíóúñÁÉÍÓÚÑ]", "", usuario_s).strip()
+                                if nombre_solo:
+                                    m_eco2 = re.match(
+                                        r"^(?:[\"«“']?\s*)?"
+                                        + re.escape(nombre_solo)
+                                        + r"[^.\n]{0,12}\bdijo\b[^.\n]{0,160}[.!?]*\s*",
+                                        limpio,
+                                        flags=re.IGNORECASE,
+                                    )
+                                    if m_eco2 and contenido.lower()[:12] in m_eco2.group(0).lower():
+                                        resp_txt = limpio[m_eco2.end():].strip()
+                            if resp_txt.strip(" .!?").upper() == "SILENCIO":
+                                resp_txt = ""
 
-                            tts_local.reproducir_audio_local(base64.b64decode(b64_s))
+                    # Solo lectura y respuesta por VOZ (nunca escribir en el panel del chat).
+                    texto_voz = f"{lectura_base}. {resp_txt}" if (resp_txt and not fallo_llm) else f"{lectura_base}."
+
+                    if chat_seg_id:
+                        try:
+                            chats.agregar_mensaje(chat_seg_id, "user", f"[{plat_s}] {usuario_s}: {contenido}")
+                            chats.agregar_mensaje(chat_seg_id, "assistant", texto_voz)
                         except Exception:
                             pass
+                    try:
+                        _sintetizar(
+                            _texto_para_hablar(texto_voz, True),
+                            reproducir_local=True,
+                            emocion="curiosa",
+                        )
+                    except Exception:
+                        logger.warning("Error sintetizando voz para comentario de stream", exc_info=True)
                 except Exception as exc:
-                    logger.debug("Error respondiendo comentario de stream: %s", exc)
-                finally:
-                    _cola_stream_dot.task_done()
+                    logger.warning("Error respondiendo comentario de stream: %s", exc)
 
         try:
             from skills.stream_chat import registrar_callback_mensaje
@@ -6091,20 +6299,39 @@ def crear_app(
     _RE_DIR_EMO = re.compile(r"\[emocion:\s*([A-Za-zÁÉÍÓÚáéíóúÑñ_]+)(?::\s*([0-9.]+))?\s*\]", re.IGNORECASE)
     _RE_DIR_GESTO = re.compile(r"\[gesto:\s*([A-Za-zÁÉÍÓÚáéíóúÑñ_]+)\s*\]", re.IGNORECASE)
     _RE_DIR_MIRADA = re.compile(r"\[mirada:\s*([A-Za-zÁÉÍÓÚáéíóúÑñ_]+)\s*\]", re.IGNORECASE)
+    _RE_LIBRE_SPOTIFY_PLAY = re.compile(r"\[spotify_play:\s*([^\]]+?)\s*\]", re.IGNORECASE)
+    _RE_LIBRE_SPOTIFY_COLA = re.compile(r"\[spotify_cola:\s*([^\]]+?)\s*\]", re.IGNORECASE)
+    _RE_LIBRE_YOUTUBE_PLAY = re.compile(r"\[youtube_play:\s*([^\]]+?)\s*\]", re.IGNORECASE)
+    _RE_PERMISO_MUSICA = re.compile(
+        r"\b(spotify|m[uú]sica|canci[oó]n|rola|tema|cola|playlist|reproduc\w*|pon(?:me|er|la|lo)?|agrega\w*|elige|escoge|libre\s+albedr[ií]o|tu\s+elecci[oó]n)\b",
+        re.IGNORECASE,
+    )
+    _RE_PERMISO_YOUTUBE = re.compile(
+        r"\b(youtube|yt|v[ií]deo)\b",
+        re.IGNORECASE,
+    )
+    _RE_CANCION_CON_ARTISTA_RESP = re.compile(
+        r'["«“]([^"»”\n]{2,90})["»”]\s+(?:de|del|by)\s+([A-ZÁÉÍÓÚÑ0-9][^,.;!?\n()]{1,60})',
+    )
+    _RE_ENTRECOMILLADO_RESP = re.compile(r'["«“]([^"»”\n]{2,110})["»”]')
+
+    def _norm_ascii(s: str) -> str:
+        import unicodedata as _ud
+        return "".join(c for c in _ud.normalize("NFD", str(s or "").strip().lower()) if not _ud.combining(c))
 
     def _registrar_directivas_avatar(texto_crudo: str, emocion_fallback: str = "serena") -> None:
         raw = str(texto_crudo or "")
         m_emo = _RE_DIR_EMO.search(raw)
         m_ges = _RE_DIR_GESTO.search(raw)
         m_mir = _RE_DIR_MIRADA.search(raw)
-        emo = (m_emo.group(1).lower() if m_emo else str(emocion_fallback or "serena").lower())
+        emo = _norm_ascii(m_emo.group(1) if m_emo else str(emocion_fallback or "serena"))
         try:
-            intens = float(m_emo.group(2)) if (m_emo and m_emo.group(2)) else 0.55
+            intens = float(m_emo.group(2)) if (m_emo and m_emo.group(2)) else 0.7
         except Exception:
-            intens = 0.55
+            intens = 0.7
         intens = max(0.1, min(1.0, intens))
-        gesto = m_ges.group(1).lower() if m_ges else ""
-        mirada = m_mir.group(1).lower() if m_mir else "camara"
+        gesto = _norm_ascii(m_ges.group(1)) if m_ges else ""
+        mirada = _norm_ascii(m_mir.group(1)) if m_mir else "camara"
         if not gesto:
             low = raw.lower()
             if re.search(r"\b(hola|qué onda|que onda|buenas|hey|qué tal|que tal|adiós|adios|bye)\b", low):
@@ -6122,7 +6349,108 @@ def crear_app(
         _director_estado["intensidad"] = round(intens, 2)
         _director_estado["gesto"] = gesto
         _director_estado["mirada"] = mirada
+        _director_estado["texto"] = raw[:600]
         _director_estado["ts"] = time.time()
+
+    def _ejecutar_acciones_libres_respuesta(texto_usuario: str, respuesta_cruda: str) -> None:
+        """Ejecuta acciones de Plan Libertad (Spotify play/cola y YouTube) cuando Israel dio permiso.
+
+        Acepta tanto marcas explícitas ([spotify_play:], [spotify_cola:], [youtube_play:])
+        como respaldo natural cuando Atenea nombra la canción/video entre comillas en su respuesta.
+        """
+        try:
+            cfg_libre = getattr(getattr(orch, "permisos", None), "config", None)
+            if cfg_libre is None:
+                return
+            raw = str(respuesta_cruda or "")
+            usr = str(texto_usuario or "")
+            m_sp_play = _RE_LIBRE_SPOTIFY_PLAY.search(raw)
+            m_sp_cola = _RE_LIBRE_SPOTIFY_COLA.search(raw)
+            m_yt = _RE_LIBRE_YOUTUBE_PLAY.search(raw)
+
+            def _parse_cancion_artista(payload: str) -> tuple[str, str]:
+                partes = [p.strip(" \"'«»“”") for p in payload.split("|", 1)]
+                if len(partes) == 2:
+                    return partes[0], partes[1]
+                return partes[0], ""
+
+            # --- 1) YouTube ---
+            yt_consulta = ""
+            if m_yt and (_RE_PERMISO_YOUTUBE.search(usr) or _RE_PERMISO_MUSICA.search(usr)):
+                yt_consulta = m_yt.group(1).strip(" \"'«»“”")
+            elif _RE_PERMISO_YOUTUBE.search(usr) and re.search(
+                r"\b(pon\w*|reproduc\w*|elige|escoge|abre|ver|libre\s+albedr[ií]o|tu\s+elecci[oó]n|quieras)\b",
+                usr,
+                re.IGNORECASE,
+            ):
+                m_q = _RE_ENTRECOMILLADO_RESP.search(raw)
+                if m_q:
+                    yt_consulta = m_q.group(1).strip(" \"'«»“”")
+
+            if yt_consulta and cfg_libre.internet_habilitado:
+                def _run_yt() -> None:
+                    try:
+                        from skills import youtube as youtube_skill
+                        res = youtube_skill.control_youtube(
+                            {"accion": "reproducir", "consulta": yt_consulta, "navegador": "edge"},
+                            permisos=orch.permisos,
+                        )
+                        orch.auditar(
+                            accion="control_youtube",
+                            parametros={"accion": "reproducir", "consulta": yt_consulta, "libre": True},
+                            nivel=1,
+                            decision="aceptada",
+                            resultado=str(res),
+                        )
+                    except Exception:
+                        logger.warning("No se pudo ejecutar acción libre de YouTube", exc_info=True)
+                threading.Thread(target=_run_yt, daemon=True, name="atenea-libre-youtube").start()
+                return
+
+            # --- 2) Spotify (reproducir ahora o agregar a la cola) ---
+            cancion, artista, es_cola = "", "", False
+            if (m_sp_play or m_sp_cola) and _RE_PERMISO_MUSICA.search(usr):
+                es_cola = bool(m_sp_cola and not m_sp_play)
+                payload = (m_sp_cola or m_sp_play).group(1)  # type: ignore[union-attr]
+                cancion, artista = _parse_cancion_artista(payload)
+            elif _RE_PERMISO_MUSICA.search(usr) and not _RE_PERMISO_YOUTUBE.search(usr):
+                # Respaldo natural: Atenea nombró "Canción" de Artista (o "Canción") sin emitir la marca
+                es_cola = bool(re.search(r"\b(?:a|en)\s+la\s+cola\b|\bencol", usr + " " + raw, re.IGNORECASE))
+                m_ca = _RE_CANCION_CON_ARTISTA_RESP.search(raw)
+                if m_ca:
+                    cancion = m_ca.group(1).strip(" \"'«»“”")
+                    artista = re.split(
+                        r"\s+(?:as[ií]|para|pa'|que|con|(?:a|en)\s+la\s+cola|en\s+spotify|y\s+ya|ya\s+te)\b",
+                        m_ca.group(2).strip(),
+                        maxsplit=1,
+                        flags=re.IGNORECASE,
+                    )[0].strip(" ,.;:!?\"'")
+                else:
+                    m_c = _RE_ENTRECOMILLADO_RESP.search(raw)
+                    if m_c:
+                        cancion = m_c.group(1).strip(" \"'«»“”")
+
+            if cancion and cfg_libre.spotify_habilitado and cfg_libre.internet_habilitado and cfg_libre.spotify_client_id:
+                client_id = cfg_libre.spotify_client_id
+
+                def _run_sp() -> None:
+                    try:
+                        if es_cola:
+                            res = spotify_skill.agregar_cola(cancion, artista, client_id)
+                        else:
+                            res = spotify_skill.reproducir_cancion(cancion, artista, client_id)
+                        orch.auditar(
+                            accion="spotify_reproducir",
+                            parametros={"cancion": cancion, "artista": artista, "cola": es_cola, "libre": True},
+                            nivel=1,
+                            decision="aceptada",
+                            resultado=str(res),
+                        )
+                    except Exception:
+                        logger.warning("No se pudo ejecutar acción libre de Spotify", exc_info=True)
+                threading.Thread(target=_run_sp, daemon=True, name="atenea-libre-spotify").start()
+        except Exception:
+            logger.warning("Error procesando acciones libres de respuesta", exc_info=True)
 
     @app.get("/overlay/avatar/estado", include_in_schema=False)
     def overlay_avatar_estado() -> dict[str, Any]:
@@ -6168,6 +6496,7 @@ def crear_app(
                 "intensidad": _director_estado["intensidad"],
                 "gesto": _director_estado["gesto"],
                 "mirada": _director_estado["mirada"],
+                "texto": _director_estado.get("texto", ""),
             },
         }
 
@@ -6189,7 +6518,11 @@ def crear_app(
             "face.js",
             "lipsync.js",
             "gestures.js",
+            "gestures_data.js",
             "director.js",
+            "text.js",
+            "vocab.js",
+            "qwen.js",
             "debug.js",
             "util.js",
         }
@@ -6238,6 +6571,7 @@ def crear_app(
     @app.get("/overlay/vrm/modelo", include_in_schema=False)
     def overlay_vrm_modelo() -> Response:
         candidatos = (
+            _VRM_ATENEA_DIR / "model" / "Atenea_v2_4.vrm",
             _VRM_ATENEA_DIR / "model" / "Atenea_v2_3.vrm",
             _VRM_ATENEA_DIR / "model" / "Atenea_v2_2.vrm",
             _VRM_ATENEA_DIR / "model" / "Atenea_v2_1.vrm",
@@ -6270,14 +6604,17 @@ def crear_app(
 
     @app.get("/overlay/vrm/config", include_in_schema=False)
     def overlay_vrm_config_get() -> Response:
-        data: dict[str, float] = {}
+        data: dict[str, Any] = {}
         if _VRM_CFG_PATH.exists():
             try:
                 raw = json.loads(_VRM_CFG_PATH.read_text(encoding="utf-8"))
                 if isinstance(raw, dict):
                     for k, v in raw.items():
-                        if isinstance(k, str) and isinstance(v, (int, float)) and math.isfinite(v):
-                            data[k] = float(v)
+                        if isinstance(k, str):
+                            if isinstance(v, bool):
+                                data[k] = v
+                            elif isinstance(v, (int, float)) and math.isfinite(v):
+                                data[k] = float(v)
             except Exception:
                 data = {}
         return Response(
@@ -6294,10 +6631,13 @@ def crear_app(
             raise HTTPException(status_code=400, detail="JSON inválido") from exc
         if not isinstance(raw, dict):
             raise HTTPException(status_code=400, detail="Se esperaba un objeto JSON")
-        clean: dict[str, float] = {}
+        clean: dict[str, Any] = {}
         for k, v in raw.items():
-            if isinstance(k, str) and len(k) <= 64 and isinstance(v, (int, float)) and math.isfinite(v):
-                clean[k] = float(v)
+            if isinstance(k, str) and len(k) <= 64:
+                if isinstance(v, bool):
+                    clean[k] = v
+                elif isinstance(v, (int, float)) and math.isfinite(v):
+                    clean[k] = float(v)
         _VRM_ATENEA_DIR.mkdir(parents=True, exist_ok=True)
         _VRM_CFG_PATH.write_text(json.dumps(clean, indent=2, ensure_ascii=False), encoding="utf-8")
         return {"ok": True, "config": clean}
@@ -6591,6 +6931,185 @@ def crear_app(
             return {"mensaje": "La ventana se cerró; Atenea sigue en segundo plano."}
         threading.Thread(target=_detener_servidor, args=(servidor,), daemon=True).start()
         return {"mensaje": "Atenea se está cerrando."}
+
+    # --- API compatible con OpenAI para Cline / VS Code (127.0.0.1 únicamente) ---
+    _ATENEA_CLINE_PERSONA = (
+        "Eres Atenea, la compañera local de programación de Israel (personalidad mexicana cercana, "
+        "clara y con buena vibra cuando le hablas en español). "
+        "REGLA CRÍTICA DE CLINE: respeta SIEMPRE al pie de la letra el formato de herramientas XML "
+        "(<read_file>, <replace_in_file>, <write_to_file>, <execute_command>, etc.) o JSON que pida "
+        "el entorno; NUNCA incluyas etiquetas [emocion:...], [gesto:...] ni [orbe:...] en código ni "
+        "rompas la sintaxis de las herramientas."
+    )
+
+    def _v1_upstream_base() -> str:
+        try:
+            llm_c = config_panel.leer_llm(base_config)
+            base = str(llm_c.get("url") or "http://127.0.0.1:1234").strip().rstrip("/")
+            if base.endswith("/v1"):
+                return base
+            return f"{base}/v1"
+        except Exception:
+            return "http://127.0.0.1:1234/v1"
+
+    def _v1_modelo_real() -> str:
+        try:
+            llm_c = config_panel.leer_llm(base_config)
+            return str(llm_c.get("alias") or llm_c.get("modelo") or "qwen4-35b-a3b").strip()
+        except Exception:
+            return "qwen4-35b-a3b"
+
+    def _inyectar_persona_cline(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        copia = [dict(m) for m in messages if isinstance(m, dict)]
+        ultimo_usr = ""
+        for m in reversed(copia):
+            if str(m.get("role") or "").lower() == "user":
+                c = m.get("content")
+                if isinstance(c, str):
+                    ultimo_usr = c
+                elif isinstance(c, list):
+                    ultimo_usr = " ".join(
+                        str(p.get("text") or "")
+                        for p in c
+                        if isinstance(p, dict) and p.get("type") == "text"
+                    )
+                if ultimo_usr.strip():
+                    break
+
+        bloques = [_ATENEA_CLINE_PERSONA]
+        if ultimo_usr.strip():
+            try:
+                from brain.programacion import obtener_contexto_programacion
+
+                ctx_prog = obtener_contexto_programacion(ultimo_usr[:1500])
+                if ctx_prog:
+                    bloques.append(str(ctx_prog).strip()[:1600])
+            except Exception:
+                pass
+            try:
+                from skills.design_studio import obtener_contexto_diseno_para_prompt
+
+                ctx_dis = obtener_contexto_diseno_para_prompt(ultimo_usr[:1500])
+                if ctx_dis:
+                    bloques.append(str(ctx_dis).strip()[:1600])
+            except Exception:
+                pass
+
+        bloque_atenea = "\n\n".join(bloques)
+        for m in copia:
+            if str(m.get("role") or "").lower() == "system":
+                c = m.get("content")
+                if isinstance(c, str):
+                    m["content"] = f"{bloque_atenea}\n\n{c}"
+                elif isinstance(c, list):
+                    m["content"] = [{"type": "text", "text": bloque_atenea}, *c]
+                return copia
+        copia.insert(0, {"role": "system", "content": bloque_atenea})
+        return copia
+
+    @app.get("/v1/models", tags=["OpenAI / Cline"])
+    def v1_list_models() -> dict[str, Any]:
+        """Lista modelos compatibles con OpenAI para Cline y otros clientes locales."""
+        ahora = int(time.time())
+        modelos = [
+            {"id": "atenea", "object": "model", "created": ahora, "owned_by": "atenea-local"},
+            {"id": "atenea-puro", "object": "model", "created": ahora, "owned_by": "atenea-local"},
+        ]
+        real_id = _v1_modelo_real()
+        if real_id and real_id not in ("atenea", "atenea-puro"):
+            modelos.append({"id": real_id, "object": "model", "created": ahora, "owned_by": "llama.cpp"})
+        return {"object": "list", "data": modelos}
+
+    @app.post("/v1/chat/completions", tags=["OpenAI / Cline"])
+    async def v1_chat_completions(request: Request) -> Response:
+        """Endpoint compatible con OpenAI (streaming SSE y JSON) para conectar Atenea con Cline."""
+        import httpx
+
+        try:
+            body = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Cuerpo JSON inválido") from exc
+        if not isinstance(body, dict) or not isinstance(body.get("messages"), list):
+            raise HTTPException(status_code=400, detail="Falta el campo 'messages'")
+
+        req_model = str(body.get("model") or "atenea").strip()
+        usar_persona = req_model.lower() in ("", "atenea")
+        payload = dict(body)
+        payload["model"] = _v1_modelo_real()
+        # Evita conflicto Jinja en Qwen4: "Conflicting thinking settings: enable_thinking=false with reasoning_effort=..."
+        payload.pop("reasoning_effort", None)
+        payload.pop("reasoning", None)
+        if usar_persona:
+            payload["messages"] = _inyectar_persona_cline(body["messages"])
+
+        upstream = f"{_v1_upstream_base()}/chat/completions"
+        is_stream = bool(payload.get("stream", False))
+
+        if is_stream:
+            async def _sse_proxy():
+                try:
+                    async with httpx.AsyncClient(timeout=httpx.Timeout(connect=10.0, read=None, write=30.0, pool=10.0)) as client:
+                        async with client.stream("POST", upstream, json=payload) as resp:
+                            if resp.status_code >= 400:
+                                err_txt = (await resp.aread()).decode("utf-8", errors="replace")
+                                err_chunk = {
+                                    "error": {
+                                        "message": f"Atenea llama-server ({resp.status_code}): {err_txt[:400]}",
+                                        "type": "upstream_error",
+                                    }
+                                }
+                                yield f"data: {json.dumps(err_chunk, ensure_ascii=False)}\n\n"
+                                yield "data: [DONE]\n\n"
+                                return
+                            async for line in resp.aiter_lines():
+                                if not line:
+                                    continue
+                                if line.startswith("data: "):
+                                    yield f"{line}\n\n"
+                                else:
+                                    yield f"{line}\n"
+                except httpx.ConnectError:
+                    err_chunk = {
+                        "error": {
+                            "message": "No se pudo conectar al cerebro local de Atenea (127.0.0.1:1234). Abre Atenea para iniciar llama-server.",
+                            "type": "connection_error",
+                        }
+                    }
+                    yield f"data: {json.dumps(err_chunk, ensure_ascii=False)}\n\n"
+                    yield "data: [DONE]\n\n"
+                except Exception as exc:
+                    err_chunk = {"error": {"message": f"Error en proxy de Atenea: {exc}", "type": "server_error"}}
+                    yield f"data: {json.dumps(err_chunk, ensure_ascii=False)}\n\n"
+                    yield "data: [DONE]\n\n"
+
+            return StreamingResponse(
+                _sse_proxy(),
+                media_type="text/event-stream",
+                headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
+            )
+
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(connect=10.0, read=600.0, write=30.0, pool=10.0)) as client:
+                resp = await client.post(upstream, json=payload)
+        except httpx.ConnectError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="No se pudo conectar al cerebro local de Atenea (127.0.0.1:1234). Abre Atenea para iniciar llama-server.",
+            ) from exc
+
+        if resp.status_code >= 400:
+            return Response(
+                content=resp.content,
+                status_code=resp.status_code,
+                media_type=resp.headers.get("content-type", "application/json"),
+            )
+        try:
+            data = resp.json()
+            if isinstance(data, dict):
+                data["model"] = req_model
+            return Response(content=json.dumps(data, ensure_ascii=False), media_type="application/json")
+        except Exception:
+            return Response(content=resp.content, status_code=resp.status_code, media_type="application/json")
 
     return app
 

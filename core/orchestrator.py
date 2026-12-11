@@ -926,6 +926,10 @@ class Orquestador:
                 from skills.web_research import establecer_historial
 
                 establecer_historial(historial)
+            elif accion == "analizar_video":
+                from skills.video_understanding import establecer_historial
+
+                establecer_historial(historial)
             elif accion in ("investigar_y_abrir", "research_and_open"):
                 from skills.research_and_open import establecer_historial
 

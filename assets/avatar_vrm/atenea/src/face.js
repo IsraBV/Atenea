@@ -1,46 +1,51 @@
 import { clamp, rand, damp, smoothstep } from './util.js';
 
-// Recetas de emoción v2.3 (cejas / ojos / boca separados L/R).
+// Catálogo de emociones. Cada receta mezcla expresiones del modelo (pesos 0..1) y puede llevar
+// metadatos con guion bajo:  _head [pitch,yaw,roll] sesgo de cabeza · _gaze modo de mirada · _ttl segundos
+// tras los cuales vuelve sola a neutral. Se usan cejas/ojos/boca por separado (Atenea_v2_4).
 export const RECIPES = {
   neutral:    {},
-  serena:     { relaxed: 0.22 },
   listening:  { browSurprised: 0.15 },
   smile_soft: { mouthSmile: 0.3, browJoy: 0.2 },
   happy:      { happy: 0.5 },
   laugh:      { happy: 0.5, eyeJoy: 0.4, eyeSquintLeft: 0.3, eyeSquintRight: 0.3 },
-  sad:        { sad: 0.5 },
+  excited:    { happy: 0.55, browOuterUpLeft: 0.35, browOuterUpRight: 0.35, eyeWideLeft: 0.25, eyeWideRight: 0.25, _head: [-0.04, 0, 0] },
+  proud:      { mouthSmileLeft: 0.35, mouthSmileRight: 0.35, browOuterUpLeft: 0.2, browOuterUpRight: 0.2, eyeSquintLeft: 0.12, eyeSquintRight: 0.12, _head: [-0.07, 0, 0] },
+  shy:        { mouthSmile: 0.22, browInnerUp: 0.35, eyeSquintLeft: 0.1, eyeSquintRight: 0.1, _head: [0.08, 0, 0.10], _gaze: 'down' },
+  love:       { happy: 0.45, eyeJoy: 0.25, browJoy: 0.25, _head: [0.03, 0, 0.08] },
+  relaxed:    { relaxed: 0.5 },
+  smirk:      { mouthSmileLeft: 0.5, browOuterUpLeft: 0.3, eyeSquintLeft: 0.15 },
+  sad:        { sad: 0.5, _head: [0.06, 0, 0.04], _gaze: 'down' },
+  worried:    { browInnerUp: 0.7, browSorrow: 0.2 },
+  scared:     { eyeWideLeft: 0.7, eyeWideRight: 0.7, browInnerUp: 0.8, mouthSmall: 0.25, _head: [-0.05, 0, 0] },
+  tired:      { eyeSquintLeft: 0.35, eyeSquintRight: 0.35, browSorrow: 0.2, browInnerUp: 0.1, _head: [0.06, 0, 0.05], _gaze: 'down' },
+  bored:      { eyeSquintLeft: 0.25, eyeSquintRight: 0.25, browSorrow: 0.1, _head: [0.03, 0, 0.10] },
   angry:      { angry: 0.5 },
   annoyed:    { browAngry: 0.4, mouthAngry: 0.2 },
-  relaxed:    { relaxed: 0.5 },
-  surprised:  { surprised: 0.48, eyeWideLeft: 0.45, eyeWideRight: 0.45, mouthLarge: 0.18 },
-  worried:    { browInnerUp: 0.7, browSorrow: 0.25 },
-  focused:    { browDownLeft: 0.35, browDownRight: 0.35, eyeSquintLeft: 0.15, eyeSquintRight: 0.15 },
-  smirk:      { mouthSmileLeft: 0.5, browOuterUpLeft: 0.35, eyeSquintLeft: 0.15 },
-  doubt:      { browSurprised: 0.38, mouthSmall: 0.2 },
+  determined: { browDownLeft: 0.45, browDownRight: 0.45, mouthPressLeft: 0.4, mouthPressRight: 0.4, eyeSquintLeft: 0.15, eyeSquintRight: 0.15 },
+  disgusted:  { browDownLeft: 0.4, browDownRight: 0.4, mouthAngry: 0.35, eyeSquintLeft: 0.25, eyeSquintRight: 0.25, _head: [-0.03, 0, 0.06] },
+  focused:    { browDownLeft: 0.3, browDownRight: 0.3, eyeSquintLeft: 0.15, eyeSquintRight: 0.15 },
+  surprised:  { surprised: 0.5, eyeWideLeft: 0.5, eyeWideRight: 0.5, browInnerUp: 0.3, mouthLarge: 0.2 },
+  doubt:      { browSurprised: 0.4, mouthSmall: 0.2 },
+  confused:   { browInnerUp: 0.35, browDownLeft: 0.35, browOuterUpRight: 0.25, mouthSmall: 0.2, _head: [0, 0, 0.12] },
   thinking:   { browSorrow: 0.3, eyeFun: 0.1 },
-  curious:    { browSurprised: 0.28, browInnerUp: 0.25, mouthSmile: 0.15 },
-  proud:      { happy: 0.42, mouthSmile: 0.2 },
-  tender:     { mouthSmile: 0.35, browJoy: 0.25, eyeJoy: 0.25 },
-  nervous:    { browInnerUp: 0.6, browSorrow: 0.2, mouthSmall: 0.18 },
+  wink:       { blinkLeft: 1, mouthSmileLeft: 0.2, mouthSmileRight: 0.4, browOuterUpRight: 0.2, _ttl: 0.8 },
 };
+export const EMOTION_NAMES = Object.keys(RECIPES);
 
-// Expresiones que traen forma de boca propia: se atenúan mientras habla
-// para que no se sumen con los visemas y deformen la boca.
+// Expresiones con forma de boca propia: se atenúan mientras habla para no sumarse a los visemas.
 const MOUTHY = new Set([
   'happy', 'angry', 'sad', 'relaxed', 'surprised',
-  'mouthSmile', 'mouthFun', 'mouthSorrow', 'mouthAngry', 'mouthSurprised',
-  'mouthSmileLeft', 'mouthSmileRight',
+  'mouthSmile', 'mouthFun', 'mouthSorrow', 'mouthAngry', 'mouthSurprised', 'mouthSmileLeft', 'mouthSmileRight',
 ]);
 const LIP_NAMES = [
-  'aa', 'ih', 'ou', 'ee', 'oh', 'mouthClose', 'mouthLarge', 'mouthSmall',
-  'mouthFunnel', 'mouthPucker', 'mouthRollLower', 'mouthPressLeft', 'mouthPressRight',
-  'mouthSmileLeft', 'mouthSmileRight', 'browInnerUp', 'browOuterUpLeft', 'browOuterUpRight',
+  'aa', 'ih', 'ou', 'ee', 'oh', 'mouthLarge', 'mouthSmall',
+  'mouthFunnel', 'mouthPucker', 'mouthRollLower', 'mouthPressLeft', 'mouthPressRight', 'mouthSmileLeft', 'mouthSmileRight',
 ];
 
 export class Face {
   constructor(vrm) {
     this.em = vrm.expressionManager;
-    this._fixBrowMorphs(vrm);
     this.target = {};
     this.cur = {};
     this.lip = {};
@@ -50,161 +55,29 @@ export class Face {
     this.queueDouble = false;
     this.blinkRange = [2, 6];
     this.nextBlink = rand(1, 3);
+    this.current = 'neutral';
+    this.ttl = null;
+    this.headTarget = [0, 0, 0];
+    this.headBias = [0, 0, 0];   // sesgo de cabeza suavizado (lo lee procedural.js)
 
     const names = new Set(LIP_NAMES);
-    for (const r of Object.values(RECIPES)) for (const k of Object.keys(r)) names.add(k);
+    for (const r of Object.values(RECIPES)) for (const k of Object.keys(r)) if (!k.startsWith('_')) names.add(k);
     this.missing = [...names, 'blink'].filter((n) => !this.em.getExpression(n));
     this.all = [...names].filter((n) => this.em.getExpression(n));
     if (this.missing.length) console.warn('[face] expresiones que faltan en el modelo:', this.missing);
   }
 
-  /**
-   * Corrige los morph targets de las cejas (FaceBrow) al cargar el VRM:
-   *  1) Reconstruye `browInnerUp` (en el VRM original bajaba las cejas y las hundía -3mm en la frente).
-   *  2) Suaviza las bajadas extremas de cejas (angry/sad/browDown) y asegura que ningún vértice
-   *     se hunda detrás de la malla de piel de la frente (`Face_00_SKIN`).
-   */
-  _fixBrowMorphs(vrm) {
-    let browMesh = null;
-    let skinMesh = null;
-    vrm?.scene?.traverse((o) => {
-      if (!o.isMesh) return;
-      const mn = o.material?.name || '';
-      if (!browMesh && /FaceBrow/i.test(mn) && o.geometry?.morphAttributes?.position) browMesh = o;
-      if (!skinMesh && /Face.*SKIN/i.test(mn) && o.geometry?.attributes?.position) skinMesh = o;
-    });
-    if (!browMesh || !skinMesh) return;
-
-    const browPos = browMesh.geometry.attributes.position;
-    const skinPos = skinMesh.geometry.attributes.position;
-    const skinIdx = skinMesh.geometry.index;
-    const dict = browMesh.morphTargetDictionary || browMesh.geometry.morphTargetDictionary || {};
-    const morphs = browMesh.geometry.morphAttributes.position;
-
-    // Triángulos frontales de la frente/ojos en Face_00_SKIN para intersección exacta en Z
-    const tris = [];
-    const triCount = skinIdx ? skinIdx.count : skinPos.count;
-    for (let i = 0; i < triCount; i += 3) {
-      const a = skinIdx ? skinIdx.getX(i) : i;
-      const b = skinIdx ? skinIdx.getX(i + 1) : i + 1;
-      const c = skinIdx ? skinIdx.getX(i + 2) : i + 2;
-      const z0 = skinPos.getZ(a), z1 = skinPos.getZ(b), z2 = skinPos.getZ(c);
-      if (Math.max(z0, z1, z2) < 0.04) continue;
-      const y0 = skinPos.getY(a), y1 = skinPos.getY(b), y2 = skinPos.getY(c);
-      if (Math.max(y0, y1, y2) < 1.44 || Math.min(y0, y1, y2) > 1.54) continue;
-      tris.push(
-        skinPos.getX(a), y0, z0,
-        skinPos.getX(b), y1, z1,
-        skinPos.getX(c), y2, z2,
-      );
-    }
-
-    // Profundidad Z exacta de la superficie de la piel en (x, y) por coordenadas baricéntricas
-    const skinZAt = (x, y) => {
-      let bestZ = -Infinity;
-      let nearD = Infinity, nearZ = -Infinity;
-      for (let i = 0; i < tris.length; i += 9) {
-        const x0 = tris[i], y0 = tris[i + 1], z0 = tris[i + 2];
-        const x1 = tris[i + 3], y1 = tris[i + 4], z1 = tris[i + 5];
-        const x2 = tris[i + 6], y2 = tris[i + 7], z2 = tris[i + 8];
-        const denom = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2);
-        if (Math.abs(denom) > 1e-12) {
-          const u = ((y1 - y2) * (x - x2) + (x2 - x1) * (y - y2)) / denom;
-          const v = ((y2 - y0) * (x - x2) + (x0 - x2) * (y - y2)) / denom;
-          const w = 1 - u - v;
-          if (u >= -1e-3 && v >= -1e-3 && w >= -1e-3) {
-            const z = u * z0 + v * z1 + w * z2;
-            if (z > bestZ) bestZ = z;
-          }
-        }
-        const cx = (x0 + x1 + x2) / 3 - x, cy = (y0 + y1 + y2) / 3 - y;
-        const d = cx * cx + cy * cy;
-        if (d < nearD) { nearD = d; nearZ = Math.max(z0, z1, z2); }
-      }
-      return bestZ > -Infinity ? bestZ : nearZ;
-    };
-
-    // 0) Asegurar que la malla base de las cejas nunca arranque pegada (< 2.4 mm) a la piel
-    const BASE_CLEARANCE = 0.0024;
-    let baseChanged = false;
-    for (let i = 0; i < browPos.count; i++) {
-      const bx = browPos.getX(i), by = browPos.getY(i), bz = browPos.getZ(i);
-      const minZ = skinZAt(bx, by) + BASE_CLEARANCE;
-      if (bz < minZ) {
-        browPos.setZ(i, minZ);
-        baseChanged = true;
-      }
-    }
-    if (baseChanged) browPos.needsUpdate = true;
-
-    // 1) Reconstruir browInnerUp para que realmente suba el borde interno sin hundirse
-    const innerIdx = dict.browInnerUp;
-    if (innerIdx !== undefined && morphs[innerIdx]) {
-      const attr = morphs[innerIdx];
-      let minAbsX = Infinity, maxAbsX = -Infinity;
-      for (let i = 0; i < browPos.count; i++) {
-        const ax = Math.abs(browPos.getX(i));
-        if (ax < minAbsX) minAbsX = ax;
-        if (ax > maxAbsX) maxAbsX = ax;
-      }
-      const span = Math.max(0.01, maxAbsX - minAbsX);
-      for (let i = 0; i < browPos.count; i++) {
-        const t = clamp(1 - (Math.abs(browPos.getX(i)) - minAbsX) / (span * 0.7), 0, 1);
-        const w = smoothstep(t);
-        attr.setXYZ(i, 0, 0.0065 * w, 0.0018 * w);
-      }
-      attr.needsUpdate = true;
-    }
-
-    // 2) En todos los morphs que mueven cejas, limitar caídas excesivas y asegurar holgura
-    //    tanto a peso 0.5 como a peso 1.0 sobre la curvatura real de la frente
-    const CLEARANCE = 0.0032; // 3.2 mm por delante de la superficie de la piel
-    for (const [name, idx] of Object.entries(dict)) {
-      if (!/(BRW|brow|ALL_Angry|ALL_Sorrow|ALL_Surprised|ALL_Joy|ALL_Fun)/i.test(name)) continue;
-      const attr = morphs[idx];
-      if (!attr) continue;
-      let anyChanged = false;
-      for (let i = 0; i < browPos.count; i++) {
-        let dx = attr.getX(i), dy = attr.getY(i), dz = attr.getZ(i);
-        if (dx * dx + dy * dy + dz * dz < 1e-10) continue;
-
-        let vChanged = false;
-        if (dy < -0.003) {
-          dy = -0.003 + (dy + 0.003) * 0.4;
-          vChanged = true;
-        }
-        const bx = browPos.getX(i), by = browPos.getY(i), bz = browPos.getZ(i);
-        const need1 = skinZAt(bx + dx, by + dy) + CLEARANCE - bz;
-        const needHalf = (skinZAt(bx + dx * 0.5, by + dy * 0.5) + CLEARANCE - bz) * 2;
-        const minDz = Math.max(need1, needHalf);
-        if (dz < minDz) {
-          dz = minDz;
-          vChanged = true;
-        }
-        if (vChanged) {
-          attr.setXYZ(i, dx, dy, dz);
-          anyChanged = true;
-        }
-      }
-      if (anyChanged) attr.needsUpdate = true;
-    }
-
-    // 3) Pequeño polygonOffset en el material de cejas para eliminar cualquier z-fighting con la frente
-    const mats = Array.isArray(browMesh.material) ? browMesh.material : [browMesh.material];
-    for (const m of mats) {
-      if (!m) continue;
-      m.polygonOffset = true;
-      m.polygonOffsetFactor = -2;
-      m.polygonOffsetUnits = -2;
-      m.needsUpdate = true;
-    }
-  }
-
-  setEmotion(name, intensity = 1) {
+  // opts.ttl: segundos hasta volver a neutral. Devuelve la receta (o null si no existe).
+  setEmotion(name, intensity = 1, opts = {}) {
     const r = RECIPES[name];
-    if (!r) { console.warn('[face] emoción desconocida:', name); return; }
+    if (!r) { console.warn('[face] emoción desconocida:', name); return null; }
+    const k = clamp(intensity, 0, 1.2);
     this.target = {};
-    for (const [k, w] of Object.entries(r)) this.target[k] = w * intensity;
+    for (const [key, w] of Object.entries(r)) if (!key.startsWith('_')) this.target[key] = w * k;
+    this.headTarget = r._head ? r._head.map((v) => v * k) : [0, 0, 0];
+    this.ttl = opts.ttl ?? r._ttl ?? null;
+    this.current = name;
+    return r;
   }
 
   setLipsync(weights, open) {
@@ -239,13 +112,17 @@ export class Face {
       if (this.queueDouble) { this.queueDouble = false; this.nextBlink = 0.12; }
       return;
     }
-    // cierra en el 40% inicial, abre en el 60% restante
-    this.blinkValue = p < 0.4 ? smoothstep(p / 0.4) : smoothstep(1 - (p - 0.4) / 0.6);
+    this.blinkValue = p < 0.4 ? smoothstep(p / 0.4) : smoothstep(1 - (p - 0.4) / 0.6); // cierra rápido, abre más lento
   }
 
   update(dt, S) {
     this.blinkRange = S?.blink ?? [2, 6];
     this._blink(dt);
+    if (this.ttl !== null) {
+      this.ttl -= dt;
+      if (this.ttl <= 0) { this.ttl = null; this.target = {}; this.headTarget = [0, 0, 0]; this.current = 'neutral'; }
+    }
+    for (let i = 0; i < 3; i++) this.headBias[i] = damp(this.headBias[i], this.headTarget[i], 3, dt);
 
     const speakFactor = 1 - 0.7 * this.mouthOpen;
     const out = {};

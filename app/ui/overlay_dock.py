@@ -567,6 +567,7 @@ class DockOverlayQt(QWidget):
         al_toggle_canal_discord: Callable[[bool], None] | None = None,
         al_cambiar_color: Callable[[str], None] | None = None,
         al_toggle_expandir: Callable[[], None] | None = None,
+        al_toggle_comentario_pantalla: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(None)
         self._al_abrir_app = al_abrir_app
@@ -599,6 +600,7 @@ class DockOverlayQt(QWidget):
         self._al_toggle_canal_discord = al_toggle_canal_discord
         self._al_cambiar_color = al_cambiar_color
         self._al_toggle_expandir = al_toggle_expandir or (lambda: None)
+        self._al_toggle_comentario_pantalla = al_toggle_comentario_pantalla or (lambda: None)
 
         self._mic_liberado: bool = False
         self._canal_discord_activo: bool = False
@@ -888,6 +890,14 @@ class DockOverlayQt(QWidget):
         self.btn_modo_stream.setStyleSheet("padding: 4px 8px; font-size: 10.5px; border-radius: 9px;")
         self.btn_modo_stream.clicked.connect(self._al_toggle_modo_stream)
 
+        self.btn_comentario_auto = QPushButton("Auto: ON")
+        self.btn_comentario_auto.setIcon(svg_icon("sparkles", SUCCESS, 11))
+        self.btn_comentario_auto.setStyleSheet("padding: 4px 8px; font-size: 10.5px; border-radius: 9px;")
+        self.btn_comentario_auto.setToolTip(
+            "Comentarios hablados espontáneos sobre los monitores en verde"
+        )
+        self.btn_comentario_auto.clicked.connect(self._al_toggle_comentario_pantalla)
+
         btn_lg = QPushButton("Chat LG")
         btn_lg.setIcon(svg_icon("chat", CYAN, 11))
         btn_lg.setStyleSheet("padding: 4px 8px; font-size: 10.5px; border-radius: 9px;")
@@ -901,6 +911,7 @@ class DockOverlayQt(QWidget):
 
         v_act.addWidget(btn_ref_v)
         v_act.addWidget(self.btn_modo_stream)
+        v_act.addWidget(self.btn_comentario_auto)
         v_act.addWidget(btn_lg)
         v_act.addWidget(btn_com)
         v_act.addStretch(1)
@@ -1618,6 +1629,21 @@ class DockOverlayQt(QWidget):
             self.btn_modo_stream.setText("Modo: Captura")
             self.btn_modo_stream.setIcon(svg_icon("camera", ACCENT_BRIGHT, 11))
             self.btn_modo_stream.setStyleSheet("padding: 4px 8px; font-size: 10.5px; border-radius: 9px;")
+
+    def actualizar_comentario_pantalla(self, activo: bool) -> None:
+        """Refleja si los comentarios automáticos de pantalla están encendidos."""
+        self.btn_comentario_auto.setText("Auto: ON" if activo else "Auto: OFF")
+        if activo:
+            self.btn_comentario_auto.setIcon(svg_icon("sparkles", "#FFFFFF", 11))
+            self.btn_comentario_auto.setStyleSheet(
+                "background-color: #065F46; color: #FFFFFF; border: 1px solid #35D07F; "
+                "padding: 4px 8px; font-size: 10.5px; border-radius: 9px;"
+            )
+        else:
+            self.btn_comentario_auto.setIcon(svg_icon("sparkles", TEXT_SECONDARY, 11))
+            self.btn_comentario_auto.setStyleSheet(
+                "padding: 4px 8px; font-size: 10.5px; border-radius: 9px;"
+            )
 
     def actualizar_estado_overlays_obs(
         self,

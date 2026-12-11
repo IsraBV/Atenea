@@ -33,6 +33,12 @@ intervalo_curiosidad_minutos = 12
 iniciativa_confianza_minima = 0.75
 iniciativa_cooldown_minutos = 30
 iniciativa_no_interrumpir_juego = true
+comentario_pantalla_habilitado = false
+comentario_pantalla_intervalo_segundos = 4
+comentario_pantalla_cooldown_segundos = 90
+comentario_pantalla_cambio_minimo = 0.08
+comentario_pantalla_silencio_usuario_segundos = 12
+comentario_pantalla_max_por_hora = 30
 ocr_habilitado = true
 ocr_fps_habilitado = true
 ocr_chat_habilitado = false
@@ -162,3 +168,15 @@ bitacora_habilitada = true   # activada por el usuario el 2026-11-18; los datos 
 
 [sistema]
 minimizar_al_cerrar = true
+
+# Comprension local de videos por link (YouTube, TikTok, Instagram, etc.).
+# Se descarga una copia temporal de baja calidad, se transcribe con
+# faster-whisper y se analizan fotogramas con la vision de Qwen. Nada se envia
+# a la nube. max_duracion_seg rechaza videos demasiado largos;
+# max_analisis_seg limita cuanto se transcribe y se muestrea.
+[video]
+habilitado = true
+max_duracion_seg = 1800
+max_analisis_seg = 600
+max_fotogramas = 4
+max_caracteres_transcripcion = 12000

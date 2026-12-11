@@ -46,6 +46,17 @@ _EVENTOS: dict[str, threading.Event] = {
     "tiktok": threading.Event(),
 }
 
+_PLATAFORMAS = ("twitch", "kick", "tiktok")
+_SUPERVISOR: threading.Thread | None = None
+_SUPERVISION_ACTIVA = False
+_LOCK_SUPERVISOR = threading.Lock()
+_FALLOS_SUPERVISOR: dict[str, int] = {p: 0 for p in _PLATAFORMAS}
+_PROXIMO_REINICIO: dict[str, float] = {p: 0.0 for p in _PLATAFORMAS}
+_INICIO_HILO: dict[str, float] = {p: 0.0 for p in _PLATAFORMAS}
+_VIGILANTE_ESTADOS: threading.Thread | None = None
+_ULTIMO_ESTADO_VIVO: dict[str, float] = {p: 0.0 for p in _PLATAFORMAS}
+_INTERVALO_ESTADO = 60.0
+
 # Compatibilidad con código previo que importa _CANAL_ACTUAL
 _CANAL_ACTUAL: str = ""
 
@@ -207,8 +218,22 @@ def estado_chat_multiplataforma() -> dict[str, Any]:
 
 
 # ------------------------------------------------------------------ Twitch IRC WS
-def _twitch_esta_en_vivo(canal: str) -> bool:
-    """Consulta si un canal de Twitch está realmente transmitiendo en vivo."""
+def _estado_por_vivo(vivo: bool | None) -> str:
+    """Traduce la comprobación de directo sin confundir 'no se pudo' con 'offline'."""
+    if vivo is True:
+        return "en vivo"
+    if vivo is False:
+        return "offline"
+    return "conectado"
+
+
+def _twitch_esta_en_vivo(canal: str) -> bool | None:
+    """Consulta si un canal de Twitch está transmitiendo en vivo.
+
+    Devuelve ``None`` cuando el servicio de consulta falla (sin internet o
+    decapi caído): el chat puede seguir conectado aunque no se pueda verificar
+    el estado del directo.
+    """
     slug = canal.strip().lower().lstrip("#@")
     if not slug:
         return False
@@ -219,33 +244,54 @@ def _twitch_esta_en_vivo(canal: str) -> bool:
         )
         with urllib.request.urlopen(req, timeout=5.0) as resp:
             txt = resp.read().decode("utf-8", errors="replace").strip().lower()
-        return bool(txt) and ("offline" not in txt) and ("error" not in txt) and ("not found" not in txt)
     except Exception:
+        return None
+    if not txt:
+        return None
+    if "offline" in txt:
         return False
+    if "error" in txt or "not found" in txt:
+        return None
+    return True
 
 
 def _escuchar_twitch_ws(canal: str, detener: threading.Event) -> None:
-    from websockets.sync.client import connect
+    try:
+        from websockets.sync.client import connect
+    except Exception:
+        _ESTADOS["twitch"] = "falta websockets"
+        _LOGGER.warning("Twitch: falta la dependencia 'websockets'")
+        return
 
     canal_limpio = canal.strip().lower().lstrip("#@")
     nick = f"justinfan{random.randint(10000, 99999)}"
     uri = "wss://irc-ws.chat.twitch.tv:443"
 
-    _ESTADOS["twitch"] = "en vivo" if _twitch_esta_en_vivo(canal_limpio) else "offline"
-    ultimo_check = time.monotonic()
+    _ESTADOS["twitch"] = "conectando"
     reintentos = 0
-    while not detener.is_set() and reintentos < 5:
+    # Nunca rendirse: si Twitch corta, la red falla o el socket queda mudo, se
+    # reintenta con espera progresiva hasta que el usuario desconecte el chat.
+    while not detener.is_set():
         try:
             with connect(uri, open_timeout=6.0) as ws:
                 ws.send("CAP REQ :twitch.tv/tags twitch.tv/commands\r\n")
                 ws.send(f"NICK {nick}\r\n")
                 ws.send(f"JOIN #{canal_limpio}\r\n")
                 reintentos = 0
+                ultimo_dato = time.monotonic()
+                ultimo_envio = time.monotonic()
+                # El estado "en vivo/offline" lo refresca el vigilante de estados
+                # en otro hilo; aquí nunca se bloquea la lectura de mensajes.
+                _ESTADOS["twitch"] = "conectado"
 
                 while not detener.is_set():
-                    if time.monotonic() - ultimo_check >= 30.0:
-                        ultimo_check = time.monotonic()
-                        _ESTADOS["twitch"] = "en vivo" if _twitch_esta_en_vivo(canal_limpio) else "offline"
+                    # Keepalive propio: evita que routers/NAT cierren la conexión
+                    # muda y detecta un socket que ya no recibe nada.
+                    if time.monotonic() - ultimo_dato > 600.0:
+                        raise RuntimeError("Twitch dejó de responder")
+                    if time.monotonic() - ultimo_envio > 60.0:
+                        ws.send("PING :atenea\r\n")
+                        ultimo_envio = time.monotonic()
                     try:
                         raw = ws.recv(timeout=1.0)
                     except TimeoutError:
@@ -254,22 +300,24 @@ def _escuchar_twitch_ws(canal: str, detener: threading.Event) -> None:
                         break
                     if not raw or not isinstance(raw, str):
                         continue
+                    ultimo_dato = time.monotonic()
                     for linea in raw.split("\r\n"):
                         if not linea.strip():
                             continue
                         if linea.startswith("PING"):
                             ws.send("PONG :tmi.twitch.tv\r\n")
+                            ultimo_envio = time.monotonic()
                             continue
                         m = re.search(r":(\w+)!.*PRIVMSG\s+#\w+\s+:(.+)", linea)
                         if m:
                             registrar_mensaje_chat(m.group(1), m.group(2), plataforma="twitch")
         except Exception as exc:
             _LOGGER.debug("Desconexión Twitch (%s): %s", canal_limpio, exc)
-            _ESTADOS["twitch"] = "offline"
+            _ESTADOS["twitch"] = "reconectando"
             reintentos += 1
-            time.sleep(2.5)
-    if not detener.is_set():
-        _ESTADOS["twitch"] = "offline"
+            espera = min(30.0, 2.0 * (2 ** min(reintentos, 4)))
+            detener.wait(espera)
+    _ESTADOS["twitch"] = "desconectado"
 
 
 # ------------------------------------------------------------------ Kick realtime (Centrifugo)
@@ -339,8 +387,8 @@ def _obtener_ids_kick(canal: str) -> tuple[int | None, int | None]:
     return (None, None)
 
 
-def _kick_esta_en_vivo(canal: str) -> bool:
-    """Devuelve True solo si el canal de Kick está transmitiendo en vivo en este momento."""
+def _kick_esta_en_vivo(canal: str) -> bool | None:
+    """Devuelve True/False si Kick reporta el directo; None si no se pudo verificar."""
     slug_raw = canal.strip().lower().lstrip("@#")
     candidatos = [slug_raw]
     slug_guion = slug_raw.replace("_", "-")
@@ -358,7 +406,7 @@ def _kick_esta_en_vivo(canal: str) -> bool:
             return isinstance(ls, dict) and bool(ls.get("is_live", True))
         except Exception:
             continue
-    return False
+    return None
 
 
 def _obtener_chatroom_kick(canal: str) -> int | None:
@@ -433,30 +481,40 @@ def _procesar_push_kick(pkt: dict[str, Any]) -> None:
 def _escuchar_kick_ws(canal: str, detener: threading.Event) -> None:
     import uuid
 
-    from websockets.sync.client import connect
+    try:
+        from websockets.sync.client import connect
+    except Exception:
+        _ESTADOS["kick"] = "falta websockets"
+        _LOGGER.warning("Kick: falta la dependencia 'websockets'")
+        return
 
     slug = canal.strip().lower().lstrip("@#")
     _ESTADOS["kick"] = "conectando"
-    channel_id, chatroom_id = _obtener_ids_kick(slug)
-    if not chatroom_id:
-        _ESTADOS["kick"] = "sin_chatroom"
-        _LOGGER.warning("Kick: no se pudo resolver chatroom para '%s'", slug)
-        return
 
     reintentos = 0
-    while not detener.is_set() and reintentos < 5:
-        # Cada conexión usa un client_id nuevo, como el navegador de Kick.
-        client_id = str(uuid.uuid4())
-        url = _kick_resolver_ws(channel_id, client_id) if channel_id else None
-        token = _kick_token_invitado(client_id)
-        if not url or not token:
-            _ESTADOS["kick"] = "reconectando"
-            reintentos += 1
-            time.sleep(2.5)
-            continue
-
-        inicio = time.time()
+    # Nunca rendirse: si Kick cambia de servidor, el token expira o la red
+    # falla, se vuelve a negociar la conexión con espera progresiva.
+    while not detener.is_set():
         try:
+            channel_id, chatroom_id = _obtener_ids_kick(slug)
+            if not chatroom_id:
+                _ESTADOS["kick"] = "sin_chatroom"
+                _LOGGER.warning("Kick: no se pudo resolver chatroom para '%s'", slug)
+                reintentos += 1
+                detener.wait(min(60.0, 5.0 * (2 ** min(reintentos, 4))))
+                continue
+
+            # Cada conexión usa un client_id nuevo, como el navegador de Kick.
+            client_id = str(uuid.uuid4())
+            url = _kick_resolver_ws(channel_id, client_id) if channel_id else None
+            token = _kick_token_invitado(client_id)
+            if not url or not token:
+                _ESTADOS["kick"] = "reconectando"
+                reintentos += 1
+                detener.wait(min(30.0, 2.0 * (2 ** min(reintentos, 4))))
+                continue
+
+            inicio = time.time()
             with connect(
                 url,
                 open_timeout=8.0,
@@ -491,17 +549,16 @@ def _escuchar_kick_ws(canal: str, detener: threading.Event) -> None:
                     "subscribe": {"channel": f"chatrooms.{chatroom_id}.v2", "flag": 1},
                     "id": 2,
                 }))
-                _ESTADOS["kick"] = "en vivo" if _kick_esta_en_vivo(slug) else "offline"
-                ultimo_check = time.monotonic()
+                _ESTADOS["kick"] = "conectado"
+                ultimo_dato = time.monotonic()
                 reintentos = 0
 
                 # 3) Bucle de mensajes. El token vive ~45 min: reconectamos antes.
                 while not detener.is_set():
                     if time.time() - inicio > 2400.0:
                         break
-                    if time.monotonic() - ultimo_check >= 30.0:
-                        ultimo_check = time.monotonic()
-                        _ESTADOS["kick"] = "en vivo" if _kick_esta_en_vivo(slug) else "offline"
+                    if time.monotonic() - ultimo_dato > 600.0:
+                        raise RuntimeError("Kick dejó de responder")
                     try:
                         raw = ws.recv(timeout=1.0)
                     except TimeoutError:
@@ -510,6 +567,7 @@ def _escuchar_kick_ws(canal: str, detener: threading.Event) -> None:
                         break
                     if not raw or not isinstance(raw, str):
                         continue
+                    ultimo_dato = time.monotonic()
                     if raw == "{}":
                         ws.send("{}")
                         continue
@@ -522,9 +580,8 @@ def _escuchar_kick_ws(canal: str, detener: threading.Event) -> None:
             _LOGGER.debug("Desconexión Kick (%s): %s", slug, exc)
             _ESTADOS["kick"] = "reconectando"
             reintentos += 1
-            time.sleep(2.5)
-    if not detener.is_set():
-        _ESTADOS["kick"] = "desconectado"
+            detener.wait(min(30.0, 2.0 * (2 ** min(reintentos, 4))))
+    _ESTADOS["kick"] = "desconectado"
 
 
 # ------------------------------------------------------------------ TikTok Live
@@ -588,7 +645,9 @@ def _escuchar_tiktok(usuario: str, detener: threading.Event) -> None:
         # TikTok puede repetir JoinEvent al reconectar. Se recuerda cada usuario
         # durante unos minutos para no llenar el overlay con entradas duplicadas.
         ultimos_join: dict[str, float] = {}
-        while not detener.is_set() and reintentos < 8:
+        # Nunca rendirse: TikTok corta el WebSocket al terminar el directo o al
+        # cambiar de red. Cuando vuelva a haber live, se reconecta solo.
+        while not detener.is_set():
             client = TikTokLiveClient(unique_id=f"@{handle}")
 
             @client.on(CommentEvent)
@@ -647,7 +706,7 @@ def _escuchar_tiktok(usuario: str, detener: threading.Event) -> None:
                 _LOGGER.debug("TikTok Live (%s) no disponible: %s", handle, exc)
                 _ESTADOS["tiktok"] = "reconectando"
                 reintentos += 1
-                await _dormir_corto(5.0)
+                await _dormir_corto(min(30.0, 5.0 * (2 ** min(reintentos, 3))))
                 continue
 
             _ESTADOS["tiktok"] = "en vivo"
@@ -690,13 +749,139 @@ def _escuchar_tiktok(usuario: str, detener: threading.Event) -> None:
 
 
 # ------------------------------------------------------------------ Control unificado
+def _objetivo_plataforma(plat: str) -> Any:
+    if plat == "twitch":
+        return _escuchar_twitch_ws
+    if plat == "kick":
+        return _escuchar_kick_ws
+    return _escuchar_tiktok
+
+
+def _lanzar_hilo(plat: str, canal: str) -> None:
+    """Arranca un hilo de escucha nuevo con su propio evento de parada."""
+    ev = threading.Event()
+    _EVENTOS[plat] = ev
+    hilo = threading.Thread(
+        target=_objetivo_plataforma(plat),
+        args=(canal, ev),
+        daemon=True,
+        name=f"atenea-chat-{plat}-{canal}",
+    )
+    _HILOS[plat] = hilo
+    _INICIO_HILO[plat] = time.monotonic()
+    hilo.start()
+
+
+def _iniciar_supervisor() -> None:
+    global _SUPERVISOR, _SUPERVISION_ACTIVA, _VIGILANTE_ESTADOS
+    _SUPERVISION_ACTIVA = True
+    with _LOCK_SUPERVISOR:
+        if _SUPERVISOR is None or not _SUPERVISOR.is_alive():
+            _SUPERVISOR = threading.Thread(
+                target=_supervisar_conexiones,
+                daemon=True,
+                name="atenea-chat-supervisor",
+            )
+            _SUPERVISOR.start()
+        if _VIGILANTE_ESTADOS is None or not _VIGILANTE_ESTADOS.is_alive():
+            _VIGILANTE_ESTADOS = threading.Thread(
+                target=_vigilar_estados,
+                daemon=True,
+                name="atenea-chat-estados",
+            )
+            _VIGILANTE_ESTADOS.start()
+
+
+def _estado_vivo(plat: str, canal: str) -> bool | None:
+    """Consulta el estado del directo sin bloquear los hilos de escucha."""
+    if plat == "twitch":
+        return _twitch_esta_en_vivo(canal)
+    if plat == "kick":
+        return _kick_esta_en_vivo(canal)
+    return None
+
+
+def _actualizar_estado_vivo(plat: str, canal: str) -> None:
+    estado = _estado_por_vivo(_estado_vivo(plat, canal))
+    if estado == "conectado":
+        # No se pudo verificar (servicio caído o sin internet): no se pisa el
+        # estado útil que ya publicó el propio hilo de escucha.
+        hilo = _HILOS.get(plat)
+        if hilo is not None and hilo.is_alive():
+            return
+    _ESTADOS[plat] = estado
+
+
+def _vigilar_estados() -> None:
+    """Refresca 'en vivo/offline' de Twitch y Kick fuera del bucle de mensajes."""
+    while True:
+        time.sleep(15.0)
+        if not _SUPERVISION_ACTIVA:
+            continue
+        ahora = time.monotonic()
+        for plat in ("twitch", "kick"):
+            canal = str(_CANALES.get(plat) or "").strip()
+            if not canal:
+                continue
+            if ahora - _ULTIMO_ESTADO_VIVO.get(plat, 0.0) < _INTERVALO_ESTADO:
+                continue
+            _ULTIMO_ESTADO_VIVO[plat] = ahora
+            try:
+                _actualizar_estado_vivo(plat, canal)
+            except Exception:
+                pass
+
+
+def _supervisar_conexiones() -> None:
+    """Vigila que Twitch, Kick y TikTok sigan escuchando y los relanza si mueren.
+
+    Los propios hilos reintentan para siempre; este supervisor cubre el caso
+    extremo de un hilo que terminó por un error no controlado (dependencia,
+    excepción inesperada) y vuelve a levantarlo con espera progresiva.
+    """
+    while True:
+        time.sleep(10.0)
+        _revisar_conexiones()
+
+
+def _revisar_conexiones() -> None:
+    if not _SUPERVISION_ACTIVA:
+        return
+    for plat in _PLATAFORMAS:
+        canal = str(_CANALES.get(plat) or "").strip()
+        if not canal:
+            continue
+        hilo = _HILOS.get(plat)
+        if hilo is not None and hilo.is_alive():
+            if time.monotonic() - _INICIO_HILO.get(plat, 0.0) > 90.0:
+                _FALLOS_SUPERVISOR[plat] = 0
+            continue
+        ahora = time.monotonic()
+        if ahora < _PROXIMO_REINICIO.get(plat, 0.0):
+            continue
+        fallos = _FALLOS_SUPERVISOR.get(plat, 0) + 1
+        _FALLOS_SUPERVISOR[plat] = fallos
+        espera = min(300.0, 10.0 * (2 ** min(fallos - 1, 4)))
+        _PROXIMO_REINICIO[plat] = ahora + espera
+        _LOGGER.warning(
+            "Chat %s dejó de escuchar; reiniciando conexión (intento %s)",
+            plat,
+            fallos,
+        )
+        _ESTADOS[plat] = "reconectando"
+        _lanzar_hilo(plat, canal)
+
+
 def _conectar_plataforma(plat: str, usuario: str) -> bool:
     global _CANAL_ACTUAL
     limpio = str(usuario or "").strip().lstrip("#@")
-    _EVENTOS[plat].set()
-    hilo_prev = _HILOS.get(plat)
-    if hilo_prev and hilo_prev.is_alive():
-        hilo_prev.join(timeout=0.8)
+    anterior = str(_CANALES.get(plat) or "").strip()
+    cambio = anterior != limpio
+    if cambio:
+        _EVENTOS[plat].set()
+        hilo_prev = _HILOS.get(plat)
+        if hilo_prev and hilo_prev.is_alive():
+            hilo_prev.join(timeout=2.0)
 
     _CANALES[plat] = limpio
     if plat == "twitch":
@@ -704,27 +889,21 @@ def _conectar_plataforma(plat: str, usuario: str) -> bool:
     _guardar_canales()
 
     if not limpio:
-        _ESTADOS[plat] = "desconectado"
+        _EVENTOS[plat].set()
         _HILOS[plat] = None
+        _ESTADOS[plat] = "desconectado"
         return False
 
-    ev = threading.Event()
-    _EVENTOS[plat] = ev
-    target = (
-        _escuchar_twitch_ws
-        if plat == "twitch"
-        else _escuchar_kick_ws
-        if plat == "kick"
-        else _escuchar_tiktok
-    )
-    hilo = threading.Thread(
-        target=target,
-        args=(limpio, ev),
-        daemon=True,
-        name=f"atenea-chat-{plat}-{limpio}",
-    )
-    _HILOS[plat] = hilo
-    hilo.start()
+    hilo_actual = _HILOS.get(plat)
+    if hilo_actual is not None and hilo_actual.is_alive():
+        # Ya está escuchando: no abrir una segunda conexión al mismo chat.
+        _iniciar_supervisor()
+        return True
+
+    _FALLOS_SUPERVISOR[plat] = 0
+    _PROXIMO_REINICIO[plat] = 0.0
+    _lanzar_hilo(plat, limpio)
+    _iniciar_supervisor()
     return True
 
 
@@ -760,7 +939,9 @@ def conectar_guardados() -> dict[str, Any]:
 
 def desconectar_multiplataforma() -> dict[str, Any]:
     """Detiene los hilos activos de Twitch, Kick y TikTok sin borrar los usuarios guardados."""
-    for plat in ("twitch", "kick", "tiktok"):
+    global _SUPERVISION_ACTIVA
+    _SUPERVISION_ACTIVA = False
+    for plat in _PLATAFORMAS:
         _EVENTOS[plat].set()
         hilo = _HILOS.get(plat)
         if hilo and hilo.is_alive():

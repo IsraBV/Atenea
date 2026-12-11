@@ -16,6 +16,15 @@ from typing import Any
 DIR_DATOS = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Atenea"
 RUTA_POR_DEFECTO = DIR_DATOS / "chats.db"
 
+# Permisos que Israel puede encender/apagar por conversación. Cada chat guarda
+# su propia copia; cambiar uno no afecta a los demás.
+PERMISOS_CHAT_POR_DEFECTO: dict[str, bool] = {
+    "leer_archivos": True,
+    "editar_archivos": True,
+    "ejecutar_comandos": True,
+    "investigar_web": True,
+}
+
 
 _ULTIMO_AHORA = ""
 _BLOQUEO_AHORA = threading.Lock()
@@ -73,6 +82,7 @@ class ChatStore:
                     titulo TEXT NOT NULL,
                     creado TEXT NOT NULL,
                     actualizado TEXT NOT NULL,
+                    permisos_json TEXT NOT NULL DEFAULT '{}',
                     FOREIGN KEY(proyecto_id) REFERENCES proyectos(id) ON DELETE SET NULL
                 );
                 CREATE TABLE IF NOT EXISTS mensajes (
@@ -90,6 +100,15 @@ class ChatStore:
                 CREATE INDEX IF NOT EXISTS idx_mensajes_chat ON mensajes(chat_id, creado ASC);
                 """
             )
+            # Migración para bases creadas antes de los permisos por chat.
+            columnas = {
+                str(fila["name"])
+                for fila in self._conn.execute("PRAGMA table_info(chats)").fetchall()
+            }
+            if "permisos_json" not in columnas:
+                self._conn.execute(
+                    "ALTER TABLE chats ADD COLUMN permisos_json TEXT NOT NULL DEFAULT '{}'"
+                )
 
     def crear_proyecto(self, nombre: str, carpeta: str = "") -> dict[str, Any]:
         nombre = str(nombre or "").strip()[:120] or "Proyecto"
@@ -164,6 +183,41 @@ class ChatStore:
             "SELECT id,proyecto_id,titulo,creado,actualizado FROM chats WHERE id=?", (str(chat_id),)
         ).fetchone()
         return dict(f) if f else None
+
+    def obtener_permisos_chat(self, chat_id: str) -> dict[str, bool]:
+        """Permisos propios de un chat; los chats sin ajustes heredan los defaults."""
+        with self._lock:
+            fila = self._conn.execute(
+                "SELECT permisos_json FROM chats WHERE id=?", (str(chat_id),)
+            ).fetchone()
+        datos: dict[str, Any] = {}
+        if fila is not None:
+            try:
+                cargado = json.loads(fila["permisos_json"] or "{}")
+                if isinstance(cargado, dict):
+                    datos = cargado
+            except (TypeError, ValueError):
+                datos = {}
+        return {
+            clave: bool(datos.get(clave, defecto))
+            for clave, defecto in PERMISOS_CHAT_POR_DEFECTO.items()
+        }
+
+    def guardar_permisos_chat(
+        self, chat_id: str, permisos: dict[str, Any]
+    ) -> dict[str, bool]:
+        """Guarda solo los permisos del chat indicado (aislado de los demás)."""
+        actual = self.obtener_permisos_chat(chat_id)
+        for clave in PERMISOS_CHAT_POR_DEFECTO:
+            if clave in permisos:
+                actual[clave] = bool(permisos[clave])
+        with self._lock:
+            with self._conn:
+                self._conn.execute(
+                    "UPDATE chats SET permisos_json=? WHERE id=?",
+                    (json.dumps(actual, ensure_ascii=False), str(chat_id)),
+                )
+        return actual
 
     def tocar_chat(self, chat_id: str, titulo: str | None = None) -> None:
         ahora = _ahora()

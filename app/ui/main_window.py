@@ -520,19 +520,26 @@ class VentanaAtenea:
             widget.show()
             if 0 <= prev_idx < self.stack.count():
                 self.stack.setCurrentIndex(prev_idx)
+            if not self.root.isVisible():
+                self.root.show()
+            self.root.raise_()
+            self.root.activateWindow()
 
         dlg = ModoEsferaDialog(
-            self.root,
+            None,
             al_enviar=self.vista_chat.enviar_texto_directo,
             al_mic=self.vista_chat.alternar_microfono,
             chat_widget=self.vista_chat,
             al_cerrar_chat=_restaurar_chat,
             al_abrir_flotante=self._abrir_avatar_flotante,
         )
+        if not self.root.windowIcon().isNull():
+            dlg.setWindowIcon(self.root.windowIcon())
         dlg.orbe.color_cambiado.connect(self._cambiar_color_orbe_manual)
         dlg.finished.connect(lambda _r: setattr(self, "_esfera", None))
         self._esfera = dlg
-        dlg.showFullScreen()
+        self.root.hide()
+        dlg.showMaximized()
 
     def _cambiar_color_orbe_manual(self, emo: str) -> None:
         from core.estado_orbe import PALETA_ORBE
@@ -791,6 +798,14 @@ class VentanaAtenea:
         self._puente.publicar(self._mostrar_sync)
 
     def _mostrar_sync(self) -> None:
+        if self._esfera is not None:
+            if self._esfera.isMinimized():
+                self._esfera.showMaximized()
+            else:
+                self._esfera.show()
+            self._esfera.raise_()
+            self._esfera.activateWindow()
+            return
         estado = self.root.windowState()
         if estado & Qt.WindowState.WindowMinimized:
             self.root.setWindowState(

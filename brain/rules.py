@@ -272,8 +272,28 @@ def interpretar_control_discord(texto: str) -> Propuesta | None:
     )
 
 
+_RE_ELECCION_LIBRE = re.compile(
+    r"\b("
+    r"(?:de\s+|a\s+)?tu\s+(?:eleccion|elección|gusto|criterio)"
+    r"|(?:la|el|lo|una|un|algo|alguna|algun|algún)\s+(?:que\s+)?(?:tu\s+|tú\s+)?(?:quieras|prefieras|elijas|escojas|decidas|te\s+guste|te\s+late|te\s+parezca|se\s+te\s+antoje)"
+    r"|que\s+(?:tu\s+|tú\s+)?(?:quieras|prefieras|elijas|escojas|te\s+guste|te\s+late|se\s+te\s+antoje)"
+    r"|elige\s+(?:tu|tú|una|un|la|el)|escoge\s+(?:tu|tú|una|un|la|el)"
+    r"|sorprendeme|sorpréndeme|libre\s+albedr[ií]o|tu\s+decides|tú\s+decides|decide\s+(?:tu|tú)"
+    r"|como\s+(?:tu\s+|tú\s+)?quieras|cualquier\s+(?:cancion|canción|rola|tema|video|cosa)"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
+def _es_eleccion_libre(texto: str) -> bool:
+    """Detecta si el usuario deja la elección a libre albedrío de Atenea."""
+    return bool(_RE_ELECCION_LIBRE.search(str(texto or "")))
+
+
 def interpretar_control_youtube(texto: str) -> Propuesta | None:
     """Envía búsquedas y órdenes de reproducción explícitas a YouTube."""
+    if _es_eleccion_libre(texto):
+        return None
     patrones = (
         (
             "buscar",
@@ -954,7 +974,9 @@ def interpretar_medios(texto: str) -> Propuesta | None:
         if q:
             return Propuesta(accion="spotify_reproducir", parametros={"cancion": q, "buscar": True}, confianza=0.95)
 
-    # 1. Cola de reproducciA3n en Spotify
+    # 1. Cola de reproducción en Spotify
+    if _es_eleccion_libre(t):
+        return None
     if _COLA_ELIPTICA.search(t):
         return Propuesta(
             accion="spotify_reproducir",
@@ -1631,6 +1653,20 @@ def interpretar_modelo_3d(t: str, texto: str) -> Propuesta | None:
     return None
 
 
+def interpretar_video(texto: str) -> Propuesta | None:
+    """Enruta links de video a la skill de comprension local (N1)."""
+    from core.video_url import detectar_url_video, parece_peticion_video
+
+    if not parece_peticion_video(texto):
+        return None
+    url = detectar_url_video(texto) or ""
+    return Propuesta(
+        accion="analizar_video",
+        parametros={"url": url, "enfoque": texto.strip()[:500]},
+        confianza=0.97 if url else 0.9,
+    )
+
+
 class CerebroReglas(Brain):
     """Cerebro por reglas de la etapa A."""
 
@@ -1643,6 +1679,10 @@ class CerebroReglas(Brain):
         if not t:
             return Propuesta(accion=_NO_ENTENDI)
         carpeta_base = _carpeta_del_contexto(contexto)
+
+        prop_video = interpretar_video(texto)
+        if prop_video is not None:
+            return prop_video
 
         prop_discord = interpretar_control_discord(texto)
         if prop_discord is not None:

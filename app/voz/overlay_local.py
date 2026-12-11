@@ -692,6 +692,13 @@ class OverlayLocal:
         self._historial_iniciativas: tuple[str, ...] = ()
         self._temas_recientes: tuple[str, ...] = ()
         self._actividad_actual: str = ""
+        # Comentarios espontáneos de pantalla: se arranca el reloj para no
+        # soltar una frase apenas abre el overlay.
+        self._ultimo_comentario_pantalla: float = time.time()
+        self._thumb_comentario_pantalla: bytes = b""
+        self._frases_comentario_pantalla: tuple[str, ...] = ()
+        self._comentarios_pantalla_recientes: list[float] = []
+        self._comentario_pantalla_en_curso: bool = False
 
     def disponible(self) -> bool:
         try:
@@ -1809,6 +1816,10 @@ class OverlayLocal:
                             self.config.get("voz", {}),
                             revisar_ocr=(tick % 2 == 0),
                         )
+                        if not evento:
+                            # Aprovecha el mismo fotograma para un comentario
+                            # espontáneo cuando no hay una jugada que reaccionar.
+                            self._quizas_comentar_pantalla()
                         ahora = time.time()
                         cooldown = (
                             45.0
@@ -1819,6 +1830,7 @@ class OverlayLocal:
                             evento
                             and (ahora - ultimo_comentario) >= cooldown
                             and not getattr(self, "_grabando_ptt", False)
+                            and not self._voz_ocupada()
                         ):
                             ultimo_comentario = ahora
                             self._reaccionar_evento_en_vivo(evento)
@@ -1879,6 +1891,15 @@ class OverlayLocal:
             msg = str((res or {}).get("mensaje") or "").strip()
             if msg:
                 self._animar_subtitulo("⚡ Atenea: ", msg, color="#34D399", velocidad_ms=16)
+            audio = str((res or {}).get("audio_b64") or "")
+            if audio:
+                # /chat devuelve el WAV listo; sin esto la reacción solo se veía.
+                threading.Thread(
+                    target=self._reproducir_audio_respuesta,
+                    args=(audio, msg),
+                    daemon=True,
+                    name="atenea-voz-evento",
+                ).start()
         except Exception:
             pass
 
@@ -1912,6 +1933,9 @@ class OverlayLocal:
                 res = _api_post(self._base, "/chat", token, payload, timeout=60.0)
                 msg = res.get("mensaje") or "¡Un saludo a todos los seguidores en el stream!" if res else "Atenea tardó en responder."
                 self._animar_subtitulo("✨ Atenea al chat: ", f'"{msg}"', color="#38BDF8", velocidad_ms=16)
+                audio = str((res or {}).get("audio_b64") or "")
+                if audio:
+                    self._reproducir_audio_respuesta(audio, str(msg))
             except Exception as exc:
                 self.mostrar(f"Error al leer chat LG: {exc}", color="#EF6262")
 
@@ -2681,7 +2705,10 @@ class OverlayLocal:
                     "/chat",
                     token,
                     payload_chat,
-                    timeout=120.0,
+                    # Un link de video puede tardar varios minutos (descarga +
+                    # transcripción + visión). Antes cortaba a los 120 s y la
+                    # respuesta se perdía aunque el servidor sí terminara.
+                    timeout=900.0,
                 )
                 detener_poll.set()
                 if isinstance(chat_res, dict):
@@ -2870,9 +2897,11 @@ class OverlayLocal:
                 emocion=emo, duracion=0 if emo == "automatico" else 60
             ),
             al_toggle_expandir=self._toggle_dock_expandido,
+            al_toggle_comentario_pantalla=self._toggle_comentario_pantalla,
         )
         dock.set_compacto(True)
         self._qt_dock = dock
+        self._actualizar_boton_comentario_pantalla()
         self._esfera_flotante = EsferaFlotanteQt(
             al_abrir_app=self._abrir_ventana_principal,
             al_ocultar=lambda: self._publicar_estado_orbe(flotante=False),
@@ -3133,6 +3162,8 @@ class OverlayLocal:
         threading.Thread(target=self._loop_hotkey_ptt, daemon=True, name="atenea-overlay-ptt").start()
         # Iniciar bucle de curiosidad proactiva
         threading.Thread(target=self._loop_curiosidad_proactiva, daemon=True, name="atenea-curiosidad-proactiva").start()
+        # Capturas periódicas de pantalla y comentarios hablados no pedidos.
+        threading.Thread(target=self._loop_comentario_pantalla, daemon=True, name="atenea-comentario-pantalla").start()
 
         self._ultimo_tiempo_dentro = 0.0
 
@@ -3508,6 +3539,313 @@ class OverlayLocal:
             historial=tuple(self._historial_iniciativas),
         )
 
+    # ------------------------------------------------------------------
+    # Capturas periódicas y comentarios hablados no solicitados
+    # ------------------------------------------------------------------
+    def _loop_comentario_pantalla(self) -> None:
+        """Captura cada 3-5 s y comenta sola cuando la pantalla cambia.
+
+        Solo se activa si Israel puso al menos un monitor en VERDE; nunca se
+        captura en privado. En Modo En Vivo el otro bucle ya captura y llama a
+        ``_quizas_comentar_pantalla``, así que aquí no se duplica la captura.
+        """
+        from app.voz import vision_local
+        from core import config_panel
+        from core.comentario_pantalla import (
+            INTERVALO_MAX_SEGUNDOS,
+            INTERVALO_MIN_SEGUNDOS,
+        )
+
+        while not self._stop.is_set():
+            intervalo = 4.0
+            habilitado = False
+            voz: dict[str, Any] = {}
+            try:
+                voz = config_panel.leer_voz()
+                habilitado = bool(voz.get("comentario_pantalla_habilitado", True))
+                intervalo = max(
+                    INTERVALO_MIN_SEGUNDOS,
+                    min(
+                        INTERVALO_MAX_SEGUNDOS,
+                        float(voz.get("comentario_pantalla_intervalo_segundos", 4) or 4),
+                    ),
+                )
+            except Exception:  # noqa: BLE001 - configuración opcional
+                pass
+
+            if not habilitado:
+                time.sleep(2.0)
+                continue
+
+            try:
+                if not vision_local.cargar_monitores_visibles():
+                    # Sin monitor compartido no hay captura ni comentario.
+                    time.sleep(max(2.0, intervalo))
+                    continue
+                if getattr(self, "_vision_modo_en_vivo", False):
+                    time.sleep(intervalo)
+                    continue
+                vision_local.actualizar_stream_keyframe(voz)
+                self._quizas_comentar_pantalla()
+            except Exception:  # noqa: BLE001, S110 - bucle best-effort
+                pass
+            time.sleep(intervalo)
+
+    def _voz_ocupada(self) -> bool:
+        """True si hablar ahora pisaría al usuario, a la API u otra iniciativa."""
+        ahora = time.time()
+        return bool(
+            self._procesando_voz
+            or self._grabando_voz
+            or self._voz_activa
+            or ahora < self._fin_voz_activa
+            or self._curiosidad_en_curso
+            or self._comentario_pantalla_en_curso
+            or self._ocupado_api
+            or self._hablando_api
+        )
+
+    def _quizas_comentar_pantalla(self) -> bool:
+        """Decide y lanza un comentario espontáneo sobre la captura más reciente."""
+        from app.voz import vision_local
+        from core import config_panel
+        from core.comentario_pantalla import MotorComentarioPantalla
+
+        try:
+            voz = config_panel.leer_voz()
+        except Exception:  # noqa: BLE001 - configuración opcional
+            return False
+        if not bool(voz.get("comentario_pantalla_habilitado", True)):
+            return False
+
+        intervalo = max(
+            3.0,
+            min(
+                5.0,
+                float(voz.get("comentario_pantalla_intervalo_segundos", 4) or 4),
+            ),
+        )
+        frame = vision_local.obtener_ultimo_stream_keyframe(
+            max_antiguedad_seg=float(intervalo) + 4.0
+        )
+        if not frame or not frame.get("b64"):
+            return False
+
+        ahora = time.time()
+        cambio = vision_local.calcular_diferencia_visual(
+            getattr(self, "_thumb_comentario_pantalla", b"") or b"",
+            frame.get("thumb", b"") or b"",
+        )
+        motor = MotorComentarioPantalla(
+            cooldown_segundos=float(
+                voz.get("comentario_pantalla_cooldown_segundos", 90) or 90
+            ),
+            cambio_minimo=float(
+                voz.get("comentario_pantalla_cambio_minimo", 0.08) or 0.08
+            ),
+            silencio_usuario_segundos=float(
+                voz.get("comentario_pantalla_silencio_usuario_segundos", 12) or 12
+            ),
+            max_por_hora=int(voz.get("comentario_pantalla_max_por_hora", 30) or 30),
+        )
+        decision = motor.decidir(
+            ahora=ahora,
+            ultimo_comentario=self._ultimo_comentario_pantalla,
+            ultima_interaccion=self._ultimo_evento_usuario,
+            cambio_visual=cambio,
+            hay_pantalla=True,
+            ocupado=self._voz_ocupada(),
+            comentarios_recientes=tuple(self._comentarios_pantalla_recientes),
+        )
+        if not decision.hablar:
+            return False
+
+        self._ultimo_comentario_pantalla = ahora
+        self._ultima_curiosidad = ahora
+        self._thumb_comentario_pantalla = frame.get("thumb", b"") or b""
+        self._comentarios_pantalla_recientes = [
+            t for t in self._comentarios_pantalla_recientes if ahora - t < 3600.0
+        ]
+        self._comentarios_pantalla_recientes.append(ahora)
+
+        b64 = str(frame.get("b64") or "")
+        if not b64:
+            return False
+        actividad = str(getattr(self, "_actividad_actual", "") or "").strip()
+        inicio_interaccion = self._ultimo_evento_usuario
+        self._comentario_pantalla_en_curso = True
+
+        def tarea() -> None:
+            try:
+                frase = self._generar_comentario_pantalla(b64, actividad)
+                if not frase:
+                    return
+                ahora_t = time.time()
+                if (
+                    self._ultimo_evento_usuario > inicio_interaccion
+                    or self._procesando_voz
+                    or self._grabando_voz
+                    or self._voz_activa
+                    or ahora_t < self._fin_voz_activa
+                    or self._ocupado_api
+                    or self._hablando_api
+                ):
+                    return
+
+                self._frases_comentario_pantalla = (
+                    tuple(self._frases_comentario_pantalla) + (frase,)
+                )[-4:]
+                self.mostrar(f"Atenea: {frase}")
+
+                token = self._token or _leer_token()
+                if token:
+                    _api_post(
+                        self._base,
+                        "/chat/mensaje_asistente",
+                        token,
+                        {"mensaje": frase},
+                        timeout=3.0,
+                    )
+
+                try:
+                    if bool(voz.get("tts_habilitado")):
+                        # El TTS vive en la API principal: el overlay solo pide
+                        # hablar y sigue capturando sin cargar otra copia.
+                        _api_post(
+                            self._base,
+                            "/voz/hablar",
+                            token,
+                            {
+                                "texto": frase,
+                                "voz": str(voz.get("tts_voz") or ""),
+                                "velocidad": int(voz.get("tts_velocidad") or 0),
+                                "reproducir": True,
+                            },
+                            timeout=30.0,
+                        )
+                except Exception:  # noqa: BLE001, S110 - TTS opcional
+                    pass
+            finally:
+                self._comentario_pantalla_en_curso = False
+
+        try:
+            threading.Thread(
+                target=tarea, daemon=True, name="atenea-comentario-pantalla-voz"
+            ).start()
+        except Exception:  # noqa: BLE001 - si no arranca, liberar el cerrojo
+            self._comentario_pantalla_en_curso = False
+            return False
+        return True
+
+    def _generar_comentario_pantalla(self, b64: str, actividad: str) -> str:
+        """Qwen local escribe el comentario desde la captura; nunca un guion fijo."""
+        if not b64:
+            return ""
+        recientes = " | ".join(self._frases_comentario_pantalla[-2:]) or "ninguno"
+        try:
+            from brain.qwen import crear_cerebro_qwen
+
+            cerebro = crear_cerebro_qwen()
+            prompt = (
+                "[CAPTURA FRESCA AUTORIZADA — MONITOR COMPARTIDO EN VERDE]\n"
+                "[EVENTO CONTEXTUAL] La pantalla del directo cambió y Atenea quiere "
+                "comentar algo por iniciativa propia.\n"
+                f"[ACTIVIDAD OBSERVADA] {actividad or 'contenido en pantalla'}\n"
+                f"[COMENTARIOS RECIENTES DE ATENEA] {recientes}\n"
+                "[OBJETIVO] Comenta en una o dos frases cortas, con energía y "
+                "naturalidad, lo que está pasando en la pantalla. Habla como una "
+                "amiga que está viendo el directo al lado de Israel.\n"
+                "[REGLAS] No describas la interfaz ni recites URLs; no digas que "
+                "estás analizando la pantalla ni que eres una IA; no saludes de "
+                "forma genérica; no repitas los comentarios recientes. Si no hay "
+                "nada claro o interesante que comentar, responde exactamente: "
+                "[silencio]."
+            )
+            r = cerebro.conversar_detalle(
+                prompt,
+                imagenes=[f"data:image/jpeg;base64,{b64}"],
+                origen_voz=True,
+            )
+            frase = r.get("texto") if isinstance(r, dict) else r
+            frase = str(frase or "").strip()
+            if not frase or "[silencio]" in frase.lower():
+                return ""
+            frase = re.sub(r"\[\[\s*PERFIL[^\]]*\]\]", "", frase, flags=re.IGNORECASE)
+            frase = re.sub(
+                r"\[(?:emocion|orbe(?:_(?:pos|mover|tamano|esfera))?|"
+                r"laugh|chuckle|sigh|gasp|snort)\s*:?[^\]]*\]",
+                "",
+                frase,
+                flags=re.IGNORECASE,
+            ).strip()
+            try:
+                from core.validacion_temporal import validar_respuesta
+
+                frase = validar_respuesta(
+                    frase, conversacion_actual=actividad or "pantalla del directo"
+                ).texto
+            except Exception:  # nosec B110 - validación best-effort
+                pass
+            if re.search(
+                r"(aqu[ií]\s+ando|aqu[ií]\s+estoy|lista\s+para\s+lo\s+que|"
+                r"lo\s+que\s+ocupes|para\s+lo\s+que\s+necesites|"
+                r"en\s+qu[eé]\s+(?:te\s+)?puedo\s+(?:ayudar|apoyar)|"
+                r"a\s+sus\s+[oó]rdenes|no\s+(?:puedo|logro)\s+ver|"
+                r"no\s+tengo\s+acceso|como\s+(?:una\s+)?ia)",
+                frase,
+                re.IGNORECASE,
+            ):
+                return ""
+            normalizada = re.sub(r"\W+", " ", frase.lower()).strip()
+            repetidas = {
+                re.sub(r"\W+", " ", f.lower()).strip()
+                for f in self._frases_comentario_pantalla[-3:]
+            }
+            if normalizada and normalizada in repetidas:
+                return ""
+            if 3 <= len(frase) <= 220:
+                return frase
+        except Exception:  # noqa: BLE001, S110 - sin comentario si falla el modelo
+            pass
+        return ""
+
+    def _toggle_comentario_pantalla(self) -> None:
+        """Activa o desactiva los comentarios espontáneos desde el dock."""
+        try:
+            from core import config_panel
+
+            voz = config_panel.leer_voz()
+            activo = not bool(voz.get("comentario_pantalla_habilitado", True))
+            config_panel.guardar_voz({"comentario_pantalla_habilitado": activo})
+            self._actualizar_boton_comentario_pantalla(activo)
+            if activo:
+                self.mostrar(
+                    "💬 Comentarios automáticos de pantalla activados "
+                    "(solo con monitores en verde)",
+                    color="#34D399",
+                )
+            else:
+                self.mostrar("🔇 Comentarios automáticos de pantalla desactivados", color="#F2B84B")
+        except Exception as exc:  # noqa: BLE001 - la UI no debe romperse
+            self.mostrar(f"No pude cambiar los comentarios: {exc}", color="#EF6262")
+
+    def _actualizar_boton_comentario_pantalla(self, activo: bool | None = None) -> None:
+        if self._qt_dock is None or not hasattr(
+            self._qt_dock, "actualizar_comentario_pantalla"
+        ):
+            return
+        if activo is None:
+            try:
+                from core import config_panel
+
+                activo = bool(config_panel.leer_voz().get("comentario_pantalla_habilitado", True))
+            except Exception:  # noqa: BLE001 - configuración opcional
+                activo = True
+        try:
+            self._qt_dock.actualizar_comentario_pantalla(bool(activo))
+        except Exception:  # noqa: BLE001, S110 - UI opcional
+            pass
+
     def _loop_curiosidad_proactiva(self) -> None:
         """Curiosity Engine: decide con contexto, no por reloj ni por NPC."""
         from core import config_panel
@@ -3613,7 +3951,7 @@ class OverlayLocal:
                     if bool(voz.get("tts_habilitado")):
                         # Delegar TTS a la API principal (/voz/hablar) para no cargar
                         # una segunda copia de PyTorch/CUDA/Chatterbox (~5.4 GB RAM) en el overlay.
-                        _post_json(
+                        _api_post(
                             self._base,
                             "/voz/hablar",
                             token,

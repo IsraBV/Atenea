@@ -70,7 +70,7 @@ export class LipSync {
     src.connect(this.analyser);
     this.src = src;
     this.speaking = true;
-    this.onStart?.();
+    this.onStart?.({ duration: audio.duration });
     return new Promise((resolve) => {
       this._resolve = resolve;
       src.onended = () => {

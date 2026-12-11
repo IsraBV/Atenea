@@ -412,11 +412,6 @@ VOCES_NEURALES: list[dict[str, str]] = [
 
 _f5_model: Any = None
 _f5_lock = threading.Lock()
-_xtts_model: Any = None
-_xtts_lock = threading.Lock()
-_xtts_latents_cache: dict[str, tuple[Any, Any]] = {}
-_xtts_en_cuda: bool = False
-_xtts_idle_timer: threading.Timer | None = None
 _chatterbox_model: Any = None
 _chatterbox_lock = threading.Lock()
 
@@ -488,107 +483,12 @@ def _aplicar_parche_soundfile() -> None:
         pass
 
 
-def _aparcar_xtts_en_ram() -> None:
-    """Mueve XTTS-v2 a la RAM del sistema (0 MB VRAM) cuando queda en reposo."""
-    global _xtts_en_cuda
-    with _xtts_lock:
-        if _xtts_model is None:
-            _xtts_en_cuda = False
-            return
-        try:
-            import torch
-
-            if torch.cuda.is_available() and _xtts_en_cuda:
-                _xtts_model.to("cpu")
-                _xtts_en_cuda = False
-                torch.cuda.empty_cache()
-        except Exception:
-            pass
-
-
-def _asegurar_xtts_en_cuda() -> str:
-    """Debe llamarse bajo _xtts_lock; devuelve el dispositivo activo ('cuda' o 'cpu')."""
-    global _xtts_en_cuda, _xtts_idle_timer
-    if _xtts_idle_timer is not None:
-        try:
-            _xtts_idle_timer.cancel()
-        except Exception:
-            pass
-        _xtts_idle_timer = None
+def precargar_chatterbox() -> None:
+    """Precarga Chatterbox Multilingual y lo deja aparcado en RAM (0 MB VRAM)."""
     try:
-        import torch
-
-        if torch.cuda.is_available() and _xtts_model is not None:
-            if not _xtts_en_cuda:
-                _xtts_model.to("cuda")
-                _xtts_en_cuda = True
-            return "cuda"
-    except Exception:
-        pass
-    return "cpu"
-
-
-def _programar_aparcado_xtts(segundos: float | None = None) -> None:
-    """Programa el traslado de XTTS-v2 a RAM tras un periodo muy breve sin hablar.
-
-    Libera la GPU en segundos (3 s en Modo Juego, 8 s en uso normal) para no
-    acaparar VRAM frente a juegos ni llama-server.
-    """
-    global _xtts_idle_timer
-    if segundos is None:
-        en_juego = False
-        try:
-            from core import perfiles_qwen
-
-            en_juego = bool(perfiles_qwen.estado().get("en_juego", False))
-        except Exception:
-            en_juego = False
-        segundos = 3.0 if en_juego else 8.0
-    if _xtts_idle_timer is not None:
-        try:
-            _xtts_idle_timer.cancel()
-        except Exception:
-            pass
-    timer = threading.Timer(segundos, _aparcar_xtts_en_ram)
-    timer.daemon = True
-    _xtts_idle_timer = timer
-    timer.start()
-
-
-def _obtener_modelo_xtts() -> Any:
-    """Obtiene el singleton de XTTS-v2 para clonación zero-shot en español nativo."""
-    global _xtts_model, _xtts_en_cuda
-    with _xtts_lock:
-        if _xtts_model is None:
-            _aplicar_parche_soundfile()
-            import os
-            os.environ["COQUI_TOS_AGREED"] = "1"
-            import torch
-            from TTS.api import TTS
-
-            disp = "cuda" if torch.cuda.is_available() else "cpu"
-            _xtts_model = TTS("tts_models/multilingual/multi-dataset/xtts_v2").to(disp)
-            _xtts_en_cuda = disp == "cuda"
-        return _xtts_model
-
-
-def precargar_xtts() -> None:
-    """Precarga el modelo XTTS-v2, cachea latentes en RAM y lo aparca en RAM libre de VRAM."""
-    try:
-        xtts = _obtener_modelo_xtts()
-        vcs = voces_clonadas()
-        for vc in vcs:
-            ref_audio = vc["archivo_wav"]
-            if ref_audio not in _xtts_latents_cache:
-                with _xtts_lock:
-                    if ref_audio not in _xtts_latents_cache:
-                        _asegurar_xtts_en_cuda()
-                        latents = xtts.synthesizer.tts_model.get_conditioning_latents(audio_path=ref_audio)
-                        _xtts_latents_cache[ref_audio] = (
-                            latents[0].detach().cpu(),
-                            latents[1].detach().cpu(),
-                        )
-        _aparcar_xtts_en_ram()
+        _obtener_modelo_chatterbox()
+        with _chatterbox_lock:
+            _aparcar_chatterbox_en_ram()
     except Exception:
         pass
 
@@ -668,139 +568,6 @@ def dividir_en_oraciones(texto: str, max_chars: int = 220) -> list[str]:
     return [o for o in oraciones if o.strip()]
 
 
-def _sintetizar_xtts(
-    texto: str, voz_solicitada: str = "", velocidad: int = 0, emocion: str | None = None
-) -> tuple[bytes, str]:
-    """Sintetiza audio con XTTS-v2 nativo adaptando prosodia, velocidad y energía según el perfil emocional."""
-    vcs = voces_clonadas()
-    if not vcs:
-        raise ErrorTTS("No hay audios de referencia en app/voz/voces_personalizadas")
-
-    elegida = vcs[0]
-    # 1. Coincidencia exacta primero (ej: "atenea2.0", "VoiceLab-Atenea-Voz2")
-    for vc in vcs:
-        if vc["id"].lower() == voz_solicitada.lower() or vc["nombre"].lower() == voz_solicitada.lower():
-            elegida = vc
-            break
-    else:
-        # Coincidencias específicas para alias de atenea2.0
-        if voz_solicitada.lower() in ("atenea2.0", "atenea 2.0", "atenea2", "atenea 2"):
-            for vc in vcs:
-                if vc["id"].lower() in ("atenea2.0", "voicelab-atenea-voz2"):
-                    elegida = vc
-                    break
-        else:
-            # 2. Coincidencia por subcadena ordenada de más específica/larga a más corta
-            for vc in sorted(vcs, key=lambda x: len(x["id"]), reverse=True):
-                if vc["id"].lower() in voz_solicitada.lower() or vc["nombre"].lower() in voz_solicitada.lower():
-                    elegida = vc
-                    break
-
-    ref_audio = elegida["archivo_wav"]
-    xtts = _obtener_modelo_xtts()
-
-    perfil = obtener_perfil_emocional(emocion or texto)
-    factor_speed = _calcular_speed_factor(velocidad) * perfil.get("velocidad", 1.0)
-    temperatura = float(perfil.get("temperatura", 0.75))
-    volumen_gain = float(perfil.get("volumen_gain", 1.0))
-
-    texto_procesado = preprocesar_prosodia_expresiva(texto, backend="xtts", emocion=emocion)
-    if not texto_procesado:
-        texto_procesado = texto
-
-    try:
-        import io
-        import numpy as np
-        import soundfile as sf
-        import torch
-
-        # Sintetizar directamente en memoria usando latentes cacheados en CPU y subiendo a CUDA solo al hablar
-        with _xtts_lock:
-            disp = _asegurar_xtts_en_cuda()
-            if ref_audio not in _xtts_latents_cache:
-                latents = xtts.synthesizer.tts_model.get_conditioning_latents(audio_path=ref_audio)
-                _xtts_latents_cache[ref_audio] = (
-                    latents[0].detach().cpu(),
-                    latents[1].detach().cpu(),
-                )
-
-            gpt_cond_cpu, spk_emb_cpu = _xtts_latents_cache[ref_audio]
-            gpt_cond_latent = gpt_cond_cpu.to(disp)
-            speaker_embedding = spk_emb_cpu.to(disp)
-
-            oraciones = dividir_en_oraciones(texto_procesado, max_chars=220)
-            if not oraciones:
-                oraciones = [texto_procesado]
-
-            pausa_base = float(perfil.get("pausa_sec", 0.28))
-            wav_list: list[np.ndarray] = []
-            for idx_or, oracion in enumerate(oraciones):
-                idioma_oracion = detectar_idioma(oracion)
-                out = xtts.synthesizer.tts_model.inference(
-                    text=oracion,
-                    language=idioma_oracion,
-                    gpt_cond_latent=gpt_cond_latent,
-                    speaker_embedding=speaker_embedding,
-                    temperature=temperatura,
-                    repetition_penalty=3.0,
-                    speed=factor_speed,
-                    enable_text_splitting=False,
-                )
-                wav_list.append(np.array(out["wav"], dtype=np.float32))
-                if idx_or < len(oraciones) - 1:
-                    pausa_s = _pausa_oracion_segundos(oracion, pausa_base, factor_speed)
-                    wav_list.append(np.zeros(int(24000 * pausa_s), dtype=np.float32))
-
-            if len(wav_list) == 1:
-                wav_arr = wav_list[0]
-            else:
-                wav_arr = np.concatenate(wav_list, axis=0)
-
-            # Dinámica de energía acústica: modulación de amplitud según perfil emocional
-            if abs(volumen_gain - 1.0) > 0.01:
-                wav_arr = np.clip(wav_arr * volumen_gain, -1.0, 1.0)
-
-            buf = io.BytesIO()
-            sf.write(buf, wav_arr, 24000, format="WAV")
-            audio_bytes = buf.getvalue()
-
-        _programar_aparcado_xtts()
-        return audio_bytes, elegida["id"]
-    except Exception:
-        import tempfile
-        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
-            tmp_path = tmp.name
-
-        try:
-            with _xtts_lock:
-                _asegurar_xtts_en_cuda()
-                idioma_global = detectar_idioma(texto_procesado)
-                xtts.tts_to_file(
-                    text=texto_procesado,
-                    speaker_wav=ref_audio,
-                    language=idioma_global,
-                    file_path=tmp_path,
-                    speed=factor_speed,
-                    split_sentences=True,
-                    temperature=temperatura,
-                    repetition_penalty=3.0,
-                )
-                import torch
-                if torch.cuda.is_available():
-                    torch.cuda.empty_cache()
-
-            with open(tmp_path, "rb") as f:
-                audio_bytes = f.read()
-        finally:
-            try:
-                Path(tmp_path).unlink(missing_ok=True)
-            except Exception:
-                pass
-            _programar_aparcado_xtts()
-
-        return audio_bytes, elegida["id"]
-
-
 _chatterbox_en_cuda: bool = False
 
 
@@ -835,8 +602,7 @@ def _aparcar_chatterbox_en_ram() -> None:
 
 
 def liberar_vram() -> None:
-    """Libera de inmediato toda la VRAM retenida por TTS (XTTS + Chatterbox) moviéndolos a RAM."""
-    _aparcar_xtts_en_ram()
+    """Libera de inmediato toda la VRAM retenida por TTS (Chatterbox) moviéndolo a RAM."""
     with _chatterbox_lock:
         _aparcar_chatterbox_en_ram()
 
@@ -1096,32 +862,16 @@ def _sintetizar_chatterbox(
 def _sintetizar_clonada(
     texto: str, voz_solicitada: str = "", velocidad: int = 0, emocion: str | None = None
 ) -> tuple[bytes, str]:
-    """Sintetiza voz clonada: prioriza Chatterbox Multilingual (es) fuera de Modo Juego, con respaldo XTTS-v2/F5."""
-    en_juego = False
+    """Sintetiza voz clonada: usa siempre Chatterbox Multilingual (igual en Modo Trabajo y Modo Juego), con respaldo F5-TTS."""
+    # Motor único de voz clonada: Chatterbox Multilingual (se aparca en RAM tras hablar).
     try:
-        from core import perfiles_qwen
-
-        en_juego = bool(perfiles_qwen.es_modo_juego())
-    except Exception:
-        en_juego = False
-
-    # 1. Priorizar Chatterbox Multilingual (mucho más expresivo y soporta [laugh]/[chuckle]/[sigh])
-    # salvo en Modo Juego (donde XTTS-v2 usa menos VRAM) a menos que pidan 'chatterbox' explícito.
-    if (not en_juego) or ("chatterbox" in (voz_solicitada or "").lower()):
-        try:
-            return _sintetizar_chatterbox(texto, voz_solicitada, velocidad=velocidad, emocion=emocion)
-        except Exception:
-            pass
-
-    # 2. Respaldo XTTS-v2 nativo bilingüe
-    try:
-        return _sintetizar_xtts(texto, voz_solicitada, velocidad=velocidad, emocion=emocion)
-    except Exception as exc_xtts:
-        # 3. Fallback a F5-TTS si XTTS no está disponible
+        return _sintetizar_chatterbox(texto, voz_solicitada, velocidad=velocidad, emocion=emocion)
+    except Exception as exc_cb:
+        # Fallback a F5-TTS solo si Chatterbox falla
         try:
             return _sintetizar_f5_tts_cpu(texto, voz_solicitada, velocidad=velocidad, emocion=emocion)
         except Exception as exc_f5:
-            raise ErrorTTS(f"Error sintetizando voz clonada (XTTS: {exc_xtts}, F5: {exc_f5})") from exc_xtts
+            raise ErrorTTS(f"Error sintetizando voz clonada (Chatterbox: {exc_cb}, F5: {exc_f5})") from exc_cb
 
 
 def _obtener_modelo_f5() -> Any:
@@ -2040,7 +1790,7 @@ def hablar(
             else:
                 _registrar_envolvente_boca(audio_bytes, texto=limpio, retardo_s=0.08)
 
-            backend_usado = "chatterbox_turbo" if "chatterbox" in voz_solicitada.lower() else "xtts_v2"
+            backend_usado = "chatterbox"
             return {
                 "ok": True,
                 "backend": backend_usado,

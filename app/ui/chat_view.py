@@ -1296,6 +1296,14 @@ class VistaChat(QWidget):
         self._adjuntos: list[dict[str, Any]] = []
         self._seleccionados: set[str] = set()
         self._filas_sel: dict[str, tuple[QCheckBox, QFrame]] = {}
+        # Copia local de los permisos del chat abierto. El backend guarda la
+        # versión real por chat; aquí solo se refleja para pintar los botones.
+        self._permisos_chat: dict[str, bool] = {
+            "leer_archivos": True,
+            "editar_archivos": True,
+            "ejecutar_comandos": True,
+            "investigar_web": True,
+        }
 
         self._enviando = False
         self._pid_actual = ""
@@ -1392,6 +1400,28 @@ class VistaChat(QWidget):
         busc_row.addWidget(self.inp_buscar, 1)
         busc_row.addWidget(self.btn_multi)
         sub_lay.addLayout(busc_row)
+
+        # Filtro para no mezclar las conversaciones de Israel con las de los
+        # seguidores del stream. Por defecto solo se ven los chats de Israel.
+        self._filtro_chats = "mios"
+        self.fila_filtro_chats = QFrame()
+        ff_lay = QHBoxLayout(self.fila_filtro_chats)
+        ff_lay.setContentsMargins(0, 0, 0, 0)
+        ff_lay.setSpacing(4)
+        self._btns_filtro_chats: dict[str, QPushButton] = {}
+        for clave, etiqueta, tip in (
+            ("mios", "Míos", "Tus conversaciones con Atenea"),
+            ("seguidores", "Seguidores", "Chats de seguidores del stream"),
+            ("todos", "Todos", "Mostrar todos los chats"),
+        ):
+            b = QPushButton(etiqueta)
+            b.setProperty("variant", "seg")
+            b.setProperty("active", clave == self._filtro_chats)
+            b.setToolTip(tip)
+            b.clicked.connect(lambda _=False, k=clave: self._cambiar_filtro_chats(k))
+            ff_lay.addWidget(b, 1)
+            self._btns_filtro_chats[clave] = b
+        sub_lay.addWidget(self.fila_filtro_chats)
 
         # Chip de filtro de proyecto activo
         self.chip_proyecto = QFrame()
@@ -1497,6 +1527,45 @@ class VistaChat(QWidget):
         sub_head.addWidget(btn_toggle_sub)
         sub_head.addStretch(1)
         conv_lay.addLayout(sub_head)
+
+        # ---- Permisos SOLO de esta conversación ----
+        # Cada chat guarda su propia copia. Encender o apagar aquí no cambia
+        # los permisos de ningún otro chat (ni los de Israel, ni los de un
+        # seguidor).
+        self.fila_permisos_chat = QFrame()
+        self.fila_permisos_chat.setObjectName("PermisosChat")
+        self.fila_permisos_chat.setStyleSheet(
+            f"QFrame#PermisosChat {{ background-color: {BG_SURFACE}; "
+            f"border: 1px solid {BORDER_SUBTLE}; border-radius: 10px; }}"
+        )
+        perm_lay = QHBoxLayout(self.fila_permisos_chat)
+        perm_lay.setContentsMargins(8, 4, 8, 4)
+        perm_lay.setSpacing(6)
+        lbl_perm = QLabel("Permisos de este chat")
+        lbl_perm.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11px;")
+        perm_lay.addWidget(lbl_perm)
+        perm_lay.addStretch(1)
+        self._btns_permisos_chat: dict[str, QPushButton] = {}
+        for clave, etiqueta, tip in (
+            ("leer_archivos", "Leer archivos", "Permite leer archivos solo en este chat"),
+            (
+                "editar_archivos",
+                "Editar archivos",
+                "Permite crear, editar o borrar archivos solo en este chat",
+            ),
+            ("ejecutar_comandos", "Comandos", "Permite ejecutar comandos solo en este chat"),
+            ("investigar_web", "Internet", "Permite investigar y navegar por la web solo en este chat"),
+        ):
+            b = QPushButton(etiqueta)
+            b.setProperty("variant", "seg")
+            b.setProperty("active", True)
+            b.setCheckable(False)
+            b.setToolTip(tip)
+            b.clicked.connect(lambda _=False, k=clave: self._alternar_permiso_chat(k))
+            perm_lay.addWidget(b)
+            self._btns_permisos_chat[clave] = b
+        self.fila_permisos_chat.setVisible(False)
+        conv_lay.addWidget(self.fila_permisos_chat)
 
         # Scroll de burbujas
         self.scroll = QScrollArea()
@@ -1646,6 +1715,8 @@ class VistaChat(QWidget):
         QTimer.singleShot(150, self.enviar)
 
     def _mostrar_estado_vacio(self, texto: str) -> None:
+        if hasattr(self, "fila_permisos_chat"):
+            self.fila_permisos_chat.setVisible(False)
         self._limpiar_burbujas()
         hero = AuroraHeroCanvas()
         hero.set_animaciones_activas(getattr(self, "_animaciones_hero", True))
@@ -1942,10 +2013,91 @@ class VistaChat(QWidget):
             b.style().polish(b)
         self.btn_cta.setText("Nuevo chat" if tab == "chats" else "Nuevo proyecto")
         self._cambiar_modo_seleccion(False, recargar=False)
+        self.fila_filtro_chats.setVisible(tab == "chats")
         if tab == "chats":
             self.cargar_chats()
         else:
             self.cargar_proyectos()
+
+    def _es_chat_seguidor_ui(self, chat: dict[str, Any]) -> bool:
+        try:
+            from memory.stream_chats import es_chat_seguidor
+
+            return es_chat_seguidor(chat)
+        except Exception:
+            return False
+
+    def _chat_pasa_filtro(self, chat: dict[str, Any]) -> bool:
+        es_seguidor = self._es_chat_seguidor_ui(chat)
+        if self._filtro_chats == "mios":
+            return not es_seguidor
+        if self._filtro_chats == "seguidores":
+            return es_seguidor
+        return True
+
+    def _cambiar_filtro_chats(self, filtro: str) -> None:
+        if filtro not in self._btns_filtro_chats:
+            return
+        self._filtro_chats = filtro
+        for clave, boton in self._btns_filtro_chats.items():
+            boton.setProperty("active", clave == filtro)
+            boton.style().unpolish(boton)
+            boton.style().polish(boton)
+        if self._tab_lista != "chats":
+            return
+        self._filtrar_lista()
+        actual = next(
+            (
+                c
+                for c in self._chats_cache
+                if str(c.get("id") or "") == str(self._chat_actual or "")
+            ),
+            None,
+        )
+        if actual is None or not self._chat_pasa_filtro(actual):
+            cid = self._primer_chat_visible_id()
+            if cid and cid != self._chat_actual:
+                self.abrir_chat(cid)
+
+    def _aplicar_permisos_chat(self, permisos: dict[str, Any]) -> None:
+        """Pinta los permisos del chat recién abierto (aislados por chat)."""
+        for clave in self._permisos_chat:
+            self._permisos_chat[clave] = bool(permisos.get(clave, True))
+        self._pintar_permisos_chat()
+        self.fila_permisos_chat.setVisible(bool(self._chat_actual))
+
+    def _pintar_permisos_chat(self) -> None:
+        for clave, boton in self._btns_permisos_chat.items():
+            activo = bool(self._permisos_chat.get(clave, True))
+            boton.setProperty("active", activo)
+            boton.style().unpolish(boton)
+            boton.style().polish(boton)
+
+    def _alternar_permiso_chat(self, clave: str) -> None:
+        """Cambia un permiso SOLO en el chat abierto y lo persiste."""
+        if clave not in self._permisos_chat:
+            return
+        self._permisos_chat[clave] = not bool(self._permisos_chat.get(clave, True))
+        self._pintar_permisos_chat()
+        chat_id = str(self._chat_actual or "").strip()
+        if not chat_id:
+            return
+        nuevos = dict(self._permisos_chat)
+
+        def tarea() -> None:
+            try:
+                guardados = self.api.guardar_permisos_chat(chat_id, nuevos)
+                permisos = guardados.get("permisos") if isinstance(guardados, dict) else None
+                if isinstance(permisos, dict):
+                    self._puente.publicar(self._aplicar_permisos_chat, permisos)
+            except Exception as exc:
+                self._puente.publicar(
+                    self._avisar, f"No pude guardar el permiso del chat: {exc}", "error"
+                )
+                # Revertir el estado visual para no mentir sobre lo guardado.
+                self._puente.publicar(self._aplicar_permisos_chat, dict(self._permisos_chat))
+
+        self._en_hilo(tarea, "atenea-permisos-chat")
 
     def _cta_contextual(self) -> None:
         if self._tab_lista == "chats":
@@ -1977,8 +2129,8 @@ class VistaChat(QWidget):
         self._filtrar_lista()
         if seleccionar_actual and self._chat_actual:
             self._seleccionar_id_en_lista(self._chat_actual)
-        elif not self._chat_actual and chats:
-            cid = str(chats[0].get("id") or "")
+        elif not self._chat_actual:
+            cid = self._primer_chat_visible_id()
             if cid:
                 self._seleccionar_id_en_lista(cid)
                 self.abrir_chat(cid)
@@ -2080,6 +2232,8 @@ class VistaChat(QWidget):
             for chat in self._chats_cache:
                 if chat.get("proyecto_id"):
                     continue
+                if not self._chat_pasa_filtro(chat):
+                    continue
                 titulo = str(chat.get("titulo") or "Sin título")
                 if filtro and filtro not in titulo.lower():
                     continue
@@ -2092,9 +2246,12 @@ class VistaChat(QWidget):
                 item.setData(Qt.ItemDataRole.UserRole, oid)
                 item.setData(Qt.ItemDataRole.UserRole + 2, "chat_libre")
                 self.lista.addItem(item)
+                subtitulo = fecha
+                if self._es_chat_seguidor_ui(chat):
+                    subtitulo = "Seguidor · " + (fecha or "sin actividad")
                 self.lista.setItemWidget(
                     item,
-                    self._crear_fila_lista(oid, titulo[:28], fecha, "chat", ACCENT_BRIGHT),
+                    self._crear_fila_lista(oid, titulo[:28], subtitulo, "chat", ACCENT_BRIGHT),
                 )
         else:
             for proy in self._proyectos_cache:
@@ -2179,6 +2336,15 @@ class VistaChat(QWidget):
         self.lista.blockSignals(False)
         if self._modo_seleccion:
             self._actualizar_barra_seleccion()
+
+    def _primer_chat_visible_id(self) -> str:
+        for i in range(self.lista.count()):
+            it = self.lista.item(i)
+            if it.data(Qt.ItemDataRole.UserRole + 2) == "chat_libre":
+                oid = str(it.data(Qt.ItemDataRole.UserRole) or "")
+                if oid:
+                    return oid
+        return ""
 
     def _seleccionar_id_en_lista(self, target_id: str) -> None:
         for i in range(self.lista.count()):
@@ -2420,6 +2586,9 @@ class VistaChat(QWidget):
                 contexto = f"{nom_proy} · {contexto}"
             self._puente.publicar(self._aplicar_proyecto_del_chat, pid_proy, nom_proy)
             self._puente.publicar(self.lbl_titulo_chat.setText, contexto)
+            self._puente.publicar(
+                self._aplicar_permisos_chat, datos.get("permisos") or {}
+            )
             self._puente.publicar(
                 self._aplicar_mensajes_si_actual,
                 gen,

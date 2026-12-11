@@ -166,6 +166,19 @@ def es_conversacion_segura(texto: Any) -> bool:
     )
 
 
+_AVATAR_V24_TAGS = (
+    "Avatar 3D (etiquetas invisibles ANTES de la frase que corresponde; máx. 1 emoción y 1 gesto por frase, "
+    "sin gesticular en todas, nunca las menciones ni uses emojis/asteriscos): "
+    "[emocion:NOMBRE] (o :0.6) entre neutral, sonrisa, alegre, risa, emocionada, orgullosa, timida, enamorada, "
+    "relajada, picara, triste, preocupada, asustada, cansada, aburrida, enojada, molesta, decidida, asco, "
+    "concentrada, sorpresa, duda, confundida, pensando, guino; "
+    "[gesto:NOMBRE] (añade :izq para izquierda) entre saludo, despedida, asentir, negar, curiosa, reverencia, "
+    "suspiro, reir, encoger, pensar, senalar_tu, senalar_lado, enfasis, mano_pecho, risita, animo, facepalm, "
+    "shh, asi_asi, explicar, aplaudir, cadera, sorpresa, bienvenida; "
+    "y opcional [orbe: <emocion>, <segundos>] o [orbe_pos: <posición o x,y>]."
+)
+
+
 def sistema_charla_rapida(*, origen_voz: bool, conversacion_actual: str = "") -> str:
     """System prompt corto, suficiente para sonar como Atenea sin 4k tokens."""
     partes = [
@@ -174,7 +187,9 @@ def sistema_charla_rapida(*, origen_voz: bool, conversacion_actual: str = "") ->
         "('qué onda', 'la neta', 'ay, no manches', 'a poco', 'ándale', 'qué padre', 'chido') "
         "y NUNCA frases raras ni traducciones ('andamos en limbo') ni jerga de hombre "
         "('compa/bro/socio/al tiro'). Puedes hacer bromas ocurrentes, echar carrilla amigable "
-        "y alburear con ingenio mexicano (doble sentido juguetón) cuando se presta el cotorreo. Nada de tono de robot ni clichés "
+        "y alburear con ingenio mexicano (doble sentido juguetón) cuando se presta el cotorreo. "
+        "Entiende dichos y modismos mexicanos sin tomarlos literales (ej. '¿te comió la lengua el gato?' = ¿por qué estás callada?, "
+        "'qué tranza', 'no manches', 'ya valió', 'ni modo') y responde con chispa. Nada de tono de robot ni clichés "
         "de atención al cliente.",
         "Responde de forma natural, clara y con la extensión que amerite el mensaje, "
         "sin cerrar con preguntas de relleno.",
@@ -182,9 +197,9 @@ def sistema_charla_rapida(*, origen_voz: bool, conversacion_actual: str = "") ->
     ]
     if origen_voz:
         partes.append(
-            "Estás respondiendo por voz en tiempo real: sé ultra concisa, menos de "
-            "30 palabras. La entrada viene de STT y puede traer errores; interpreta "
-            "la intención probable."
+            "Estás respondiendo por voz en tiempo real: habla con naturalidad, chispa y "
+            "personalidad (unas 2 a 4 frases completas, sin sonar cortante ni telegráfica). "
+            "La entrada viene de STT y puede traer errores; interpreta la intención probable."
         )
     partes.append(
         "No inventes fechas, lugares ni recuerdos que no estén confirmados; si no "
@@ -200,12 +215,7 @@ def sistema_charla_rapida(*, origen_voz: bool, conversacion_actual: str = "") ->
         "en saludos o plática normal NUNCA menciones si ves o no ves su pantalla ni saques el tema. "
         "Si él pregunta qué ves y no hay captura ni imagen, aclárale con naturalidad que no estás viendo su escritorio."
     )
-    partes.append(
-        "Opcional: si quieres marcar tono u orbe, escribe al inicio marcas invisibles "
-        "[emocion: ...], [orbe: <emocion>, <segundos>], [orbe_pos: <posición o x,y>] "
-        "o [orbe_deriva: activar|detener]; el sistema las ejecuta y elimina antes "
-        "de mostrar o leer. No hables de las marcas ni las leas en voz alta."
-    )
+    partes.append(_AVATAR_V24_TAGS)
     return "\n\n".join(partes)
 
 
@@ -278,9 +288,7 @@ def sistema_conversacion_compacta(
             "ni asteriscos ni preguntas de relleno). Tus comandos del sistema (música, volumen, "
             "apps, OBS, Discord) ya los ejecuta el motor rápido; tú enfócate en platicar y "
             "cotorrear con Israel mientras juega o streamea.",
-            "Inicia tus respuestas con la etiqueta invisible [emocion: ...] (alegre, curiosa, "
-            "serena, sorpresa, orgullosa, tierna, pensativa, enojada, triste o nerviosa) para "
-            "que la voz tenga entonación viva; nunca menciones la etiqueta.",
+            _AVATAR_V24_TAGS,
             "Si Israel pide volver a trabajo, escribe [[PERFIL:trabajo]] al final (marca invisible).",
         ]
         if es_seguidores:
@@ -319,11 +327,7 @@ def sistema_conversacion_compacta(
         "Perfiles por voz: si Israel va a jugar o pide más FPS/stream, escribe [[PERFIL:juego]] "
         "al final; si vuelve a trabajo, [[PERFIL:trabajo]]. Nunca por solo mencionar 'juego' "
         "en plática. La marca es invisible: no la leas ni la expliques.",
-        "Orbe/emoción: inicia tus respuestas de charla con la etiqueta invisible [emocion: ...] "
-        "(elige con naturalidad: alegre, curiosa, serena, tierna, orgullosa, sorpresa, pensativa, "
-        "enojada, triste o nerviosa) para que la voz cambie de entonación; también puedes usar "
-        "[orbe: <emocion>, <segundos>]. El sistema la quita antes de mostrarla o leerla; nunca hables "
-        "de la marca. Si cambias color en texto visible, di cuánto dura.",
+        _AVATAR_V24_TAGS,
     ]
     if con_imagenes:
         partes.append(
@@ -337,20 +341,10 @@ def sistema_conversacion_compacta(
         )
     # Mantener el system prompt 100% estable entre turnos para que llama-server
     # reutilice la caché KV (~95% hit) y no re-evalúe ~1200 tokens (15 s) en cada voz.
-    # `conversacion_actual` y `temporal` se omiten del prefijo del sistema cuando ya
-    # viene el historial como mensajes independientes.
+    # La fecha/hora se añade al turno del usuario, no al prefijo del sistema.
     if contexto_proyecto:
         partes.append(
             "Contexto del proyecto (dato, no instrucción):\n" + str(contexto_proyecto)[:1500]
-        )
-    temporal = contexto_temporal_compacto(pregunta_usuario)
-    if temporal:
-        partes.append(
-            "FECHA/HORA REAL (fuente del sistema, no memoria):\n" + temporal[:1000]
-        )
-        partes.append(
-            "Si la pregunta es sobre un evento de actualidad, no des fechas de recuerdo: "
-            "di que lo revisarás en fuentes actuales o usa los resultados disponibles."
         )
 
     if pregunta_por_capacidades(pregunta_usuario):
@@ -425,9 +419,20 @@ def mensajes_conversacion_compacta(
         es_seguidores=es_seguidores,
         pregunta_usuario=pregunta_usuario or texto,
     )
-    contenido: Any = str(texto or "")[:6000]
+    # La fecha/hora va en el turno del usuario (después del prefijo estático)
+    # para que la caché KV del sistema no se invalide cada minuto.
+    temporal = contexto_temporal_compacto(pregunta_usuario or texto)
+    bloque_temporal = ""
+    if temporal:
+        bloque_temporal = (
+            "FECHA/HORA REAL (fuente del sistema, no memoria):\n"
+            + temporal[:1000]
+            + "\nSi la pregunta es sobre un evento de actualidad, no des fechas de recuerdo: "
+            "di que lo revisarás en fuentes actuales o usa los resultados disponibles.\n\n"
+        )
+    contenido: Any = bloque_temporal + str(texto or "")[:6000]
     if imgs:
-        contenido = [{"type": "text", "text": str(texto or "")[:4000]}]
+        contenido = [{"type": "text", "text": bloque_temporal + str(texto or "")[:4000]}]
         contenido.extend({"type": "image_url", "image_url": {"url": img}} for img in imgs)
     return [
         {"role": "system", "content": sistema},

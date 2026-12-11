@@ -100,6 +100,7 @@ from skills.terminal import (
     instalar_paquete,
     ver_proceso_fondo,
 )
+from skills.video_understanding import analizar_video
 from skills.web_research import buscar_internet
 from skills.youtube import control_youtube
 
@@ -126,6 +127,7 @@ REGISTRO: dict[str, Skill] = {
     "abrir_aplicacion": abrir_aplicacion,
     "control_multimedia": control_multimedia,
     "control_youtube": control_youtube,
+    "analizar_video": analizar_video,
     "control_orbe": control_orbe,
     "listar_archivos": listar_archivos,
     "leer_archivo": leer_archivo,

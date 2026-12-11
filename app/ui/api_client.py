@@ -88,6 +88,17 @@ class ApiLocal:
     def marcar_chat_activo(self, chat_id: str | None) -> dict[str, Any]:
         return self.peticion("POST", "/chats/activo", {"chat_id": chat_id or ""})
 
+    def obtener_permisos_chat(self, chat_id: str) -> dict[str, Any]:
+        """Permisos propios de esta conversación (aislados de los demás chats)."""
+        return self.peticion("GET", f"/chats/{chat_id}/permisos", timeout=8.0)
+
+    def guardar_permisos_chat(
+        self, chat_id: str, permisos: dict[str, Any]
+    ) -> dict[str, Any]:
+        return self.peticion(
+            "POST", f"/chats/{chat_id}/permisos", {"permisos": permisos}, timeout=8.0
+        )
+
     def enviar(
         self,
         texto: str,
@@ -112,7 +123,7 @@ class ApiLocal:
             enviar["proyecto_id"] = proyecto_id
         if texto_usuario is not None:
             enviar["texto_usuario"] = texto_usuario
-        return self.peticion("POST", "/chat", enviar, timeout=300.0)
+        return self.peticion("POST", "/chat", enviar, timeout=1800.0)
 
     def orbe_estado(self) -> dict[str, Any]:
         return self.peticion("GET", "/orbe/estado", timeout=3.0)
@@ -168,7 +179,7 @@ class ApiLocal:
         if progreso_id:
             datos["progreso_id"] = progreso_id
         return self.peticion(
-            "POST", "/confirmar", datos, timeout=300.0
+            "POST", "/confirmar", datos, timeout=1800.0
         )
 
     def aprobar_reparacion(

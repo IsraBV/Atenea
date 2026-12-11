@@ -500,3 +500,68 @@ def test_api_overlay_y_config_voz(tmp_path):
     assert r_post_sis.json()["ok"] is True
     assert r_post_sis.json()["sistema"]["iniciar_con_windows"] is False
 
+
+def test_un_chat_de_seguidor_no_roba_el_chat_activo_de_la_voz(tmp_path):
+    from memory.chat_store import ChatStore
+
+    cliente, _, _ = _cliente(tmp_path)
+    primero = cliente.post(
+        "/chat", json={"texto": "hola Israel"}, headers=CABECERA
+    ).json()
+    activo = primero["chat_id"]
+    assert activo
+
+    otro = ChatStore().crear_chat(titulo="TIKTOK · Fernando")
+    seguidor = cliente.post(
+        "/chat",
+        headers=CABECERA,
+        json={
+            "texto": "[TIKTOK] Fernando dijo hola",
+            "chat_id": otro["id"],
+            "es_chat_seguidores": True,
+            "no_fijar_chat_activo": True,
+        },
+    ).json()
+    assert seguidor["chat_id"] == otro["id"]
+
+    voz = cliente.post(
+        "/chat",
+        headers=CABECERA,
+        json={"texto": "sigo aquí", "origen_voz": True},
+    ).json()
+    assert voz["chat_id"] == activo
+
+
+def test_abrir_un_chat_de_seguidor_no_lo_convierte_en_chat_de_israel(tmp_path):
+    from memory.chat_store import ChatStore
+
+    cliente, _, _ = _cliente(tmp_path)
+    propio = cliente.post(
+        "/chat", json={"texto": "hola Israel"}, headers=CABECERA
+    ).json()["chat_id"]
+    seguidor = ChatStore().crear_chat(titulo="KICK · Mauricio")
+
+    abierto = cliente.get(f"/chats/{seguidor['id']}", headers=CABECERA)
+    assert abierto.status_code == 200
+
+    activo = cliente.post(
+        "/chats/activo", headers=CABECERA, json={"chat_id": seguidor["id"]}
+    ).json()
+    assert activo["fijado"] is False
+
+    voz = cliente.post(
+        "/chat",
+        headers=CABECERA,
+        json={"texto": "sigo aquí", "origen_voz": True},
+    ).json()
+    assert voz["chat_id"] == propio
+
+    # Aunque el panel envíe el id del seguidor, la conversación de Israel
+    # debe abrirse en un chat suyo, no mezclarse con la del seguidor.
+    normal = cliente.post(
+        "/chat",
+        headers=CABECERA,
+        json={"texto": "esto es mío", "chat_id": seguidor["id"]},
+    ).json()
+    assert normal["chat_id"] != seguidor["id"]
+

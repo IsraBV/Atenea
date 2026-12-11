@@ -33,6 +33,8 @@ ACCIONES: dict[str, Nivel] = {
     "abrir_aplicacion": Nivel.N1,
     "control_multimedia": Nivel.N1,
     "control_youtube": Nivel.N1,
+    # Leer un video es solo descarga temporal y vision local: no modifica la PC.
+    "analizar_video": Nivel.N1,
     "control_discord_escritorio": Nivel.N2,
     # Cambiar el color de tu propia esfera es solo visual: no toca la PC.
     "control_orbe": Nivel.N0,
@@ -219,6 +221,29 @@ class ParamControlYouTube(_Parametros):
         if not consulta or any(ord(caracter) < 32 for caracter in consulta):
             raise ValueError("Indica una búsqueda de YouTube válida.")
         return consulta
+
+
+class ParamAnalizarVideo(_Parametros):
+    """Link de video a analizar. Vacío = usar el último link del chat."""
+
+    url: str = Field(default="", max_length=2000)
+    enfoque: str = Field(default="", max_length=500)
+
+    @field_validator("url", mode="before")
+    @classmethod
+    def _validar_url_video(cls, valor: Any) -> str:
+        url = str(valor or "").strip()
+        if not url:
+            return ""
+        partes = urlsplit(url)
+        if partes.scheme not in ("http", "https") or not partes.netloc:
+            raise ValueError("El link del video debe empezar con http:// o https://.")
+        return url
+
+    @field_validator("enfoque", mode="before")
+    @classmethod
+    def _limpiar_enfoque_video(cls, valor: Any) -> str:
+        return " ".join(str(valor or "").split())[:500]
 
 
 class ParamControlDiscordEscritorio(_Parametros):
@@ -970,6 +995,7 @@ MODELOS: dict[str, type[_Parametros]] = {
     "abrir_aplicacion": ParamAbrirAplicacion,
     "control_multimedia": ParamControlMultimedia,
     "control_youtube": ParamControlYouTube,
+    "analizar_video": ParamAnalizarVideo,
     "control_discord_escritorio": ParamControlDiscordEscritorio,
     "control_orbe": ParamControlOrbe,
     "proponer_app": ParamProponerApp,
