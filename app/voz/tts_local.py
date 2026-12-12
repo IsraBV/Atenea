@@ -305,13 +305,16 @@ def preprocesar_prosodia_expresiva(texto: str, backend: str = "chatterbox", emoc
 
 
 def detectar_idioma(oracion: str) -> str:
-    """Detecta si una oración debe sintetizarse con fonética en inglés o español."""
-    tokens = set(re.findall(r"[a-zA-ZáéíóúñÁÉÍÓÚÑ]+", oracion.lower()))
-    en_count = sum(1 for t in tokens if t in PALABRAS_INGLES)
-    es_count = sum(1 for t in tokens if t in PALABRAS_ESPANOL)
-    if en_count > es_count and en_count >= 2:
-        return "en"
-    return "es"
+    """Detecta si una oración debe sintetizarse con fonética en inglés o español.
+
+    Usa el mismo detector que la conversación (``core.idioma``): palabras
+    funcionales de cada idioma, acentos del español y pedidos explícitos. Ante
+    una oración ambigua cae a español; el llamador puede dar un idioma de
+    respaldo cuando conoce el idioma del turno completo.
+    """
+    from core.idioma import detectar_idioma as _detectar
+
+    return _detectar(oracion) or "es"
 
 
 def normalizar_expresiones(texto: str) -> str:
@@ -764,6 +767,12 @@ def _sintetizar_chatterbox(
     oraciones = dividir_en_oraciones(texto_expresivo, max_chars=200)
     if not oraciones:
         oraciones = [texto_expresivo]
+    # Idioma del turno completo: sirve de respaldo para oraciones cortas o
+    # ambiguas ("Sure!", "Okay.") que por sí solas no delatan el idioma.
+    from core.idioma import detectar_idioma as _detectar_oracion
+    from core.idioma import idioma_conversacion
+
+    idioma_texto = idioma_conversacion(texto)
 
     with _chatterbox_lock:
         import inspect
@@ -785,7 +794,7 @@ def _sintetizar_chatterbox(
                 return _suavizar_bordes_audio(s, sr, ms=6.0)
 
             for idx_or, oracion in enumerate(oraciones):
-                idioma_or = detectar_idioma(oracion)
+                idioma_or = _detectar_oracion(oracion) or idioma_texto
                 lang_id = "en" if idioma_or == "en" else "es"
                 kwargs_gen: dict[str, Any] = {
                     "audio_prompt_path": ref_audio,

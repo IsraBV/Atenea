@@ -2073,11 +2073,16 @@ class VistaChat(QWidget):
             boton.style().unpolish(boton)
             boton.style().polish(boton)
 
+    def _revertir_permiso_chat(self, clave: str, valor_anterior: bool) -> None:
+        self._permisos_chat[clave] = bool(valor_anterior)
+        self._pintar_permisos_chat()
+
     def _alternar_permiso_chat(self, clave: str) -> None:
         """Cambia un permiso SOLO en el chat abierto y lo persiste."""
         if clave not in self._permisos_chat:
             return
-        self._permisos_chat[clave] = not bool(self._permisos_chat.get(clave, True))
+        anterior = bool(self._permisos_chat.get(clave, True))
+        self._permisos_chat[clave] = not anterior
         self._pintar_permisos_chat()
         chat_id = str(self._chat_actual or "").strip()
         if not chat_id:
@@ -2095,7 +2100,7 @@ class VistaChat(QWidget):
                     self._avisar, f"No pude guardar el permiso del chat: {exc}", "error"
                 )
                 # Revertir el estado visual para no mentir sobre lo guardado.
-                self._puente.publicar(self._aplicar_permisos_chat, dict(self._permisos_chat))
+                self._puente.publicar(self._revertir_permiso_chat, clave, anterior)
 
         self._en_hilo(tarea, "atenea-permisos-chat")
 

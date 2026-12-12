@@ -12,7 +12,7 @@ import re
 import tomllib
 import unicodedata
 from contextlib import contextmanager
-from contextvars import ContextVar
+from contextvars import Context, ContextVar, copy_context
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterator
@@ -74,6 +74,16 @@ def alcance_permisos_chat(permisos: dict[str, bool] | None) -> Iterator[None]:
         yield
     finally:
         _PERMISOS_CHAT.reset(token)
+
+
+def copiar_contexto_permisos() -> Context:
+    """Copia el contexto actual para ejecutar trabajo en otro hilo.
+
+    Los ``ContextVar`` no se heredan a los hilos nuevos; al enviar acciones a
+    un ``ThreadPoolExecutor`` hay que entrar en esta copia para que los
+    permisos del chat sigan aplicando dentro del hilo trabajador.
+    """
+    return copy_context()
 
 
 def _ruta_dentro_de(ruta: Path, raiz: Path) -> bool:

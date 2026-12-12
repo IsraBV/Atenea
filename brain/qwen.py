@@ -1207,6 +1207,15 @@ class CerebroQwen(Brain):
         # temporal se agrega al final, después de los contextos dinámicos.
         sistema = _SISTEMA_CONVERSA
         try:
+            from core.idioma import directiva_idioma, idioma_conversacion
+
+            # El mensaje original manda; `texto` puede traer contexto en
+            # español (pantalla, proyecto) que no debe fijar la respuesta.
+            idioma = idioma_conversacion(pregunta_usuario or texto, historial)
+            sistema += "\n\n" + directiva_idioma(idioma)
+        except Exception:
+            pass
+        try:
             from skills.installer import obtener_resumen_skills_para_prompt
 
             resumen_skills = obtener_resumen_skills_para_prompt()

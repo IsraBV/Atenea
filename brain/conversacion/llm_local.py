@@ -938,6 +938,13 @@ class VozLocal:
     def _mensajes(self, texto: str, tono: str, app: str) -> list[dict[str, str]]:
         sistema = SISTEMA.format(tono=tono or "altiva")
         try:
+            from core.idioma import directiva_idioma, idioma_conversacion
+
+            idioma = idioma_conversacion(texto, list(self._historial))
+            sistema += "\n\n" + directiva_idioma(idioma)
+        except Exception:
+            pass
+        try:
             from skills.installer import obtener_resumen_skills_para_prompt
             resumen_skills = obtener_resumen_skills_para_prompt()
             if resumen_skills:

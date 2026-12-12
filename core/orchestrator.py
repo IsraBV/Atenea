@@ -22,7 +22,7 @@ from pydantic import ValidationError
 
 from core import autoverificacion, intencion_agente, schemas
 from core.audit_log import RegistroAuditoria
-from core.permissions import Permisos, PermissionDenied
+from core.permissions import Permisos, PermissionDenied, copiar_contexto_permisos
 from core.schemas import Nivel, Propuesta
 from memory.bitacora import redactar
 
@@ -1956,8 +1956,16 @@ class Orquestador:
                     resultados_lote: list[tuple[str, dict[str, Any], Resultado]] = []
                     if preparadas:
                         if todas_lectura and len(preparadas) > 1:
+                            # Cada tarea entra en una copia del contexto del
+                            # turno: sin esto, el hilo del pool perdería los
+                            # permisos del chat y podría saltarse un "no".
+                            contexto = copiar_contexto_permisos()
                             with ThreadPoolExecutor(max_workers=min(4, len(preparadas))) as pool:
-                                resultados_lote = list(pool.map(_correr_una, preparadas))
+                                futuros = [
+                                    pool.submit(contexto.copy().run, _correr_una, tupla)
+                                    for tupla in preparadas
+                                ]
+                                resultados_lote = [futuro.result() for futuro in futuros]
                         else:
                             resultados_lote = [_correr_una(t) for t in preparadas]
 

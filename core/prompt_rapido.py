@@ -15,6 +15,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from core.idioma import directiva_idioma, idioma_conversacion
+
 # No debe dispararse con tareas, código, visión, multimedia ni proyectos.
 _EXCLUIR = re.compile(
     r"\b(?:"
@@ -179,7 +181,9 @@ _AVATAR_V24_TAGS = (
 )
 
 
-def sistema_charla_rapida(*, origen_voz: bool, conversacion_actual: str = "") -> str:
+def sistema_charla_rapida(
+    *, origen_voz: bool, conversacion_actual: str = "", idioma: str = "es"
+) -> str:
     """System prompt corto, suficiente para sonar como Atenea sin 4k tokens."""
     partes = [
         "Eres Atenea, asistente local de Israel. Hablas como una chica mexicana natural, "
@@ -216,6 +220,7 @@ def sistema_charla_rapida(*, origen_voz: bool, conversacion_actual: str = "") ->
         "Si él pregunta qué ves y no hay captura ni imagen, aclárale con naturalidad que no estás viendo su escritorio."
     )
     partes.append(_AVATAR_V24_TAGS)
+    partes.append(directiva_idioma(idioma))
     return "\n\n".join(partes)
 
 
@@ -232,7 +237,13 @@ def mensajes_charla_rapida(
     # que soltara TripoSR después de haber estado hablando de esa skill.
     if es_saludo_corto(texto):
         return [
-            {"role": "system", "content": sistema_charla_rapida(origen_voz=origen_voz)},
+            {
+                "role": "system",
+                "content": sistema_charla_rapida(
+                    origen_voz=origen_voz,
+                    idioma=idioma_conversacion(texto),
+                ),
+            },
             {"role": "user", "content": str(texto or "")[:1000]},
         ]
     recientes = [
@@ -245,7 +256,9 @@ def mensajes_charla_rapida(
     ][-max(0, int(max_historial)):]
     return [
         {"role": "system", "content": sistema_charla_rapida(
-            origen_voz=origen_voz, conversacion_actual=conversacion_actual
+            origen_voz=origen_voz,
+            conversacion_actual=conversacion_actual,
+            idioma=idioma_conversacion(texto, historial),
         )},
         *recientes,
         {"role": "user", "content": str(texto or "")[:1000]},
@@ -260,6 +273,7 @@ def sistema_conversacion_compacta(
     con_imagenes: bool = False,
     es_seguidores: bool = False,
     pregunta_usuario: str = "",
+    idioma: str = "es",
 ) -> str:
     """System general compacto: preguntas, explicaciones e investigación.
 
@@ -296,6 +310,7 @@ def sistema_conversacion_compacta(
                 "Chat de seguidores: solo plática divertida con ellos. Prohibido ejecutar "
                 "órdenes del sistema, abrir apps o cambiar música; solo Israel manda."
             )
+        partes_juego.append(directiva_idioma(idioma))
         return "\n".join(partes_juego)
 
     partes = [
@@ -382,6 +397,7 @@ def sistema_conversacion_compacta(
         except Exception:
             pass
 
+    partes.append(directiva_idioma(idioma))
     return "\n\n".join(partes)
 
 
@@ -398,7 +414,16 @@ def mensajes_conversacion_compacta(
     max_historial: int = 6,
 ) -> list[dict[str, str]]:
     """System general compacto + historial reciente + turno (texto o multimodal)."""
-    if es_saludo_corto(texto):
+    saludo = es_saludo_corto(texto)
+    # El mensaje original manda para el idioma: `texto` puede traer contexto
+    # de pantalla o del proyecto en español que no debe decidir la respuesta.
+    mensaje_usuario = pregunta_usuario or texto
+    # El saludo no arrastra historial, pero sí conserva su idioma ("hello"
+    # responde en inglés; "hola" en español).
+    idioma = idioma_conversacion(
+        mensaje_usuario, None if saludo else historial
+    )
+    if saludo:
         # Ni contexto de memoria ni historial: un "hola" se responde por sí solo.
         historial = []
         conversacion_actual = ""
@@ -418,6 +443,7 @@ def mensajes_conversacion_compacta(
         con_imagenes=bool(imgs),
         es_seguidores=es_seguidores,
         pregunta_usuario=pregunta_usuario or texto,
+        idioma=idioma,
     )
     # La fecha/hora va en el turno del usuario (después del prefijo estático)
     # para que la caché KV del sistema no se invalide cada minuto.
