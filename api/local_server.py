@@ -27,7 +27,7 @@ from html import escape
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, Response, StreamingResponse
 from pydantic import AliasChoices, BaseModel, Field, field_validator
 
@@ -414,6 +414,56 @@ def historial_dentro_del_contexto(
         return historial, False
 
 
+async def handle_overlay_message(app: FastAPI, ws: WebSocket, msg: dict) -> None:
+    """Procesa mensajes del overlay Tauri vía WebSocket."""
+    mtype = msg.get("type")
+    try:
+        if mtype == "emotion":
+            app.state.overlay_emotion = msg.get("emotion", "serena")
+        elif mtype == "speaking":
+            app.state.overlay_speaking = msg.get("value", False)
+        elif mtype == "listening":
+            app.state.overlay_listening = msg.get("value", False)
+        elif mtype == "thinking":
+            app.state.overlay_thinking = msg.get("value", False)
+        elif mtype == "mouth":
+            app.state.overlay_mouth = msg.get("value", 0.0)
+        elif mtype == "mouse_pos":
+            app.state.overlay_mouse_x = msg.get("x", 0.0)
+            app.state.overlay_mouse_y = msg.get("y", 0.0)
+        elif mtype == "position":
+            app.state.overlay_pos_x = msg.get("x", 0.0)
+            app.state.overlay_pos_y = msg.get("y", 0.0)
+        elif mtype == "walk_to":
+            app.state.overlay_target_x = msg.get("x", 0)
+            app.state.overlay_target_y = msg.get("y", 0)
+        elif mtype == "interact_window":
+            app.state.overlay_interact = msg.get("title", "")
+        elif mtype == "ping":
+            await ws.send_json({"type": "pong"})
+        elif mtype == "request_obstacles":
+            obstacles = scan_windows_for_overlay()
+            await ws.send_json({"type": "obstacles", "obstacles": obstacles})
+    except Exception as e:
+        logger.debug(f"Overlay message handler error: {e}")
+
+def scan_windows_for_overlay() -> list:
+    """Escanea ventanas para pathfinding del overlay."""
+    try:
+        import pygetwindow as gw
+        windows = []
+        for w in gw.getAllWindows():
+            if w.isVisible and w.width > 10 and w.height > 10:
+                windows.append({
+                    "rect": [w.left, w.top, w.width, w.height],
+                    "title": w.title,
+                    "is_icon": False
+                })
+        return windows
+    except Exception:
+        return []
+
+
 def _preview_gmail_enviar(parametros: dict[str, Any]) -> str:
     return (
         f"Voy a enviar un correo a: {parametros.get('destinatario', '')}\n"
@@ -435,6 +485,9 @@ def crear_app(
     from memory.chat_store import ChatStore
     chats = ChatStore()
     proceso_overlay: list[Any] = [None]
+    # Avatar que pasea por el escritorio (overlay_desktop.py). Slot propio para
+    # abrirlo/cerrarlo sin tocar el dock flotante.
+    proceso_avatar: list[Any] = [None]
     ultimo_evento_voz: list[float] = [0.0]
     ultimo_chat_activo: list[str | None] = [None]
     # Actividad real del usuario con Atenea (chat, voz, configuración...). El
@@ -4878,6 +4931,7 @@ def crear_app(
             "voz": voz_estado,
             "sistema": config_panel.leer_sistema(base_config),
             "cerebro": config_panel.leer_llm(base_config),
+            "perfiles_cerebro": config_panel.leer_perfiles_cerebro(base_config),
         }
 
     @app.post("/configuracion/apps", dependencies=dependencia)
@@ -4997,7 +5051,11 @@ def crear_app(
 
     @app.get("/configuracion/cerebro", dependencies=dependencia)
     def configuracion_cerebro() -> dict[str, Any]:
-        return {"ok": True, "cerebro": config_panel.leer_llm(base_config)}
+        return {
+            "ok": True,
+            "cerebro": config_panel.leer_llm(base_config),
+            "perfiles_cerebro": config_panel.leer_perfiles_cerebro(base_config),
+        }
 
     _CLAVES_SERVIDOR_LLAMA = frozenset({
         "ruta_modelo", "cpu_moe", "n_cpu_moe", "moe_cache_mib", "ngl", "mmproj_offload",
@@ -5081,6 +5139,7 @@ def crear_app(
         return {
             "ok": True,
             "cerebro": nuevo,
+            "perfiles_cerebro": config_panel.leer_perfiles_cerebro(base_config),
             "perfil": str(nuevo.get("perfil") or ""),
             "perfil_nombre": perfil_nombre,
             "servidor_reiniciado": servidor_reiniciado,
@@ -5286,6 +5345,7 @@ def crear_app(
             pass
         voz_activa = (time.time() - ultimo_evento_voz[0] < 4.5)
         proceso_activo = bool(proceso_overlay[0] is not None and proceso_overlay[0].poll() is None)
+        avatar_activo = _avatar_desktop_activo()
         try:
             from app.voz import tts_local
 
@@ -5307,6 +5367,7 @@ def crear_app(
             "mensaje": msg,
             "voz_activa": voz_activa,
             "proceso_activo": proceso_activo,
+            "avatar_escritorio": avatar_activo,
             "perfil": perfil_actual,
             "perfil_nombre": perfil_visible,
             "en_juego": en_juego_actual,
@@ -5755,6 +5816,17 @@ def crear_app(
             env["ATENEA_TOKEN"] = str(clave or token or "")
             env["PYTHONPATH"] = str(raiz)
             env["ATENEA_PADRE_PID"] = str(os.getpid())
+            env["QSG_RHI_BACKEND"] = "opengl"
+            flags_ov = env.get("QTWEBENGINE_CHROMIUM_FLAGS", "").split()
+            for flag in (
+                "--ignore-gpu-blocklist",
+                "--enable-webgl",
+                "--disable-direct-composition",
+                "--no-sandbox",
+            ):
+                if flag not in flags_ov:
+                    flags_ov.append(flag)
+            env["QTWEBENGINE_CHROMIUM_FLAGS"] = " ".join(flags_ov)
 
             # Buscar pythonw para ejecutar proceso GUI desacoplado sin ventana de consola
             exe = sys.executable
@@ -5781,6 +5853,200 @@ def crear_app(
             return {"ok": True, "mensaje": "Overlay iniciado en el escritorio."}
         except Exception as exc:
             return {"ok": False, "mensaje": str(exc)}
+
+    _avatar_cache: dict[str, float | bool] = {"ts": 0.0, "valor": False}
+
+    def _avatar_desktop_activo() -> bool:
+        """True si el avatar de escritorio sigue vivo (aunque la API se reinicie)."""
+        ahora = time.time()
+        # Check cache first (but don't cache the proceso_avatar check result)
+        if ahora - float(_avatar_cache["ts"] or 0.0) < 2.0:
+            return bool(_avatar_cache["valor"])
+
+        activo = False
+        # 1. Check tracked process
+        if proceso_avatar[0] is not None and proceso_avatar[0].poll() is None:
+            activo = True
+        else:
+            raiz = Path(__file__).resolve().parents[1]
+            pid_file = raiz / ".pid_overlay_desktop"
+            try:
+                import psutil
+
+                # 2. Check PID file (validate it's actually our process)
+                pid = 0
+                try:
+                    pid = int(pid_file.read_text(encoding="utf-8").strip() or 0)
+                except Exception:
+                    pid = 0
+                if pid:
+                    try:
+                        cmd = " ".join(psutil.Process(pid).cmdline())
+                        activo = "overlay_desktop.py" in cmd
+                    except Exception:
+                        activo = False
+                    if not activo:
+                        try:
+                            pid_file.unlink(missing_ok=True)
+                        except Exception:
+                            pass
+
+                # 3. Scan process list for any overlay_desktop.py
+                if not activo:
+                    for p in psutil.process_iter(["pid", "cmdline", "name"]):
+                        try:
+                            info = p.info
+                            cmd = " ".join(info.get("cmdline") or [])
+                            name = info.get("name", "") or ""
+                            if "overlay_desktop.py" in cmd or (name == "pythonw.exe" and "overlay_desktop" in cmd):
+                                activo = True
+                                break
+                        except Exception:
+                            continue
+            except Exception:
+                pass
+
+        _avatar_cache["ts"] = ahora
+        _avatar_cache["valor"] = activo
+        return activo
+
+    def _abrir_avatar_desktop() -> dict[str, Any]:
+        if _avatar_desktop_activo():
+            return {
+                "ok": True,
+                "activo": True,
+                "mensaje": "Atenea ya está caminando por el escritorio.",
+            }
+        try:
+            import subprocess
+            from pathlib import Path as _P
+
+            raiz = _P(__file__).resolve().parents[1]
+            script = raiz / "app" / "voz" / "overlay_desktop.py"
+            env = {str(k): str(v) for k, v in os.environ.items() if isinstance(k, str)}
+            env["ATENEA_API_URL"] = f"http://{HOST}:{PUERTO}"
+            env["ATENEA_TOKEN"] = str(clave or token or "")
+            env["PYTHONPATH"] = str(raiz)
+            env["ATENEA_PADRE_PID"] = str(os.getpid())
+            env["QSG_RHI_BACKEND"] = "opengl"
+            flags_ov = env.get("QTWEBENGINE_CHROMIUM_FLAGS", "").split()
+            for flag in (
+                "--ignore-gpu-blocklist",
+                "--enable-webgl",
+                "--disable-direct-composition",
+                "--no-sandbox",
+            ):
+                if flag not in flags_ov:
+                    flags_ov.append(flag)
+            env["QTWEBENGINE_CHROMIUM_FLAGS"] = " ".join(flags_ov)
+
+            exe = sys.executable
+            candidatos_exe = [
+                raiz / ".venv" / "Scripts" / "pythonw.exe",
+                raiz / ".venv" / "Scripts" / "python.exe",
+                _P(sys.executable).parent / "pythonw.exe",
+                _P(sys.executable),
+            ]
+            for cand in candidatos_exe:
+                if cand.exists():
+                    exe = str(cand)
+                    break
+
+            proceso_avatar[0] = subprocess.Popen(
+                [exe, str(script)],
+                env=env,
+                cwd=str(raiz),
+            )
+            try:
+                (raiz / ".pid_overlay_desktop").write_text(
+                    str(proceso_avatar[0].pid), encoding="utf-8"
+                )
+            except Exception:
+                pass
+            _avatar_cache["ts"] = 0.0
+            return {
+                "ok": True,
+                "activo": True,
+                "mensaje": "Atenea ya camina por tu escritorio.",
+            }
+        except Exception as exc:
+            return {"ok": False, "activo": False, "mensaje": str(exc)}
+
+    def _cerrar_avatar_desktop() -> dict[str, Any]:
+        import subprocess
+        pids_to_kill = set()
+
+        # 1. Tracked process
+        if proceso_avatar[0] is not None:
+            try:
+                pids_to_kill.add(proceso_avatar[0].pid)
+            except Exception:
+                pass
+            proceso_avatar[0] = None
+
+        # 2. PID file
+        raiz = Path(__file__).resolve().parents[1]
+        pid_file = raiz / ".pid_overlay_desktop"
+        if pid_file.exists():
+            try:
+                pid_txt = pid_file.read_text(encoding="utf-8").strip()
+                if pid_txt.isdigit():
+                    pids_to_kill.add(int(pid_txt))
+                pid_file.unlink(missing_ok=True)
+            except Exception:
+                pass
+
+        # 3. Scan for any remaining
+        try:
+            import psutil
+            for p in psutil.process_iter(["pid", "cmdline", "name"]):
+                try:
+                    info = p.info
+                    cmd = " ".join(info.get("cmdline") or [])
+                    name = info.get("name", "") or ""
+                    if "overlay_desktop.py" in cmd or (name == "pythonw.exe" and "overlay_desktop" in cmd):
+                        pids_to_kill.add(p.pid)
+                except Exception:
+                    continue
+        except Exception:
+            pass
+
+        # Kill all collected PIDs
+        for pid in pids_to_kill:
+            try:
+                if sys.platform == "win32":
+                    subprocess.run(
+                        ["taskkill", "/F", "/T", "/PID", str(pid)],
+                        capture_output=True,
+                        check=False,
+                    )
+                else:
+                    import os, signal
+                    os.kill(pid, signal.SIGKILL)
+            except Exception:
+                pass
+
+        # Clear cache
+        _avatar_cache["ts"] = 0.0
+        _avatar_cache["valor"] = False
+        return {"ok": True, "activo": False, "mensaje": "Avatar retirado del escritorio."}
+
+    @app.post("/voz/overlay/desktop/abrir", dependencies=dependencia)
+    def voz_overlay_desktop_abrir() -> dict[str, Any]:
+        """Activa a Atenea paseando por el escritorio (estilo Kyndred)."""
+        return _abrir_avatar_desktop()
+
+    @app.post("/voz/overlay/desktop/cerrar", dependencies=dependencia)
+    def voz_overlay_desktop_cerrar() -> dict[str, Any]:
+        """Retira el avatar del escritorio."""
+        return _cerrar_avatar_desktop()
+
+    @app.post("/voz/overlay/desktop/toggle", dependencies=dependencia)
+    def voz_overlay_desktop_toggle() -> dict[str, Any]:
+        """Muestra u oculta el avatar de escritorio con una sola llamada."""
+        if _avatar_desktop_activo():
+            return _cerrar_avatar_desktop()
+        return _abrir_avatar_desktop()
 
     def _forzar_cierre_overlay() -> None:
         if proceso_overlay[0] is not None:
@@ -6294,11 +6560,13 @@ def crear_app(
         "intensidad": 0.55,
         "gesto": "",
         "mirada": "camara",
+        "efecto": "",
         "ts": 0.0,
     }
     _RE_DIR_EMO = re.compile(r"\[emocion:\s*([A-Za-zÁÉÍÓÚáéíóúÑñ_]+)(?::\s*([0-9.]+))?\s*\]", re.IGNORECASE)
     _RE_DIR_GESTO = re.compile(r"\[gesto:\s*([A-Za-zÁÉÍÓÚáéíóúÑñ_]+)\s*\]", re.IGNORECASE)
     _RE_DIR_MIRADA = re.compile(r"\[mirada:\s*([A-Za-zÁÉÍÓÚáéíóúÑñ_]+)\s*\]", re.IGNORECASE)
+    _RE_DIR_EFECTO = re.compile(r"\[efecto:\s*([A-Za-zÁÉÍÓÚáéíóúÑñ_]+)(?::\s*([0-9.]+))?\s*\]", re.IGNORECASE)
     _RE_LIBRE_SPOTIFY_PLAY = re.compile(r"\[spotify_play:\s*([^\]]+?)\s*\]", re.IGNORECASE)
     _RE_LIBRE_SPOTIFY_COLA = re.compile(r"\[spotify_cola:\s*([^\]]+?)\s*\]", re.IGNORECASE)
     _RE_LIBRE_YOUTUBE_PLAY = re.compile(r"\[youtube_play:\s*([^\]]+?)\s*\]", re.IGNORECASE)
@@ -6324,6 +6592,7 @@ def crear_app(
         m_emo = _RE_DIR_EMO.search(raw)
         m_ges = _RE_DIR_GESTO.search(raw)
         m_mir = _RE_DIR_MIRADA.search(raw)
+        m_efe = _RE_DIR_EFECTO.search(raw)
         emo = _norm_ascii(m_emo.group(1) if m_emo else str(emocion_fallback or "serena"))
         try:
             intens = float(m_emo.group(2)) if (m_emo and m_emo.group(2)) else 0.7
@@ -6332,6 +6601,7 @@ def crear_app(
         intens = max(0.1, min(1.0, intens))
         gesto = _norm_ascii(m_ges.group(1)) if m_ges else ""
         mirada = _norm_ascii(m_mir.group(1)) if m_mir else "camara"
+        efecto = _norm_ascii(m_efe.group(1)) if m_efe else ""
         if not gesto:
             low = raw.lower()
             if re.search(r"\b(hola|qué onda|que onda|buenas|hey|qué tal|que tal|adiós|adios|bye)\b", low):
@@ -6349,6 +6619,7 @@ def crear_app(
         _director_estado["intensidad"] = round(intens, 2)
         _director_estado["gesto"] = gesto
         _director_estado["mirada"] = mirada
+        _director_estado["efecto"] = efecto
         _director_estado["texto"] = raw[:600]
         _director_estado["ts"] = time.time()
 
@@ -6496,8 +6767,10 @@ def crear_app(
                 "intensidad": _director_estado["intensidad"],
                 "gesto": _director_estado["gesto"],
                 "mirada": _director_estado["mirada"],
+                "efecto": _director_estado.get("efecto", ""),
                 "texto": _director_estado.get("texto", ""),
             },
+            "wardrobe": _wardrobe_estado if _wardrobe_estado else None,
         }
 
     _VRM_DIR = Path(__file__).resolve().parents[1] / "assets" / "avatar_vrm"
@@ -6519,24 +6792,37 @@ def crear_app(
             "lipsync.js",
             "gestures.js",
             "gestures_data.js",
+            "effects.js",
+            "physics.js",
             "director.js",
             "text.js",
             "vocab.js",
             "qwen.js",
             "debug.js",
             "util.js",
+            "wardrobe.js",
         }
     )
+    _WARDROBE_GLB_DIR = Path(__file__).resolve().parents[1] / "assets" / "wardrobe" / "glb"
+    _wardrobe_estado: dict[str, Any] = {}
 
     @app.get("/overlay/vrm", response_class=HTMLResponse, include_in_schema=False)
     def overlay_vrm_html() -> HTMLResponse:
-        """Visor 3D Anime VRM v2.1 (modular, 60-144 FPS, SpringBones, visemas y director, 100% local)."""
+        """Visor 3D Anime VRM (modular, 60-144 FPS, SpringBones, visemas y director, 100% local)."""
         html_path = _VRM_ATENEA_DIR / "index.html"
         if not html_path.exists():
             html_path = _VRM_DIR / "index.html"
         if not html_path.exists():
             return HTMLResponse(content="<h3>Visor VRM no encontrado</h3>", status_code=404)
-        return HTMLResponse(content=html_path.read_text(encoding="utf-8"))
+        return HTMLResponse(
+            content=html_path.read_text(encoding="utf-8"),
+            headers={
+                "Cache-Control": "no-store, no-cache, must-revalidate",
+                "Access-Control-Allow-Origin": "*",
+                "Access-Control-Allow-Methods": "GET",
+                "Access-Control-Allow-Headers": "X-Atenea-Token",
+            },
+        )
 
     @app.get("/overlay/vrm/vendor/{archivo}", include_in_schema=False)
     def overlay_vrm_vendor(archivo: str) -> Response:
@@ -6549,7 +6835,12 @@ def crear_app(
         return Response(
             content=ruta.read_bytes(),
             media_type="application/javascript; charset=utf-8",
-            headers={"Cache-Control": "public, max-age=86400"},
+            headers={
+                "Cache-Control": "public, max-age=86400",
+                "Access-Control-Allow-Origin": "*",
+                "Access-Control-Allow-Methods": "GET",
+                "Access-Control-Allow-Headers": "X-Atenea-Token",
+            },
         )
 
     @app.get("/overlay/vrm/src/{archivo}", include_in_schema=False)
@@ -6565,27 +6856,66 @@ def crear_app(
         return Response(
             content=ruta.read_bytes(),
             media_type="application/javascript; charset=utf-8",
-            headers={"Cache-Control": "no-store"},
+            headers={
+                "Cache-Control": "no-store",
+                "Access-Control-Allow-Origin": "*",
+                "Access-Control-Allow-Methods": "GET",
+                "Access-Control-Allow-Headers": "X-Atenea-Token",
+            },
+        )
+
+    @app.get("/overlay/vrm/wardrobe/estado", include_in_schema=False)
+    def overlay_vrm_wardrobe_estado_get() -> dict[str, Any]:
+        return {"ok": True, "state": _wardrobe_estado}
+
+    @app.post("/overlay/vrm/wardrobe/estado", include_in_schema=False)
+    def overlay_vrm_wardrobe_estado_post(datos: dict[str, Any]) -> dict[str, Any]:
+        if isinstance(datos, dict):
+            _wardrobe_estado.clear()
+            _wardrobe_estado.update(datos)
+        return {"ok": True, "state": _wardrobe_estado}
+
+    @app.get("/overlay/vrm/wardrobe/{archivo}", include_in_schema=False)
+    def overlay_vrm_wardrobe_file(archivo: str) -> Response:
+        nombre = str(archivo or "").strip()
+        if not nombre or "/" in nombre or "\\" in nombre or ".." in nombre:
+            raise HTTPException(status_code=400, detail="nombre inválido")
+        if not (nombre.endswith(".glb") or nombre == "wardrobe_manifest.json"):
+            raise HTTPException(status_code=404, detail="archivo no permitido")
+        ruta = _WARDROBE_GLB_DIR / nombre
+        if not ruta.exists():
+            raise HTTPException(status_code=404, detail="prenda no encontrada")
+        es_json = nombre.endswith(".json")
+        return Response(
+            content=ruta.read_bytes(),
+            media_type="application/json; charset=utf-8" if es_json else "model/gltf-binary",
+            headers={
+                "Cache-Control": "no-store" if es_json else "public, max-age=3600",
+                "Access-Control-Allow-Origin": "*",
+                "Access-Control-Allow-Methods": "GET",
+                "Access-Control-Allow-Headers": "X-Atenea-Token",
+            },
         )
 
     @app.get("/overlay/vrm/modelo", include_in_schema=False)
     def overlay_vrm_modelo() -> Response:
         candidatos = (
-            _VRM_ATENEA_DIR / "model" / "Atenea_v2_4.vrm",
-            _VRM_ATENEA_DIR / "model" / "Atenea_v2_3.vrm",
-            _VRM_ATENEA_DIR / "model" / "Atenea_v2_2.vrm",
-            _VRM_ATENEA_DIR / "model" / "Atenea_v2_1.vrm",
-            _VRM_DIR / "Atenea_v2.vrm",
+            _VRM_ATENEA_DIR / "model" / "Atenea_def.vrm",
             _VRM_DIR / "Atenea.vrm",
             _VRM_DIR / "atenea.vrm",
         )
         ruta = next((p for p in candidatos if p.exists()), None)
         if ruta is None:
-            raise HTTPException(status_code=404, detail="Aún no hay un archivo Atenea_v2_1.vrm cargado")
+            raise HTTPException(status_code=404, detail="No se encontró Atenea_def.vrm")
         return Response(
             content=ruta.read_bytes(),
             media_type="model/gltf-binary",
-            headers={"Cache-Control": "no-store"},
+            headers={
+                "Cache-Control": "no-store, no-cache, must-revalidate",
+                "Access-Control-Allow-Origin": "*",
+                "Access-Control-Allow-Methods": "GET",
+                "Access-Control-Allow-Headers": "X-Atenea-Token",
+            },
         )
 
     @app.post("/overlay/vrm/subir", include_in_schema=False)
@@ -6595,8 +6925,8 @@ def crear_app(
             raise HTTPException(status_code=400, detail="Archivo .vrm vacío o inválido")
         if len(datos) > 120 * 1024 * 1024:
             raise HTTPException(status_code=413, detail="El archivo .vrm excede 120 MB")
-        _VRM_DIR.mkdir(parents=True, exist_ok=True)
-        destino = _VRM_DIR / "atenea.vrm"
+        (_VRM_ATENEA_DIR / "model").mkdir(parents=True, exist_ok=True)
+        destino = _VRM_ATENEA_DIR / "model" / "Atenea_def.vrm"
         destino.write_bytes(datos)
         return {"ok": True, "bytes": len(datos), "ruta": str(destino)}
 
@@ -7110,6 +7440,45 @@ def crear_app(
             return Response(content=json.dumps(data, ensure_ascii=False), media_type="application/json")
         except Exception:
             return Response(content=resp.content, status_code=resp.status_code, media_type="application/json")
+
+    # Inicializar estado overlay en app.state
+    app.state.overlay_emotion = "serena"
+    app.state.overlay_speaking = False
+    app.state.overlay_listening = False
+    app.state.overlay_thinking = False
+    app.state.overlay_mouth = 0.0
+    app.state.overlay_mouse_x = 0.0
+    app.state.overlay_mouse_y = 0.0
+    app.state.overlay_pos_x = 0.0
+    app.state.overlay_pos_y = 0.0
+    app.state.overlay_target_x = 0
+    app.state.overlay_target_y = 0
+    app.state.overlay_interact = ""
+    app.state.overlay_ws_clients = set()
+
+    # --- Overlay WebSocket (Tauri) ---
+    @app.websocket("/overlay/ws")
+    async def overlay_websocket(ws: WebSocket):
+        await ws.accept()
+        app.state.overlay_ws_clients.add(ws)
+        logger.info("Overlay WebSocket connected")
+        try:
+            while True:
+                data = await ws.receive_text()
+                try:
+                    msg = json.loads(data)
+                    logger.debug(f"Overlay WS msg: {msg.get('type')}")
+                    await handle_overlay_message(app, ws, msg)
+                except json.JSONDecodeError:
+                    pass
+                except Exception as e:
+                    logger.error(f"Overlay WS message error: {e}", exc_info=True)
+        except WebSocketDisconnect:
+            logger.info("Overlay WebSocket disconnected")
+        except Exception as e:
+            logger.error(f"Overlay WS error: {e}", exc_info=True)
+        finally:
+            app.state.overlay_ws_clients.discard(ws)
 
     return app
 

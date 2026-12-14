@@ -28,3 +28,6 @@ test_llama.log
 
 scratch/
 config/qwen.local.toml
+config/perfiles_cerebro.local.toml
+assets/wardrobe/raw/
+assets/wardrobe/extracted/

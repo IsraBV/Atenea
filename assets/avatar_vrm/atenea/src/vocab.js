@@ -64,6 +64,25 @@ export const EMOTION_ALIASES = {
   determined: 'decidida determinada firme',
   wink: 'guino guinar guinando',
   neutral: 'normal neutra',
+  xd: 'ojos_xd risa_xd xd',
+  heart_eyes: 'ojos_corazon corazones_ojos',
+  star_eyes: 'ojos_estrella estrellas_ojos brillo_ojos',
+  dizzy: 'mareada espiral ojos_espiral aturdida',
+  blush: 'rubor sonrojada mejillas',
+};
+export const EFFECT_ALIASES = {
+  estrellas: 'estrellitas brillo brillos sparkles destellos',
+  corazones: 'corazon amor hearts corazonsitos',
+  notas: 'musica nota cantando tararear notes',
+  sudor: 'gota gotas nervioso nerviosa sweat',
+  vena: 'enojo ira furia anger',
+  lagrimas: 'llorar llanto lagrima tears',
+  pregunta: 'duda interrogacion question',
+  exclamacion: 'alerta susto sorpresa_signo exclamation',
+  zzz: 'sueno dormir dormida siesta',
+  viento: 'brisa aire rafaga wind',
+  salto: 'saltito brinco hop',
+  temblor: 'tiembla escalofrio tremble',
 };
 export const STATE_ALIASES = { idle: 'reposo descanso idle', listening: 'escuchando escucha', thinking: 'pensando_estado procesando', speaking: 'hablando habla' };
 export const GAZE_ALIASES = { camera: 'camara frente mirarme mirar_camara', away: 'lejos arriba lado desviar', wander: 'divagar vagar', down: 'abajo suelo bajar' };

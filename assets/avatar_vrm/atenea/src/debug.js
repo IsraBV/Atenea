@@ -1,8 +1,10 @@
 import { RECIPES } from './face.js';
+import { EFFECT_NAMES } from './effects.js';
+import { PHYSICS_PRESETS } from './physics.js';
 
-// Panel de pruebas y ajuste v2.4. Tecla H para ocultar/mostrar.
-// Incluye 24 gestos IK (+ espejo), 25 emociones, ensayo sin audio, Demo Voz y Guardar configuración.
-export function initDebug({ atenea, cfg, defaults = null, saveCfg = null, lip, states }) {
+// Panel de pruebas y ajuste v2.5. Tecla H para ocultar/mostrar.
+// Incluye 24 gestos IK (+ espejo), emociones + ojos 3D Blender, efectos anime, física por familia y viento.
+export function initDebug({ atenea, cfg, defaults = null, saveCfg = null, lip, states, effects = null, physics = null, face = null }) {
   const p = document.getElementById('panel');
   if (!p) return;
   const resetters = [];
@@ -131,6 +133,41 @@ export function initDebug({ atenea, cfg, defaults = null, saveCfg = null, lip, s
   slider(s4, 'Lip sync: umbral', cfg, 'lipGate', 0, 0.08, 0.001);
   slider(s4, 'Lip sync: rango', cfg, 'lipRange', 0.03, 0.5, 0.005);
   slider(s4, 'Vocales: sesgo (Hz)', cfg, 'centroidShift', -800, 800, 10);
+
+  // --- Efectos Anime & Rubor 3D ---
+  const sfx = section('Efectos Anime & Rubor');
+  for (const fx of [...EFFECT_NAMES, 'salto', 'temblor']) {
+    button(sfx, fx, () => atenea.effect(fx, 3.5));
+  }
+  const blushState = { val: 0 };
+  if (face) {
+    const bw = document.createElement('div'); bw.className = 'sl';
+    const bhead = document.createElement('div'); bhead.className = 'sl-head';
+    const bname = document.createElement('b'); bname.textContent = 'Rubor mejillas 3D';
+    const bval = document.createElement('span'); bval.textContent = '0';
+    const binp = document.createElement('input');
+    Object.assign(binp, { type: 'range', min: 0, max: 1, step: 0.05, value: 0 });
+    binp.oninput = () => {
+      blushState.val = parseFloat(binp.value);
+      bval.textContent = blushState.val.toFixed(2);
+      face.setBlush(blushState.val);
+    };
+    bhead.append(bname, bval); bw.append(bhead, binp); sfx.appendChild(bw);
+  }
+  slider(sfx, 'Tamaño efectos', cfg, 'fxScale', 0.4, 2.0, 0.05);
+
+  // --- Física Ropa & Pelo (SpringBones + Viento) ---
+  const sp = section('Física Ropa / Pelo & Viento');
+  for (const pname of Object.keys(PHYSICS_PRESETS)) {
+    button(sp, pname, () => { physics?.applyPreset(pname); markDirty(); });
+  }
+  button(sp, '🌬 Ráfaga viento', () => atenea.wind(1.25, 3.8));
+  slider(sp, 'Rigidez pelo', cfg, 'physHair', 0.3, 2.2, 0.05);
+  slider(sp, 'Rigidez chaqueta', cfg, 'physCoat', 0.3, 2.2, 0.05);
+  slider(sp, 'Rigidez mangas', cfg, 'physSleeve', 0.3, 2.2, 0.05);
+  slider(sp, 'Rigidez capucha', cfg, 'physHood', 0.3, 2.2, 0.05);
+  slider(sp, 'Gravedad ropa/pelo', cfg, 'physGravity', 0.0, 2.5, 0.05);
+  slider(sp, 'Viento continuo', cfg, 'physWind', 0.0, 2.0, 0.05);
 
   const tick = () => { bar.style.width = `${Math.round(lip.open * 100)}%`; requestAnimationFrame(tick); };
   tick();

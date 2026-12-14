@@ -2,7 +2,7 @@ import os
 HERE = os.path.dirname(os.path.abspath(__file__))
 import struct, json, numpy as np, pickle
 from scipy.spatial import cKDTree
-PATH=os.path.join(HERE,'..','model','Atenea_v2_4.vrm')
+PATH=os.path.join(HERE,'..','model','Atenea_def.vrm')
 f=open(PATH,'rb').read(); jl=struct.unpack('<I',f[12:16])[0]; j=json.loads(f[20:20+jl]); bo=12+8+jl+8
 nodes=j['nodes']; hb=j['extensions']['VRMC_vrm']['humanoid']['humanBones']
 par={}

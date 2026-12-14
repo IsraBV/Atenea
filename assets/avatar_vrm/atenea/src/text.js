@@ -1,14 +1,16 @@
-import { norm, resolve, buildIndex, EMOTION_ALIASES, STATE_ALIASES, GAZE_ALIASES, GESTURE_ALIASES } from './vocab.js';
+import { norm, resolve, buildIndex, EMOTION_ALIASES, STATE_ALIASES, GAZE_ALIASES, GESTURE_ALIASES, EFFECT_ALIASES } from './vocab.js';
 import { GESTURE_NAMES } from './gestures.js';
 import { EMOTION_NAMES } from './face.js';
+import { EFFECT_NAMES } from './effects.js';
 
 // Limpieza y lectura del texto que produce el LLM (probado con salidas desordenadas de modelos chicos).
 //  - Quita bloques <think>…</think> de Qwen3 y marcas /no_think.
-//  - Entiende [gesto:saludo] [emocion:alegre:0.6] y también (gesto: saludo), <gesto=saludo>, [saludo],
+//  - Entiende [gesto:saludo] [emocion:alegre:0.6] [efecto:corazones] y también (gesto: saludo), <gesto=saludo>,
 //    acciones entre asteriscos (*sonríe*) y emojis (😊 👋 🤔 …).
 //  - Devuelve el texto limpio para el TTS y las acciones con su posición relativa (0..1) dentro de la frase.
 export const gestureIdx = buildIndex(GESTURE_ALIASES, GESTURE_NAMES);
 export const emotionIdx = buildIndex(EMOTION_ALIASES, EMOTION_NAMES);
+export const effectIdx = buildIndex(EFFECT_ALIASES, [...EFFECT_NAMES, 'salto', 'temblor']);
 const STATES = ['idle', 'listening', 'thinking', 'speaking'];
 export const stateIdx = buildIndex(STATE_ALIASES, STATES);
 export const gazeIdx = buildIndex(GAZE_ALIASES, ['camera', 'away', 'wander', 'down']);
@@ -24,7 +26,7 @@ const EMOJI = [
   [/👆|☝/u, ['gesto', 'senalar_tu']], [/👉|👈/u, ['gesto', 'senalar_lado']],
 ];
 const SIDE = /^(izq|izquierda|izquierdo|left|der|derecha|derecho|right|espejo)$/i;
-const TYPE_ALIAS = { emocion: 'emocion', emotion: 'emocion', animo: 'emocion', gesto: 'gesto', gesture: 'gesto', accion: 'gesto', estado: 'estado', state: 'estado', mirada: 'mirada', gaze: 'mirada' };
+const TYPE_ALIAS = { emocion: 'emocion', emotion: 'emocion', animo: 'emocion', gesto: 'gesto', gesture: 'gesto', accion: 'gesto', estado: 'estado', state: 'estado', mirada: 'mirada', gaze: 'mirada', efecto: 'efecto', effect: 'efecto', fx: 'efecto', cuarto: 'cuarto', room: 'cuarto', escenario: 'cuarto', mueble: 'cuarto' };
 
 function toAction(type, value, extra) {
   const a = { type, value: null, amount: undefined, side: undefined };
@@ -36,6 +38,8 @@ function toAction(type, value, extra) {
   else if (type === 'gesto') a.value = resolve(value, gestureIdx);
   else if (type === 'estado') a.value = resolve(value, stateIdx);
   else if (type === 'mirada') a.value = resolve(value, gazeIdx);
+  else if (type === 'efecto') a.value = resolve(value, effectIdx);
+  else if (type === 'cuarto') a.value = String(value || '').trim().slice(0, 80) || null;
   return a.value ? a : null;
 }
 // "[...]": "gesto:saludo" · "emocion:alegre:0.6" · "emocion: alegre 0.6" · "saludo" (sin tipo)
@@ -52,11 +56,11 @@ function interpret(inner) {
   return toAction('gesto', v) || toAction('emocion', v) || null;
 }
 const RX = new RegExp([
-  '\\[([^\\[\\]\\n]{1,60})\\]',                                                         // 1 [ ... ]
-  '\\(\\s*(emoci[oó]n|emotion|gesto|gesture|estado|mirada|acci[oó]n)\\s*[:=]\\s*([^()\\n]{1,40})\\)', // 2,3 ( gesto: x )
-  '<\\s*(emoci[oó]n|emotion|gesto|gesture|estado|mirada|acci[oó]n)\\s*[:=]\\s*([^<>\\n]{1,40})>',     // 4,5 < gesto=x >
-  '(?<!\\*)\\*(?!\\*)([^*\\n]{2,40}?)(?<!\\*)\\*(?!\\*)',                              // 6 *acción*
-  '(\\p{Extended_Pictographic}\\uFE0F?)',                                               // 7 emoji
+  '\\[([^\\[\\]\\n]{1,80})\\]',                                                                       // 1 [ ... ]
+  '\\(\\s*(emoci[oó]n|emotion|gesto|gesture|estado|mirada|acci[oó]n|efecto|effect|fx|cuarto|room|escenario)\\s*[:=]\\s*([^()\\n]{1,60})\\)', // 2,3
+  '<\\s*(emoci[oó]n|emotion|gesto|gesture|estado|mirada|acci[oó]n|efecto|effect|fx|cuarto|room|escenario)\\s*[:=]\\s*([^<>\\n]{1,60})>',     // 4,5
+  '(?<!\\*)\\*(?!\\*)([^*\\n]{2,40}?)(?<!\\*)\\*(?!\\*)',                                            // 6 *acción*
+  '(\\p{Extended_Pictographic}\\uFE0F?)',                                                            // 7 emoji
 ].join('|'), 'giu');
 const ACTION_WORDS = [ // *se ríe* / *sonríe* → algo que sí existe
   [/sonr[ií]e|sonri[eé]ndo/, ['emocion', 'smile_soft']], [/r[ií]e|carcajea/, ['gesto', 'reir']], [/suspira/, ['gesto', 'suspiro']],

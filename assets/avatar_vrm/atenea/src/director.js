@@ -6,8 +6,8 @@ import { parseTags, autoActions } from './text.js';
 //   update(dt)           -> se llama en cada cuadro
 // Si el modelo no puso gestos, elige uno por palabras clave (con probabilidad y tiempo mínimo entre gestos).
 export class Director {
-  constructor({ face, states, procedural, gestures, cfg }) {
-    Object.assign(this, { face, states, procedural, gestures, cfg });
+  constructor({ face, states, procedural, gestures, effects = null, physics = null, cfg }) {
+    Object.assign(this, { face, states, procedural, gestures, effects, physics, cfg });
     this.now = 0; this.next = null; this.playing = null; this.rehearsing = null;
     this.idleIn = null; this.spoke = false;
     this.lastAny = -99; this.lastByName = {};
@@ -52,7 +52,13 @@ export class Director {
     this.now += dt;
     if (this.playing) { this.playing.clock += dt; this._runDue(); }
     if (this.rehearsing !== null) { this.rehearsing -= dt; if (this.rehearsing <= 0) { this.rehearsing = null; this.end(); } }
-    if (this.idleIn !== null) { this.idleIn -= dt; if (this.idleIn <= 0) { this.idleIn = null; this.states.set('idle'); } }
+    if (this.idleIn !== null) {
+      this.idleIn -= dt;
+      if (this.idleIn <= 0) {
+        this.idleIn = null;
+        this.states.set('idle');
+      }
+    }
   }
 
   _runDue() {
@@ -79,6 +85,21 @@ export class Director {
       }
       case 'estado': this.states.set(a.value); break;
       case 'mirada': this.procedural.forceGaze(a.value, a.amount ?? 3); break;
+      case 'efecto': {
+        const dur = a.amount ?? 3.5;
+        if (a.value === 'viento') {
+          this.physics?.triggerWind(1.15, dur);
+          this.effects?.trigger('viento', dur);
+        } else if (a.value === 'salto') {
+          this.procedural?.triggerHop(0.075);
+        } else if (a.value === 'temblor') {
+          this.procedural?.setEmotionMotion('tremble');
+          setTimeout(() => { if (this.face?.activeMotion !== 'tremble') this.procedural?.setEmotionMotion(null); }, dur * 1000);
+        } else {
+          this.effects?.trigger(a.value, dur);
+        }
+        break;
+      }
     }
     this.log.push(`${a.auto ? '(auto) ' : ''}${a.type}:${a.value}`); if (this.log.length > 12) this.log.shift();
   }
@@ -115,6 +136,7 @@ export class Director {
         if (dir.emocion) tags.push(`[emocion:${dir.emocion}:${Number(dir.intensidad || 0.75)}]`);
         if (dir.gesto) tags.push(`[gesto:${dir.gesto}]`);
         if (dir.mirada) tags.push(`[mirada:${dir.mirada}]`);
+        if (dir.efecto) tags.push(`[efecto:${dir.efecto}]`);
         if (tags.length) {
           this.prepare(tags.join(' '));
           this.begin(2.5);

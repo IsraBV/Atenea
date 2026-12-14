@@ -1,0 +1,1252 @@
+{
+  "version": 12,
+  "underlay": {
+    "torsoSkinGlb": "/overlay/vrm/wardrobe/atenea_torso_skin.glb",
+    "innerTankGlb": "/overlay/vrm/wardrobe/atenea_inner_tank.glb",
+    "armsSkinGlb": "/overlay/vrm/wardrobe/atenea_arms_skin.glb"
+  },
+  "categories": [
+    {
+      "id": "conjuntos",
+      "label": "Conjuntos",
+      "icon": "👗",
+      "multi": false
+    },
+    {
+      "id": "arriba",
+      "label": "Arriba",
+      "icon": "👚",
+      "multi": false
+    },
+    {
+      "id": "pantalon",
+      "label": "Pantalón",
+      "icon": "👖",
+      "multi": false
+    },
+    {
+      "id": "zapatos",
+      "label": "Zapatos",
+      "icon": "👟",
+      "multi": false
+    },
+    {
+      "id": "accesorios",
+      "label": "Accesorios",
+      "icon": "✨",
+      "multi": true
+    }
+  ],
+  "items": [
+    {
+      "id": "base_conjunto",
+      "name": "Original de Atenea",
+      "category": "conjuntos",
+      "icon": "💜",
+      "type": "base",
+      "glb": null,
+      "hidesBase": [],
+      "needsArmsSkin": false
+    },
+    {
+      "id": "base_top",
+      "name": "Top blanco original",
+      "category": "arriba",
+      "icon": "🤍",
+      "type": "base",
+      "glb": null,
+      "hidesBase": [],
+      "needsArmsSkin": false
+    },
+    {
+      "id": "base_bottom",
+      "name": "Leggings negros originales",
+      "category": "pantalon",
+      "icon": "🖤",
+      "type": "base",
+      "glb": null,
+      "hidesBase": [],
+      "needsArmsSkin": false
+    },
+    {
+      "id": "base_shoes",
+      "name": "Tenis originales",
+      "category": "zapatos",
+      "icon": "👟",
+      "type": "base",
+      "glb": null,
+      "hidesBase": [],
+      "needsArmsSkin": false
+    },
+    {
+      "id": "conj_latex_sailor",
+      "name": "Latex Sailor Suit",
+      "category": "conjuntos",
+      "icon": "🖤",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/conj_latex_sailor.glb",
+      "hidesBase": [
+        "top",
+        "bottom",
+        "shoes"
+      ],
+      "includesShoes": true,
+      "needsArmsSkin": false,
+      "needsTorsoSkin": false,
+      "innerTank": false
+    },
+    {
+      "id": "conj_bunny_lady",
+      "name": "Bunny Lady Latex",
+      "category": "conjuntos",
+      "icon": "🐰",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/conj_bunny_lady.glb",
+      "hidesBase": [
+        "top",
+        "bottom",
+        "shoes"
+      ],
+      "includesShoes": true,
+      "needsArmsSkin": false,
+      "needsTorsoSkin": true,
+      "innerTank": false
+    },
+    {
+      "id": "conj_offshoulder",
+      "name": "Vestido Off-Shoulder",
+      "category": "conjuntos",
+      "icon": "👗",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/conj_offshoulder.glb",
+      "hidesBase": [
+        "top",
+        "bottom",
+        "shoes"
+      ],
+      "includesShoes": true,
+      "needsArmsSkin": true,
+      "needsTorsoSkin": false,
+      "innerTank": false
+    },
+    {
+      "id": "conj_camo_hoodie",
+      "name": "Camo Hoodie Set",
+      "category": "conjuntos",
+      "icon": "🧥",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/conj_camo_hoodie.glb",
+      "hidesBase": [
+        "top",
+        "bottom",
+        "shoes"
+      ],
+      "includesShoes": true,
+      "needsArmsSkin": false,
+      "needsTorsoSkin": false,
+      "innerTank": false
+    },
+    {
+      "id": "conj_darudaru",
+      "name": "Darudaru Casa",
+      "category": "conjuntos",
+      "icon": "🏠",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/conj_darudaru.glb",
+      "hidesBase": [
+        "top",
+        "bottom",
+        "shoes"
+      ],
+      "includesShoes": true,
+      "needsArmsSkin": true,
+      "needsTorsoSkin": false,
+      "innerTank": false
+    },
+    {
+      "id": "conj_ol_uniform",
+      "name": "Traje Office Lady",
+      "category": "conjuntos",
+      "icon": "💼",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/conj_ol_uniform.glb",
+      "hidesBase": [
+        "top",
+        "bottom"
+      ],
+      "includesShoes": false,
+      "needsArmsSkin": true,
+      "needsTorsoSkin": true,
+      "innerTank": false
+    },
+    {
+      "id": "conj_training",
+      "name": "Training Wear Deportivo",
+      "category": "conjuntos",
+      "icon": "🏃",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/conj_training.glb",
+      "hidesBase": [
+        "top",
+        "bottom",
+        "shoes"
+      ],
+      "includesShoes": true,
+      "needsArmsSkin": false,
+      "needsTorsoSkin": false,
+      "innerTank": false
+    },
+    {
+      "id": "conj_shirt_dress",
+      "name": "Vestido Camisero",
+      "category": "conjuntos",
+      "icon": "👔",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/conj_shirt_dress.glb",
+      "hidesBase": [
+        "top",
+        "bottom"
+      ],
+      "includesShoes": false,
+      "needsArmsSkin": true,
+      "needsTorsoSkin": true,
+      "innerTank": false
+    },
+    {
+      "id": "conj_mellowheart",
+      "name": "MellowHeart Dream",
+      "category": "conjuntos",
+      "icon": "💗",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/conj_mellowheart.glb",
+      "hidesBase": [
+        "top",
+        "bottom",
+        "shoes"
+      ],
+      "includesShoes": true,
+      "needsArmsSkin": true,
+      "needsTorsoSkin": false,
+      "innerTank": false
+    },
+    {
+      "id": "conj_melty_calling",
+      "name": "Melty Calling",
+      "category": "conjuntos",
+      "icon": "💜",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/conj_melty_calling.glb",
+      "hidesBase": [
+        "top",
+        "bottom",
+        "shoes"
+      ],
+      "includesShoes": true,
+      "needsArmsSkin": false,
+      "needsTorsoSkin": true,
+      "innerTank": false
+    },
+    {
+      "id": "conj_classic_sailor",
+      "name": "Classic Sailor Vol.1",
+      "category": "conjuntos",
+      "icon": "⚓",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/conj_classic_sailor.glb",
+      "hidesBase": [
+        "top",
+        "bottom"
+      ],
+      "includesShoes": false,
+      "needsArmsSkin": true,
+      "needsTorsoSkin": false,
+      "innerTank": false
+    },
+    {
+      "id": "conj_lovely_pearl",
+      "name": "Lovely Pearl",
+      "category": "conjuntos",
+      "icon": "🤍",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/conj_lovely_pearl.glb",
+      "hidesBase": [
+        "top",
+        "bottom",
+        "shoes"
+      ],
+      "includesShoes": true,
+      "needsArmsSkin": true,
+      "needsTorsoSkin": true,
+      "innerTank": false
+    },
+    {
+      "id": "conj_tight_skky",
+      "name": "Vestido Ajustado SKKY",
+      "category": "conjuntos",
+      "icon": "✨",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/conj_tight_skky.glb",
+      "hidesBase": [
+        "top",
+        "bottom",
+        "shoes"
+      ],
+      "includesShoes": true,
+      "needsArmsSkin": false,
+      "needsTorsoSkin": false,
+      "innerTank": false
+    },
+    {
+      "id": "conj_dreamlop",
+      "name": "Pijama Conejo DreamLop",
+      "category": "conjuntos",
+      "icon": "🐇",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/conj_dreamlop.glb",
+      "hidesBase": [
+        "top",
+        "bottom"
+      ],
+      "includesShoes": false,
+      "needsArmsSkin": false,
+      "needsTorsoSkin": false,
+      "innerTank": false
+    },
+    {
+      "id": "conj_manuka_hoody",
+      "name": "Set Manuka Hoody",
+      "category": "conjuntos",
+      "icon": "🧥",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/conj_manuka_hoody.glb",
+      "hidesBase": [
+        "top",
+        "bottom",
+        "shoes"
+      ],
+      "includesShoes": true,
+      "needsArmsSkin": false,
+      "needsTorsoSkin": false,
+      "innerTank": false
+    },
+    {
+      "id": "conj_sukajan",
+      "name": "Set Dobuita Sukajan",
+      "category": "conjuntos",
+      "icon": "🐉",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/conj_sukajan.glb",
+      "hidesBase": [
+        "top",
+        "bottom",
+        "shoes"
+      ],
+      "includesShoes": true,
+      "needsArmsSkin": false,
+      "needsTorsoSkin": false,
+      "innerTank": false
+    },
+    {
+      "id": "top_highneck",
+      "name": "Top Cuello Alto Sin Mangas",
+      "category": "arriba",
+      "icon": "🖤",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/top_highneck.glb",
+      "hidesBase": [
+        "top"
+      ],
+      "includesShoes": false,
+      "needsArmsSkin": true,
+      "needsTorsoSkin": false,
+      "innerTank": false
+    },
+    {
+      "id": "top_yume_sailor",
+      "name": "Chaqueta Yume Sailor",
+      "category": "arriba",
+      "icon": "💜",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/top_yume_sailor.glb",
+      "hidesBase": [
+        "top"
+      ],
+      "includesShoes": false,
+      "needsArmsSkin": false,
+      "needsTorsoSkin": true,
+      "innerTank": true
+    },
+    {
+      "id": "top_sukajan",
+      "name": "Chaqueta Sukajan",
+      "category": "arriba",
+      "icon": "🐉",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/top_sukajan.glb",
+      "hidesBase": [
+        "top"
+      ],
+      "includesShoes": false,
+      "needsArmsSkin": false,
+      "needsTorsoSkin": false,
+      "innerTank": false
+    },
+    {
+      "id": "top_long_coat",
+      "name": "Abrigo Largo",
+      "category": "arriba",
+      "icon": "🧥",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/top_long_coat.glb",
+      "hidesBase": [
+        "top"
+      ],
+      "includesShoes": false,
+      "needsArmsSkin": false,
+      "needsTorsoSkin": true,
+      "innerTank": true
+    },
+    {
+      "id": "top_zip_sweater",
+      "name": "Sudadera con Zipper",
+      "category": "arriba",
+      "icon": "👚",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/top_zip_sweater.glb",
+      "hidesBase": [
+        "top"
+      ],
+      "includesShoes": false,
+      "needsArmsSkin": false,
+      "needsTorsoSkin": false,
+      "innerTank": false
+    },
+    {
+      "id": "top_manuka_hoody",
+      "name": "Manuka Hoody",
+      "category": "arriba",
+      "icon": "🧥",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/top_manuka_hoody.glb",
+      "hidesBase": [
+        "top"
+      ],
+      "includesShoes": false,
+      "needsArmsSkin": false,
+      "needsTorsoSkin": false,
+      "innerTank": false
+    },
+    {
+      "id": "top_camo_jacket",
+      "name": "Chamarra Camo Hoodie",
+      "category": "arriba",
+      "icon": "🧥",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/top_camo_jacket.glb",
+      "hidesBase": [
+        "top"
+      ],
+      "includesShoes": false,
+      "needsArmsSkin": false,
+      "needsTorsoSkin": false,
+      "innerTank": false
+    },
+    {
+      "id": "top_darudaru_loose",
+      "name": "Camiseta Holgada Casa",
+      "category": "arriba",
+      "icon": "👚",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/top_darudaru_loose.glb",
+      "hidesBase": [
+        "top"
+      ],
+      "includesShoes": false,
+      "needsArmsSkin": true,
+      "needsTorsoSkin": false,
+      "innerTank": false
+    },
+    {
+      "id": "top_training_jacket",
+      "name": "Sudadera Training",
+      "category": "arriba",
+      "icon": "🏃",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/top_training_jacket.glb",
+      "hidesBase": [
+        "top"
+      ],
+      "includesShoes": false,
+      "needsArmsSkin": false,
+      "needsTorsoSkin": true,
+      "innerTank": false
+    },
+    {
+      "id": "top_mellow_outer",
+      "name": "Chaqueta MellowHeart",
+      "category": "arriba",
+      "icon": "💗",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/top_mellow_outer.glb",
+      "hidesBase": [
+        "top"
+      ],
+      "includesShoes": false,
+      "needsArmsSkin": false,
+      "needsTorsoSkin": true,
+      "innerTank": true
+    },
+    {
+      "id": "top_skky_knit",
+      "name": "Suéter Ajustado SKKY",
+      "category": "arriba",
+      "icon": "✨",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/top_skky_knit.glb",
+      "hidesBase": [
+        "top"
+      ],
+      "includesShoes": false,
+      "needsArmsSkin": false,
+      "needsTorsoSkin": false,
+      "innerTank": false
+    },
+    {
+      "id": "top_ol_blouse",
+      "name": "Blusa Office Lady",
+      "category": "arriba",
+      "icon": "💼",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/top_ol_blouse.glb",
+      "hidesBase": [
+        "top"
+      ],
+      "includesShoes": false,
+      "needsArmsSkin": true,
+      "needsTorsoSkin": true,
+      "innerTank": false
+    },
+    {
+      "id": "bot_training_pants",
+      "name": "Pantalón Deportivo",
+      "category": "pantalon",
+      "icon": "👖",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/bot_training_pants.glb",
+      "hidesBase": [
+        "bottom"
+      ],
+      "includesShoes": false,
+      "needsArmsSkin": false,
+      "needsTorsoSkin": true,
+      "innerTank": false
+    },
+    {
+      "id": "bot_manuka_pants",
+      "name": "Pantalón Manuka",
+      "category": "pantalon",
+      "icon": "👖",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/bot_manuka_pants.glb",
+      "hidesBase": [
+        "bottom"
+      ],
+      "includesShoes": false,
+      "needsArmsSkin": false,
+      "needsTorsoSkin": true,
+      "innerTank": false
+    },
+    {
+      "id": "bot_camo_shorts",
+      "name": "Shorts Camo",
+      "category": "pantalon",
+      "icon": "🩳",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/bot_camo_shorts.glb",
+      "hidesBase": [
+        "bottom"
+      ],
+      "includesShoes": false,
+      "needsArmsSkin": false,
+      "needsTorsoSkin": true,
+      "innerTank": false
+    },
+    {
+      "id": "bot_dolphin_shorts",
+      "name": "Shorts Dolphin Casa",
+      "category": "pantalon",
+      "icon": "🩳",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/bot_dolphin_shorts.glb",
+      "hidesBase": [
+        "bottom"
+      ],
+      "includesShoes": false,
+      "needsArmsSkin": false,
+      "needsTorsoSkin": true,
+      "innerTank": false
+    },
+    {
+      "id": "bot_ol_skirt",
+      "name": "Falda Office Lady",
+      "category": "pantalon",
+      "icon": "👗",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/bot_ol_skirt.glb",
+      "hidesBase": [
+        "bottom"
+      ],
+      "includesShoes": false,
+      "needsArmsSkin": false,
+      "needsTorsoSkin": true,
+      "innerTank": false
+    },
+    {
+      "id": "bot_skky_skirt",
+      "name": "Falda Ajustada SKKY",
+      "category": "pantalon",
+      "icon": "✨",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/bot_skky_skirt.glb",
+      "hidesBase": [
+        "bottom"
+      ],
+      "includesShoes": false,
+      "needsArmsSkin": false,
+      "needsTorsoSkin": true,
+      "innerTank": false
+    },
+    {
+      "id": "bot_latex_skirt",
+      "name": "Falda Látex Sailor",
+      "category": "pantalon",
+      "icon": "🖤",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/bot_latex_skirt.glb",
+      "hidesBase": [
+        "bottom"
+      ],
+      "includesShoes": false,
+      "needsArmsSkin": false,
+      "needsTorsoSkin": true,
+      "innerTank": false
+    },
+    {
+      "id": "bot_sukajan_skirt",
+      "name": "Falda Sukajan",
+      "category": "pantalon",
+      "icon": "🐉",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/bot_sukajan_skirt.glb",
+      "hidesBase": [
+        "bottom"
+      ],
+      "includesShoes": false,
+      "needsArmsSkin": false,
+      "needsTorsoSkin": true,
+      "innerTank": false
+    },
+    {
+      "id": "shoe_reend_sports",
+      "name": "Tenis Deportivos Re:End",
+      "category": "zapatos",
+      "icon": "👟",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/shoe_reend_sports.glb",
+      "hidesBase": [
+        "shoes"
+      ],
+      "includesShoes": false,
+      "needsArmsSkin": false,
+      "needsTorsoSkin": true,
+      "innerTank": false
+    },
+    {
+      "id": "shoe_sukajan_sneakers",
+      "name": "Tenis Sukajan",
+      "category": "zapatos",
+      "icon": "👟",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/shoe_sukajan_sneakers.glb",
+      "hidesBase": [
+        "shoes"
+      ],
+      "includesShoes": false,
+      "needsArmsSkin": false,
+      "needsTorsoSkin": true,
+      "innerTank": false
+    },
+    {
+      "id": "shoe_sukajan_boots",
+      "name": "Botas Sukajan",
+      "category": "zapatos",
+      "icon": "🥾",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/shoe_sukajan_boots.glb",
+      "hidesBase": [
+        "shoes"
+      ],
+      "includesShoes": false,
+      "needsArmsSkin": false,
+      "needsTorsoSkin": true,
+      "innerTank": false
+    },
+    {
+      "id": "shoe_training",
+      "name": "Tenis Training",
+      "category": "zapatos",
+      "icon": "👟",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/shoe_training.glb",
+      "hidesBase": [
+        "shoes"
+      ],
+      "includesShoes": false,
+      "needsArmsSkin": false,
+      "needsTorsoSkin": true,
+      "innerTank": false
+    },
+    {
+      "id": "shoe_manuka",
+      "name": "Tenis Manuka",
+      "category": "zapatos",
+      "icon": "👟",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/shoe_manuka.glb",
+      "hidesBase": [
+        "shoes"
+      ],
+      "includesShoes": false,
+      "needsArmsSkin": false,
+      "needsTorsoSkin": true,
+      "innerTank": false
+    },
+    {
+      "id": "shoe_camo_walker",
+      "name": "Botas Walker Camo",
+      "category": "zapatos",
+      "icon": "🥾",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/shoe_camo_walker.glb",
+      "hidesBase": [
+        "shoes"
+      ],
+      "includesShoes": false,
+      "needsArmsSkin": false,
+      "needsTorsoSkin": true,
+      "innerTank": false
+    },
+    {
+      "id": "shoe_skky_boots",
+      "name": "Botas Altas SKKY",
+      "category": "zapatos",
+      "icon": "👢",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/shoe_skky_boots.glb",
+      "hidesBase": [
+        "shoes"
+      ],
+      "includesShoes": false,
+      "needsArmsSkin": false,
+      "needsTorsoSkin": true,
+      "innerTank": false
+    },
+    {
+      "id": "shoe_bunny_boots",
+      "name": "Botas Látex Bunny",
+      "category": "zapatos",
+      "icon": "👢",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/shoe_bunny_boots.glb",
+      "hidesBase": [
+        "shoes"
+      ],
+      "includesShoes": false,
+      "needsArmsSkin": false,
+      "needsTorsoSkin": true,
+      "innerTank": false
+    },
+    {
+      "id": "shoe_latex_sailor",
+      "name": "Zapatos Látex Sailor",
+      "category": "zapatos",
+      "icon": "👞",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/shoe_latex_sailor.glb",
+      "hidesBase": [
+        "shoes"
+      ],
+      "includesShoes": false,
+      "needsArmsSkin": false,
+      "needsTorsoSkin": true,
+      "innerTank": false
+    },
+    {
+      "id": "shoe_melty",
+      "name": "Zapatos Melty Calling",
+      "category": "zapatos",
+      "icon": "👠",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/shoe_melty.glb",
+      "hidesBase": [
+        "shoes"
+      ],
+      "includesShoes": false,
+      "needsArmsSkin": false,
+      "needsTorsoSkin": true,
+      "innerTank": false
+    },
+    {
+      "id": "shoe_mellowheart",
+      "name": "Zapatos MellowHeart",
+      "category": "zapatos",
+      "icon": "👠",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/shoe_mellowheart.glb",
+      "hidesBase": [
+        "shoes"
+      ],
+      "includesShoes": false,
+      "needsArmsSkin": false,
+      "needsTorsoSkin": true,
+      "innerTank": false
+    },
+    {
+      "id": "shoe_pearl_sandals",
+      "name": "Sandalias Lovely Pearl",
+      "category": "zapatos",
+      "icon": "👡",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/shoe_pearl_sandals.glb",
+      "hidesBase": [
+        "shoes"
+      ],
+      "includesShoes": false,
+      "needsArmsSkin": false,
+      "needsTorsoSkin": true,
+      "innerTank": false
+    },
+    {
+      "id": "shoe_darudaru_slip",
+      "name": "Pantuflas Darudaru",
+      "category": "zapatos",
+      "icon": "🩴",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/shoe_darudaru_slip.glb",
+      "hidesBase": [
+        "shoes"
+      ],
+      "includesShoes": false,
+      "needsArmsSkin": false,
+      "needsTorsoSkin": true,
+      "innerTank": false
+    },
+    {
+      "id": "acc_audiolink_wrist",
+      "name": "Brazaletes Cyber AudioLink",
+      "category": "accesorios",
+      "subcat": "munecas",
+      "icon": "⌚",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/acc_audiolink_wrist.glb",
+      "hidesBase": [],
+      "needsArmsSkin": false
+    },
+    {
+      "id": "acc_audiolink_head",
+      "name": "Headgear Cyber AudioLink",
+      "category": "accesorios",
+      "subcat": "cabeza",
+      "icon": "🎧",
+      "type": "skinned",
+      "glb": "/overlay/vrm/wardrobe/acc_audiolink_head.glb",
+      "hidesBase": [],
+      "needsArmsSkin": false
+    },
+    {
+      "id": "acc_round_glasses",
+      "name": "Lentes Redondos",
+      "category": "accesorios",
+      "subcat": "cara",
+      "icon": "👓",
+      "type": "rigid",
+      "bone": "head",
+      "offset": [
+        0.0,
+        0.072,
+        0.086
+      ],
+      "rot": [
+        0,
+        3.14159,
+        0
+      ],
+      "scale": 1.0,
+      "glb": "/overlay/vrm/wardrobe/acc_round_glasses.glb",
+      "hidesBase": [],
+      "needsArmsSkin": false
+    },
+    {
+      "id": "acc_cyber_glasses",
+      "name": "Lentes Cyberpunk",
+      "category": "accesorios",
+      "subcat": "cara",
+      "icon": "🕶️",
+      "type": "rigid",
+      "bone": "head",
+      "offset": [
+        0.0,
+        0.074,
+        0.124
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "scale": 1.0,
+      "glb": "/overlay/vrm/wardrobe/acc_cyber_glasses.glb",
+      "hidesBase": [],
+      "needsArmsSkin": false
+    },
+    {
+      "id": "acc_watching_glass",
+      "name": "Lentes «I'm Watching You»",
+      "category": "accesorios",
+      "subcat": "cara",
+      "icon": "😎",
+      "type": "rigid",
+      "bone": "head",
+      "offset": [
+        0.0,
+        0.072,
+        0.086
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "scale": 1.0,
+      "glb": "/overlay/vrm/wardrobe/acc_watching_glass.glb",
+      "hidesBase": [],
+      "needsArmsSkin": false
+    },
+    {
+      "id": "acc_ki_glasses",
+      "name": "KI Lentes Clásicos",
+      "category": "accesorios",
+      "subcat": "cara",
+      "icon": "👓",
+      "type": "rigid",
+      "bone": "head",
+      "offset": [
+        0.0,
+        0.072,
+        0.086
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "scale": 1.0,
+      "glb": "/overlay/vrm/wardrobe/acc_ki_glasses.glb",
+      "hidesBase": [],
+      "needsArmsSkin": false
+    },
+    {
+      "id": "acc_ki_round",
+      "name": "KI Lentes Redondos",
+      "category": "accesorios",
+      "subcat": "cara",
+      "icon": "👓",
+      "type": "rigid",
+      "bone": "head",
+      "offset": [
+        0.0,
+        0.072,
+        0.086
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "scale": 1.0,
+      "glb": "/overlay/vrm/wardrobe/acc_ki_round.glb",
+      "hidesBase": [],
+      "needsArmsSkin": false
+    },
+    {
+      "id": "acc_ki_sunglasses",
+      "name": "KI Lentes de Sol",
+      "category": "accesorios",
+      "subcat": "cara",
+      "icon": "🕶️",
+      "type": "rigid",
+      "bone": "head",
+      "offset": [
+        0.0,
+        0.072,
+        0.086
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "scale": 1.0,
+      "glb": "/overlay/vrm/wardrobe/acc_ki_sunglasses.glb",
+      "hidesBase": [],
+      "needsArmsSkin": false
+    },
+    {
+      "id": "acc_sunglasses_1",
+      "name": "Lentes de Sol #1",
+      "category": "accesorios",
+      "subcat": "cara",
+      "icon": "🕶️",
+      "type": "rigid",
+      "bone": "head",
+      "offset": [
+        0.0,
+        0.072,
+        0.086
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "scale": 1.0,
+      "glb": "/overlay/vrm/wardrobe/acc_sunglasses_1.glb",
+      "hidesBase": [],
+      "needsArmsSkin": false
+    },
+    {
+      "id": "acc_sunglasses_2",
+      "name": "Lentes de Sol #2",
+      "category": "accesorios",
+      "subcat": "cara",
+      "icon": "🕶️",
+      "type": "rigid",
+      "bone": "head",
+      "offset": [
+        0.0,
+        0.072,
+        0.086
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "scale": 1.0,
+      "glb": "/overlay/vrm/wardrobe/acc_sunglasses_2.glb",
+      "hidesBase": [],
+      "needsArmsSkin": false
+    },
+    {
+      "id": "acc_clear_glasses",
+      "name": "Lentes Transparentes",
+      "category": "accesorios",
+      "subcat": "cara",
+      "icon": "👓",
+      "type": "rigid",
+      "bone": "head",
+      "offset": [
+        0.0,
+        0.072,
+        0.086
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "scale": 1.0,
+      "glb": "/overlay/vrm/wardrobe/acc_clear_glasses.glb",
+      "hidesBase": [],
+      "needsArmsSkin": false
+    },
+    {
+      "id": "acc_robo_cat_ears",
+      "name": "Orejas Robo Cat",
+      "category": "accesorios",
+      "subcat": "cabeza",
+      "icon": "🐱",
+      "type": "rigid",
+      "bone": "head",
+      "offset": [
+        0.0,
+        0.152,
+        0.012
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "scale": 1.0,
+      "glb": "/overlay/vrm/wardrobe/acc_robo_cat_ears.glb",
+      "hidesBase": [],
+      "needsArmsSkin": false
+    },
+    {
+      "id": "acc_gothic_clip_1",
+      "name": "Brocado Gótico Corazón",
+      "category": "accesorios",
+      "subcat": "cabeza",
+      "icon": "💎",
+      "type": "rigid",
+      "bone": "head",
+      "offset": [
+        0.078,
+        0.135,
+        0.072
+      ],
+      "rot": [
+        0,
+        0.35,
+        -0.25
+      ],
+      "scale": 1.0,
+      "glb": "/overlay/vrm/wardrobe/acc_gothic_clip_1.glb",
+      "hidesBase": [],
+      "needsArmsSkin": false
+    },
+    {
+      "id": "acc_gothic_clip_2",
+      "name": "Brocado Gótico Diamante",
+      "category": "accesorios",
+      "subcat": "cabeza",
+      "icon": "💠",
+      "type": "rigid",
+      "bone": "head",
+      "offset": [
+        -0.078,
+        0.135,
+        0.072
+      ],
+      "rot": [
+        0,
+        -0.35,
+        0.25
+      ],
+      "scale": 1.0,
+      "glb": "/overlay/vrm/wardrobe/acc_gothic_clip_2.glb",
+      "hidesBase": [],
+      "needsArmsSkin": false
+    },
+    {
+      "id": "acc_fur_hat",
+      "name": "Gorro de Peluche",
+      "category": "accesorios",
+      "subcat": "cabeza",
+      "icon": "🧸",
+      "type": "rigid",
+      "bone": "head",
+      "offset": [
+        0.0,
+        0.048,
+        -0.006
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "scale": 1.0,
+      "glb": "/overlay/vrm/wardrobe/acc_fur_hat.glb",
+      "hidesBase": [],
+      "needsArmsSkin": false
+    },
+    {
+      "id": "acc_earrings",
+      "name": "Aretes Corazón y Cruz",
+      "category": "accesorios",
+      "subcat": "cara",
+      "icon": "✨",
+      "type": "rigid",
+      "bone": "head",
+      "offset": [
+        0.0,
+        0.025,
+        0.02
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "scale": 1.0,
+      "glb": "/overlay/vrm/wardrobe/acc_earrings.glb",
+      "hidesBase": [],
+      "needsArmsSkin": false
+    },
+    {
+      "id": "acc_acrylic_chain",
+      "name": "Collar Cadena Acrílica",
+      "category": "accesorios",
+      "subcat": "cuello",
+      "icon": "⛓️",
+      "type": "rigid",
+      "bone": "chest",
+      "offset": [
+        0.0,
+        0.145,
+        0.075
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "scale": 1.0,
+      "glb": "/overlay/vrm/wardrobe/acc_acrylic_chain.glb",
+      "hidesBase": [],
+      "needsArmsSkin": false
+    },
+    {
+      "id": "acc_glow_ring",
+      "name": "Anillo Meteorite Glow",
+      "category": "accesorios",
+      "subcat": "manos",
+      "icon": "💍",
+      "type": "rigid",
+      "bone": "leftRingProximal",
+      "offset": [
+        0.012,
+        0.0,
+        0.0
+      ],
+      "rot": [
+        0,
+        0,
+        1.57
+      ],
+      "scale": 1.0,
+      "glb": "/overlay/vrm/wardrobe/acc_glow_ring.glb",
+      "hidesBase": [],
+      "needsArmsSkin": false
+    },
+    {
+      "id": "acc_jellyfish_pet",
+      "name": "Medusa Mascota",
+      "category": "accesorios",
+      "subcat": "mascota",
+      "icon": "🪼",
+      "type": "pet",
+      "offset": [
+        0.3,
+        1.44,
+        0.04
+      ],
+      "scale": 1.0,
+      "glb": "/overlay/vrm/wardrobe/acc_jellyfish_pet.glb",
+      "hidesBase": [],
+      "needsArmsSkin": false
+    }
+  ]
+}

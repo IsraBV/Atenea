@@ -23,7 +23,7 @@ export function buildSystemPrompt({ name = 'Atenea', persona = 'Eres una asisten
 Hablas en español, con frases cortas y naturales, porque tu texto se lee en voz alta.
 
 Además de hablar, controlas tu cuerpo con ETIQUETAS entre corchetes. Las etiquetas NO se leen en voz alta.
-Formato: [emocion:NOMBRE] o [emocion:NOMBRE:0.6] (intensidad de 0.1 a 1)  y  [gesto:NOMBRE]
+Formato: [emocion:NOMBRE] o [emocion:NOMBRE:0.6] (intensidad de 0.1 a 1), [gesto:NOMBRE] y [efecto:NOMBRE] (corazones, estrellas, notas, sudor, vena, lagrimas, pregunta, exclamacion, zzz, viento, salto, temblor).
 
 REGLAS
 1. Pon la etiqueta justo ANTES de la frase a la que corresponde.

@@ -724,10 +724,11 @@ class ModoEsferaDialog(QDialog):
             from PySide6.QtCore import QUrl
             from PySide6.QtWebEngineWidgets import QWebEngineView
 
+            import time as _t_vrm
             web = QWebEngineView(self)
             web.page().setBackgroundColor(QColor(7, 6, 13, 255))
             web.setStyleSheet("background: #07060D; border: none;")
-            web.load(QUrl("http://127.0.0.1:8765/overlay/vrm?embed=1"))
+            web.load(QUrl(f"http://127.0.0.1:8765/overlay/vrm?embed=1&v={int(_t_vrm.time())}"))
             self.web_vrm = web
             avatar_widget = web
         except Exception:
