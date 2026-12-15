@@ -2539,19 +2539,16 @@ def crear_app(
         )
         _re_mirar_camara = re.compile(
             r"\b(?:mira\s+(?:esto|ac[aá]|aqu[ií]|lo\s+que\s+(?:tengo|traigo|estoy\s+viendo))"
-            r"|qu[eé]\s+ves"
+            r"|qu[eé]\s+ves\b"
             r"|qu[eé]\s+(?:es|hay)\s+(?:esto|ac[aá]|aqu[ií])"
             r"|qu[eé]\s+tengo\s+en\s+(?:la\s+)?mano"
-            r"|(?:describe|descr[ií]be(?:me)?|lee(?:me)?|traduce)\s+(?:esto|lo\s+que\s+(?:ves|hay|tengo)))\b",
+            r"|(?:describe|descr[ií]be(?:me)?|lee(?:me)?|traduce)\s+(?:esto|lo\s+que\s+(?:ves|hay|tengo))"
+            r"|cu[aá]ntos?\s+dedos?\b"
+            r"|qu[eé]\s+(?:dedos?|mano|objeto|cosa)\b"
+            r"|qu[eé]\s+estoy\s+(?:haciendo|mostrando|enseñando|ensenando|levantando)\b)\b",
             re.IGNORECASE,
         )
-        pide_camara = bool(
-            texto
-            and (
-                _re_camara.search(texto)
-                or (ojos_encendidos and _re_mirar_camara.search(texto))
-            )
-        )
+        _pide_mirar_camara = bool(texto and _re_mirar_camara.search(texto))
         # Mientras los ojos están encendidos, la cámara manda salvo que Israel
         # pida explícitamente su pantalla o responda a una pregunta sobre ella.
         _re_pantalla_directa = re.compile(
@@ -2561,6 +2558,18 @@ def crear_app(
             (texto and _re_pantalla_directa.search(texto))
             or atenea_pregunto_pantalla
             or usuario_confirma_pantalla
+        )
+        pide_camara = bool(
+            texto
+            and (
+                _re_camara.search(texto)
+                # Si los ojos están encendidos, frases tipo "qué ves" van a la cámara.
+                or (ojos_encendidos and _pide_mirar_camara)
+                # Sin mención explícita a pantalla/monitor/escritorio, preguntas visuales
+                # ("qué ves", "cuántos dedos", "qué tengo en la mano") se interpretan como
+                # cámara del teléfono (y se intenta activar por USB automáticamente).
+                or (_pide_mirar_camara and not pide_pantalla_directa)
+            )
         )
         # Pidió explícitamente la cámara y no hay fotograma: mejor decirlo que
         # inventar o colar una captura de pantalla que no pidió.
