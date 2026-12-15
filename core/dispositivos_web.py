@@ -179,8 +179,21 @@ input:focus, textarea:focus { border-color:var(--cyn); }
 let TOKEN = "";
 let WS = null;
 let screenTimer = null;
-let ojosStream = null, ojosTimer = null, ojosCanvas = null;
+let ojosStream = null, ojosTimer = null, ojosCanvas = null, ojosWakeLock = null;
 const OJOS_INTERVALO_MS = 450;
+
+async function pedirWakeLockOjos() {
+  try {
+    if ("wakeLock" in navigator && !ojosWakeLock) {
+      ojosWakeLock = await navigator.wakeLock.request("screen");
+      ojosWakeLock.addEventListener("release", () => { ojosWakeLock = null; });
+    }
+  } catch (_) { ojosWakeLock = null; }
+}
+async function soltarWakeLockOjos() {
+  try { if (ojosWakeLock) { await ojosWakeLock.release(); } } catch (_) {}
+  ojosWakeLock = null;
+}
 
 function detectarNombre() {
   const ua = navigator.userAgent || "";
@@ -406,8 +419,9 @@ async function iniciarOjos() {
     try { await video.play(); } catch (_) {}
     btn.textContent = "Detener ojos";
     btn.classList.add("err");
+    await pedirWakeLockOjos();
     enviarSenalOjos("camara_inicio");
-    mostrarOjos("Ojos activos. Atenea está viendo por la cámara trasera.");
+    mostrarOjos("Ojos activos. Atenea está viendo por la cámara trasera (pantalla mantenida encendida).");
     if (ojosTimer) clearInterval(ojosTimer);
     ojosTimer = setInterval(capturarFrameOjos, OJOS_INTERVALO_MS);
     setTimeout(capturarFrameOjos, 250);
@@ -431,6 +445,7 @@ function detenerOjos(avisar) {
     try { ojosStream.getTracks().forEach(t => t.stop()); } catch (_) {}
     ojosStream = null;
   }
+  soltarWakeLockOjos();
   const video = document.getElementById("videoOjos");
   if (video) { video.srcObject = null; video.style.display = "none"; }
   const btn = document.getElementById("btnOjos");
@@ -501,7 +516,41 @@ async function enviarFotoOjos(files) {
 }
 
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden && ojosStream) detenerOjos(false);
+  if (document.hidden) {
+    // Si solo cambiaste de pesta?a, re-adquiere el wake lock al volver.
+    if (ojosStream) pedirWakeLockOjos();
+  } else if (ojosStream) {
+    pedirWakeLockOjos();
+  }
+});
+
+async function enviarLlamada(estado) {
+  const origen = document.getElementById("callFrom").value.trim() || "Llamada entrante";
+  const r = await fetch("/api/notificacion", {
+    method: "POST",
+    headers: {"Content-Type": "application/json", "X-Desk-Token": TOKEN},
+    body: JSON.stringify({tipo: "llamada", titulo: origen, cuerpo: "Llamada desde dispositivo conectado"})
+  });
+  const d = await r.json();
+  document.getElementById("callMsg").textContent = d.ok ? "Alerta enviada a Atenea en tu PC" : "Error";
+}
+
+async function enviarEnlace() {
+  const url = document.getElementById("callFrom").value.trim();
+  if (!url) return;
+  const r = await fetch("/api/notificacion", {
+    method: "POST",
+    headers: {"Content-Type": "application/json", "X-Desk-Token": TOKEN},
+    body: JSON.stringify({tipo: "rezume", titulo: "Abrir enlace", cuerpo: url})
+  });
+  const d = await r.json();
+  document.getElementById("callMsg").textContent = d.ok ? "Enlace enviado a tu PC" : "Error";
+}
+</script>
+</body>
+</html>
+"""document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && ojosStream) pedirWakeLockOjos();
 });
 
 async function enviarLlamada(estado) {
