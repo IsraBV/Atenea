@@ -488,6 +488,7 @@ def _aplicar_parche_soundfile() -> None:
 
 def precargar_chatterbox() -> None:
     """Precarga Chatterbox Multilingual y lo deja en GPU listo para s?ntesis inmediata."""
+    global _chatterbox_en_cuda
     try:
         model = _obtener_modelo_chatterbox()
         # Asegurar que se queda en GPU (no aparcar en RAM tras precarga)
@@ -496,6 +497,7 @@ def precargar_chatterbox() -> None:
             try:
                 from app.voz.tts_local import _mover_chatterbox
                 _mover_chatterbox(model, "cuda")
+                _chatterbox_en_cuda = True
             except Exception:
                 pass
     except Exception:
@@ -627,6 +629,9 @@ def _asegurar_chatterbox_en_cuda() -> str:
                 _mover_chatterbox(_chatterbox_model, "cuda")
                 _chatterbox_en_cuda = True
             return "cuda"
+        # Si no hay CUDA pero el modelo existe, asegurarse que el flag refleje CPU
+        if _chatterbox_model is not None and _chatterbox_en_cuda:
+            _chatterbox_en_cuda = False
     except Exception:
         pass
     return "cpu"
