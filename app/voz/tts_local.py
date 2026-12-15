@@ -487,11 +487,17 @@ def _aplicar_parche_soundfile() -> None:
 
 
 def precargar_chatterbox() -> None:
-    """Precarga Chatterbox Multilingual y lo deja aparcado en RAM (0 MB VRAM)."""
+    """Precarga Chatterbox Multilingual y lo deja en GPU listo para s?ntesis inmediata."""
     try:
-        _obtener_modelo_chatterbox()
-        with _chatterbox_lock:
-            _aparcar_chatterbox_en_ram()
+        model = _obtener_modelo_chatterbox()
+        # Asegurar que se queda en GPU (no aparcar en RAM tras precarga)
+        import torch
+        if torch.cuda.is_available():
+            try:
+                from app.voz.tts_local import _mover_chatterbox
+                _mover_chatterbox(model, "cuda")
+            except Exception:
+                pass
     except Exception:
         pass
 
@@ -859,11 +865,19 @@ def _sintetizar_chatterbox(
             sf.write(buf, wav_final, sr, format="WAV")
             audio_bytes = buf.getvalue()
         finally:
-            # Aparcar Chatterbox en RAM inmediatamente tras hablar para liberar ~2.5 GB VRAM
-            # y que llama-server (Qwen4) nunca caiga a 5 t/s por falta de VRAM.
-            _aparcar_chatterbox_en_ram()
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+            # SOLO mover a RAM si estamos en Modo Juego (VRAM pressure) o si el modelo
+            # no se va a usar de nuevo pronto. En uso normal, mantener en GPU evita
+            # la transferencia CPU<->GPU de ~2.5 GB (2-5s) en CADA llamada de voz.
+            try:
+                from core import perfiles_qwen as _pq_tts
+                en_juego = bool(_pq_tts.es_modo_juego())
+            except Exception:
+                en_juego = False
+            if en_juego:
+                _aparcar_chatterbox_en_ram()
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+            # En modo trabajo: modelo se queda en GPU listo para la siguiente s?ntesis
 
     return audio_bytes, elegida["id"]
 
