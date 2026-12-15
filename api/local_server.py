@@ -2483,8 +2483,8 @@ def crear_app(
         )
 
         _re_confirmacion_pantalla = re.compile(
-            r"\b(?:ya\s+(?:lo\s+)?(?:ves|viendo|mira|puedes\s+ver)|(?:te\s+la|te\s+lo)\s+estoy\s+enseñando|ahi\s+esta|aquí\s+está|checala|chécala|mira\s+mi\s+(?:pantalla|monitor)|mira\s+lo\s+que\s+tengo|ya\s+la\s+puse|ya\s+puse\s+el\s+monitor|ya\s+esta\s+en\s+verde|ya\s+está\s+en\s+verde)\b"
-            r"|^(?:ya|listo|mira|checa|chécalo|checalo|a\s+ver)[.!]?$",
+            r"\b(?:ya\s+(?:lo\s+)?(?:ves|viendo|mira|puedes\s+ver)|(?:te\s+la|te\s+lo)\s+estoy\s+ense\u00f1ando|ah\u00ed\s+est\u00e1|aqu\u00ed\s+est\u00e1|checala|ch\u00e9cala|mira\s+mi\s+(?:pantalla|monitor)|mira\s+lo\s+que\s+tengo|ya\s+la\s+puse|ya\s+puse\s+el\s+monitor|ya\s+est\u00e1\s+en\s+verde|ya\s+est\u00e1\s+en\s+verde)\b"
+            r"|^(?:ya|listo|mira|checa|ch\u00e9calo|checalo|a\s+ver)[.!]?$",
             re.IGNORECASE,
         )
         usuario_confirma_pantalla = bool(texto and _re_confirmacion_pantalla.search(texto))
@@ -2493,14 +2493,14 @@ def crear_app(
         # capturar la pantalla localmente de forma automática (visión en tiempo real de todos los monitores).
         _re_pantalla = re.compile(
             r"\b(?:pantalla|pantallas|monitor|monitores)\b"
-            r"|\b(?:describe|describir|descríbeme|describeme|mira|mirar|veo|vi|qué\s+hay|que\s+hay)\s+(?:en\s+)?(?:mi\s+)?escritorio\b"
-            r"|\b(?:puedes|podrias|podrías|sabes|logras?|llegas?|alcanzas?)\s+(?:a\s+)?(?:ver|mirar)\b"
-            r"|\b(?:que|qué)\s+(?:videos?|vídeos?|ves|estoy\s+viendo|hay\s+en\s+mi\s+pantalla|se\s+ve|muestran?)\b"
-            r"|\b(?:describe|describir|descríbeme|describeme)\s+(?:que|qué|lo\s+que|los\s+videos?|los\s+vídeos?)\b"
+            r"|\b(?:describe|describir|descr\u00edbeme|describeme|mira|mirar|veo|vi|qu\u00e9\s+hay|que\s+hay)\s+(?:en\s+)?(?:mi\s+)?escritorio\b"
+            r"|\b(?:puedes|podr\u00edas|podr\u00edas|sabes|logras?|llegas?|alcanzas?)\s+(?:a\s+)?(?:ver|mirar)\b"
+            r"|\b(?:que|qu\u00e9)\s+(?:videos?|v\u00eddeos?|ves|estoy\s+viendo|hay\s+en\s+mi\s+pantalla|se\s+ve|muestran?)\b"
+            r"|\b(?:describe|describir|descr\u00edbeme|describeme)\s+(?:que|qu\u00e9|lo\s+que|los\s+videos?|los\s+v\u00eddeos?)\b"
             r"|\bcomenta\s+(?:mi\s+)?(?:partida|juego|pantalla|stream|jugada)\b"
-            r"|\b(?:que|qué)\s+estoy\s+(?:jugando|haciendo|viendo)\b"
+            r"|\b(?:que|qu\u00e9)\s+estoy\s+(?:jugando|haciendo|viendo)\b"
             r"|\blo\s+que\s+estoy\s+viendo\b"
-            r"|\b(?:ya\s+(?:lo\s+)?(?:ves|viendo|mira)|ahi\s+esta|aquí\s+está|mira\s+mi\s+pantalla)\b",
+            r"|\b(?:ya\s+(?:lo\s+)?(?:ves|viendo|mira)|ah\u00ed\s+est\u00e1|aqu\u00ed\s+est\u00e1|mira\s+mi\s+pantalla)\b",
             re.IGNORECASE,
         )
         contexto_pantallas = ""
@@ -2512,8 +2512,8 @@ def crear_app(
             visibles_activos = []
 
         _re_palabras_pantalla = re.compile(
-            r"\b(?:qu[eé]\s+ves|ves\s+(?:mi|la|esto|eso|ah[ií])|mira\s+(?:mi|la|esto|eso|lo\s+que)|"
-            r"estoy\s+viendo|qu[eé]\s+(?:tengo|hay)\s+abierto|pantalla|monitor)\b",
+            r"\b(?:qu\u00e9\s+ves|que\s+ves|ves\s+(?:mi|la|esto|eso|ah\u00ed)|mira\s+(?:mi|la|esto|eso|lo\s+que)|"
+            r"estoy\s+viendo|qu\u00e9\s+(?:tengo|hay)\s+abierto|pantalla|monitor)\b",
             re.IGNORECASE,
         )
         es_consulta_pantalla = (
@@ -2533,19 +2533,19 @@ def crear_app(
         ojos_encendidos = bool(ojos_estado.get("activo"))
         ojos_activos = bool(ojos_encendidos and ojos_estado.get("fresco"))
         _re_camara = re.compile(
-            r"\b(?:c[aá]mara|c[aá]maras|ojos\s+de\s+atenea|enf[oó]ca(?:me|te)?|enfoques?"
+            r"\b(?:c\u00e1mara|c\u00e1maras|ojos\s+de\s+atenea|enf\u00f3ca(?:me|te)?|enfoques?"
             r"|toma(?:r)?\s+(?:una\s+)?foto)\b",
             re.IGNORECASE,
         )
         _re_mirar_camara = re.compile(
-            r"\b(?:mira\s+(?:esto|ac[aá]|aqu[ií]|lo\s+que\s+(?:tengo|traigo|estoy\s+viendo))"
-            r"|qu[eé]\s+ves\b"
-            r"|qu[eé]\s+(?:es|hay)\s+(?:esto|ac[aá]|aqu[ií])"
-            r"|qu[eé]\s+tengo\s+en\s+(?:la\s+)?mano"
-            r"|(?:describe|descr[ií]be(?:me)?|lee(?:me)?|traduce)\s+(?:esto|lo\s+que\s+(?:ves|hay|tengo))"
-            r"|cu[aá]ntos?\s+dedos?\b"
-            r"|qu[eé]\s+(?:dedos?|mano|objeto|cosa)\b"
-            r"|qu[eé]\s+estoy\s+(?:haciendo|mostrando|enseñando|ensenando|levantando)\b)\b",
+            r"\b(?:mira\s+(?:esto|ac\u00e1|aqu\u00ed|lo\s+que\s+(?:tengo|traigo|estoy\s+viendo))"
+            r"|(?:qu\u00e9|que)\s+ves\b"
+            r"|(?:qu\u00e9|que)\s+(?:es|hay)\s+(?:esto|ac\u00e1|aqu\u00ed)"
+            r"|(?:qu\u00e9|que)\s+tengo\s+en\s+(?:la\s+)?mano"
+            r"|(?:describe|descr\u00edbe(?:me)?|lee(?:me)?|traduce)\s+(?:esto|lo\s+que\s+(?:ves|hay|tengo))"
+            r"|(?:cu\u00e1ntos?|cuantos?)\s+dedos?\b"
+            r"|(?:qu\u00e9|que)\s+(?:dedos?|mano|objeto|cosa)\b"
+            r"|(?:qu\u00e9|que)\s+estoy\s+(?:haciendo|mostrando|ense\u00f1ando|ensenando|levantando)\b)\b",
             re.IGNORECASE,
         )
         _pide_mirar_camara = bool(texto and _re_mirar_camara.search(texto))
