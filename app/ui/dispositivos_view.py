@@ -551,11 +551,22 @@ class VistaDispositivos(QWidget):
 
         self._en_hilo(_t, "atenea-ojos-frame")
 
+    @staticmethod
+    def _pixmap_horizontal(pix: "QPixmap") -> "QPixmap":
+        """Rota frames verticales (screenshot de tel?fono) a horizontal para la vista."""
+        if pix.isNull():
+            return pix
+        if pix.height() > pix.width():
+            from PySide6.QtGui import QTransform
+            return pix.transformed(QTransform().rotate(90), Qt.TransformationMode.SmoothTransformation)
+        return pix
+
     def _aplicar_frame_ojos(self, datos: bytes) -> None:
         if not isinstance(datos, (bytes, bytearray)) or not datos:
             return
         pix = QPixmap()
         if pix.loadFromData(bytes(datos)):
+            pix = self._pixmap_horizontal(pix)
             self.preview_ojos.setPixmap(
                 pix.scaled(
                     self.preview_ojos.size(),
@@ -565,27 +576,93 @@ class VistaDispositivos(QWidget):
             )
 
     def _ampliar_preview_ojos(self, event) -> None:
-        """Abre un diálogo con la imagen a tamaño completo."""
+        """Abre un di?logo con la imagen en vivo a tama?o completo (horizontal)."""
         pixmap = self.preview_ojos.pixmap()
         if not pixmap or pixmap.isNull():
             return
         from PySide6.QtWidgets import QDialog, QVBoxLayout, QLabel
-        from PySide6.QtCore import Qt
+        from PySide6.QtCore import Qt, QTimer
+
         dlg = QDialog(self)
-        dlg.setWindowTitle("Cámara del Huawei - Vista ampliada")
-        dlg.setModal(True)
+        dlg.setWindowTitle("C?mara del Huawei - Vista ampliada")
+        dlg.setModal(False)  # no bloquea la app; permite seguir actualizando
         dlg.resize(960, 540)
+        dlg.setMinimumSize(640, 360)
+        dlg.setStyleSheet(f"background: {BG_ELEVATED};")
+
         lay = QVBoxLayout(dlg)
-        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setContentsMargins(8, 8, 8, 8)
         lbl = QLabel()
         lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        lbl.setPixmap(pixmap.scaled(
-            dlg.size(),
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
-        ))
+        lbl.setStyleSheet("background: #000; border-radius: 8px;")
         lay.addWidget(lbl)
-        dlg.exec()
+
+        ultimo = {"px": pixmap}
+
+        def _pintar(px: QPixmap) -> None:
+            if px is None or px.isNull():
+                return
+            ultimo["px"] = px
+            lbl.setPixmap(px.scaled(
+                lbl.size(),
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            ))
+
+        _pintar(pixmap)
+
+        # refresco en vivo mientras la vista grande est? abierta
+        timer = QTimer(dlg)
+        timer.setInterval(700)
+        busy = {"v": False}
+
+        def _aplicar(datos: bytes) -> None:
+            if not isinstance(datos, (bytes, bytearray)) or not datos:
+                return
+            px = QPixmap()
+            if px.loadFromData(bytes(datos)):
+                _pintar(px)
+                # tambi?n mantiene fresca la miniatura
+                self._aplicar_frame_ojos(datos)
+
+        def _tick() -> None:
+            if busy["v"]:
+                return
+            ojos = self._estado.get("ojos") or {}
+            if not ojos.get("activo"):
+                return
+            busy["v"] = True
+
+            def _t() -> None:
+                try:
+                    datos = self.api.ojos_frame()
+                    self._puente.publicar(_aplicar, datos)
+                except Exception:
+                    pass
+                finally:
+                    busy["v"] = False
+
+            self._en_hilo(_t, "atenea-ojos-frame-dialog")
+
+        timer.timeout.connect(_tick)
+        timer.start()
+
+        orig_resize = dlg.resizeEvent
+
+        def _on_resize(ev) -> None:
+            cur = ultimo.get("px")
+            if cur and not cur.isNull():
+                lbl.setPixmap(cur.scaled(
+                    lbl.size(),
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                ))
+            if orig_resize:
+                orig_resize(ev)
+
+        dlg.resizeEvent = _on_resize  # type: ignore[assignment]
+        dlg.destroyed.connect(timer.stop)
+        dlg.show()
 
     def _toggle_cable_ojos(self) -> None:
         ojos = self._estado.get("ojos") or {}
