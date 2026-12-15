@@ -2584,30 +2584,56 @@ def crear_app(
                 "- Termina siempre tu respuesta con ideas y oraciones completas, sin cortar la frase a medias."
             )
         elif es_captura_overlay:
-            # Ya viene con el reporte visual estructurado desde el botón del overlay
+            # Ya viene con el reporte visual estructurado desde el bot?n del overlay
             pass
-        elif ojos_activos and not pide_pantalla_directa:
-            # 2. Ojos de Atenea: fotograma fresco de la cámara trasera del teléfono
+        elif pide_camara and not pide_pantalla_directa and not es_captura_overlay:
+            # 2. Ojos de Atenea: fotograma fresco de la c?mara trasera del tel?fono.
+            # Si Israel pregunt? por la c?mara y no hay frame fresco, intenta
+            # activar/despertar la c?mara por USB autom?ticamente (best-effort).
             foto = ojos_telefono.data_url()
+            if not foto:
+                try:
+                    est_ojos = ojos_telefono.estado()
+                    serial_ojos = str(est_ojos.get("serial") or "").strip()
+                    adb_ojos = shutil.which("adb") or r"C:\Users\ifgom\AppData\Local\Atenea\platform-tools\adb.exe"
+                    if bool(est_ojos.get("activo")) and serial_ojos and Path(adb_ojos).exists():
+                        # Ojos activos pero frame viejo (pantalla apagada/bloqueada): despertar.
+                        ojos_telefono._despertar_y_desbloquear(adb_ojos, serial_ojos)
+                    elif Path(adb_ojos).exists():
+                        # No activos: intentar iniciar cable USB autom?ticamente.
+                        ok_cable, _msg_cable = ojos_telefono.iniciar_cable(serial=serial_ojos)
+                        if ok_cable and pid:
+                            progreso.registrar_paso(pid, "Activando la c?mara del tel?fono por USB...", "reading")
+                    # Esperar un poco a que llegue el primer frame fresco.
+                    import time as _time_ojos
+                    for _ in range(12):
+                        foto = ojos_telefono.data_url()
+                        if foto:
+                            break
+                        _time_ojos.sleep(0.6)
+                except Exception:
+                    logger.debug("No se pudo activar autom?ticamente los ojos por USB", exc_info=True)
             if foto:
                 imagenes = [foto]
                 evidencia = evidencia_visual.desde_camara(foto)
                 ojos_pedidos_sin_frame = False
                 contexto_pantallas = (
                     f"[{evidencia.etiqueta()}]\n"
-                    "[VISIÓN EN VIVO POR LOS OJOS DE ATENEA - CÁMARA TRASERA DEL TELÉFONO]:\n"
-                    "- Esta imagen llega ahora mismo de la cámara trasera del teléfono de Israel; "
-                    "es lo que tú estás viendo en este instante.\n"
+                    "[VISI?N EN VIVO POR LOS OJOS DE ATENEA - C?MARA TRASERA DEL TEL?FONO]:\n"
+                    "- Esta imagen llega ahora mismo de la c?mara trasera del tel?fono de Israel; "
+                    "es lo que t? est?s viendo en este instante.\n"
                     "- Describe y reacciona a lo que se ve con naturalidad y calidez, como si giraras "
-                    "la cabeza hacia ahí; nada de tono forense ni robótico.\n"
-                    "- Si algo está borroso, oscuro o no se distingue, dilo con naturalidad; no lo inventes.\n"
-                    "- PROHIBIDO recitar URLs, marcas de interfaz o datos técnicos.\n"
-                    "- IDENTIDAD CLARA: la esfera/orbe del dock superior eres TÚ misma; Israel es la "
-                    "persona que sostiene el teléfono.\n"
+                    "la cabeza hacia ah?; nada de tono forense ni rob?tico.\n"
+                    "- Si algo est? borroso, oscuro o no se distingue, dilo con naturalidad; no lo inventes.\n"
+                    "- PROHIBIDO recitar URLs, marcas de interfaz o datos t?cnicos.\n"
+                    "- IDENTIDAD CLARA: la esfera/orbe del dock superior eres t? misma; Israel es la "
+                    "persona que sostiene el tel?fono.\n"
                     "- Termina siempre tu respuesta con ideas y oraciones completas, sin cortar la frase."
                 )
                 if pid:
-                    progreso.registrar_paso(pid, "Mirando por los ojos del teléfono...", "reading")
+                    progreso.registrar_paso(pid, "Mirando por los ojos del tel?fono...", "reading")
+            else:
+                ojos_pedidos_sin_frame = True
         elif es_consulta_pantalla and (not ojos_encendidos or pide_pantalla_directa):
             # 3. Consulta de visión en tiempo real sobre los monitores físicos de escritorio
             try:
@@ -3941,14 +3967,21 @@ def crear_app(
                 if pid:
                     progreso.registrar_paso(pid, "No fresh capture; refusing live screen claim", "think")
             elif ojos_pedidos_sin_frame:
-                respuesta = (
-                    "Todavía no me llega imagen de la cámara del teléfono. Abre Atenea "
-                    "DeskLink en el Huawei, entra a «Ojos» y dale a «Activar ojos» (o usa "
-                    "«Preparar mi Huawei» en Dispositivos para abrirlo por USB). En cuanto "
-                    "empiece a transmitir te digo qué veo."
-                )
+                _est_ojos = ojos_telefono.estado()
+                _err_ojos = str(_est_ojos.get("ultimo_error") or "")
+                if "bloqueado con pin" in _err_ojos.lower() or "keyguard" in _err_ojos.lower():
+                    respuesta = (
+                        "Tengo el tel?fono conectado, pero est? bloqueado con PIN/contrase?a/patr?n. "
+                        "Desbloqu?alo una vez y vuelve a pedirme que mire; yo me encargo de activar la c?mara."
+                    )
+                else:
+                    respuesta = (
+                        "Todav?a no me llega imagen de la c?mara del tel?fono. Intent? activarla/despertarla por USB, "
+                        "pero no pude verla. Revisa que el Huawei est? conectado por USB con depuraci?n autorizada "
+                        "y que no tenga bloqueo por PIN (o desbloqu?alo una vez). En cuanto llegue imagen te digo qu? veo."
+                    )
                 if pid:
-                    progreso.registrar_paso(pid, "Cámara del teléfono sin imagen todavía", "think")
+                    progreso.registrar_paso(pid, "C?mara del tel?fono sin imagen todav?a", "think")
             elif consulta_sin_evidencia:
                 # Sin imagen autorizada no se le pide al modelo que "vea": sus
                 # prompts de personalidad lo empujan a inventar el escritorio.

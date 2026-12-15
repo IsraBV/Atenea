@@ -260,6 +260,76 @@ def _mantener_pantalla_encendida(adb: str, serial: str, *, activar: bool) -> Non
             pass
 
 
+def _adb_shell(adb: str, serial: str, *args: str, timeout: float = 5.0) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(  # nosec B603
+        [adb, "-s", serial, "shell", *args],
+        capture_output=True, text=True, timeout=timeout, check=False,
+    )
+
+
+def _pantalla_bloqueada(adb: str, serial: str) -> tuple[bool, bool]:
+    """Devuelve (pantalla_apagada_o_bloqueada, keyguard_visible). Best-effort."""
+    apagada = False
+    keyguard = False
+    try:
+        cp = _adb_shell(adb, serial, "dumpsys", "window", timeout=6.0)
+        out = (cp.stdout or "") + "\n" + (cp.stderr or "")
+        low = out.lower()
+        # se?ales comunes (var?an por Android/Huawei)
+        if "mdreaminglockscreen=true" in low or "miskeyguardshowing=true" in low or "mshowinglockscreen=true" in low:
+            keyguard = True
+        if "minputrestricted=true" in low and ("keyguard" in low or "lockscreen" in low):
+            keyguard = True
+        if "mawake=false" in low or "minteractive=false" in low or "mdisplayready=false" in low:
+            apagada = True
+    except (OSError, subprocess.SubprocessError):
+        pass
+    try:
+        cp2 = _adb_shell(adb, serial, "dumpsys", "power", timeout=5.0)
+        low2 = ((cp2.stdout or "") + (cp2.stderr or "")).lower()
+        if "mdisplaypowerstate=off" in low2 or "state=off" in low2 or "minteractive=false" in low2:
+            apagada = True
+        if "mwakefulness=asleep" in low2 or "mwakefulness=dozing" in low2:
+            apagada = True
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return apagada, keyguard
+
+
+def _despertar_y_desbloquear(adb: str, serial: str) -> str:
+    """Best-effort: enciende pantalla y quita lockscreen no seguro (swipe/sin PIN).
+
+    No introduce PIN/contrase?a/patr?n. Si hay bloqueo seguro, solo despierta y
+    reporta que hace falta desbloqueo manual.
+    """
+    try:
+        apagada, keyguard = _pantalla_bloqueada(adb, serial)
+        if not apagada and not keyguard:
+            return "pantalla_activa"
+
+        # despertar pantalla
+        _adb_shell(adb, serial, "input", "keyevent", "224", timeout=4.0)  # KEYCODE_WAKEUP
+        time.sleep(0.4)
+        _adb_shell(adb, serial, "input", "keyevent", "82", timeout=4.0)   # MENU (despierta en algunos Huawei)
+        time.sleep(0.3)
+
+        # intentar descartar keyguard no seguro
+        _adb_shell(adb, serial, "wm", "dismiss-keyguard", timeout=4.0)
+        time.sleep(0.3)
+        # swipe hacia arriba (desbloqueo por deslizamiento, com?n en Huawei/Android)
+        _adb_shell(adb, serial, "input", "swipe", "540", "1800", "540", "600", "220", timeout=5.0)
+        time.sleep(0.3)
+        _adb_shell(adb, serial, "input", "keyevent", "82", timeout=4.0)
+        time.sleep(0.2)
+
+        apagada2, keyguard2 = _pantalla_bloqueada(adb, serial)
+        if keyguard2:
+            return "keyguard_activo"
+        return "desbloqueado"
+    except (OSError, subprocess.SubprocessError):
+        return "error"
+
+
 def _abrir_camara(adb: str, serial: str) -> tuple[bool, str]:
     """Abre la app nativa de Cámara y confirma que quedó al frente."""
     try:
@@ -450,7 +520,20 @@ def iniciar_cable(*, serial: str = "", fps: float = 2.5) -> tuple[bool, str]:
     objetivo, error = _serial_autorizado(adb, serial)
     if error:
         return False, error
+    # Si la pantalla est? apagada/bloqueada, intentar despertarla y quitar
+    # lockscreen no seguro (swipe). Nunca se introduce PIN/contrase?a/patr?n.
+    estado_desbloqueo = _despertar_y_desbloquear(adb, objetivo)
+    if estado_desbloqueo == "keyguard_activo":
+        return False, (
+            "El tel?fono est? bloqueado con PIN/contrase?a/patr?n. "
+            "Desbloqu?alo manualmente una vez y vuelve a pedirme ver por la c?mara."
+        )
+
     abierta, mensaje = _abrir_camara(adb, objetivo)
+    if not abierta and estado_desbloqueo != "pantalla_activa":
+        # un reintento tras despertar (algunos dispositivos tardan en mostrar la c?mara)
+        _despertar_y_desbloquear(adb, objetivo)
+        abierta, mensaje = _abrir_camara(adb, objetivo)
     if not abierta:
         return False, mensaje
 
