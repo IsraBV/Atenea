@@ -602,6 +602,7 @@ class VistaDispositivos(QWidget):
         def _pintar(px: QPixmap) -> None:
             if px is None or px.isNull():
                 return
+            px = self._pixmap_horizontal(px)
             ultimo["px"] = px
             lbl.setPixmap(px.scaled(
                 lbl.size(),
@@ -652,6 +653,7 @@ class VistaDispositivos(QWidget):
         def _on_resize(ev) -> None:
             cur = ultimo.get("px")
             if cur and not cur.isNull():
+                cur = self._pixmap_horizontal(cur)
                 lbl.setPixmap(cur.scaled(
                     lbl.size(),
                     Qt.AspectRatioMode.KeepAspectRatio,
