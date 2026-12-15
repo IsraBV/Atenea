@@ -1206,11 +1206,21 @@ def fijar_volumen_vivo(vol_pct: int) -> int:
     return val
 
 
+# Cache para evitar I/O en el callback de audio (se actualiza desde hilo separado)
+_volumen_vivo_cache: float = 1.0
+_volumen_vivo_cache_ts: float = 0.0
+
 def obtener_factor_volumen_vivo() -> float:
-    """Devuelve el factor 0.0..1.0 en vivo (sincronizado entre overlay, chat y servidor)."""
+    """Devuelve el factor 0.0..1.0 en vivo (sincronizado entre overlay, chat y servidor).
+    
+    Lee del archivo como m?ximo una vez por segundo. En el callback de audio
+    se usa el valor cacheado para evitar I/O que cause underruns/stuttering.
+    """
     global _volumen_vivo_pct, _volumen_vivo_mtime, _volumen_vivo_ultimo_check
+    global _volumen_vivo_cache, _volumen_vivo_cache_ts
     ahora = time.monotonic()
-    if ahora - _volumen_vivo_ultimo_check >= 0.04:
+    # Actualizar cache como m?ximo 1 vez por segundo
+    if ahora - _volumen_vivo_ultimo_check >= 1.0:
         _volumen_vivo_ultimo_check = ahora
         try:
             ruta = _ruta_volumen_vivo()
@@ -1223,9 +1233,13 @@ def obtener_factor_volumen_vivo() -> float:
                         _volumen_vivo_pct = max(0, min(100, int(txt)))
         except Exception:
             pass
-    if _volumen_vivo_pct is not None:
-        return max(0.0, min(1.0, _volumen_vivo_pct / 100.0))
-    return factor_volumen_voz()
+        # Actualizar cache para el callback
+        if _volumen_vivo_pct is not None:
+            _volumen_vivo_cache = max(0.0, min(1.0, _volumen_vivo_pct / 100.0))
+        else:
+            _volumen_vivo_cache = factor_volumen_voz()
+        _volumen_vivo_cache_ts = ahora
+    return _volumen_vivo_cache
 
 
 def reproducir_pcm_en_vivo(

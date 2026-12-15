@@ -51,6 +51,7 @@ push_to_talk_silenciar_audio = false
 tts_voz = "VoiceLab-atenea_natural (Atenea Natural - VoiceStudio / Local)"
 tts_velocidad = 1
 tts_volumen = 42
+chat_reproducir_audio = false
 dispositivo_entrada = "Microphone (Razer Seiren V2 Pro)"
 dispositivo_salida = "Aux 1 (Aux 1)"
 ocr_intervalo_ms = 1000
