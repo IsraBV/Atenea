@@ -758,7 +758,21 @@ def _objetivo_plataforma(plat: str) -> Any:
 
 
 def _lanzar_hilo(plat: str, canal: str) -> None:
-    """Arranca un hilo de escucha nuevo con su propio evento de parada."""
+    """Arranca un hilo de escucha nuevo con su propio evento de parada.
+    
+    Si ya hay un hilo vivo para esta plataforma, lo detiene primero
+    para evitar duplicados (p.ej. tras reconexi?n del supervisor).
+    """
+    # Detener hilo anterior ANTES de crear el nuevo evento
+    hilo_prev = _HILOS.get(plat)
+    ev_prev = _EVENTOS.get(plat)
+    if hilo_prev is not None and hilo_prev.is_alive() and ev_prev is not None:
+        ev_prev.set()  # Se?alar al hilo viejo que pare
+        try:
+            hilo_prev.join(timeout=2.0)
+        except Exception:
+            pass
+    
     ev = threading.Event()
     _EVENTOS[plat] = ev
     hilo = threading.Thread(
