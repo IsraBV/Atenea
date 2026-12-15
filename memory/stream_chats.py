@@ -9,9 +9,26 @@ from __future__ import annotations
 
 import json
 import logging
+import re as _re
 import threading
 from pathlib import Path
 from typing import Any
+
+_PATRON_EMOJIS = _re.compile(
+    "["
+    "😀-🙏"  # Emoticonos
+    "🌀-🗿"  # S?mbolos y pictogramas
+    "🚀-🛿"  # Transporte y mapas
+    "🇠-🇿"  # Banderas
+    "🤀-🧿"  # S?mbolos suplementarios
+    "🩰-🫿"  # S?mbolos extendidos
+    "✂-➰"  # Dingbats
+    "Ⓜ-🉑"  # Varios
+    "🀄-🃏"
+    "☀-⛿"  # S?mbolos miscel?neos
+    "]+",
+    flags=_re.UNICODE,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -29,7 +46,13 @@ def _ruta_por_defecto() -> Path:
 
 
 def _clave(plataforma: str, usuario: str) -> str:
-    return f"{str(plataforma).strip().lower()}:{str(usuario).strip().lower()}"
+    plat = str(plataforma).strip().lower()
+    user = str(usuario).strip().lower()
+    # Normalizar TikTok: quitar emojis y espacios extra para clave estable
+    if plat == "tiktok":
+        user = _PATRON_EMOJIS.sub("", user)
+        user = _re.sub(r"\s+", "", user)  # sin espacios
+    return f"{plat}:{user}"
 
 
 def _leer_mapa(ruta: Path) -> dict[str, str]:
