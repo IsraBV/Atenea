@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import io
 import shutil
+from pathlib import Path
 import subprocess  # nosec B404
 import threading
 import time
@@ -241,6 +242,22 @@ def _serial_autorizado(adb: str, serial: str = "") -> tuple[str, str]:
         "No hay ningún Android conectado por USB. Conéctalo, activa «Depuración USB» "
         "en Opciones de desarrollador y acepta el aviso de la PC."
     )
+
+
+def _mantener_pantalla_encendida(adb: str, serial: str, *, activar: bool) -> None:
+    """Evita (o restaura) el bloqueo de pantalla mientras se usa la c?mara por USB."""
+    valor = "3" if activar else "0"  # 3 = USB+AC
+    comandos = [
+        [adb, "-s", serial, "shell", "settings", "put", "global", "stay_on_while_plugged_in", valor],
+        [adb, "-s", serial, "shell", "svc", "power", "stayon", "usb" if activar else "false"],
+    ]
+    for cmd in comandos:
+        try:
+            subprocess.run(  # nosec B603
+                cmd, capture_output=True, text=True, timeout=5, check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            pass
 
 
 def _abrir_camara(adb: str, serial: str) -> tuple[bool, str]:
@@ -474,12 +491,17 @@ def detener_cable(*, motivo: str = "") -> dict[str, Any]:
     if hilo is not None and hilo.is_alive() and hilo is not threading.current_thread():
         hilo.join(timeout=2.0)
     with _lock:
+        serial = str(_estado.get("serial") or "")
         _estado["modo"] = "companion"
         _estado["serial"] = ""
         if motivo:
             _estado["ultimo_error"] = str(motivo)[:200]
-        return estado()
-
+        est = estado()
+    if serial:
+        adb = shutil.which("adb") or r"C:\Users\ifgom\AppData\Local\Atenea\platform-tools\adb.exe"
+        if Path(adb).exists():
+            _mantener_pantalla_encendida(adb, serial, activar=False)
+    return est
 
 def _adb_dispositivos(adb: str) -> tuple[list[str], list[str]]:
     """Devuelve ``(autorizados, no_autorizados)`` según ``adb devices``."""

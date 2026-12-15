@@ -549,33 +549,4 @@ async function enviarEnlace() {
 </script>
 </body>
 </html>
-"""document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && ojosStream) pedirWakeLockOjos();
-});
-
-async function enviarLlamada(estado) {
-  const origen = document.getElementById("callFrom").value.trim() || "Llamada entrante";
-  const r = await fetch("/api/notificacion", {
-    method: "POST",
-    headers: {"Content-Type": "application/json", "X-Desk-Token": TOKEN},
-    body: JSON.stringify({tipo: "llamada", titulo: origen, cuerpo: "Llamada desde dispositivo conectado"})
-  });
-  const d = await r.json();
-  document.getElementById("callMsg").textContent = d.ok ? "Alerta enviada a Atenea en tu PC" : "Error";
-}
-
-async function enviarEnlace() {
-  const url = document.getElementById("callFrom").value.trim();
-  if (!url) return;
-  const r = await fetch("/api/notificacion", {
-    method: "POST",
-    headers: {"Content-Type": "application/json", "X-Desk-Token": TOKEN},
-    body: JSON.stringify({tipo: "rezume", titulo: "Abrir enlace", cuerpo: url})
-  });
-  const d = await r.json();
-  document.getElementById("callMsg").textContent = d.ok ? "Enlace enviado a tu PC" : "Error";
-}
-</script>
-</body>
-</html>
 """
