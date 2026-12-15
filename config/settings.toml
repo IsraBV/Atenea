@@ -165,6 +165,8 @@ retencion_dias = 30
 # vive fuera del repositorio y se cura a mano antes de cualquier entrenamiento.
 [aprendizaje]
 bitacora_habilitada = true   # activada por el usuario el 2026-11-18; los datos se curan a mano
+resumen_diario_habilitado = true  # genera un resumen local diario de tu uso (no modifica c?digo/config)
+hora_resumen = "21:00"            # hora local (HH:MM) para el resumen diario
 
 [sistema]
 minimizar_al_cerrar = true

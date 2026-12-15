@@ -11,6 +11,9 @@ Aquí la decisión es una sola y explicita:
   describir **esa imagen**, nunca para afirmar el estado actual del monitor.
 * ``captura`` / ``stream``: imagen tomada por el capturador local. Solo cuenta
   como estado en vivo si hay al menos un monitor en verde y no ha caducado.
+* ``camara``: fotograma de la cámara trasera del teléfono (Ojos de Atenea).
+  Cuenta como estado en vivo mientras el usuario tenga los ojos activos y el
+  fotograma sea reciente; no depende de los monitores de la PC.
 * ``ninguna``: no hay evidencia; Atenea debe decir con naturalidad que no ve.
 """
 from __future__ import annotations
@@ -21,7 +24,7 @@ from dataclasses import dataclass
 # Una captura de pantalla debe sobrevivir al propio análisis OCR/visión del turno (10-25s).
 TTL_CAPTURA_S = 45.0
 
-_ORIGENES = frozenset({"adjunta", "captura", "stream", "ninguna"})
+_ORIGENES = frozenset({"adjunta", "captura", "stream", "camara", "ninguna"})
 
 
 @dataclass(frozen=True)
@@ -39,7 +42,7 @@ class EvidenciaVisual:
 
     @property
     def hay_imagen(self) -> bool:
-        return bool(self.b64) and self.origen in {"adjunta", "captura", "stream"}
+        return bool(self.b64) and self.origen in {"adjunta", "captura", "stream", "camara"}
 
     @property
     def fresca_y_autorizada(self) -> bool:
@@ -50,6 +53,10 @@ class EvidenciaVisual:
         # válida como imagen aunque pasen unos segundos mientras responde.
         if self.origen == "adjunta":
             return True
+        # Los ojos del teléfono son un permiso explícito del usuario: no exigimos
+        # monitores de la PC, solo que el fotograma siga siendo reciente.
+        if self.origen == "camara":
+            return self.edad_s <= TTL_CAPTURA_S
         return self.edad_s <= TTL_CAPTURA_S and bool(self.monitores_autorizados)
 
     @property
@@ -57,14 +64,16 @@ class EvidenciaVisual:
         """Solo esto autoriza a decir 'veo tu pantalla en este momento'."""
         return (
             self.hay_imagen
-            and self.origen in {"captura", "stream"}
+            and self.origen in {"captura", "stream", "camara"}
             and self.edad_s <= TTL_CAPTURA_S
-            and bool(self.monitores_autorizados)
+            and (bool(self.monitores_autorizados) or self.origen == "camara")
         )
 
     def etiqueta(self) -> str:
         if not self.fresca_y_autorizada:
             return "SIN EVIDENCIA VISUAL"
+        if self.origen == "camara":
+            return f"CÁMARA DEL TELÉFONO EN VIVO - hace {int(self.edad_s)}s"
         if self.estado_actual_autorizado:
             return (
                 f"CAPTURA FRESCA AUTORIZADA - hace {int(self.edad_s)}s - "
@@ -121,6 +130,24 @@ def desde_captura(b64: str | None) -> EvidenciaVisual:
     )
 
 
+def desde_camara(b64: str | None) -> EvidenciaVisual:
+    """Construye evidencia a partir de un fotograma de los Ojos de Atenea.
+
+    La cámara del teléfono es un permiso explícito del usuario, así que no
+    depende de que haya monitores marcados en verde.
+    """
+    if not isinstance(b64, str) or not b64.strip():
+        return EvidenciaVisual()
+    limpio = b64.strip()
+    data_url = limpio if limpio.startswith("data:image/") else f"data:image/jpeg;base64,{limpio}"
+    return EvidenciaVisual(
+        b64=data_url,
+        timestamp=time.time(),
+        monitores_autorizados=(),
+        origen="camara",
+    )
+
+
 def sin_evidencia() -> EvidenciaVisual:
     return EvidenciaVisual()
 
@@ -129,6 +156,7 @@ __all__ = [
     "EvidenciaVisual",
     "TTL_CAPTURA_S",
     "desde_adjuntas",
+    "desde_camara",
     "desde_captura",
     "sin_evidencia",
 ]

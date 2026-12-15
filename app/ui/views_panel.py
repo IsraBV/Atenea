@@ -80,8 +80,8 @@ RUTINAS: tuple[tuple[str, str, str, str], ...] = (
         "flag",
     ),
     (
-        "Modo Trabajo / Enfoque",
-        "Activa el modo trabajo",
+        "Normal / Enfoque",
+        "Activa el modo normal",
         "Restaura la máxima velocidad del cerebro local MoE y enfoca recursos para desarrollo y tareas.",
         "brain",
     ),
@@ -217,9 +217,15 @@ class VistaOBS(QWidget):
         ov_lay = QVBoxLayout(card_ov)
         ov_lay.setContentsMargins(18, 16, 18, 16)
         ov_lay.setSpacing(10)
-        ov_lay.addWidget(etiqueta_seccion("Overlay de escritorio", "Dock flotante siempre visible sobre ventanas."))
-        self.badge_overlay = PillBadge("Overlay: consultando…", TEXT_MUTED)
-        ov_lay.addWidget(self.badge_overlay, 0, Qt.AlignmentFlag.AlignLeft)
+        ov_lay.addWidget(etiqueta_seccion("Overlay de escritorio", "Dock flotante y avatar que camina sobre tus ventanas."))
+        ov_badges = QHBoxLayout()
+        ov_badges.setSpacing(6)
+        self.badge_overlay = PillBadge("Dock: consultando…", TEXT_MUTED)
+        self.badge_avatar = PillBadge("Avatar: consultando…", TEXT_MUTED)
+        ov_badges.addWidget(self.badge_overlay)
+        ov_badges.addWidget(self.badge_avatar)
+        ov_badges.addStretch(1)
+        ov_lay.addLayout(ov_badges)
         ov_btns = QHBoxLayout()
         btn_ov_on = QPushButton("Lanzar overlay")
         btn_ov_on.setProperty("variant", "primary")
@@ -232,6 +238,18 @@ class VistaOBS(QWidget):
         ov_btns.addWidget(btn_ov_off)
         ov_btns.addStretch(1)
         ov_lay.addLayout(ov_btns)
+
+        av_row = QHBoxLayout()
+        self.btn_avatar = QPushButton("Poner a Atenea a caminar")
+        self.btn_avatar.setIcon(svg_icon("overlay", "#FFFFFF", 15))
+        self.btn_avatar.setToolTip(
+            "Muestra u oculta a Atenea paseando por el escritorio. "
+            "No bloquea clics; Ctrl+Alt+D para arrastrarla."
+        )
+        self.btn_avatar.clicked.connect(lambda: self._accion_avatar("toggle"))
+        av_row.addWidget(self.btn_avatar)
+        av_row.addStretch(1)
+        ov_lay.addLayout(av_row)
 
         card_bs = QFrame()
         card_bs.setObjectName("Card")
@@ -402,11 +420,20 @@ class VistaOBS(QWidget):
             self._aplicar_escenas_ui(esc_actual)
 
         if overlay:
-            activo = bool(overlay.get("activo") or overlay.get("visible"))
+            activo = bool(overlay.get("proceso_activo") or overlay.get("activo") or overlay.get("visible"))
             self.badge_overlay.set_estado(
-                "Overlay: visible" if activo else "Overlay: oculto",
+                "Dock: visible" if activo else "Dock: oculto",
                 SUCCESS if activo else TEXT_MUTED,
             )
+            avatar_on = bool(overlay.get("avatar_escritorio"))
+            self.badge_avatar.set_estado(
+                "Avatar: paseando" if avatar_on else "Avatar: retirado",
+                SUCCESS if avatar_on else TEXT_MUTED,
+            )
+            if hasattr(self, "btn_avatar"):
+                self.btn_avatar.setText(
+                    "Retirar avatar" if avatar_on else "Poner a Atenea a caminar"
+                )
 
         mensajes = chat_data.get("mensajes", []) if isinstance(chat_data, dict) else (chat_data or [])
         estados_p = chat_data.get("estados", {}) if isinstance(chat_data, dict) else {}
@@ -473,6 +500,19 @@ class VistaOBS(QWidget):
             self.recargar()
 
         self._en_hilo(tarea, f"atenea-overlay-{accion}")
+
+    def _accion_avatar(self, accion: str) -> None:
+        def tarea() -> None:
+            try:
+                resp = self.api.overlay_avatar(accion)
+                mensaje = str((resp or {}).get("mensaje") or "")
+                if mensaje:
+                    self._puente.publicar(self._avisar, mensaje)
+            except Exception as exc:
+                self._puente.publicar(self._avisar, f"No pude mover el avatar: {exc}")
+            self.recargar()
+
+        self._en_hilo(tarea, f"atenea-avatar-{accion}")
 
     def _copiar_url(self) -> None:
         cb = QGuiApplication.clipboard()

@@ -75,7 +75,7 @@ def test_perfil_invalido_no_se_guarda(tmp_path):
         headers=CABECERA,
     )
     assert respuesta.status_code == 200
-    assert config_panel.leer_llm(tmp_path)["perfil"] == "Trabajo"
+    assert config_panel.leer_llm(tmp_path)["perfil"] == "Normal"
 
 
 def test_guardar_parametros_qwen_no_modifica_settings_versionado(tmp_path):
@@ -107,8 +107,8 @@ def test_sincronizar_no_reinicia_el_motor(monkeypatch: pytest.MonkeyPatch) -> No
         return True
 
     monkeypatch.setattr("app.desktop_app.reiniciar_llama_server", falso_reinicio)
-    assert pq.sincronizar("RAM 64GB + Juegos", motivo="panel") is True
-    assert pq.nombre_visible() == "RAM 64GB + Juegos"
+    assert pq.sincronizar("Modo Juego", motivo="panel") is True
+    assert pq.nombre_visible() == "Modo Juego"
     assert pq.estado()["en_juego"] is True
     assert pq.nombre_activo() == pq.JUEGO
     assert llamadas == []
@@ -118,10 +118,46 @@ def test_overlay_muestra_solo_el_nombre_del_perfil() -> None:
     from app.voz import overlay_local
 
     overlay = overlay_local.OverlayLocal()
-    overlay.registrar_perfil("juego", "RAM 64GB + Juegos")
-    assert overlay._texto_perfil() == "RAM 64GB + Juegos"
+    overlay.registrar_perfil("juego", "Modo Juego")
+    assert overlay._texto_perfil() == "Modo Juego"
     assert "🎮" not in overlay._texto_perfil()
+    overlay.registrar_perfil("trabajo", "Normal")
+    assert overlay._texto_perfil() == "Normal"
     assert "⚙️" not in overlay._texto_perfil()
-
+    overlay.registrar_perfil("trabajo", "Razonamiento Máximo")
+    assert overlay._texto_perfil() == "Razonamiento Máximo"
     overlay.registrar_perfil("trabajo")
-    assert overlay._texto_perfil() == "Trabajo"
+    assert overlay._texto_perfil() == "Normal"
+
+
+def test_solo_tres_modos_y_modificaciones_persisten(tmp_path) -> None:
+    from app.ui.config_panel import PERFILES_CEREBRO
+
+    assert tuple(PERFILES_CEREBRO.keys()) == ("Normal", "Modo Juego", "Razonamiento Máximo")
+    cliente = _cliente(tmp_path)
+
+    # 1. Guardar ajuste personalizado dentro de "Normal"
+    r1 = cliente.post(
+        "/configuracion/cerebro",
+        json={"confirmar": True, "perfil": "Normal", "temperatura": 0.42, "max_tokens": 2222},
+        headers=CABECERA,
+    )
+    assert r1.status_code == 200
+    assert r1.json()["perfiles_cerebro"]["Normal"]["temperatura"] == 0.42
+    assert r1.json()["perfiles_cerebro"]["Normal"]["max_tokens"] == 2222
+
+    # 2. Cambiar a "Modo Juego"
+    r2 = cliente.post(
+        "/configuracion/cerebro",
+        json={"confirmar": True, "perfil": "Modo Juego", "temperatura": 0.88, "max_tokens": 512},
+        headers=CABECERA,
+    )
+    assert r2.status_code == 200
+
+    # 3. Al consultar configuración, los ajustes de AMBOS modos siguen exactamente como se dejaron
+    cfg = cliente.get("/configuracion", headers=CABECERA).json()
+    assert tuple(cfg["perfiles_cerebro"].keys()) == ("Normal", "Modo Juego", "Razonamiento Máximo")
+    assert cfg["perfiles_cerebro"]["Normal"]["temperatura"] == 0.42
+    assert cfg["perfiles_cerebro"]["Normal"]["max_tokens"] == 2222
+    assert cfg["perfiles_cerebro"]["Modo Juego"]["temperatura"] == 0.88
+    assert cfg["perfiles_cerebro"]["Modo Juego"]["max_tokens"] == 512

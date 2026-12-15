@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent, QPainter
+from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
@@ -165,12 +165,18 @@ class VistaDispositivos(QWidget):
         self._puente = puente
         self._avisar = avisar or (lambda _t: None)
         self._estado: dict[str, Any] = {}
+        self._frame_ojos_busy = False
         self._construir()
 
         self._timer = QTimer(self)
         self._timer.setInterval(3000)
         self._timer.timeout.connect(self.recargar)
         self._timer.start()
+
+        self._timer_ojos = QTimer(self)
+        self._timer_ojos.setInterval(1200)
+        self._timer_ojos.timeout.connect(self._tick_ojos)
+        self._timer_ojos.start()
         self.recargar()
 
     def _en_hilo(self, fn: Callable[[], None], nombre: str) -> None:
@@ -278,6 +284,50 @@ class VistaDispositivos(QWidget):
         l_top.addLayout(body_top)
         raiz.addWidget(c_top)
 
+        # ---- Ojos de Atenea: cámara trasera del teléfono (solo cable USB) ----
+        c_ojos, l_ojos = self._tarjeta()
+        o_hdr = QHBoxLayout()
+        o_tit = QLabel("Ojos de Atenea · cámara trasera del teléfono (USB)")
+        o_tit.setStyleSheet(f"color: {TEXT_PRIMARY}; font-size: 14px; font-weight: 700;")
+        self.badge_ojos = PillBadge("Apagados", DANGER)
+        self.btn_cable_ojos = QPushButton("Ojos por cable")
+        self.btn_cable_ojos.setIcon(svg_icon("camera", TEXT_SECONDARY, 13))
+        self.btn_cable_ojos.setToolTip(
+            "Activa la cámara del Huawei por USB directo. Mantén la app Cámara abierta en el teléfono."
+        )
+        self.btn_cable_ojos.clicked.connect(self._toggle_cable_ojos)
+        o_hdr.addWidget(o_tit, 1)
+        o_hdr.addWidget(self.badge_ojos)
+        o_hdr.addWidget(self.btn_cable_ojos)
+        l_ojos.addLayout(o_hdr)
+
+        o_body = QHBoxLayout()
+        o_body.setSpacing(14)
+        self.preview_ojos = QLabel("Sin imagen\ntodavía")
+        self.preview_ojos.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        # Horizontal/landscape preview: 320x180 (16:9)
+        self.preview_ojos.setFixedSize(320, 180)
+        self.preview_ojos.setStyleSheet(
+            f"background: {BG_ELEVATED}; border: 1px solid {BORDER_SUBTLE}; "
+            f"border-radius: 12px; color: {TEXT_MUTED}; font-size: 11.5px;"
+        )
+        self.preview_ojos.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.preview_ojos.mousePressEvent = self._ampliar_preview_ojos
+        o_body.addWidget(self.preview_ojos)
+        o_info = QVBoxLayout()
+        o_info.setSpacing(4)
+        self.lbl_ojos = QLabel(
+            "Apagados. Conecta el Huawei por USB y pulsa «Ojos por cable». "
+            "Mantén la app Cámara abierta en el teléfono."
+        )
+        self.lbl_ojos.setWordWrap(True)
+        self.lbl_ojos.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
+        o_info.addWidget(self.lbl_ojos)
+        o_info.addStretch(1)
+        o_body.addLayout(o_info, 1)
+        l_ojos.addLayout(o_body)
+        raiz.addWidget(c_ojos)
+
         # ---- Dispositivos conectados + Llamadas ----
         mid_row = QHBoxLayout()
         mid_row.setSpacing(14)
@@ -382,6 +432,47 @@ class VistaDispositivos(QWidget):
         self.sw_clip.setChecked(bool(est.get("sync_portapapeles", True)))
         self.sw_clip.blockSignals(False)
 
+        # Ojos de Atenea (cámara trasera del teléfono - solo cable USB)
+        ojos = est.get("ojos") or {}
+        ojos_activos = bool(ojos.get("activo"))
+        ojos_fresco = bool(ojos.get("fresco"))
+        if ojos_fresco:
+            self.badge_ojos.set_estado("En vivo", SUCCESS)
+            ancho, alto = ojos.get("ancho") or 0, ojos.get("alto") or 0
+            self.lbl_ojos.setText(
+                f"Recibiendo {ancho}×{alto} a {ojos.get('fps', 0)} fps desde "
+                f"{ojos.get('dispositivo') or 'el teléfono'}. Atenea está viendo por la "
+                "cámara trasera en este instante."
+            )
+        elif ojos_activos:
+            self.badge_ojos.set_estado("Esperando", CYAN)
+            self.lbl_ojos.setText(
+                "Ojos por cable activados, esperando la primera imagen. "
+                "Mantén la app Cámara abierta en el Huawei."
+            )
+        else:
+            self.badge_ojos.set_estado("Apagados", DANGER)
+            self.lbl_ojos.setText(
+                "Apagados. Conecta el Huawei por USB y pulsa «Ojos por cable». "
+                "Mantén la app Cámara abierta en el teléfono."
+            )
+        # Cable mode indicator
+        modo_cable = str(ojos.get("modo") or "companion") == "cable"
+        if modo_cable:
+            self.btn_cable_ojos.setText("Apagar cable")
+            self.btn_cable_ojos.setProperty("variant", "danger")
+            self.btn_cable_ojos.setIcon(svg_icon("camera", "#FFFFFF", 13))
+        else:
+            self.btn_cable_ojos.setText("Ojos por cable")
+            self.btn_cable_ojos.setProperty("variant", "")
+            self.btn_cable_ojos.setIcon(svg_icon("camera", TEXT_SECONDARY, 13))
+        self.btn_cable_ojos.style().unpolish(self.btn_cable_ojos)
+        self.btn_cable_ojos.style().polish(self.btn_cable_ojos)
+        if not ojos_fresco:
+            actual = self.preview_ojos.pixmap()
+            if actual is None or actual.isNull():
+                self.preview_ojos.setText("Sin imagen\ntodavía")
+
         # Lista de dispositivos
         self._limpiar_layout(self.box_devs)
         devs = est.get("dispositivos") or []
@@ -437,6 +528,93 @@ class VistaDispositivos(QWidget):
             it = lay.takeAt(0)
             if it and it.widget():
                 it.widget().deleteLater()
+
+    # --- Ojos de Atenea: cámara trasera del teléfono -------------------------
+    def _tick_ojos(self) -> None:
+        if not self.isVisible():
+            return
+        ojos = self._estado.get("ojos") or {}
+        if not ojos.get("activo") or not ojos.get("fresco"):
+            return
+        if self._frame_ojos_busy:
+            return
+        self._frame_ojos_busy = True
+
+        def _t() -> None:
+            try:
+                datos = self.api.ojos_frame()
+                self._puente.publicar(self._aplicar_frame_ojos, datos)
+            except Exception:
+                pass
+            finally:
+                self._frame_ojos_busy = False
+
+        self._en_hilo(_t, "atenea-ojos-frame")
+
+    def _aplicar_frame_ojos(self, datos: bytes) -> None:
+        if not isinstance(datos, (bytes, bytearray)) or not datos:
+            return
+        pix = QPixmap()
+        if pix.loadFromData(bytes(datos)):
+            self.preview_ojos.setPixmap(
+                pix.scaled(
+                    self.preview_ojos.size(),
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+            )
+
+    def _ampliar_preview_ojos(self, event) -> None:
+        """Abre un diálogo con la imagen a tamaño completo."""
+        pixmap = self.preview_ojos.pixmap()
+        if not pixmap or pixmap.isNull():
+            return
+        from PySide6.QtWidgets import QDialog, QVBoxLayout, QLabel
+        from PySide6.QtCore import Qt
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Cámara del Huawei - Vista ampliada")
+        dlg.setModal(True)
+        dlg.resize(960, 540)
+        lay = QVBoxLayout(dlg)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lbl = QLabel()
+        lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lbl.setPixmap(pixmap.scaled(
+            dlg.size(),
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        ))
+        lay.addWidget(lbl)
+        dlg.exec()
+
+    def _toggle_cable_ojos(self) -> None:
+        ojos = self._estado.get("ojos") or {}
+        en_cable = str(ojos.get("modo") or "companion") == "cable"
+
+        def _t() -> None:
+            try:
+                if en_cable:
+                    res = self.api.ojos_cable_detener()
+                    self._puente.publicar(self._avisar, "Ojos por cable detenidos")
+                else:
+                    res = self.api.ojos_cable_iniciar()
+                    self._puente.publicar(
+                        self._avisar,
+                        "Iniciando ojos por cable: mantén la Cámara del teléfono abierta",
+                    )
+                if isinstance(res, dict):
+                    self._puente.publicar(self._aplicar_estado, self._estado_con_ojos(res))
+            except Exception as exc:
+                self._puente.publicar(self._avisar, f"Error en ojos por cable: {exc}")
+            finally:
+                self._puente.publicar(self.recargar)
+
+        self._en_hilo(_t, "atenea-ojos-cable-toggle")
+
+    def _estado_con_ojos(self, ojos: dict[str, Any]) -> dict[str, Any]:
+        est = dict(self._estado)
+        est["ojos"] = ojos
+        return est
 
     def _toggle_hub(self) -> None:
         activo = bool(self._estado.get("activo"))

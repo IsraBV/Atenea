@@ -36,8 +36,9 @@ ACCIONES: dict[str, Nivel] = {
     # Leer un video es solo descarga temporal y vision local: no modifica la PC.
     "analizar_video": Nivel.N1,
     "control_discord_escritorio": Nivel.N2,
-    # Cambiar el color de tu propia esfera es solo visual: no toca la PC.
+    # Cambiar el color de tu propia esfera o apariencia del avatar es solo visual: no toca la PC.
     "control_orbe": Nivel.N0,
+    "control_avatar": Nivel.N0,
     "proponer_app": Nivel.N0,
     "listar_archivos": Nivel.N1,
     "leer_archivo": Nivel.N1,
@@ -66,12 +67,12 @@ ACCIONES: dict[str, Nivel] = {
     "consultar_aprendizaje_programacion": Nivel.N0,
     "control_luz": Nivel.N1,
     "captura_pantalla": Nivel.N1,
+    "inspeccionar_ui": Nivel.N1,
     "recordar": Nivel.N1,
     "consultar_memoria_usuario": Nivel.N1,
     "olvidar": Nivel.N1,
     "crear_documento": Nivel.N2,
     "editar_archivo": Nivel.N2,
-    "esp32_comando": Nivel.N2,
     "wol": Nivel.N2,
     "buscar_internet": Nivel.N2,
     "investigar_programacion": Nivel.N2,
@@ -109,6 +110,7 @@ ACCIONES: dict[str, Nivel] = {
     "revertir_cambios_proyecto": Nivel.N3,
     "guardar_aprendizaje_programacion": Nivel.N2,
     "verificar_aprendizaje_programacion": Nivel.N3,
+    "generar_resumen_aprendizaje": Nivel.N1,
     "configurar_confirmacion": Nivel.N3,
     "escanear_seguridad": Nivel.N2,
     # Ingenieria inversa defensiva: solo lectura, nunca ejecuta el objetivo.
@@ -478,9 +480,20 @@ class ParamControlLuz(_Parametros):
     dispositivo: str | None = None
 
 
-class ParamEsp32(_Parametros):
-    dispositivo: str = Field(min_length=1)
-    comando: str = Field(min_length=1)
+class ParamControlAvatar(_Parametros):
+    accion: Literal[
+        "cambiar_ropa",
+        "expresion",
+        "gesto",
+        "animacion",
+        "listar_ropa",
+        "reset_ropa",
+        "estado",
+    ] = "estado"
+    prenda: str = Field(default="", max_length=160)
+    emocion: str = Field(default="", max_length=60)
+    gesto: str = Field(default="", max_length=60)
+    animacion: str = Field(default="", max_length=200)
 
 
 class ParamEnergia(_Parametros):
@@ -521,6 +534,17 @@ class ParamInvestigarProgramacion(_Parametros):
 
 class ParamCapturaPantalla(_Parametros):
     guardar_en: str = Field(min_length=1)
+
+
+class ParamInspeccionarUi(_Parametros):
+    """Inspecci?n de UI de Windows por accesibilidad (UIA), sin captura de imagen."""
+
+    modo: Literal["ventanas", "arbol"] = "ventanas"
+    filtro: str = Field(default="", max_length=120)
+    profundidad: int = Field(default=4, ge=1, le=8)
+    max_hijos: int = Field(default=40, ge=5, le=120)
+    max_ventanas: int = Field(default=12, ge=1, le=30)
+    solo_interactivos: bool = True
 
 
 class ParamGrabarPantalla(_Parametros):
@@ -906,6 +930,14 @@ class ParamVerificarAprendizajeProgramacion(_Parametros):
     run_id: str = Field(min_length=32, max_length=64)
 
 
+class ParamGenerarResumenAprendizaje(_Parametros):
+    """Resumen local de patrones de uso (lee bit?cora redactada, opt-in)."""
+
+    dias: int = Field(default=1, ge=1, le=30)
+    guardar: bool = True
+    max_ejemplos: int = Field(default=8, ge=3, le=20)
+
+
 class ParamBuscarEnCodigoApp(_Parametros):
     consulta: str = Field(min_length=1, max_length=200)
     max_resultados: int = Field(default=20, ge=1, le=100)
@@ -998,6 +1030,7 @@ MODELOS: dict[str, type[_Parametros]] = {
     "analizar_video": ParamAnalizarVideo,
     "control_discord_escritorio": ParamControlDiscordEscritorio,
     "control_orbe": ParamControlOrbe,
+    "control_avatar": ParamControlAvatar,
     "proponer_app": ParamProponerApp,
     "listar_archivos": ParamCarpeta,
     "leer_archivo": ParamLeerArchivo,
@@ -1029,14 +1062,15 @@ MODELOS: dict[str, type[_Parametros]] = {
     "guardar_aprendizaje_programacion": ParamGuardarAprendizajeProgramacion,
     "consultar_aprendizaje_programacion": ParamConsultarAprendizajeProgramacion,
     "verificar_aprendizaje_programacion": ParamVerificarAprendizajeProgramacion,
+    "generar_resumen_aprendizaje": ParamGenerarResumenAprendizaje,
     "control_luz": ParamControlLuz,
     "captura_pantalla": ParamCapturaPantalla,
+    "inspeccionar_ui": ParamInspeccionarUi,
     "recordar": ParamMemoria,
     "consultar_memoria_usuario": ParamClave,
     "olvidar": ParamMemoria,
     "crear_documento": ParamCrearDocumento,
     "editar_archivo": ParamEditarArchivo,
-    "esp32_comando": ParamEsp32,
     "wol": SinParametros,
     "buscar_internet": ParamBuscarInternet,
     "investigar_programacion": ParamInvestigarProgramacion,

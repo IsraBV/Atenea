@@ -98,7 +98,7 @@ CEREBRO_CAMPOS: tuple[tuple[str, str, Any], ...] = (
 )
 
 PERFILES_CEREBRO: dict[str, dict[str, Any]] = {
-    "Modo Trabajo": {
+    "Normal": {
         "temperatura": 0.70, "top_p": 0.80, "top_k": 20, "presence_penalty": 1.5,
         "cpu_moe": True, "n_cpu_moe": 0, "ngl": 99, "ctx_size": 16384, "batch_size": 1024,
         "ubatch_size": 512, "cache_type_k": "q8_0", "cache_type_v": "q8_0",
@@ -121,22 +121,6 @@ PERFILES_CEREBRO: dict[str, dict[str, Any]] = {
         "flash_attn": True, "thinking_habilitado": True, "reasoning_budget": 4096,
         "max_tokens": 6000, "kv_offload": True, "mmproj_offload": True,
         "moe_cache_mib": 2048, "threads_batch": 8,
-    },
-    "RAM 64GB + Juegos": {
-        "temperatura": 0.70, "top_p": 0.80, "top_k": 40, "presence_penalty": 0.0,
-        "cpu_moe": True, "n_cpu_moe": 0, "ngl": 99, "ctx_size": 16384, "batch_size": 512,
-        "ubatch_size": 128, "cache_type_k": "q8_0", "cache_type_v": "q8_0",
-        "flash_attn": True, "thinking_habilitado": False, "reasoning_budget": 0,
-        "max_tokens": 3500, "kv_offload": True, "mmproj_offload": False,
-        "moe_cache_mib": 0, "threads_batch": 8,
-    },
-    "Ultra Mínima VRAM": {
-        "temperatura": 0.70, "top_p": 0.80, "top_k": 40, "presence_penalty": 0.0,
-        "cpu_moe": True, "n_cpu_moe": 0, "ngl": 99, "ctx_size": 16384, "batch_size": 512,
-        "ubatch_size": 128, "cache_type_k": "q4_0", "cache_type_v": "q4_0",
-        "flash_attn": True, "thinking_habilitado": False, "reasoning_budget": 0,
-        "max_tokens": 3500, "kv_offload": False, "mmproj_offload": False,
-        "moe_cache_mib": 0, "threads_batch": 8,
     },
 }
 
@@ -247,6 +231,11 @@ class PanelConfiguracion(QWidget):
         self._config: dict[str, Any] = {}
         self._controles: dict[str, Any] = {}
         self._cerebro_controles: dict[str, Any] = {}
+        self._perfil_cerebro: str = "Normal"
+        self._perfiles_guardados: dict[str, dict[str, Any]] = {
+            k: dict(v) for k, v in PERFILES_CEREBRO.items()
+        }
+        self._botones_perfil: dict[str, QPushButton] = {}
         self._playlists_data: list[dict[str, Any]] = []
 
         lay = QVBoxLayout(self)
@@ -887,14 +876,20 @@ class PanelConfiguracion(QWidget):
         cp_lay = QVBoxLayout(card_p)
         cp_lay.setContentsMargins(20, 16, 20, 16)
         cp_lay.setSpacing(10)
-        cp_lay.addWidget(etiqueta_seccion("Qwen4 35B · Perfiles rápidos", "El archivo GGUF oficial se mantiene fijo."))
+        cp_lay.addWidget(etiqueta_seccion(
+            "Qwen4 35B · Modos",
+            "Normal, Modo Juego y Razonamiento Máximo. Cada ajuste que guardes se conserva en su modo hasta que lo cambies.",
+        ))
         fila_p = QHBoxLayout()
-        for nombre, valores in PERFILES_CEREBRO.items():
+        for nombre in PERFILES_CEREBRO:
             b = QPushButton(nombre)
             b.setIcon(svg_icon("sparkles", ACCENT_BRIGHT, 14))
             b.clicked.connect(
-                lambda _=False, v=valores, n=nombre: self._aplicar_perfil(v, n)
+                lambda _=False, n=nombre: self._aplicar_perfil(
+                    self._perfiles_guardados.get(n, PERFILES_CEREBRO[n]), n
+                )
             )
+            self._botones_perfil[nombre] = b
             fila_p.addWidget(b)
         fila_p.addStretch(1)
         cp_lay.addLayout(fila_p)
@@ -957,13 +952,20 @@ class PanelConfiguracion(QWidget):
         lay.addWidget(card_f)
         lay.addStretch(1)
 
+    def _resaltar_boton_perfil(self, activo: str) -> None:
+        for nombre, btn in self._botones_perfil.items():
+            btn.setProperty("variant", "primary" if nombre == activo else "")
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+
     def _aplicar_perfil(self, valores: dict[str, Any], nombre: str | None = None) -> None:
         for k, v in valores.items():
             self._asignar_cerebro(k, v)
         if nombre:
             self._perfil_cerebro = nombre
+            self._resaltar_boton_perfil(nombre)
         self._avisar(
-            f"Perfil {nombre or 'personalizado'} cargado. "
+            f"Modo {nombre or 'personalizado'} cargado. "
             "Pulsa Guardar y aplicar al motor."
         )
 
@@ -1000,10 +1002,10 @@ class PanelConfiguracion(QWidget):
                 datos[clave] = ctrl.text()
         datos["confirmar"] = True
         perfil = str(getattr(self, "_perfil_cerebro", "") or "").strip()
-        if perfil:
-            datos["perfil"] = perfil
-
-        nombre_visible = perfil or ("Razonamiento Máximo" if datos.get("thinking_habilitado") else "Trabajo")
+        if not perfil:
+            perfil = "Razonamiento Máximo" if datos.get("thinking_habilitado") else "Normal"
+        datos["perfil"] = perfil
+        nombre_visible = perfil
         modal = getattr(self, "_modal_cambio_modo", None)
         if modal is None:
             from app.ui.orb_widget import ModalCambioModoQt
@@ -1017,6 +1019,8 @@ class PanelConfiguracion(QWidget):
 
             try:
                 resp = self.api.guardar_configuracion("cerebro", datos)
+                if isinstance(resp.get("perfiles_cerebro"), dict):
+                    self._puente.publicar(self._actualizar_perfiles_guardados, resp["perfiles_cerebro"])
                 nombre = str(resp.get("perfil_nombre") or nombre_visible or "").strip()
                 if not resp.get("servidor_listo") and hasattr(self.api, "estado_carga"):
                     self._puente.publicar(
@@ -1178,6 +1182,17 @@ class PanelConfiguracion(QWidget):
         self.rb_minimizar.blockSignals(False)
         self.rb_cerrar.blockSignals(False)
 
+        perfiles_srv = self._config.get("perfiles_cerebro")
+        if isinstance(perfiles_srv, dict):
+            self._actualizar_perfiles_guardados(perfiles_srv)
+
+        perfil_actual = str(cerebro.get("perfil") or "Normal").strip()
+        if perfil_actual in ("Modo Trabajo", "Trabajo"):
+            perfil_actual = "Normal"
+        if perfil_actual in PERFILES_CEREBRO:
+            self._perfil_cerebro = perfil_actual
+            self._resaltar_boton_perfil(perfil_actual)
+
         for k, v in cerebro.items():
             self._asignar_cerebro(k, v)
 
@@ -1237,6 +1252,12 @@ class PanelConfiguracion(QWidget):
                     cmb.addItems(nombres)
                     actual = str(voz.get(clave) or "")
                     cmb.setCurrentText(actual if actual in nombres else nombres[0])
+
+    def _actualizar_perfiles_guardados(self, perfiles: dict[str, Any]) -> None:
+        for nombre in PERFILES_CEREBRO:
+            vals = perfiles.get(nombre)
+            if isinstance(vals, dict):
+                self._perfiles_guardados[nombre] = dict(vals)
 
     def _aplicar_playlists(self, playlists: list[dict[str, Any]]) -> None:
         self._playlists_data = playlists

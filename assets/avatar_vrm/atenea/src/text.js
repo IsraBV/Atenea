@@ -1,6 +1,6 @@
-import { norm, resolve, buildIndex, EMOTION_ALIASES, STATE_ALIASES, GAZE_ALIASES, GESTURE_ALIASES, EFFECT_ALIASES } from './vocab.js';
+import { norm, resolve, buildIndex, EMOTION_ALIASES, STATE_ALIASES, GAZE_ALIASES, GESTURE_ALIASES, EFFECT_ALIASES } from './vocab.js?v=2';
 import { GESTURE_NAMES } from './gestures.js';
-import { EMOTION_NAMES } from './face.js';
+import { EMOTION_NAMES } from './face.js?v=8';
 import { EFFECT_NAMES } from './effects.js';
 
 // Limpieza y lectura del texto que produce el LLM (probado con salidas desordenadas de modelos chicos).
@@ -26,7 +26,7 @@ const EMOJI = [
   [/👆|☝/u, ['gesto', 'senalar_tu']], [/👉|👈/u, ['gesto', 'senalar_lado']],
 ];
 const SIDE = /^(izq|izquierda|izquierdo|left|der|derecha|derecho|right|espejo)$/i;
-const TYPE_ALIAS = { emocion: 'emocion', emotion: 'emocion', animo: 'emocion', gesto: 'gesto', gesture: 'gesto', accion: 'gesto', estado: 'estado', state: 'estado', mirada: 'mirada', gaze: 'mirada', efecto: 'efecto', effect: 'efecto', fx: 'efecto', cuarto: 'cuarto', room: 'cuarto', escenario: 'cuarto', mueble: 'cuarto' };
+const TYPE_ALIAS = { emocion: 'emocion', emotion: 'emocion', animo: 'emocion', gesto: 'gesto', gesture: 'gesto', accion: 'gesto', estado: 'estado', state: 'estado', mirada: 'mirada', gaze: 'mirada', efecto: 'efecto', effect: 'efecto', fx: 'efecto', cuarto: 'cuarto', room: 'cuarto', escenario: 'cuarto', mueble: 'cuarto', anim: 'anim', animacion: 'anim', postura: 'anim', pose: 'anim' };
 
 function toAction(type, value, extra) {
   const a = { type, value: null, amount: undefined, side: undefined };
@@ -40,6 +40,7 @@ function toAction(type, value, extra) {
   else if (type === 'mirada') a.value = resolve(value, gazeIdx);
   else if (type === 'efecto') a.value = resolve(value, effectIdx);
   else if (type === 'cuarto') a.value = String(value || '').trim().slice(0, 80) || null;
+  else if (type === 'anim') a.value = String(value || '').trim().slice(0, 80) || null;
   return a.value ? a : null;
 }
 // "[...]": "gesto:saludo" · "emocion:alegre:0.6" · "emocion: alegre 0.6" · "saludo" (sin tipo)
@@ -57,8 +58,8 @@ function interpret(inner) {
 }
 const RX = new RegExp([
   '\\[([^\\[\\]\\n]{1,80})\\]',                                                                       // 1 [ ... ]
-  '\\(\\s*(emoci[oó]n|emotion|gesto|gesture|estado|mirada|acci[oó]n|efecto|effect|fx|cuarto|room|escenario)\\s*[:=]\\s*([^()\\n]{1,60})\\)', // 2,3
-  '<\\s*(emoci[oó]n|emotion|gesto|gesture|estado|mirada|acci[oó]n|efecto|effect|fx|cuarto|room|escenario)\\s*[:=]\\s*([^<>\\n]{1,60})>',     // 4,5
+  '\\(\\s*(emoci[oó]n|emotion|gesto|gesture|estado|mirada|acci[oó]n|efecto|effect|fx|cuarto|room|escenario|anim|animaci[oó]n|postura|pose)\\s*[:=]\\s*([^()\\n]{1,60})\\)', // 2,3
+  '<\\s*(emoci[oó]n|emotion|gesto|gesture|estado|mirada|acci[oó]n|efecto|effect|fx|cuarto|room|escenario|anim|animaci[oó]n|postura|pose)\\s*[:=]\\s*([^<>\\n]{1,60})>',     // 4,5
   '(?<!\\*)\\*(?!\\*)([^*\\n]{2,40}?)(?<!\\*)\\*(?!\\*)',                                            // 6 *acción*
   '(\\p{Extended_Pictographic}\\uFE0F?)',                                                            // 7 emoji
 ].join('|'), 'giu');

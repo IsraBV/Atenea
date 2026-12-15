@@ -1021,7 +1021,7 @@ class DockOverlayQt(QWidget):
         # Fila 2: Perfil Cerebro (Trabajo / Juego) + Tema (Negro / Morado)
         modo_row = QHBoxLayout()
         modo_row.setSpacing(6)
-        self.btn_perfil_rapido = QPushButton("Modo Juego" if en_juego else "Modo Trabajo")
+        self.btn_perfil_rapido = QPushButton("Modo Juego" if en_juego else "Normal")
         self.btn_perfil_rapido.setIcon(svg_icon("gamepad" if en_juego else "brain", SUCCESS if en_juego else ACCENT_BRIGHT, 12))
         self.btn_perfil_rapido.setStyleSheet("padding: 4px 10px; font-size: 11px; border-radius: 10px;")
         self.btn_perfil_rapido.clicked.connect(self._al_toggle_modo_juego_click)
@@ -1487,7 +1487,7 @@ class DockOverlayQt(QWidget):
         self._modo_juego = bool(en_juego)
         self.lbl_perfil.set_estado(texto, SUCCESS if en_juego else ACCENT_BRIGHT)
         if hasattr(self, "btn_perfil_rapido"):
-            self.btn_perfil_rapido.setText("Modo Juego" if en_juego else "Modo Trabajo")
+            self.btn_perfil_rapido.setText("Modo Juego" if en_juego else "Normal")
             self.btn_perfil_rapido.setIcon(
                 svg_icon("gamepad" if en_juego else "brain", SUCCESS if en_juego else ACCENT_BRIGHT, 12)
             )

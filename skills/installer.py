@@ -879,7 +879,9 @@ def instalar_skill(parametros: ParamInstalarSkill | dict[str, Any] | Any, permis
 
 
 def listar_skills_instaladas(parametros: ParamListarSkillsInstaladas | dict[str, Any] | Any = None, permisos: Any = None) -> dict[str, Any]:
-    """Lista las skills dinámicas instaladas desde repositorios externos."""
+    """Lista las skills dinámicas instaladas y las categorías intuitivas de Atenea."""
+    from core import tool_registry
+
     manifiesto = _cargar_manifiesto()
     todas = list(manifiesto.get("skills", {}).values())
 
@@ -892,7 +894,9 @@ def listar_skills_instaladas(parametros: ParamListarSkillsInstaladas | dict[str,
     if filtro:
         filtradas = [
             s for s in todas
-            if filtro in s.get("nombre", "").lower() or filtro in s.get("descripcion", "").lower()
+            if filtro in s.get("nombre", "").lower()
+            or filtro in s.get("descripcion", "").lower()
+            or filtro in s.get("categoria", "").lower()
         ]
     else:
         filtradas = todas
@@ -901,11 +905,14 @@ def listar_skills_instaladas(parametros: ParamListarSkillsInstaladas | dict[str,
         "status": "ok",
         "total": len(filtradas),
         "skills": filtradas,
+        "categorias": tool_registry.resumen_categorias_skills(),
     }
 
 
-def obtener_resumen_skills_para_prompt(max_items: int = 5) -> str:
-    """Devuelve un resumen conciso de las skills instaladas para inyectar en el prompt de Atenea."""
+def obtener_resumen_skills_para_prompt(max_items: int = 8) -> str:
+    """Devuelve un resumen conciso de las skills instaladas agrupado con su categoría."""
+    from core import tool_registry
+
     manifiesto = _cargar_manifiesto()
     skills = manifiesto.get("skills", {})
     if not skills:
@@ -913,8 +920,10 @@ def obtener_resumen_skills_para_prompt(max_items: int = 5) -> str:
     lineas = ["SKILLS INSTALADAS POR TI DESDE REPOSITORIOS (PARTE DE TU ARSENAL):"]
     for k, v in list(skills.items())[:max_items]:
         nom = v.get("nombre", k)
+        cid = tool_registry.normalizar_categoria(str(v.get("categoria") or ""))
+        cat_nom = tool_registry.CATEGORIAS_SKILLS.get(cid, {}).get("nombre", cid)
         desc = v.get("descripcion", "")[:130].strip()
         archivos = [Path(a).name for a in v.get("archivos", []) if a.endswith(".py")]
         herrs = f" (herramientas: {', '.join(archivos)})" if archivos else ""
-        lineas.append(f"- {nom}: {desc}{herrs}")
+        lineas.append(f"- [{cat_nom}] {nom}: {desc}{herrs}")
     return "\n".join(lineas)

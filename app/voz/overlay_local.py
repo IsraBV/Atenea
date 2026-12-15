@@ -728,7 +728,7 @@ class OverlayLocal:
         activo = perfil or self._perfil_solicitado
         if activo in perfiles_qwen.PERFILES_VISIBLES:
             return activo
-        return "Juego" if activo == perfiles_qwen.JUEGO else "Trabajo"
+        return "Modo Juego" if activo == perfiles_qwen.JUEGO else "Normal"
 
     def registrar_perfil(self, perfil: str | None, nombre: str | None = None) -> None:
         """Recibe el perfil que informa la API; el overlay corre en otro proceso."""

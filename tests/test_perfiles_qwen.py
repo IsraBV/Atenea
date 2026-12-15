@@ -99,7 +99,7 @@ def test_voz_desde_razonamiento_maximo_actualiza_la_etiqueta(
 
     assert pq.nombre_activo() == pq.JUEGO
     assert pq.estado()["en_juego"] is True
-    assert pq.nombre_visible() == "Juego"
+    assert pq.nombre_visible() == "Modo Juego"
 
 
 def test_perfil_desconocido_se_rechaza() -> None:
@@ -206,11 +206,11 @@ def test_overlay_muestra_el_perfil_que_informa_la_api() -> None:
 
     overlay = overlay_local.OverlayLocal()
     overlay.registrar_perfil(pq.TRABAJO)
-    assert overlay._texto_perfil() == "Trabajo"
+    assert overlay._texto_perfil() == "Normal"
     overlay.registrar_perfil(pq.JUEGO)
-    assert overlay._texto_perfil() == "Juego"
+    assert overlay._texto_perfil() == "Modo Juego"
     overlay.registrar_perfil("desconocido")
-    assert overlay._texto_perfil() == "Juego"
+    assert overlay._texto_perfil() == "Modo Juego"
 
 
 def test_detener_mata_duplicados_pero_no_toca_otros_llama_server(monkeypatch: pytest.MonkeyPatch) -> None:

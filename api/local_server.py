@@ -27,7 +27,7 @@ from html import escape
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import Body, Depends, FastAPI, File, Header, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, Response, StreamingResponse
 from pydantic import AliasChoices, BaseModel, Field, field_validator
 
@@ -2525,6 +2525,49 @@ def crear_app(
         # Antes bastaba con que el texto contuviera la marca; ahora hace falta
         # una imagen real y autorizada para tratarlo como captura en vivo.
         es_captura_overlay = bool(marca_overlay and evidencia.fresca_y_autorizada)
+
+        # --- Ojos de Atenea: la cámara trasera del teléfono como visión en vivo ---
+        from core import ojos_telefono
+
+        ojos_estado = ojos_telefono.estado()
+        ojos_encendidos = bool(ojos_estado.get("activo"))
+        ojos_activos = bool(ojos_encendidos and ojos_estado.get("fresco"))
+        _re_camara = re.compile(
+            r"\b(?:c[aá]mara|c[aá]maras|ojos\s+de\s+atenea|enf[oó]ca(?:me|te)?|enfoques?"
+            r"|toma(?:r)?\s+(?:una\s+)?foto)\b",
+            re.IGNORECASE,
+        )
+        _re_mirar_camara = re.compile(
+            r"\b(?:mira\s+(?:esto|ac[aá]|aqu[ií]|lo\s+que\s+(?:tengo|traigo|estoy\s+viendo))"
+            r"|qu[eé]\s+ves"
+            r"|qu[eé]\s+(?:es|hay)\s+(?:esto|ac[aá]|aqu[ií])"
+            r"|qu[eé]\s+tengo\s+en\s+(?:la\s+)?mano"
+            r"|(?:describe|descr[ií]be(?:me)?|lee(?:me)?|traduce)\s+(?:esto|lo\s+que\s+(?:ves|hay|tengo)))\b",
+            re.IGNORECASE,
+        )
+        pide_camara = bool(
+            texto
+            and (
+                _re_camara.search(texto)
+                or (ojos_encendidos and _re_mirar_camara.search(texto))
+            )
+        )
+        # Mientras los ojos están encendidos, la cámara manda salvo que Israel
+        # pida explícitamente su pantalla o responda a una pregunta sobre ella.
+        _re_pantalla_directa = re.compile(
+            r"\b(?:pantalla|monitor|monitores|escritorio)\b", re.IGNORECASE
+        )
+        pide_pantalla_directa = bool(
+            (texto and _re_pantalla_directa.search(texto))
+            or atenea_pregunto_pantalla
+            or usuario_confirma_pantalla
+        )
+        # Pidió explícitamente la cámara y no hay fotograma: mejor decirlo que
+        # inventar o colar una captura de pantalla que no pidió.
+        ojos_pedidos_sin_frame = bool(
+            pide_camara and not ojos_activos and not imagenes and not es_captura_overlay
+        )
+
         if imagenes and not es_captura_overlay:
             # 1. El usuario adjuntó o pegó una o más imágenes directamente en el chat
             if pid:
@@ -2543,8 +2586,30 @@ def crear_app(
         elif es_captura_overlay:
             # Ya viene con el reporte visual estructurado desde el botón del overlay
             pass
-        elif es_consulta_pantalla:
-            # 2. Consulta de visión en tiempo real sobre los monitores físicos de escritorio
+        elif ojos_activos and not pide_pantalla_directa:
+            # 2. Ojos de Atenea: fotograma fresco de la cámara trasera del teléfono
+            foto = ojos_telefono.data_url()
+            if foto:
+                imagenes = [foto]
+                evidencia = evidencia_visual.desde_camara(foto)
+                ojos_pedidos_sin_frame = False
+                contexto_pantallas = (
+                    f"[{evidencia.etiqueta()}]\n"
+                    "[VISIÓN EN VIVO POR LOS OJOS DE ATENEA - CÁMARA TRASERA DEL TELÉFONO]:\n"
+                    "- Esta imagen llega ahora mismo de la cámara trasera del teléfono de Israel; "
+                    "es lo que tú estás viendo en este instante.\n"
+                    "- Describe y reacciona a lo que se ve con naturalidad y calidez, como si giraras "
+                    "la cabeza hacia ahí; nada de tono forense ni robótico.\n"
+                    "- Si algo está borroso, oscuro o no se distingue, dilo con naturalidad; no lo inventes.\n"
+                    "- PROHIBIDO recitar URLs, marcas de interfaz o datos técnicos.\n"
+                    "- IDENTIDAD CLARA: la esfera/orbe del dock superior eres TÚ misma; Israel es la "
+                    "persona que sostiene el teléfono.\n"
+                    "- Termina siempre tu respuesta con ideas y oraciones completas, sin cortar la frase."
+                )
+                if pid:
+                    progreso.registrar_paso(pid, "Mirando por los ojos del teléfono...", "reading")
+        elif es_consulta_pantalla and (not ojos_encendidos or pide_pantalla_directa):
+            # 3. Consulta de visión en tiempo real sobre los monitores físicos de escritorio
             try:
                 from app.voz import vision_local
                 voz_cfg = config_panel.leer_voz(base_config)
@@ -3805,6 +3870,8 @@ def crear_app(
             if contexto_pantallas:
                 if "[INSTRUCCIÓN ESTRICTA]" in contexto_pantallas:
                     prompt_img = f"{contexto_pantallas}\n\nPregunta o mensaje de Israel:\n{prompt_img}"
+                elif "[VISIÓN EN VIVO POR LOS OJOS DE ATENEA" in contexto_pantallas:
+                    prompt_img = f"{contexto_pantallas}\n\nPregunta o mensaje de Israel:\n{prompt_img}"
                 else:
                     prompt_img = (
                         f"{contexto_pantallas}\n\n"
@@ -3873,6 +3940,15 @@ def crear_app(
                 respuesta = visual_grounding.respuesta_seguimiento_sin_captura()
                 if pid:
                     progreso.registrar_paso(pid, "No fresh capture; refusing live screen claim", "think")
+            elif ojos_pedidos_sin_frame:
+                respuesta = (
+                    "Todavía no me llega imagen de la cámara del teléfono. Abre Atenea "
+                    "DeskLink en el Huawei, entra a «Ojos» y dale a «Activar ojos» (o usa "
+                    "«Preparar mi Huawei» en Dispositivos para abrirlo por USB). En cuanto "
+                    "empiece a transmitir te digo qué veo."
+                )
+                if pid:
+                    progreso.registrar_paso(pid, "Cámara del teléfono sin imagen todavía", "think")
             elif consulta_sin_evidencia:
                 # Sin imagen autorizada no se le pide al modelo que "vea": sus
                 # prompts de personalidad lo empujan a inventar el escritorio.
@@ -5425,6 +5501,10 @@ def crear_app(
         hub = obtener_hub()
         if "permitir_control_remoto" in p:
             hub.permitir_control_remoto = bool(p["permitir_control_remoto"])
+        if "permitir_ojos" in p:
+            hub.permitir_ojos = bool(p["permitir_ojos"])
+            if not hub.permitir_ojos:
+                hub.apagar_ojos(motivo="Los ojos se desactivaron desde la PC.")
         if "sync_portapapeles" in p:
             hub.sync_portapapeles = bool(p["sync_portapapeles"])
         return {"ok": True, **hub.estado()}
@@ -5458,6 +5538,99 @@ def crear_app(
         accion = str(p.get("accion") or "contestar")
         ok, msg = obtener_hub().gestionar_llamada(accion)
         return {"ok": ok, "mensaje": msg}
+
+    # --- Ojos de Atenea (cámara trasera del teléfono) -------------------------
+    @app.get("/voz/ojos", dependencies=dependencia)
+    def ojos_estado_api() -> dict[str, Any]:
+        from core import ojos_telefono
+
+        return {"ok": True, **ojos_telefono.estado()}
+
+    @app.post("/voz/ojos/activar", dependencies=dependencia)
+    def ojos_activar_api() -> dict[str, Any]:
+        from core.dispositivos_hub import obtener_hub
+
+        hub = obtener_hub()
+        if not hub.estado().get("activo"):
+            hub.iniciar()
+        return {"ok": True, **hub.activar_ojos()}
+
+    @app.post("/voz/ojos/desactivar", dependencies=dependencia)
+    def ojos_desactivar_api() -> dict[str, Any]:
+        from core.dispositivos_hub import obtener_hub
+
+        return {"ok": True, **obtener_hub().apagar_ojos()}
+
+    @app.post("/voz/ojos/preparar", dependencies=dependencia)
+    def ojos_preparar_api(p: dict[str, Any] | None = None) -> dict[str, Any]:
+        from core import ojos_telefono
+        from core.dispositivos_hub import obtener_hub
+
+        hub = obtener_hub()
+        est = hub.estado()
+        if not est.get("activo"):
+            hub.iniciar()
+            est = hub.estado()
+        datos = p or {}
+        ok, mensaje = ojos_telefono.preparar_adb(
+            serial=str(datos.get("serial") or ""),
+            pin=str(est.get("pin") or ""),
+            puerto=int(est.get("puerto") or 8766),
+        )
+        if ok:
+            ojos_telefono.activar(fuente="cámara trasera del teléfono")
+        return {
+            "ok": ok,
+            "mensaje": mensaje,
+            "url": est.get("url"),
+            "pin": est.get("pin"),
+            **ojos_telefono.estado(),
+        }
+
+    @app.post("/voz/ojos/cable/iniciar", dependencies=dependencia)
+    def ojos_cable_iniciar_api(p: dict[str, Any] | None = None) -> dict[str, Any]:
+        from core import ojos_telefono
+        from core.dispositivos_hub import obtener_hub
+
+        hub = obtener_hub()
+        if not hub.permitir_ojos:
+            return {
+                "ok": False,
+                "mensaje": "Los ojos están desactivados en Dispositivos.",
+                **ojos_telefono.estado(),
+            }
+        datos = p or {}
+        ok, mensaje = ojos_telefono.iniciar_cable(
+            serial=str(datos.get("serial") or ""),
+            fps=float(datos.get("fps") or 2.5),
+        )
+        return {"ok": ok, "mensaje": mensaje, **ojos_telefono.estado()}
+
+    @app.post("/voz/ojos/cable/detener", dependencies=dependencia)
+    def ojos_cable_detener_api() -> dict[str, Any]:
+        from core import ojos_telefono
+
+        return {
+            "ok": True,
+            "mensaje": "Ojos por cable detenidos.",
+            **ojos_telefono.desactivar(motivo=""),
+        }
+
+    @app.get("/voz/ojos/frame.jpg", dependencies=dependencia)
+    def ojos_frame_api() -> Response:
+        from core import ojos_telefono
+
+        frame = ojos_telefono.ultimo_frame(max_edad_s=10.0)
+        if not frame:
+            raise HTTPException(
+                status_code=404,
+                detail="La cámara del teléfono no está enviando imagen todavía",
+            )
+        return Response(
+            content=frame,
+            media_type="image/jpeg",
+            headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
+        )
 
     @app.on_event("startup")
     def al_iniciar() -> None:
@@ -5517,22 +5690,43 @@ def crear_app(
                         cuerpo_aviso = inst_t
                         # Si es una automatización accionable de solo lectura, ejecutarla en segundo plano
                         low_inst = inst_t.lower()
-                        es_auto = any(
-                            k in low_inst
-                            for k in ("revisa", "consulta", "busca", "resumen", "gmail", "correo", "git", "escanea")
-                        )
-                        if es_auto and not en_juego_ahora:
+                        # Resumen de aprendizaje diario: determinista/local (sin LLM, sin red).
+                        if str(tarea.get("titulo") or "") == "Resumen de aprendizaje diario" or "generar_resumen_aprendizaje" in low_inst:
                             try:
-                                res_auto = orch.ejecutar_agente(
-                                    inst_t, max_pasos=6, origen_voz=False
-                                )
-                                txt_res = str(res_auto.get("respuesta") or "").strip()
+                                from types import SimpleNamespace as _NS
+                                from skills.aprendizaje_uso import generar_resumen_aprendizaje as _gen_res
+                                res_auto = _gen_res(_NS(dias=1, guardar=True, max_ejemplos=8), orch.permisos)
+                                txt_res = str((res_auto or {}).get("mensaje") or "").strip()
                                 if txt_res:
                                     aviso["resultado"] = txt_res[:1200]
                                     cuerpo_aviso = txt_res[:240]
-                                    orch._ultimo_mensaje_overlay = f"⏰ {titulo_t}: {txt_res[:140]}"
+                                    if not en_juego_ahora:
+                                        try:
+                                            orch._ultimo_mensaje_overlay = f"Aprendizaje: {txt_res[:140]}"
+                                        except Exception:
+                                            pass
                             except Exception:
-                                logger.debug("Automatización programada omitida", exc_info=True)
+                                logger.debug("Resumen de aprendizaje omitido", exc_info=True)
+                        else:
+                            es_auto = any(
+                                k in low_inst
+                                for k in ("revisa", "consulta", "busca", "resumen", "gmail", "correo", "git", "escanea", "aprende", "aprendizaje")
+                            )
+                            if es_auto and not en_juego_ahora:
+                                try:
+                                    res_auto = orch.ejecutar_agente(
+                                        inst_t, max_pasos=6, origen_voz=False
+                                    )
+                                    txt_res = str(res_auto.get("respuesta") or "").strip()
+                                    if txt_res:
+                                        aviso["resultado"] = txt_res[:1200]
+                                        cuerpo_aviso = txt_res[:240]
+                                        try:
+                                            orch._ultimo_mensaje_overlay = f"{titulo_t}: {txt_res[:140]}"
+                                        except Exception:
+                                            pass
+                                except Exception:
+                                    logger.debug("Automatizacion programada omitida", exc_info=True)
 
                         # En Modo Juego nunca interrumpir con toast ni voz
                         if en_juego_ahora:
@@ -5555,6 +5749,28 @@ def crear_app(
 
                 plan.on_disparo = _al_disparar_tarea
                 plan.iniciar_daemon(intervalo_segundos=15.0)
+
+                # Aprendizaje diario opt-in: agenda un resumen local de uso (no modifica c?digo/config).
+                try:
+                    cfg_ap = orch.permisos.config
+                    if bool(getattr(cfg_ap, "bitacora_habilitada", False)) and bool(getattr(cfg_ap, "resumen_diario_habilitado", False)):
+                        hora_res = str(getattr(cfg_ap, "hora_resumen_aprendizaje", "21:00") or "21:00")
+                        ya = any(
+                            str(t.get("id")) == "aprendizaje_diario" or str(t.get("titulo") or "") == "Resumen de aprendizaje diario"
+                            for t in plan.listar(solo_activas=True)
+                        )
+                        if not ya:
+                            plan.programar(
+                                titulo="Resumen de aprendizaje diario",
+                                instruccion=(
+                                    "Genera un resumen local de mi uso de hoy para aprender de mis h?bitos. "
+                                    "Usa generar_resumen_aprendizaje con dias=1 y guardar=true. "
+                                    "No modifiques c?digo ni configuraci?n; solo resume y guarda el reporte."
+                                ),
+                                hora_diaria=hora_res,
+                            )
+                except Exception:
+                    pass
             except Exception:
                 pass
 
@@ -6753,25 +6969,123 @@ def crear_app(
             pass
         hablando_final = bool(hablando_tts or hablando_orbe)
         escuchando = (time.time() - ultimo_evento_voz[0] < 3.5) and not hablando_final
+        from core import estado_avatar as _ea_vrm
+        _wardrobe_live = _ea_vrm.obtener_estado_armario() or _wardrobe_estado
+        _cmd_avatar = _ea_vrm.obtener_comando_avatar()
         return {
             "ok": True,
-            "emocion": emocion,
+            "emocion": _cmd_avatar.get("emocion") or emocion,
             "hablando": hablando_final,
             "pensando": pensando,
             "escuchando": escuchando,
             "boca": round(float(nivel_boca), 3),
             "vocal": vocal_boca,
             "director": {
-                "seq": _director_estado["seq"],
-                "emocion": _director_estado["emocion"],
+                "seq": max(int(_director_estado["seq"]), int(_cmd_avatar.get("seq") or 0)),
+                "emocion": _cmd_avatar.get("emocion") or _director_estado["emocion"],
                 "intensidad": _director_estado["intensidad"],
-                "gesto": _director_estado["gesto"],
+                "gesto": _cmd_avatar.get("gesto") or _director_estado["gesto"],
                 "mirada": _director_estado["mirada"],
                 "efecto": _director_estado.get("efecto", ""),
                 "texto": _director_estado.get("texto", ""),
+                "animacion": _cmd_avatar.get("animacion", ""),
             },
-            "wardrobe": _wardrobe_estado if _wardrobe_estado else None,
+            "wardrobe": _wardrobe_live if _wardrobe_live else None,
         }
+
+    _cache_reaccion_audio: dict[tuple[str, str, str], bytes] = {}
+    _reaccion_manifest_cache: dict[str, Any] = {"mtime": 0.0, "clips": {}}
+    _AUDIO_REACCIONES_DIR = Path(__file__).resolve().parents[1] / "assets" / "avatar_vrm" / "atenea" / "audio_reacciones"
+    _ultima_reaccion_tts: list[float] = [0.0]
+
+    def _cargar_wav_pregenerado(texto: str) -> bytes | None:
+        man_path = _AUDIO_REACCIONES_DIR / "manifest.json"
+        if not man_path.is_file():
+            return None
+        try:
+            mt = man_path.stat().st_mtime
+            if mt != _reaccion_manifest_cache["mtime"]:
+                data = json.loads(man_path.read_text(encoding="utf-8"))
+                _reaccion_manifest_cache["clips"] = data.get("clips") or {}
+                _reaccion_manifest_cache["mtime"] = mt
+            info = _reaccion_manifest_cache["clips"].get(texto)
+            if not info or not info.get("file"):
+                return None
+            wav_path = _AUDIO_REACCIONES_DIR / str(info["file"])
+            if wav_path.is_file():
+                return wav_path.read_bytes()
+        except Exception:
+            return None
+        return None
+
+    @app.post("/overlay/avatar/reaccion", include_in_schema=False)
+    def overlay_avatar_reaccion(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        """Reproduce una reacción breve del avatar (texto en globo + emoción + voz pre-generada instantánea con lip-sync)."""
+        texto = str(payload.get("texto") or "").strip()[:220]
+        emocion = str(payload.get("emocion") or "").strip().lower()
+        gesto = str(payload.get("gesto") or "").strip().lower()
+        hablar_req = bool(payload.get("hablar", True))
+        solo_overlay = bool(payload.get("solo_overlay", True))
+        if not texto and not emocion and not gesto:
+            return {"ok": False, "error": "sin_contenido"}
+
+        # Si no es exclusiva del overlay (o si queremos sincronizar globo en Modo Esfera), actualizar director
+        if not solo_overlay:
+            _director_estado["seq"] = int(_director_estado.get("seq", 0)) + 1
+            if emocion:
+                _director_estado["emocion"] = emocion
+            if gesto:
+                _director_estado["gesto"] = gesto
+            if texto:
+                _director_estado["texto"] = texto
+            _director_estado["ts"] = time.time()
+
+        hablando_ahora = False
+        if hablar_req and texto:
+            ahora = time.time()
+            try:
+                from app.voz import tts_local
+
+                ocupado = bool(tts_local.esta_reproduciendo())
+            except Exception:
+                ocupado = False
+            if not ocupado and (ahora - _ultima_reaccion_tts[0]) >= 1.6:
+                _ultima_reaccion_tts[0] = ahora
+                hablando_ahora = True
+
+                def _hablar_reaccion() -> None:
+                    try:
+                        from app.voz import tts_local
+
+                        # 1) Prioridad máxima: WAV pre-generado con la voz real de Atenea (<2 ms, cero latencia)
+                        wav_disk = _cargar_wav_pregenerado(texto)
+                        if wav_disk:
+                            tts_local.reproducir_audio_local(wav_disk, texto=texto)
+                            return
+
+                        # 2) Caché en RAM o síntesis al vuelo si es una frase nueva
+                        voz_cfg = config_panel.leer_voz(base_config)
+                        voz_nombre = str(voz_cfg.get("tts_voz") or "")
+                        clave = (texto, voz_nombre, emocion or "serena")
+                        wav = _cache_reaccion_audio.get(clave)
+                        if wav:
+                            tts_local.reproducir_audio_local(wav, texto=texto)
+                            return
+                        b64, _fmt = _sintetizar(
+                            texto,
+                            reproducir_local=True,
+                            emocion=emocion or "serena",
+                        )
+                        if b64:
+                            if len(_cache_reaccion_audio) >= 64:
+                                _cache_reaccion_audio.pop(next(iter(_cache_reaccion_audio)))
+                            _cache_reaccion_audio[clave] = base64.b64decode(b64)
+                    except Exception:
+                        logger.debug("Reacción TTS opcional falló", exc_info=True)
+
+                threading.Thread(target=_hablar_reaccion, daemon=True, name="atenea-reaccion-tts").start()
+
+        return {"ok": True, "hablando": hablando_ahora}
 
     _VRM_DIR = Path(__file__).resolve().parents[1] / "assets" / "avatar_vrm"
     _VRM_ATENEA_DIR = _VRM_DIR / "atenea"
@@ -6781,11 +7095,13 @@ def crear_app(
             "GLTFLoader.js",
             "BufferGeometryUtils.js",
             "three-vrm.module.min.js",
+            "three-vrm-animation.module.min.js",
         }
     )
     _VRM_SRC_PERMITIDOS = frozenset(
         {
             "avatar.js",
+            "animator.js",
             "states.js",
             "procedural.js",
             "face.js",
@@ -6803,7 +7119,69 @@ def crear_app(
             "wardrobe.js",
         }
     )
+    _VRM_ANIMATIONS_DIR = _VRM_ATENEA_DIR / "animations"
     _WARDROBE_GLB_DIR = Path(__file__).resolve().parents[1] / "assets" / "wardrobe" / "glb"
+    _XR_ANIMATOR_DIR = Path(__file__).resolve().parents[1] / "skills" / "instaladas" / "xr_animator" / "repo"
+    _XR_ANIMATOR_MIME = {
+        ".html": "text/html; charset=utf-8",
+        ".htm": "text/html; charset=utf-8",
+        ".css": "text/css; charset=utf-8",
+        ".js": "text/javascript; charset=utf-8",
+        ".mjs": "text/javascript; charset=utf-8",
+        ".json": "application/json; charset=utf-8",
+        ".wasm": "application/wasm",
+        ".svg": "image/svg+xml",
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".gif": "image/gif",
+        ".webp": "image/webp",
+        ".ico": "image/x-icon",
+        ".woff": "font/woff",
+        ".woff2": "font/woff2",
+        ".ttf": "font/ttf",
+        ".mp4": "video/mp4",
+        ".webm": "video/webm",
+        ".mp3": "audio/mpeg",
+        ".wav": "audio/wav",
+        ".vrm": "model/gltf-binary",
+        ".vrma": "model/gltf-binary",
+        ".glb": "model/gltf-binary",
+        ".bin": "application/octet-stream",
+        ".tflite": "application/octet-stream",
+        ".data": "application/octet-stream",
+        ".txt": "text/plain; charset=utf-8",
+        ".xml": "application/xml",
+    }
+
+    @app.get("/xr-animator/{ruta:path}", include_in_schema=False)
+    def xr_animator_local_asset(ruta: str) -> Response:
+        """Sirve XR Animator localmente (evita bloqueos CORS/WASM de file://)."""
+        if not _XR_ANIMATOR_DIR.is_dir():
+            raise HTTPException(status_code=404, detail="XR Animator local no clonado")
+        rel = str(ruta or "").strip().lstrip("/")
+        if not rel:
+            rel = "XR_Animator.html"
+        objetivo = (_XR_ANIMATOR_DIR / rel).resolve()
+        raiz = _XR_ANIMATOR_DIR.resolve()
+        try:
+            objetivo.relative_to(raiz)
+        except ValueError:
+            raise HTTPException(status_code=403, detail="ruta fuera de XR Animator")
+        if objetivo.is_dir():
+            objetivo = objetivo / "XR_Animator.html"
+        if not objetivo.is_file():
+            raise HTTPException(status_code=404, detail="archivo XR Animator no encontrado")
+        media = _XR_ANIMATOR_MIME.get(objetivo.suffix.lower(), "application/octet-stream")
+        return Response(
+            content=objetivo.read_bytes(),
+            media_type=media,
+            headers={
+                "Access-Control-Allow-Origin": "*",
+                "Cache-Control": "no-cache" if objetivo.suffix.lower() in {".html", ".js", ".json"} else "public, max-age=3600",
+            },
+        )
+
     _wardrobe_estado: dict[str, Any] = {}
 
     @app.get("/overlay/vrm", response_class=HTMLResponse, include_in_schema=False)
@@ -6866,14 +7244,48 @@ def crear_app(
 
     @app.get("/overlay/vrm/wardrobe/estado", include_in_schema=False)
     def overlay_vrm_wardrobe_estado_get() -> dict[str, Any]:
-        return {"ok": True, "state": _wardrobe_estado}
+        from core import estado_avatar as _ea_vrm
+        st = _ea_vrm.obtener_estado_armario() or _wardrobe_estado
+        return {"ok": True, "state": st}
 
     @app.post("/overlay/vrm/wardrobe/estado", include_in_schema=False)
     def overlay_vrm_wardrobe_estado_post(datos: dict[str, Any]) -> dict[str, Any]:
+        from core import estado_avatar as _ea_vrm
         if isinstance(datos, dict):
             _wardrobe_estado.clear()
             _wardrobe_estado.update(datos)
-        return {"ok": True, "state": _wardrobe_estado}
+            _ea_vrm.fijar_estado_armario(datos)
+        return {"ok": True, "state": _ea_vrm.obtener_estado_armario() or _wardrobe_estado}
+
+    @app.get("/overlay/vrm/animations/{archivo}", include_in_schema=False)
+    def overlay_vrm_animations_file(archivo: str) -> Response:
+        nombre = str(archivo or "").strip()
+        if not nombre or "/" in nombre or "\\" in nombre or ".." in nombre:
+            raise HTTPException(status_code=400, detail="nombre inválido")
+        permitidas = (".vrma", ".bvh", ".vmd", ".json")
+        if not nombre.lower().endswith(permitidas):
+            raise HTTPException(status_code=404, detail="archivo de animación no permitido")
+        ruta = _VRM_ANIMATIONS_DIR / nombre
+        if not ruta.exists():
+            raise HTTPException(status_code=404, detail="animación no encontrada")
+        es_json = nombre.lower().endswith(".json")
+        media = (
+            "application/json; charset=utf-8"
+            if es_json
+            else "model/gltf-binary"
+            if nombre.lower().endswith(".vrma")
+            else "application/octet-stream"
+        )
+        return Response(
+            content=ruta.read_bytes(),
+            media_type=media,
+            headers={
+                "Cache-Control": "no-store" if es_json else "public, max-age=3600",
+                "Access-Control-Allow-Origin": "*",
+                "Access-Control-Allow-Methods": "GET",
+                "Access-Control-Allow-Headers": "X-Atenea-Token",
+            },
+        )
 
     @app.get("/overlay/vrm/wardrobe/{archivo}", include_in_schema=False)
     def overlay_vrm_wardrobe_file(archivo: str) -> Response:

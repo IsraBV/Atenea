@@ -351,9 +351,9 @@ def limpiar_texto_para_tts(texto: str) -> str:
         return ""
     t = texto.strip()
 
-    # 0. Limpiar etiquetas internas: [emocion: alegre], [Alegre], [orbe: ...], [orbe_pos: ...]
+    # 0. Limpiar etiquetas internas: [emocion: alegre], [gesto: saludo], [anim: sit_knees], [efecto: corazones], [mirada: camara], [orbe: ...]
     t = re.sub(
-        r"\[(?:emocion|orbe(?:_(?:pos|mover|tamano|esfera|deriva))?):\s*[^\]]+\]"
+        r"\[(?:emocion|gesto|mirada|estado|efecto|fx|anim|animacion|postura|pose|orbe(?:_(?:pos|mover|tamano|esfera|deriva))?):\s*[^\]]+\]"
         r"|\[(?:alegre|feliz|serena|neutral|triste|enojada|enfadada|pensativa|curiosa|sorpresa|sorprendida|tierna|orgullosa|nerviosa|firme|emocionada|divertida|juguetona|sarc[aá]stica)\]",
         "",
         t,

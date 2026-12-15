@@ -121,8 +121,11 @@ def enrutar_intencion_skill(
         )
 
         if menciona_nombre or (pide_probar_skill and len(skills_map) == 1):
-            # Si es TripoSR o relacionada a 3D
-            if "triposr" in nombre_clean or "3d" in nombre_clean or "tripo" in t_limpio or "3d" in t_limpio:
+            # Si es TripoSR o reconstrucción 3D (nunca interceptar xr_animator aunque mencionen 3D)
+            es_triposr = "triposr" in nombre_clean or (
+                nombre_skill != "xr_animator" and ("3d" in nombre_clean or "tripo" in t_limpio)
+            )
+            if es_triposr:
                 return Propuesta(
                     accion="generar_modelo_3d",
                     parametros={
@@ -134,12 +137,32 @@ def enrutar_intencion_skill(
                     confianza=0.98,
                 )
 
-            # Para cualquier otra skill instalada
+            # Para abrir XR Animator directamente en el navegador (N1, sin fricción de confirmación N2)
+            if nombre_skill == "xr_animator":
+                es_solo_abrir = bool(
+                    re.search(
+                        r"\b(?:abre|abrir|[aá]brelo|[aá]breme|open|lanza|launch|inicia|start|muestra)\b",
+                        t_limpio,
+                    )
+                ) and not bool(
+                    re.search(
+                        r"\b(?:importa|importar|clona|clonar|descarga|suaviza|lista|listar|reproduce|reproducir)\b",
+                        t_limpio,
+                    )
+                ) and not entrada_skill
+                if es_solo_abrir:
+                    return Propuesta(
+                        accion="abrir_aplicacion",
+                        parametros={"app": "xr_animator", "argumento": ""},
+                        confianza=0.98,
+                    )
+
+            # Para cualquier otra skill instalada (ej. xr_animator)
             return Propuesta(
                 accion="ejecutar_skill",
                 parametros={
                     "skill": nombre_skill,
-                    "entrada": entrada_skill,
+                    "entrada": entrada_skill or texto,
                     "parametros": {},
                     "abrir_resultado": True,
                 },

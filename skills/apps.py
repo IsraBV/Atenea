@@ -69,6 +69,22 @@ SITIOS_WEB_COMUNES: dict[str, str] = {
     "figma": "https://www.figma.com",
     "canva": "https://www.canva.com",
     "espn": "https://www.espn.com.mx",
+    "xr animator": "http://127.0.0.1:8765/xr-animator/XR_Animator.html",
+    "xr_animator": "http://127.0.0.1:8765/xr-animator/XR_Animator.html",
+    "xranimator": "http://127.0.0.1:8765/xr-animator/XR_Animator.html",
+    "xerre animator": "http://127.0.0.1:8765/xr-animator/XR_Animator.html",
+    "xerre_animator": "http://127.0.0.1:8765/xr-animator/XR_Animator.html",
+    "equis erre animator": "http://127.0.0.1:8765/xr-animator/XR_Animator.html",
+    "equis_erre_animator": "http://127.0.0.1:8765/xr-animator/XR_Animator.html",
+    "y quise re animator": "http://127.0.0.1:8765/xr-animator/XR_Animator.html",
+    "y_quise_re_animator": "http://127.0.0.1:8765/xr-animator/XR_Animator.html",
+    "y quise re, animator": "http://127.0.0.1:8765/xr-animator/XR_Animator.html",
+    "x r animator": "http://127.0.0.1:8765/xr-animator/XR_Animator.html",
+    "x_r_animator": "http://127.0.0.1:8765/xr-animator/XR_Animator.html",
+    "ex r animator": "http://127.0.0.1:8765/xr-animator/XR_Animator.html",
+    "system animator": "http://127.0.0.1:8765/xr-animator/XR_Animator.html",
+    "system_animator": "http://127.0.0.1:8765/xr-animator/XR_Animator.html",
+    "systemanimatoronline": "http://127.0.0.1:8765/xr-animator/XR_Animator.html",
 }
 
 
@@ -122,6 +138,13 @@ def limpiar_nombre_app_o_web(nombre: str) -> str:
         "figma": "Figma",
         "canva": "Canva",
         "espn": "ESPN",
+        "xr animator": "XR Animator",
+        "xr_animator": "XR Animator",
+        "xranimator": "XR Animator",
+        "xerre animator": "XR Animator",
+        "xerre_animator": "XR Animator",
+        "y_quise_re_animator": "XR Animator",
+        "system animator": "XR Animator",
     }
     if n.lower() in mapeo:
         return mapeo[n.lower()]
@@ -225,9 +248,9 @@ def sanitizar_texto_salida(texto: str, *, conservar_eventos_voz: bool = False) -
     """
     if not isinstance(texto, str) or not texto:
         return ""
-    # Retirar etiquetas de control interno: [emocion: alegre:0.5], [gesto:...], [mirada:...], [spotify_play:...], [youtube_play:...], [orbe: ...], [CAPTURA ANTERIOR ...]
+    # Retirar etiquetas de control interno: [emocion: alegre:0.5], [gesto:...], [anim:...], [efecto:...], [mirada:...], [cuarto:...], [spotify_play:...], [youtube_play:...], [orbe: ...], [CAPTURA ANTERIOR ...]
     t_limpio = re.sub(
-        r"\[(?:emocion|gesto|mirada|spotify_play|spotify_cola|youtube_play|orbe(?:_(?:pos|mover|tamano|esfera|deriva))?):\s*[^\]]+\]"
+        r"\[(?:emocion|gesto|anim|animacion|animaci[oó]n|mirada|efecto|fx|estado|cuarto|room|escenario|mueble|spotify_play|spotify_cola|youtube_play|orbe(?:_(?:pos|mover|tamano|esfera|deriva))?):\s*[^\]]+\]"
         r"|\[(?:alegre|feliz|serena|neutral|triste|enojada|enfadada|pensativa|curiosa|sorpresa|sorprendida|tierna|orgullosa|nerviosa|firme|emocionada|divertida|juguetona|sarc[aá]stica)\]"
         r"|\[CAPTURA\s+(?:ANTERIOR|FRESCA)[^\]]*\]",
         "",

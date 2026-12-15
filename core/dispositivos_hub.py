@@ -27,6 +27,7 @@ from typing import Any
 from fastapi import Body, FastAPI, File, Header, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, Response
 
+from core import ojos_telefono
 from core.dispositivos_web import HTML_COMPANION
 
 PUERTO_DEFECTO = 8766
@@ -171,6 +172,7 @@ class HubDispositivos:
 
         self.pin: str = f"{secrets.randbelow(900000) + 100000}"
         self.permitir_control_remoto: bool = False
+        self.permitir_ojos: bool = True
         self.sync_portapapeles: bool = True
 
         self._sesiones: dict[str, dict[str, Any]] = {}  # token -> info dispositivo
@@ -214,7 +216,9 @@ class HubDispositivos:
                 "pin": self.pin,
                 "host": socket.gethostname(),
                 "permitir_control_remoto": self.permitir_control_remoto,
+                "permitir_ojos": self.permitir_ojos,
                 "sync_portapapeles": self.sync_portapapeles,
+                "ojos": ojos_telefono.estado(),
                 "dispositivos": dispositivos_lan + dispositivos_adb,
                 "compartidos": list(self._compartidos.values())[-30:],
                 "recibidos": list(self._recibidos)[-30:],
@@ -292,6 +296,57 @@ class HubDispositivos:
                 asyncio.run_coroutine_threadsafe(ws.send_json(payload), loop)
             except Exception:
                 pass
+
+    def activar_ojos(self) -> dict[str, Any]:
+        """Enciende los Ojos de Atenea y pide a los teléfonos abrir la cámara."""
+        if not self.permitir_ojos:
+            return {**ojos_telefono.estado(), "ok": False, "mensaje": "Los ojos están desactivados."}
+        ojos_telefono.detener_cable()
+        ojos_telefono.activar(fuente="cámara trasera del teléfono")
+        self._broadcast({"tipo": "ojos_activar"})
+        return {**ojos_telefono.estado(), "ok": True}
+
+    def apagar_ojos(self, motivo: str = "") -> dict[str, Any]:
+        """Apaga los Ojos de Atenea y ordena a los teléfonos soltar la cámara."""
+        ojos_telefono.desactivar(motivo=motivo)
+        self._broadcast({"tipo": "ojos_detener"})
+        return ojos_telefono.estado()
+
+    def publicar_frame_camara(
+        self,
+        datos: bytes | str,
+        *,
+        ancho: int = 0,
+        alto: int = 0,
+        dispositivo: str = "",
+    ) -> tuple[bool, str]:
+        """Valida y guarda un fotograma enviado por el teléfono."""
+        if not self.permitir_ojos:
+            return False, "Los ojos están desactivados en esta PC."
+        return ojos_telefono.publicar_frame(
+            datos, ancho=ancho, alto=alto, dispositivo=dispositivo
+        )
+
+    def _procesar_mensaje_dispositivo(self, token: str, data: dict[str, Any]) -> None:
+        """Mensajes del teléfono: cámara/ojos. El resto sigue siendo control remoto."""
+        tipo = str(data.get("tipo") or "").strip().lower()
+        with self._lock:
+            ses = self._sesiones.get(token) or {}
+        nombre = str(ses.get("nombre") or "Teléfono")
+        if tipo == "camara_inicio":
+            if self.permitir_ojos:
+                ojos_telefono.activar(dispositivo=nombre, fuente="cámara trasera del teléfono")
+        elif tipo in {"camara_fin", "ojos_detener"}:
+            ojos_telefono.desactivar(motivo="El teléfono cerró la cámara.")
+        elif tipo == "camara_frame":
+            self.publicar_frame_camara(
+                data.get("jpeg") or data.get("frame") or "",
+                ancho=int(data.get("ancho") or 0),
+                alto=int(data.get("alto") or 0),
+                dispositivo=nombre,
+            )
+        else:
+            self._ejecutar_control_remoto(data)
 
     def _ejecutar_control_remoto(self, data: dict[str, Any]) -> tuple[bool, str]:
         if not self.permitir_control_remoto:
@@ -470,6 +525,48 @@ class HubDispositivos:
             except Exception as exc:
                 raise HTTPException(status_code=500, detail=str(exc)) from exc
 
+        @app_lan.get("/api/camara/estado")
+        def camara_estado(token: str = "") -> dict[str, Any]:
+            _validar_token(token)
+            return {"ok": True, "permitir_ojos": hub.permitir_ojos, **ojos_telefono.estado()}
+
+        @app_lan.post("/api/camara/frame")
+        def camara_frame(
+            x_desk_token: str = Header(default="", alias="X-Desk-Token"),
+            p: dict[str, Any] = Body(...),
+        ) -> dict[str, Any]:
+            ses = _validar_token(x_desk_token)
+            ok, msg = hub.publicar_frame_camara(
+                p.get("jpeg") or p.get("frame") or "",
+                ancho=int(p.get("ancho") or 0),
+                alto=int(p.get("alto") or 0),
+                dispositivo=str(ses.get("nombre") or "Teléfono"),
+            )
+            if not ok:
+                raise HTTPException(status_code=422, detail=msg)
+            return {"ok": True}
+
+        @app_lan.post("/api/camara/inicio")
+        def camara_inicio(
+            x_desk_token: str = Header(default="", alias="X-Desk-Token"),
+        ) -> dict[str, Any]:
+            ses = _validar_token(x_desk_token)
+            if not hub.permitir_ojos:
+                raise HTTPException(status_code=403, detail="Los ojos están desactivados en esta PC")
+            ojos_telefono.activar(
+                dispositivo=str(ses.get("nombre") or "Teléfono"),
+                fuente="cámara trasera del teléfono",
+            )
+            return {"ok": True, **ojos_telefono.estado()}
+
+        @app_lan.post("/api/camara/fin")
+        def camara_fin(
+            x_desk_token: str = Header(default="", alias="X-Desk-Token"),
+        ) -> dict[str, Any]:
+            _validar_token(x_desk_token)
+            ojos_telefono.desactivar(motivo="El teléfono cerró la cámara.")
+            return {"ok": True, **ojos_telefono.estado()}
+
         @app_lan.post("/api/notificacion")
         def notificacion(
             x_desk_token: str = Header(default="", alias="X-Desk-Token"),
@@ -504,7 +601,7 @@ class HubDispositivos:
                 while True:
                     data = await ws.receive_json()
                     if isinstance(data, dict):
-                        hub._ejecutar_control_remoto(data)
+                        hub._procesar_mensaje_dispositivo(token, data)
             except WebSocketDisconnect:
                 pass
             except Exception:
@@ -552,6 +649,7 @@ class HubDispositivos:
                 srv.should_exit = True
             self._activo = False
             self._websockets.clear()
+        ojos_telefono.desactivar(motivo="DeskLink se detuvo.")
         return self.estado()
 
 

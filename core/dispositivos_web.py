@@ -72,6 +72,7 @@ input:focus, textarea:focus { border-color:var(--cyn); }
       <button class="tab" onclick="verTab('clip', this)">Portapapeles</button>
       <button class="tab" onclick="verTab('control', this)">Control PC</button>
       <button class="tab" onclick="verTab('llamadas', this)">Llamadas</button>
+      <button class="tab" id="tabBtnOjos" onclick="verTab('ojos', this)">Ojos</button>
     </div>
 
     <div id="tab-archivos" class="pane active">
@@ -147,6 +148,30 @@ input:focus, textarea:focus { border-color:var(--cyn); }
         <div id="callMsg" class="msg"></div>
       </div>
     </div>
+
+    <div id="tab-ojos" class="pane">
+      <div class="card">
+        <div class="row" style="justify-content:space-between;margin-bottom:6px">
+          <b>Ojos de Atenea</b>
+          <button id="btnOjos" class="btn" onclick="toggleOjos()">Activar ojos</button>
+        </div>
+        <p style="font-size:12px;color:var(--mut);margin:0 0 10px">
+          La cámara trasera se transmite solo a tu PC y solo mientras esta pantalla esté abierta.
+          Nada se guarda en el teléfono ni se sube a internet.
+        </p>
+        <p id="ojosAviso" style="font-size:11.5px;color:var(--cyn);margin:0 0 10px">
+          Para que la cámara funcione, abre esta página como <b>http://localhost:8766</b>
+          (Atenea lo prepara por USB con «Preparar mi Huawei»). Si abres la IP de la PC,
+          usa el botón «Tomar foto» como respaldo.
+        </p>
+        <video id="videoOjos" playsinline muted autoplay style="width:100%;border-radius:12px;border:1px solid var(--bd);display:none;background:#000;max-height:46vh;object-fit:cover"></video>
+        <input id="fotoOjos" type="file" accept="image/*" capture="environment" class="hidden" onchange="enviarFotoOjos(this.files)">
+        <div class="row" style="margin-top:10px">
+          <button class="btn sec" style="flex:1" onclick="document.getElementById('fotoOjos').click()">Tomar foto y enviarla</button>
+        </div>
+        <div id="ojosMsg" class="msg"></div>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -154,6 +179,8 @@ input:focus, textarea:focus { border-color:var(--cyn); }
 let TOKEN = "";
 let WS = null;
 let screenTimer = null;
+let ojosStream = null, ojosTimer = null, ojosCanvas = null;
+const OJOS_INTERVALO_MS = 450;
 
 function detectarNombre() {
   const ua = navigator.userAgent || "";
@@ -192,6 +219,10 @@ async function conectar() {
     abrirWS();
     cargarArchivos();
     traerClip();
+    if (params.get("ojos")) {
+      try { document.getElementById("tabBtnOjos").click(); } catch (_) {}
+      setTimeout(() => { if (!ojosStream) iniciarOjos(); }, 700);
+    }
   } catch (e) { msg.textContent = "Error de red: " + e; }
 }
 
@@ -208,6 +239,10 @@ function abrirWS() {
         document.getElementById("clipMsg").textContent = "Actualizado desde la PC";
       } else if (d.tipo === "archivo_nuevo") {
         cargarArchivos();
+      } else if (d.tipo === "ojos_activar") {
+        if (!ojosStream) iniciarOjos();
+      } else if (d.tipo === "ojos_detener") {
+        detenerOjos(false);
       }
     } catch (_) {}
   };
@@ -324,6 +359,149 @@ document.getElementById("screenImg").addEventListener("click", (e) => {
   const rx = (e.clientX - rect.left) / rect.width;
   const ry = (e.clientY - rect.top) / rect.height;
   enviarAccion({tipo: "click_rel", rx, ry});
+});
+
+// ---- Ojos de Atenea: cámara trasera del teléfono ----
+function mostrarOjos(texto) {
+  const el = document.getElementById("ojosMsg");
+  if (el) el.textContent = texto;
+}
+
+function enviarSenalOjos(tipo) {
+  const payload = {tipo};
+  if (WS && WS.readyState === 1) {
+    try { WS.send(JSON.stringify(payload)); return; } catch (_) {}
+  }
+  const ruta = tipo === "camara_inicio" ? "/api/camara/inicio" : "/api/camara/fin";
+  fetch(ruta, {
+    method: "POST",
+    headers: {"Content-Type": "application/json", "X-Desk-Token": TOKEN},
+    body: "{}"
+  }).catch(() => {});
+}
+
+function toggleOjos() {
+  if (ojosStream) { detenerOjos(true); return; }
+  iniciarOjos();
+}
+
+async function iniciarOjos() {
+  const video = document.getElementById("videoOjos");
+  const btn = document.getElementById("btnOjos");
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    mostrarOjos("Este navegador no permite la cámara aquí. Abre la página como http://localhost:8766.");
+    return;
+  }
+  try {
+    ojosStream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: {
+        facingMode: {ideal: "environment"},
+        width: {ideal: 1280},
+        height: {ideal: 720}
+      }
+    });
+    video.srcObject = ojosStream;
+    video.style.display = "block";
+    try { await video.play(); } catch (_) {}
+    btn.textContent = "Detener ojos";
+    btn.classList.add("err");
+    enviarSenalOjos("camara_inicio");
+    mostrarOjos("Ojos activos. Atenea está viendo por la cámara trasera.");
+    if (ojosTimer) clearInterval(ojosTimer);
+    ojosTimer = setInterval(capturarFrameOjos, OJOS_INTERVALO_MS);
+    setTimeout(capturarFrameOjos, 250);
+  } catch (e) {
+    const nombre = (e && e.name) || "";
+    if (nombre === "NotAllowedError") {
+      mostrarOjos("Permiso de cámara denegado. Habilítalo en el candado de la barra de direcciones y reintenta.");
+    } else if (nombre === "NotReadableError") {
+      mostrarOjos("La cámara está ocupada por otra app. Ciérrala e intenta de nuevo.");
+    } else if (!window.isSecureContext) {
+      mostrarOjos("La cámara requiere http://localhost:8766 (por USB) o HTTPS. Si abriste la IP de la PC, usa «Tomar foto».");
+    } else {
+      mostrarOjos("No pude abrir la cámara: " + ((e && e.message) || e));
+    }
+  }
+}
+
+function detenerOjos(avisar) {
+  if (ojosTimer) { clearInterval(ojosTimer); ojosTimer = null; }
+  if (ojosStream) {
+    try { ojosStream.getTracks().forEach(t => t.stop()); } catch (_) {}
+    ojosStream = null;
+  }
+  const video = document.getElementById("videoOjos");
+  if (video) { video.srcObject = null; video.style.display = "none"; }
+  const btn = document.getElementById("btnOjos");
+  if (btn) { btn.textContent = "Activar ojos"; btn.classList.remove("err"); }
+  enviarSenalOjos("camara_fin");
+  if (avisar) mostrarOjos("Ojos apagados.");
+}
+
+function capturarFrameOjos() {
+  const video = document.getElementById("videoOjos");
+  if (!ojosStream || !video || !video.videoWidth) return;
+  const maxW = 960;
+  const escala = Math.min(1, maxW / video.videoWidth);
+  const w = Math.max(1, Math.round(video.videoWidth * escala));
+  const h = Math.max(1, Math.round(video.videoHeight * escala));
+  if (!ojosCanvas) ojosCanvas = document.createElement("canvas");
+  ojosCanvas.width = w;
+  ojosCanvas.height = h;
+  const ctx = ojosCanvas.getContext("2d");
+  ctx.drawImage(video, 0, 0, w, h);
+  const jpeg = ojosCanvas.toDataURL("image/jpeg", 0.68);
+  enviarFrameOjos(jpeg, w, h);
+}
+
+function enviarFrameOjos(jpeg, ancho, alto) {
+  const payload = {tipo: "camara_frame", jpeg, ancho, alto};
+  if (WS && WS.readyState === 1) {
+    try { WS.send(JSON.stringify(payload)); return; } catch (_) {}
+  }
+  fetch("/api/camara/frame", {
+    method: "POST",
+    headers: {"Content-Type": "application/json", "X-Desk-Token": TOKEN},
+    body: JSON.stringify({jpeg, ancho, alto})
+  }).catch(() => {});
+}
+
+function cargarImagenArchivo(file) {
+  return new Promise((resolver, rechazar) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => { URL.revokeObjectURL(url); resolver(img); };
+    img.onerror = () => { URL.revokeObjectURL(url); rechazar(new Error("imagen inválida")); };
+    img.src = url;
+  });
+}
+
+async function enviarFotoOjos(files) {
+  const file = files && files[0];
+  if (!file) return;
+  mostrarOjos("Enviando foto...");
+  try {
+    const img = await cargarImagenArchivo(file);
+    const maxW = 960;
+    const escala = Math.min(1, maxW / img.width);
+    const w = Math.max(1, Math.round(img.width * escala));
+    const h = Math.max(1, Math.round(img.height * escala));
+    if (!ojosCanvas) ojosCanvas = document.createElement("canvas");
+    ojosCanvas.width = w;
+    ojosCanvas.height = h;
+    ojosCanvas.getContext("2d").drawImage(img, 0, 0, w, h);
+    enviarFrameOjos(ojosCanvas.toDataURL("image/jpeg", 0.7), w, h);
+    mostrarOjos("Foto enviada a los ojos de Atenea.");
+  } catch (e) {
+    mostrarOjos("No pude procesar la foto: " + ((e && e.message) || e));
+  }
+  const entrada = document.getElementById("fotoOjos");
+  if (entrada) entrada.value = "";
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && ojosStream) detenerOjos(false);
 });
 
 async function enviarLlamada(estado) {

@@ -20,12 +20,15 @@ Características:
 """
 from __future__ import annotations
 
+import json
 import logging
 import math
 import os
 import random
 import sys
+import threading
 import time
+import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -96,8 +99,9 @@ class KyndredConfig:
     perch_edge_margin_px: int = 8
     perch_window_gap_px: int = 12
     perch_chance: float = 0.0              # solo sentarse en ventanas si el usuario la arrastra ahí
-    sit_taskbar_chance: float = 0.24       # probabilidad de sentarse directo en la barra de tareas
-    sit_taskbar_time_s: tuple[float, float] = (8.0, 18.0)
+    sit_taskbar_chance: float = 0.28       # probabilidad de sentarse directo en la barra de tareas (incluye rodillas/cruzada/chill)
+    sit_taskbar_time_s: tuple[float, float] = (9.0, 20.0)
+    idle_sway_chance: float = 0.42         # probabilidad de balanceo natural suave al hacer pausa de pie
     lie_down_chance: float = 0.22          # probabilidad de acostarse relajada sobre la barra de tareas
     lie_down_time_s: tuple[float, float] = (10.0, 22.0)
     ledge_time_s: tuple[float, float] = (10.0, 22.0)
@@ -146,11 +150,14 @@ CONFIG = KyndredConfig()
 # --- Estado interno del avatar ---
 class AvatarState:
     IDLE = "idle"
+    IDLE_SWAY = "idle_sway"
     WALK = "walk"
     TROT = "trot"
     PERCH = "perch"
     LEDGE = "ledge"
     SIT_TASKBAR = "sit_taskbar"
+    SIT_CROSSED = "sit_crossed"
+    SIT_KNEES = "sit_knees"
     SIT_CHILL = "sit_chill"
     LIE_DOWN = "lie_down"
     FALL = "fall"
@@ -162,6 +169,38 @@ class AvatarState:
     STRETCH = "stretch"
     PAT = "pat"
     BOOP = "boop"
+
+
+_FRASES_PAT_LOVE = (
+    "Mmm… qué lindo, sigue así.",
+    "Jeje, me gusta cuando haces eso.",
+    "Ay… qué suave.",
+    "Mmm… así se siente bien.",
+)
+_FRASES_PAT_SHY = (
+    "Oye… ya déjame en paz, me vas a despeinar.",
+    "¡B-basta ya! Déjame tranquila…",
+    "¡Oye! No me toques tanto, déjame en paz…",
+    "Mmm… ya estuvo bueno, ¿no? Déjame en paz.",
+)
+_FRASES_GRAB = (
+    "¡Oye, oye, oye, bájame!",
+    "¡Hey! ¿A dónde me llevas? ¡Bájame!",
+    "¡Cuidado, bájame ya!",
+)
+_FRASES_BOOP = (
+    "¡Oye! ¿Qué fue eso?",
+    "¡Hey, no me piques!",
+    "¿Mmm? ¿Me llamabas?",
+)
+_FRASES_FALL = (
+    "¡Auch… un poco más suave la próxima!",
+    "¡Uf! Qué susto me diste.",
+)
+_FRASES_WAKE = (
+    "Mmm… ¿eh? Ya desperté, ya desperté.",
+    "Ay… creo que me quedé dormidita.",
+)
 
 
 def _instancia_unica() -> bool:
@@ -234,6 +273,8 @@ class OverlayDesktop(QWidget):
         self._pat_until = 0.0
         self._pat_last_x: float | None = None
         self._pat_accum = 0.0
+        self._pat_alt: int = 0
+        self._ultima_voz_reaccion: float = 0.0
         self._hover_interactive = False
         self._click_through_actual = True
         self._drag_last_x: float | None = None
@@ -399,6 +440,7 @@ class OverlayDesktop(QWidget):
                         window.ateneaCamera({{ dist: 3.68, targetY: 0.89, pitch: 0.02, yaw: 0 }});
                         if (window.ateneaMoveSpeed) {{ window.ateneaMoveSpeed(0.0, {alto_ini}); }}
                         if (window.ateneaSetState) {{ window.ateneaSetState('idle', 0.2); }}
+                        if (window.ateneaPlayAnim) {{ setTimeout(function () {{ window.ateneaPlayAnim('saluda_iniciar'); }}, 550); }}
                         clearInterval(id);
                     }} else if (intentos > 150) {{
                         clearInterval(id);
@@ -603,7 +645,8 @@ class OverlayDesktop(QWidget):
         # 1. Intentar sentarse en el borde superior de una ventana visible (estilo Kyndred)
         if CONFIG.perch_enabled and not inicial and self._estado not in (
             AvatarState.LEDGE, AvatarState.FALL, AvatarState.GRABBED,
-            AvatarState.HELICOPTER, AvatarState.DOZE, AvatarState.SIT_TASKBAR, AvatarState.SIT_CHILL,
+            AvatarState.HELICOPTER, AvatarState.DOZE, AvatarState.SIT_TASKBAR,
+            AvatarState.SIT_CROSSED, AvatarState.SIT_KNEES, AvatarState.SIT_CHILL,
         ):
             perch = self._buscar_perching()
             if perch:
@@ -611,15 +654,21 @@ class OverlayDesktop(QWidget):
                 self._iniciar_perching(*perch)
                 return
 
-        # 1b. Sentarse o acostarse directamente sobre la barra de tareas
+        # 1b. Sentarse (rodillas, chill, cruzada o barra) o acostarse directamente sobre la barra de tareas
         if not inicial and self._estado not in (
-            AvatarState.SIT_TASKBAR, AvatarState.SIT_CHILL, AvatarState.LIE_DOWN, AvatarState.LEDGE, AvatarState.FALL,
+            AvatarState.SIT_TASKBAR, AvatarState.SIT_CROSSED, AvatarState.SIT_KNEES,
+            AvatarState.SIT_CHILL, AvatarState.LIE_DOWN, AvatarState.LEDGE, AvatarState.FALL,
             AvatarState.GRABBED, AvatarState.HELICOPTER, AvatarState.DOZE,
         ):
             roll = random.random()
             if roll < CONFIG.sit_taskbar_chance:
-                if random.random() < 0.5:
+                pick = random.random()
+                if pick < 0.34:
+                    self._iniciar_sentada_rodillas()
+                elif pick < 0.62:
                     self._iniciar_sentada_chill()
+                elif pick < 0.84:
+                    self._iniciar_sentada_cruzada()
                 else:
                     self._iniciar_sentada_barra()
                 return
@@ -667,6 +716,70 @@ class OverlayDesktop(QWidget):
         
         # Reset idle micro-move timer
         self._idle_micro_move_timer = time.monotonic() + random.uniform(3.0, 8.0)
+
+    def _reaccionar_con_voz(
+        self,
+        texto: str,
+        *,
+        emocion: str = "",
+        gesto: str = "",
+        duracion: float = 0.0,
+        cooldown: float = 2.8,
+        hablar: bool = True,
+    ) -> None:
+        """Muestra el globo de diálogo sobre Atenea y dispara voz TTS en segundo plano sin bloquear la UI."""
+        msg = (texto or "").strip()
+        if msg:
+            js_txt = json.dumps(msg, ensure_ascii=False)
+            self._js(f"window.ateneaSayBubble && window.ateneaSayBubble({js_txt}, {float(duracion):.2f});")
+        if not hablar or not msg:
+            return
+        ahora = time.monotonic()
+        if (ahora - self._ultima_voz_reaccion) < cooldown:
+            return
+        self._ultima_voz_reaccion = ahora
+        payload = json.dumps(
+            {
+                "texto": msg,
+                "emocion": emocion,
+                "gesto": gesto,
+                "hablar": True,
+                "solo_overlay": True,
+            },
+            ensure_ascii=False,
+        ).encode("utf-8")
+        url = f"{_backend_url()}/overlay/avatar/reaccion"
+
+        def _post() -> None:
+            try:
+                req = urllib.request.Request(
+                    url,
+                    data=payload,
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=4) as resp:  # noqa: S310 - localhost backend
+                    if resp.status == 200:
+                        return
+            except Exception:
+                pass
+            # Respaldo instantáneo local: si el backend aún no reinició, reproducir el WAV pre-generado directo
+            try:
+                audio_dir = _RAIZ / "assets" / "avatar_vrm" / "atenea" / "audio_reacciones"
+                man_path = audio_dir / "manifest.json"
+                if man_path.is_file():
+                    clips = (json.loads(man_path.read_text(encoding="utf-8")).get("clips") or {})
+                    info = clips.get(msg)
+                    if info and info.get("file"):
+                        wav_p = audio_dir / str(info["file"])
+                        if wav_p.is_file():
+                            from app.voz import tts_local
+                            if not tts_local.esta_reproduciendo():
+                                tts_local.reproducir_audio_local(wav_p.read_bytes(), texto=msg)
+            except Exception:
+                pass
+
+        threading.Thread(target=_post, daemon=True, name="overlay-reaccion-voz").start()
 
     def _programar_glance(self) -> None:
         """Programa el próximo glance al cursor."""
@@ -734,7 +847,7 @@ class OverlayDesktop(QWidget):
         cur = QCursor.pos()
         # Histéresis de 18px al salir para evitar alternancias rápidas cerca del borde
         pad = 18.0 if self._hover_interactive else 0.0
-        if self._estado in (AvatarState.LIE_DOWN, AvatarState.SIT_CHILL):
+        if self._estado in (AvatarState.LIE_DOWN, AvatarState.SIT_CHILL, AvatarState.SIT_KNEES):
             # Acostada o sentada relajada ocupa más ancho en la mitad inferior de la ventana
             body_x1 = self._x + self._ancho * 0.04 - pad
             body_x2 = self._x + self._ancho * 0.96 + pad
@@ -751,8 +864,8 @@ class OverlayDesktop(QWidget):
             self._hover_interactive = sobre_cuerpo
             self._aplicar_click_through(not sobre_cuerpo, reposition=False)
 
-        # Detección de caricia en la cabeza (head-pat estilo Kyndred)
-        sobre_cabeza = sobre_cuerpo and (cur.y() <= self._y + self._alto * 0.38)
+        # Detección de caricia en la cabeza (alterna enamorada <-> ruborizada tímida pidiendo que la dejen en paz)
+        sobre_cabeza = sobre_cuerpo and (cur.y() <= self._y + self._alto * 0.42)
         if sobre_cabeza and self._estado not in (AvatarState.GRABBED, AvatarState.FALL, AvatarState.HELICOPTER):
             if self._pat_last_x is not None:
                 dx = abs(cur.x() - self._pat_last_x)
@@ -764,9 +877,29 @@ class OverlayDesktop(QWidget):
                         if self._estado == AvatarState.DOZE:
                             self._despertar_doze("pat")
                         else:
-                            self._pat_until = ahora + 1.6
+                            nueva_sesion = self._estado != AvatarState.PAT
+                            self._pat_until = ahora + 2.4
                             self._set_estado(AvatarState.PAT, 0.25)
-                            self._js("window.ateneaGesture && window.ateneaGesture('pat');")
+                            if nueva_sesion:
+                                modo_timida = (self._pat_alt % 2) == 1
+                                self._pat_alt += 1
+                                if modo_timida:
+                                    self._js("window.ateneaGesture && window.ateneaGesture('pat_shy');")
+                                    self._reaccionar_con_voz(
+                                        random.choice(_FRASES_PAT_SHY),
+                                        emocion="shy_pout",
+                                        gesto="negar",
+                                        duracion=3.4,
+                                        cooldown=3.2,
+                                    )
+                                else:
+                                    self._js("window.ateneaGesture && window.ateneaGesture('pat_love');")
+                                    self._reaccionar_con_voz(
+                                        random.choice(_FRASES_PAT_LOVE),
+                                        emocion="alegre",
+                                        duracion=3.0,
+                                        cooldown=3.2,
+                                    )
             self._pat_last_x = float(cur.x())
         else:
             self._pat_last_x = None
@@ -781,9 +914,9 @@ class OverlayDesktop(QWidget):
         if self._estado == AvatarState.LIE_DOWN:
             head_x = self._x + self._ancho * 0.62
             head_y = self._y + self._alto * 0.72
-        elif self._estado in (AvatarState.SIT_TASKBAR, AvatarState.SIT_CHILL, AvatarState.DOZE):
+        elif self._estado in (AvatarState.SIT_TASKBAR, AvatarState.SIT_CROSSED, AvatarState.SIT_KNEES, AvatarState.SIT_CHILL, AvatarState.DOZE):
             head_x = self._x + self._ancho * 0.50
-            head_y = self._y + (self._alto * 0.46 if self._estado == AvatarState.SIT_CHILL else self._alto * 0.36)
+            head_y = self._y + (self._alto * 0.46 if self._estado in (AvatarState.SIT_CHILL, AvatarState.SIT_KNEES) else self._alto * 0.36)
         else:
             head_x = self._x + self._ancho * 0.50
             head_y = self._y + self._alto * 0.24
@@ -860,6 +993,12 @@ class OverlayDesktop(QWidget):
                 if acc == "sit":
                     self._iniciar_sentada_barra(duracion=35.0)
                     return
+                if acc == "sit_knees":
+                    self._iniciar_sentada_rodillas(duracion=40.0)
+                    return
+                if acc == "sit_crossed":
+                    self._iniciar_sentada_cruzada(duracion=40.0)
+                    return
                 if acc == "sit_chill":
                     self._iniciar_sentada_chill(duracion=40.0)
                     return
@@ -867,11 +1006,7 @@ class OverlayDesktop(QWidget):
                     self._iniciar_acostada(duracion=45.0)
                     return
                 elif acc == "stretch":
-                    self._moving = False
-                    self._orientar(0, forzar=True)
-                    self._stretch_until = ahora + 2.6
-                    self._set_estado(AvatarState.STRETCH, 0.35)
-                    self._js("window.ateneaGesture && window.ateneaGesture('stretch');")
+                    self._iniciar_estiramiento()
                     return
 
         # Atención reactiva al cursor cercano y a clicks lejanos en ventanas
@@ -884,20 +1019,19 @@ class OverlayDesktop(QWidget):
                 self._pausa_hasta = ahora + 1.5
             return
 
-        # --- Estado STRETCH (estiramiento): volver a caminar al terminar ---
+        # --- Estado STRETCH (estiramiento .vrma: alterna entre estirarse y estirarse2) ---
         if self._estado == AvatarState.STRETCH:
             if ahora >= self._stretch_until:
+                self._js("window.ateneaStopAnim && window.ateneaStopAnim(0.38);")
                 self._set_estado(AvatarState.IDLE, 0.35)
                 self._elegir_objetivo()
             return
 
-        # --- Estado SIT_TASKBAR / SIT_CHILL (sentada en la barra de tareas) ---
-        if self._estado in (AvatarState.SIT_TASKBAR, AvatarState.SIT_CHILL):
+        # --- Estado SIT_TASKBAR / SIT_CROSSED / SIT_KNEES / SIT_CHILL (sentada en la barra de tareas) ---
+        if self._estado in (AvatarState.SIT_TASKBAR, AvatarState.SIT_CROSSED, AvatarState.SIT_KNEES, AvatarState.SIT_CHILL):
             if ahora >= self._sit_until:
                 if random.random() < CONFIG.stretch_chance:
-                    self._stretch_until = ahora + 2.4
-                    self._set_estado(AvatarState.STRETCH, 0.35)
-                    self._js("window.ateneaGesture && window.ateneaGesture('stretch');")
+                    self._iniciar_estiramiento()
                 else:
                     self._set_estado(AvatarState.IDLE, 0.4)
                     self._elegir_objetivo()
@@ -906,12 +1040,16 @@ class OverlayDesktop(QWidget):
         # --- Estado LIE_DOWN (acostada descansando sobre la barra de tareas) ---
         if self._estado == AvatarState.LIE_DOWN:
             if ahora >= self._lie_until:
-                # Dar tiempo (~3.75s) para completar el proceso natural brazo por brazo y rodilla por rodilla al levantarse
+                # Estiramiento acostada breve tras descansar largo rato, luego pararse con calma
                 self._moving = False
                 self._orientar(0, forzar=True)
                 self._enviar_velocidad(0.0, forzar=True)
                 self._objetivo = (self._x, self._suelo_y)
-                self._pausa_hasta = ahora + 3.75
+                if random.random() < 0.65:
+                    self._js("window.ateneaPlayAnim && window.ateneaPlayAnim('estirarse_acostada');")
+                    self._pausa_hasta = ahora + 5.2
+                else:
+                    self._pausa_hasta = ahora + 3.75
                 self._necesita_objetivo = True
                 self._set_estado(AvatarState.IDLE, 0.5)
             return
@@ -962,7 +1100,7 @@ class OverlayDesktop(QWidget):
             return
 
         # --- Glances (miradas al cursor) ---
-        if CONFIG.glance_enabled and self._estado in (AvatarState.IDLE, AvatarState.WALK, AvatarState.TROT, AvatarState.PERCH):
+        if CONFIG.glance_enabled and self._estado in (AvatarState.IDLE, AvatarState.IDLE_SWAY, AvatarState.WALK, AvatarState.TROT, AvatarState.PERCH):
             if not self._glance_active and ahora >= self._next_glance_time:
                 # Iniciar glance
                 if random.random() < CONFIG.glance_chance_when_idle or self._estado in (AvatarState.WALK, AvatarState.TROT):
@@ -972,19 +1110,20 @@ class OverlayDesktop(QWidget):
                 self._terminar_glance()
 
         # --- Micro-movimientos en idle ---
-        if CONFIG.idle_micro_move_enabled and self._estado == AvatarState.IDLE and ahora >= self._idle_micro_move_timer:
+        if CONFIG.idle_micro_move_enabled and self._estado in (AvatarState.IDLE, AvatarState.IDLE_SWAY) and ahora >= self._idle_micro_move_timer:
             if random.random() < CONFIG.idle_micro_move_chance:
                 self._hacer_micro_movimiento()
             self._idle_micro_move_timer = ahora + random.uniform(3.0, 8.0)
 
         # --- Movimiento normal ---
         if ahora < self._pausa_hasta:
-            # En pausa: permanecer quieta en IDLE (nunca caminar en el sitio)
+            # En pausa: permanecer quieta en IDLE o IDLE_SWAY (nunca caminar en el sitio)
             if self._moving or self._estado in (AvatarState.WALK, AvatarState.TROT):
                 self._moving = False
                 self._enviar_velocidad(0.0, forzar=True)
                 self._orientar(0)
-                self._set_estado(AvatarState.IDLE, 0.35)
+                estado_pausa = AvatarState.IDLE_SWAY if random.random() < CONFIG.idle_sway_chance else AvatarState.IDLE
+                self._set_estado(estado_pausa, 0.45)
             return
 
         if self._necesita_objetivo:
@@ -1012,7 +1151,21 @@ class OverlayDesktop(QWidget):
                 self._pausa_hasta = ahora + random.uniform(*CONFIG.pause_range_s)
                 self._necesita_objetivo = True
                 self._orientar(0, forzar=True)
-                self._set_estado(AvatarState.IDLE, 0.4)
+                r_idle = random.random()
+                if r_idle < 0.45:
+                    # Alternar entre los 5 balanceos naturales .vrma de la carpeta
+                    clip_bal = random.choice(("balanceo1", "balanceo2", "balanceo3", "balanceo4", "balanceo5"))
+                    self._set_estado(AvatarState.IDLE, 0.45)
+                    self._js(f"window.ateneaPlayAnim && window.ateneaPlayAnim('{clip_bal}');")
+                elif r_idle < 0.72:
+                    self._set_estado(AvatarState.IDLE_SWAY, 0.45)
+                elif r_idle < 0.84:
+                    clip_expr = random.choice(("posando", "sonrisa_timida", "estirarse", "estirarse2"))
+                    self._set_estado(AvatarState.IDLE, 0.40)
+                    self._js(f"window.ateneaPlayAnim && window.ateneaPlayAnim('{clip_expr}');")
+                    self._pausa_hasta = max(self._pausa_hasta, ahora + 4.4)
+                else:
+                    self._set_estado(AvatarState.IDLE, 0.40)
                 self._objetivo = (self._x, self._suelo_y)
             self._moving = False
             return
@@ -1112,6 +1265,49 @@ class OverlayDesktop(QWidget):
         )
         self._set_estado(AvatarState.SIT_CHILL, 0.45)
 
+    def _iniciar_sentada_rodillas(self, duracion: float | None = None) -> None:
+        self._moving = False
+        self._perch_target = None
+        self._perch_hwnd = 0
+        self._y = self._suelo_y
+        self.move(int(round(self._x)), int(round(self._y)))
+        self._objetivo = (self._x, self._suelo_y)
+        self._orientar(0, forzar=True)
+        self._enviar_velocidad(0.0, forzar=True)
+        self._sit_until = time.monotonic() + (
+            duracion if duracion is not None else random.uniform(*CONFIG.sit_taskbar_time_s)
+        )
+        self._set_estado(AvatarState.SIT_KNEES, 0.5)
+
+    def _iniciar_sentada_cruzada(self, duracion: float | None = None) -> None:
+        self._moving = False
+        self._perch_target = None
+        self._perch_hwnd = 0
+        self._y = self._suelo_y
+        self.move(int(round(self._x)), int(round(self._y)))
+        self._objetivo = (self._x, self._suelo_y)
+        self._orientar(0, forzar=True)
+        self._enviar_velocidad(0.0, forzar=True)
+        self._sit_until = time.monotonic() + (
+            duracion if duracion is not None else random.uniform(*CONFIG.sit_taskbar_time_s)
+        )
+        self._set_estado(AvatarState.SIT_CROSSED, 0.48)
+
+    def _iniciar_estiramiento(self, clip: str | None = None) -> None:
+        """Reemplaza el estiramiento antiguo usando los 2 clips de la carpeta (estirarse / estirarse2)."""
+        self._moving = False
+        self._perch_target = None
+        self._perch_hwnd = 0
+        self._y = self._suelo_y
+        self.move(int(round(self._x)), int(round(self._y)))
+        self._objetivo = (self._x, self._suelo_y)
+        self._orientar(0, forzar=True)
+        self._enviar_velocidad(0.0, forzar=True)
+        elegido = clip or random.choice(("estirarse", "estirarse2"))
+        self._stretch_until = time.monotonic() + 3.9
+        self._set_estado(AvatarState.STRETCH, 0.35, forzar=True)
+        self._js(f"window.ateneaPlayAnim && window.ateneaPlayAnim('{elegido}');")
+
     def _iniciar_acostada(self, duracion: float | None = None) -> None:
         self._moving = False
         self._perch_target = None
@@ -1150,6 +1346,13 @@ class OverlayDesktop(QWidget):
             self._js(f"window.ateneaLandImpact && window.ateneaLandImpact({impacto:.3f});")
             self._set_estado(AvatarState.LANDING, 0.12)
             self._js("window.ateneaGesture && window.ateneaGesture('landing');")
+            if impacto >= 0.45:
+                self._reaccionar_con_voz(
+                    random.choice(_FRASES_FALL),
+                    emocion="sorprendida",
+                    duracion=3.0,
+                    cooldown=3.5,
+                )
             self._fall_velocity = 0.0
             recup_ms = int(380 + impacto * 1120)
             self._pausa_hasta = ahora + 1.4 + impacto * 1.5
@@ -1188,6 +1391,12 @@ class OverlayDesktop(QWidget):
             return
         self._set_estado(AvatarState.WAKE, 0.4)
         self._js("window.ateneaGesture && window.ateneaGesture('wake');")
+        self._reaccionar_con_voz(
+            random.choice(_FRASES_WAKE),
+            emocion="sorprendida",
+            duracion=3.2,
+            cooldown=3.0,
+        )
         self._timer.setInterval(33)  # Restaurar 30 FPS
         self._ultima_interaccion = time.monotonic()
         QTimer.singleShot(1500, lambda: self._elegir_objetivo())
@@ -1365,18 +1574,61 @@ class OverlayDesktop(QWidget):
             "QMenu::item:selected { background: #7c3aed; color: #ffffff; }"
         )
         act_acostar = menu.addAction("Acostarse")
+        act_sentar_rodillas = menu.addAction("Sentarse (abrazar rodillas)")
+        act_sentar_cruzada = menu.addAction("Sentarse (piernas cruzadas)")
         act_sentar_chill = menu.addAction("Sentarse relajada")
         act_sentar = menu.addAction("Sentarse")
+        act_balanceo = menu.addAction("Balancearse suave")
         act_caminar = menu.addAction("Caminar")
         act_estirar = menu.addAction("Estirarse")
         act_quieta = menu.addAction("Quedarse quieta")
+        sub_anims = menu.addMenu("Animaciones y gestos")
+        sub_anims.setStyleSheet(menu.styleSheet())
+        mapa_anims = {}
+        for etiqueta, clip_id, dur_s in (
+            ("Estirarse 1", "estirarse", 4.0),
+            ("Estirarse 2", "estirarse2", 4.0),
+            ("Estirarse acostada", "estirarse_acostada", 4.8),
+            ("Riendo (con cara)", "riendo", 3.6),
+            ("Avergonzada (rubor)", "avergonzada", 4.5),
+            ("Tímida", "timida", 4.8),
+            ("Sonrisa tímida", "sonrisa_timida", 4.6),
+            ("¡Súper feliz! (Elated)", "elated", 3.0),
+            ("¡Eso!", "esoo", 3.2),
+            ("¡Perdimos!", "perdimoos", 3.8),
+            ("Posando", "posando", 4.8),
+            ("Hey (juguetona)", "hey", 3.5),
+            ("Holaaa", "holaaa", 3.4),
+            ("Saludo de inicio", "saluda_iniciar", 3.8),
+            ("Recostada boca arriba", "recostada", 14.0),
+            ("Balanceo 1", "balanceo1", 12.0),
+            ("Balanceo 2 (cadera)", "balanceo2", 12.0),
+            ("Balanceo 3 (cabello)", "balanceo3", 12.0),
+            ("Balanceo 4 (pensativa)", "balanceo4", 12.0),
+            ("Balanceo 5 (brazos cruzados)", "balanceo5", 12.0),
+        ):
+            mapa_anims[sub_anims.addAction(etiqueta)] = (clip_id, dur_s)
         elegida = menu.exec(pos_global)
         if elegida is None:
             return
         self._ultima_interaccion = time.monotonic()
         self._post_stand_action = None
+        if elegida in mapa_anims:
+            clip_id, dur_s = mapa_anims[elegida]
+            self._moving = False
+            self._lie_until = 0.0
+            self._sit_until = 0.0
+            self._stretch_until = 0.0
+            self._orientar(0, forzar=True)
+            self._enviar_velocidad(0.0, forzar=True)
+            self._objetivo = (self._x, self._suelo_y)
+            self._pausa_hasta = time.monotonic() + dur_s
+            self._necesita_objetivo = True
+            self._set_estado(AvatarState.IDLE, 0.30, forzar=True)
+            self._js(f"window.ateneaPlayAnim && window.ateneaPlayAnim('{clip_id}');")
+            return
         if elegida == act_acostar:
-            if self._estado in (AvatarState.SIT_TASKBAR, AvatarState.SIT_CHILL):
+            if self._estado in (AvatarState.SIT_TASKBAR, AvatarState.SIT_CROSSED, AvatarState.SIT_KNEES, AvatarState.SIT_CHILL):
                 # Pararse primero brevemente antes de iniciar el proceso de acostarse
                 self._moving = False
                 self._sit_until = 0.0
@@ -1388,6 +1640,43 @@ class OverlayDesktop(QWidget):
                 self._post_stand_at = time.monotonic() + 0.65
             else:
                 self._iniciar_acostada(duracion=45.0)
+        elif elegida == act_sentar_rodillas:
+            if self._estado == AvatarState.LIE_DOWN:
+                self._moving = False
+                self._lie_until = 0.0
+                self._orientar(0, forzar=True)
+                self._enviar_velocidad(0.0, forzar=True)
+                self._objetivo = (self._x, self._suelo_y)
+                self._pausa_hasta = time.monotonic() + 4.0
+                self._set_estado(AvatarState.IDLE, 0.35, forzar=True)
+                self._post_stand_action = "sit_knees"
+                self._post_stand_at = time.monotonic() + 2.55
+            else:
+                self._iniciar_sentada_rodillas(duracion=40.0)
+        elif elegida == act_sentar_cruzada:
+            if self._estado == AvatarState.LIE_DOWN:
+                self._moving = False
+                self._lie_until = 0.0
+                self._orientar(0, forzar=True)
+                self._enviar_velocidad(0.0, forzar=True)
+                self._objetivo = (self._x, self._suelo_y)
+                self._pausa_hasta = time.monotonic() + 4.0
+                self._set_estado(AvatarState.IDLE, 0.35, forzar=True)
+                self._post_stand_action = "sit_crossed"
+                self._post_stand_at = time.monotonic() + 2.55
+            else:
+                self._iniciar_sentada_cruzada(duracion=40.0)
+        elif elegida == act_balanceo:
+            self._moving = False
+            self._lie_until = 0.0
+            self._sit_until = 0.0
+            self._stretch_until = 0.0
+            self._orientar(0, forzar=True)
+            self._enviar_velocidad(0.0, forzar=True)
+            self._objetivo = (self._x, self._suelo_y)
+            self._pausa_hasta = time.monotonic() + 25.0
+            self._necesita_objetivo = True
+            self._set_estado(AvatarState.IDLE_SWAY, 0.45, forzar=True)
         elif elegida == act_sentar_chill:
             if self._estado == AvatarState.LIE_DOWN:
                 self._moving = False
@@ -1441,11 +1730,7 @@ class OverlayDesktop(QWidget):
                 self._post_stand_action = "stretch"
                 self._post_stand_at = time.monotonic() + 2.55
             else:
-                self._moving = False
-                self._orientar(0, forzar=True)
-                self._stretch_until = time.monotonic() + 2.6
-                self._set_estado(AvatarState.STRETCH, 0.35)
-                self._js("window.ateneaGesture && window.ateneaGesture('stretch');")
+                self._iniciar_estiramiento()
         elif elegida == act_quieta:
             estaba_acostada = self._estado == AvatarState.LIE_DOWN
             self._moving = False
@@ -1494,6 +1779,13 @@ class OverlayDesktop(QWidget):
                 self._orientar(0, forzar=True)
                 if CONFIG.grab_enabled and random.random() < CONFIG.grab_protest_chance:
                     self._js("window.ateneaGesture && window.ateneaGesture('grab_protest');")
+                    self._reaccionar_con_voz(
+                        random.choice(_FRASES_GRAB),
+                        emocion="sorprendida",
+                        gesto="negar",
+                        duracion=3.2,
+                        cooldown=2.5,
+                    )
                     self._grab_protestado = True
             event.accept()
             return
@@ -1520,6 +1812,13 @@ class OverlayDesktop(QWidget):
                 self._orientar(0, forzar=True)
                 if CONFIG.grab_enabled and not self._grab_protestado and random.random() < CONFIG.grab_protest_chance:
                     self._js("window.ateneaGesture && window.ateneaGesture('grab_protest');")
+                    self._reaccionar_con_voz(
+                        random.choice(_FRASES_GRAB),
+                        emocion="sorprendida",
+                        gesto="negar",
+                        duracion=3.2,
+                        cooldown=2.5,
+                    )
                     self._grab_protestado = True
             elif lift_px <= 5.0 and self._grab_lifted:
                 self._grab_lifted = False
@@ -1569,6 +1868,12 @@ class OverlayDesktop(QWidget):
             if self._arrastre_dist < 12.0 and not fue_elevada:
                 self._set_estado(AvatarState.BOOP, 0.2)
                 self._js("window.ateneaGesture && window.ateneaGesture('boop');")
+                self._reaccionar_con_voz(
+                    random.choice(_FRASES_BOOP),
+                    emocion="sorprendida",
+                    duracion=2.8,
+                    cooldown=2.6,
+                )
                 self._pausa_hasta = time.monotonic() + 1.6
                 QTimer.singleShot(1400, lambda: self._estado == AvatarState.BOOP and self._set_estado(AvatarState.IDLE, 0.35))
                 event.accept()

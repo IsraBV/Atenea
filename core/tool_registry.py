@@ -41,6 +41,11 @@ _DESCRIPCIONES: dict[str, str] = {
         "Cambia color, posición o tamaño del orbe de Atenea, y puede iniciar o detener "
         "su movimiento libre continuo."
     ),
+    "control_avatar": (
+        "Controla el avatar 3D VRM de Atenea: cambia ropa o accesorios del armario, "
+        "fija expresiones/emociones, ejecuta gestos o reproduce animaciones (.vrma/.bvh/.vmd) "
+        "importadas con XR Animator."
+    ),
     "proponer_app": "Propone agregar una aplicación nueva a la lista de apps permitidas.",
     "buscar_en_proyecto": "Explora un PROYECTO DE PROGRAMACIÓN del usuario (solo lectura, dentro de carpetas autorizadas). Busca literales/símbolos con consulta='...' sin que nadie dé la ruta; devuelve archivos ordenados por probabilidad, fragmento y un mapa de componentes del proyecto. Úsalo antes que leer_archivo cuando el trabajo sea código ajeno a Atenea.",
     "analizar_proyecto": "Analiza un proyecto autorizado (solo lectura): crea/actualiza el índice, detecta lenguajes, runners y herramientas requeridas/faltantes, y devuelve planes de instalación recomendados. Sirve de evidencia inicial para diagnosticar bugs o planear funciones; no modifica archivos. Si falta una herramienta, explica el plan y espera el permiso N3 antes de llamar a instalar_software; verifica después que quedó disponible.",
@@ -94,6 +99,8 @@ _DESCRIPCIONES: dict[str, str] = {
     ),
     "guardar_nota": "Guarda una nota rápida.",
     "captura_pantalla": "Toma una captura de pantalla para inspección o análisis visual.",
+    "inspeccionar_ui": "Lee ventanas y controles de Windows por accesibilidad UIA (sin captura/vision), para saber que hay abierto.",
+    "generar_resumen_aprendizaje": "Genera un resumen local de patrones de uso reciente desde la bitacora redactada (opt-in). No modifica codigo ni config.",
     "grabar_pantalla": "Inicia o detiene la grabación de pantalla.",
     "spotify_reproducir": "Busca y reproduce canciones, artistas o playlists en Spotify.",
     "obs_cambiar_escena": "Cambia la escena activa en OBS Studio.",
@@ -102,7 +109,6 @@ _DESCRIPCIONES: dict[str, str] = {
     "modo_juego": "Activa o desactiva el modo juego.",
     "leer_chat_stream": "Lee mensajes recientes del chat del stream.",
     "control_luz": "Controla luces inteligentes permitidas.",
-    "esp32_comando": "Envía un comando a un dispositivo ESP32 permitido.",
     "wol": "Envía paquete Wake-on-LAN a un equipo permitido.",
     "escanear_seguridad": "Escanea seguridad/antivirus o auditoría local.",
     "analizar_ingenieria_inversa": (
@@ -199,9 +205,12 @@ def listar_herramientas_disponibles(*, incluir_skills_dinamicas: bool = True) ->
     for accion, nivel in schemas.ACCIONES.items():
         if accion in _ACCIONES_OMITIDAS:
             continue
+        cat_id = obtener_categoria_de_herramienta(accion)
         herramientas.append({
             "nombre": accion,
             "nivel": f"N{int(nivel)}",
+            "categoria": cat_id,
+            "categoria_nombre": CATEGORIAS_SKILLS.get(cat_id, {}).get("nombre", cat_id),
             "parametros": _resumen_parametros_modelo(accion),
             "descripcion": _DESCRIPCIONES.get(accion, f"Ejecuta la acción '{accion}'."),
             "origen": "nativa",
@@ -217,11 +226,14 @@ def listar_herramientas_disponibles(*, incluir_skills_dinamicas: bool = True) ->
                 tipo_in = str(datos.get("tipo_entrada") or "texto")
                 salidas = ", ".join(datos.get("extensiones_salida") or [])
                 extra = f" (entrada: {tipo_in}" + (f", salidas: {salidas}" if salidas else "") + ")"
+                cat_skill = normalizar_categoria(str(datos.get("categoria") or ""))
                 herramientas.append({
                     "nombre": f"ejecutar_skill(skill='{nom}')",
                     "accion_real": "ejecutar_skill",
                     "skill": nom,
                     "nivel": "N2",
+                    "categoria": cat_skill,
+                    "categoria_nombre": CATEGORIAS_SKILLS.get(cat_skill, {}).get("nombre", cat_skill),
                     "parametros": "{skill*, entrada, parametros}",
                     "descripcion": f"{desc}{extra}",
                     "origen": "skill_instalada",
@@ -240,8 +252,8 @@ _HERRAMIENTAS_NO_CODIGO = frozenset({
     "spotify_reproducir",
     "control_multimedia",
     "control_orbe",
+    "control_avatar",
     "control_luz",
-    "esp32_comando",
     "wol",
     "obs_cambiar_escena",
     "obs_control",
@@ -257,7 +269,7 @@ _HERRAMIENTAS_NO_CODIGO = frozenset({
 def generar_catalogo_texto(
     *, incluir_capacidades: bool = True, solo_codigo: bool = False, texto: str = ""
 ) -> str:
-    """Genera un catálogo compacto y actualizado listo para el prompt del agente."""
+    """Genera un catálogo compacto agrupado por categoría intuitiva para el prompt del agente."""
     if texto:
         herramientas = seleccionar_herramientas_por_contexto(
             texto, solo_codigo=solo_codigo, incluir_skills_dinamicas=not solo_codigo
@@ -266,9 +278,25 @@ def generar_catalogo_texto(
         herramientas = listar_herramientas_disponibles(incluir_skills_dinamicas=not solo_codigo)
         if solo_codigo:
             herramientas = [h for h in herramientas if h["nombre"] not in _HERRAMIENTAS_NO_CODIGO]
-    lineas = ["HERRAMIENTAS DISPONIBLES (campos con * son obligatorios):"]
+
+    agrupadas: dict[str, list[dict[str, Any]]] = {}
     for h in herramientas:
-        lineas.append(f"- {h['nombre']} [{h['nivel']}] {h['parametros']}: {h['descripcion']}")
+        cat_id = str(h.get("categoria") or obtener_categoria_de_herramienta(h["nombre"]))
+        agrupadas.setdefault(cat_id, []).append(h)
+
+    lineas = ["HERRAMIENTAS DISPONIBLES POR CATEGORÍA (campos con * son obligatorios):"]
+    orden = list(CATEGORIAS_SKILLS.keys()) + [c for c in agrupadas if c not in CATEGORIAS_SKILLS]
+    for cat_id in orden:
+        grupo = agrupadas.get(cat_id)
+        if not grupo:
+            continue
+        meta = CATEGORIAS_SKILLS.get(cat_id, {})
+        titulo = meta.get("nombre", cat_id)
+        cuando = meta.get("cuando_usar", "")
+        lineas.append(f"\n[{titulo}]" + (f" — {cuando}" if cuando else ""))
+        for h in grupo:
+            lineas.append(f"- {h['nombre']} [{h['nivel']}] {h['parametros']}: {h['descripcion']}")
+
     if incluir_capacidades:
         lineas.append("")
         lineas.append(f"ESTADO DE LA APP ATENEA: {capabilities.resumen_capacidades_texto()}")
@@ -293,7 +321,7 @@ def _limpiar_schema_json(schema: dict[str, Any]) -> dict[str, Any]:
     return limpio
 
 
-# Núcleo siempre disponible (herramientas ligeras y universales)
+# Núcleo ligero siempre disponible para orientación rápida y archivos básicos
 _NUCLEO_UNIVERSAL = frozenset({
     "actualizar_plan",
     "leer_archivo",
@@ -301,151 +329,340 @@ _NUCLEO_UNIVERSAL = frozenset({
     "buscar_en_archivos",
     "buscar_archivos",
     "buscar_memoria_profunda",
-    "leer_portapapeles",
-    "copiar_portapapeles",
-    "ejecutar_terminal",
 })
 
-# Dominios para Tool Routing dinámico (reduce 65+ tools a ~12-20 por turno)
+# ==============================================================================
+# CATEGORÍAS INTUITIVAS DE SKILLS (fuente única de verdad para enrutamiento y UI)
+# ==============================================================================
+CATEGORIAS_SKILLS: dict[str, dict[str, Any]] = {
+    "programacion_diseno": {
+        "nombre": "Programación, diseño y etc.",
+        "cuando_usar": (
+            "Programar, depurar, leer/editar archivos o repositorios Git, correr pruebas/linters, "
+            "diseñar interfaces UI/UX, convertir documentos o generar modelos 3D (TripoSR)."
+        ),
+        "herramientas": frozenset({
+            "analizar_proyecto",
+            "buscar_en_proyecto",
+            "aplicar_cambios_proyecto",
+            "ejecutar_pruebas_proyecto",
+            "revertir_cambios_proyecto",
+            "verificar_codigo_proyecto",
+            "explorar_repositorio",
+            "delegar_subtarea",
+            "actualizar_plan",
+            "abrir_en_vscode",
+            "git_inspeccionar",
+            "git_operar",
+            "ejecutar_terminal",
+            "iniciar_proceso_fondo",
+            "ver_proceso_fondo",
+            "detener_proceso_fondo",
+            "instalar_paquete",
+            "listar_archivos",
+            "leer_archivo",
+            "buscar_en_archivos",
+            "buscar_archivos",
+            "crear_documento",
+            "editar_archivo",
+            "sobrescribir_archivo",
+            "eliminar_archivo",
+            "convertir_documentos",
+            "consultar_aprendizaje_programacion",
+            "guardar_aprendizaje_programacion",
+            "verificar_aprendizaje_programacion",
+            "investigar_programacion",
+            "generar_modelo_3d",
+        }),
+        "guias_md": [
+            "skills/design_system/impeccable_craft.md",
+            "skills/design_system/awesome_design_md.md",
+            "skills/design_system/react_bits_catalog.md",
+            "skills/design_system/ui_ux_pro_max.md",
+            "skills/engineering/ecc_agent_harness.md",
+            "skills/gamedev/gamedev_skills.md",
+            "skills/converter/vert_document_converter.md",
+            "skills/multiagent/agent_ring.md",
+            "skills/meta_prompts/system_prompts_guide.md",
+            "skills/self_correction/elephant_goldfish_model.md",
+        ],
+        "triggers": (
+            "código", "codigo", "python", "pytest", "git", "commit", "rama", "diff", "bug",
+            "error", "función", "funcion", "clase", "archivo", "proyecto", "repo", "linter",
+            "ruff", "mypy", "servidor", "uvicorn", "npm", "cargo", "rust", "ts", "js", "api",
+            "parche", "editar", "refactor", "compila", "test", "prueba", "script", ".py",
+            "diseño", "diseno", "ui", "ux", "frontend", "css", "html", "react", "tailwind",
+            "word", "docx", "pdf", "latex", "convierte", "documento", "3d", "glb", "triposr",
+            "vscode", "terminal", "pip", "paquete",
+        ),
+    },
+    "ingenieria_inversa": {
+        "nombre": "Ingeniería inversa",
+        "cuando_usar": (
+            "Inspeccionar binarios PE/EXE, desensamblado estático, GGUF/Safetensors, SQLite, ASAR, "
+            "APK/JAR, análisis web clean-room, auditoría de seguridad, secretos y antivirus local."
+        ),
+        "herramientas": frozenset({
+            "analizar_ingenieria_inversa",
+            "escanear_seguridad",
+            "explorar_repositorio",
+            "delegar_subtarea",
+        }),
+        "guias_md": [
+            "skills/security/lab_mode.md",
+            "skills/security/threat_modeling.md",
+            "skills/security/secure_code_review.md",
+            "skills/security/secrets_detection.md",
+            "skills/security/dependency_audit.md",
+            "skills/security/owasp_asvs.md",
+            "skills/security/incident_response.md",
+        ],
+        "triggers": (
+            "ingeniería inversa", "ingenieria inversa", "binario", ".exe", ".dll", "pe ",
+            "desensambla", "disassembl", "gguf", "safetensors", "sqlite", "asar", "apk", "jar",
+            "torrent", "zip", "virus", "malware", "seguridad", "antivirus", "escanea",
+            "secretos", "audita", "owasp", "firewall", "vulnerabilidad", "clean-room",
+        ),
+    },
+    "control_apps": {
+        "nombre": "Control de apps",
+        "cuando_usar": (
+            "Abrir y controlar programas de Windows (Spotify, YouTube, Discord, OBS, navegador), "
+            "buscar/investigar en internet, analizar links de video, revisar/enviar Gmail, "
+            "grabar/capturar pantalla, portapapeles o instalar software con winget."
+        ),
+        "herramientas": frozenset({
+            "abrir_aplicacion",
+            "proponer_app",
+            "control_multimedia",
+            "spotify_reproducir",
+            "control_youtube",
+            "analizar_video",
+            "control_discord_escritorio",
+            "buscar_internet",
+            "investigar_y_abrir",
+            "abrir_pestanas",
+            "navegar_navegador",
+            "leer_pagina_navegador",
+            "interactuar_pagina_navegador",
+            "gmail_buscar",
+            "gmail_leer",
+            "gmail_enviar",
+            "obs_cambiar_escena",
+            "obs_control",
+            "modo_stream",
+            "modo_juego",
+            "leer_chat_stream",
+            "captura_pantalla",
+            "grabar_pantalla",
+            "leer_portapapeles",
+            "copiar_portapapeles",
+            "instalar_software",
+        }),
+        "guias_md": [
+            "skills/browser/pinchtab_integration.md",
+            "skills/discord_desktop.md",
+        ],
+        "triggers": (
+            "spotify", "música", "musica", "canción", "cancion", "volumen", "pausa", "youtube",
+            "discord", "obs", "stream", "juego", "pantalla", "captura", "graba", "abre ",
+            "abrir ", "app", "programa", "internet", "web", "busca en", "investiga", "navegador",
+            "edge", "brave", "chrome", "pestaña", "url", "http", "gmail", "correo", "email",
+            "mail", "link", "video", "vídeo", "clip", "youtu.be", "youtube.com", "tiktok.com",
+            "instagram.com", "vimeo.com", "portapapeles", "copié", "copie", "winget",
+        ),
+    },
+    "control_esfera_avatar": {
+        "nombre": "Control de esfera y avatar",
+        "cuando_usar": (
+            "Controlar la esfera/orbe flotante (color, tamaño, posición, movimiento libre) y el "
+            "avatar 3D VRM de Atenea (ropa/armario, expresiones, gestos, poses y animaciones "
+            "VRMA/BVH/VMD con XR Animator)."
+        ),
+        "herramientas": frozenset({
+            "control_orbe",
+            "control_avatar",
+        }),
+        "guias_md": [
+            "skills/instaladas/xr_animator/SKILL.md",
+        ],
+        "triggers": (
+            "orbe", "esfera", "avatar", "vrm", "armario", "ropa", "outfit", "atuendo",
+            "conjunto", "vestido", "lentes", "accesorio", "expresión", "expresion", "gesto",
+            "pose", "animación", "animacion", "vrma", "bvh", "vmd", "xr animator",
+            "xranimator", "mocap", "baile", "bailar", "cámbiate", "cambiate", "ponte ",
+            "flotante", "muévete", "muevete",
+        ),
+    },
+    "socializar": {
+        "nombre": "Socializar, para hablar y todo",
+        "cuando_usar": (
+            "Conversación cotidiana, recordar o consultar cosas personales de Israel, tomar notas "
+            "rápidas, recordatorios/alarmas y consultar la hora."
+        ),
+        "herramientas": frozenset({
+            "recordar",
+            "consultar_memoria_usuario",
+            "olvidar",
+            "buscar_memoria_profunda",
+            "guardar_nota",
+            "programar_tarea",
+            "listar_tareas_programadas",
+            "cancelar_tarea_programada",
+            "consultar_hora",
+        }),
+        "guias_md": [],
+        "triggers": (
+            "recuerda", "recordar", "memoria", "olvida", "nota", "apunta", "recordatorio",
+            "alarma", "cada ", "todos los días", "todos los dias", "minutos", "hora",
+            "qué hora", "que hora", "platica", "habla", "cuéntame", "cuentame",
+        ),
+    },
+    "sistema_dispositivos": {
+        "nombre": "Sistema y dispositivos",
+        "cuando_usar": (
+            "Consultar recursos del PC (CPU, RAM, GPU, disco), energía (suspender, apagar, "
+            "Wake-on-LAN), luces inteligentes, confirmaciones de seguridad y el hub "
+            "multi-dispositivo DeskLink (teléfono, tablet, llamadas, control remoto)."
+        ),
+        "herramientas": frozenset({
+            "consultar_recursos",
+            "consultar_ram",
+            "apagar",
+            "suspender",
+            "configurar_confirmacion",
+            "control_luz",
+            "wol",
+            "dispositivos_estado",
+            "dispositivos_control",
+        }),
+        "guias_md": [],
+        "triggers": (
+            "ram", "cpu", "gpu", "vram", "disco", "recursos", "temperatura", "rendimiento",
+            "apaga", "apagar", "suspende", "suspender", "wol", "wake", "luz", "luces",
+            "desklink", "dispositivo", "celular", "teléfono", "telefono", "iphone", "android",
+            "tablet", "llamada", "control remoto", "modo desarrollador", "confirmación",
+            "confirmacion",
+        ),
+    },
+    "autoreparacion": {
+        "nombre": "Autorreparación",
+        "cuando_usar": (
+            "Inspeccionar el propio código fuente y capacidades internas de la app Atenea, "
+            "proponer/aplicar autorreparaciones en Modo Seguro, instalar/listar/ejecutar skills "
+            "externas y conectar servidores MCP."
+        ),
+        "herramientas": frozenset({
+            "buscar_en_codigo_app",
+            "leer_codigo_app",
+            "proponer_autorreparacion",
+            "ejecutar_autorreparacion",
+            "consultar_capacidades_app",
+            "inspeccionar_skill",
+            "instalar_skill",
+            "listar_skills_instaladas",
+            "ejecutar_skill",
+            "mcp_listar_herramientas",
+            "mcp_ejecutar_herramienta",
+        }),
+        "guias_md": [
+            "skills/SKILL_INTEGRATION_GUIDE.md",
+        ],
+        "triggers": (
+            "atenea", "tu app", "tu código", "tu codigo", "autorrepar", "reparate", "repárate",
+            "capacidades", "visor", "skill", "skills", "instala el repo", "instalar repo",
+            "mcp", "servidor mcp",
+        ),
+    },
+}
+
+# Compatibilidad hacia atrás con módulos/tests que consultan _DOMINIOS_TOOLS
 _DOMINIOS_TOOLS: dict[str, frozenset[str]] = {
-    "codigo": frozenset({
-        "analizar_proyecto",
-        "buscar_en_proyecto",
-        "aplicar_cambios_proyecto",
-        "ejecutar_pruebas_proyecto",
-        "revertir_cambios_proyecto",
-        "git_inspeccionar",
-        "git_operar",
-        "verificar_codigo_proyecto",
-        "explorar_repositorio",
-        "abrir_en_vscode",
-        "delegar_subtarea",
-        "iniciar_proceso_fondo",
-        "ver_proceso_fondo",
-        "detener_proceso_fondo",
-        "editar_archivo",
-        "sobrescribir_archivo",
-        "eliminar_archivo",
-        "instalar_paquete",
-        "consultar_aprendizaje_programacion",
-        "guardar_aprendizaje_programacion",
-        "verificar_aprendizaje_programacion",
-        "investigar_programacion",
-    }),
-    "app_atenea": frozenset({
-        "buscar_en_codigo_app",
-        "leer_codigo_app",
-        "proponer_autorreparacion",
-        "ejecutar_autorreparacion",
-        "consultar_capacidades_app",
-        "inspeccionar_skill",
-        "instalar_skill",
-        "listar_skills_instaladas",
-        "ejecutar_skill",
-    }),
-    "escritorio": frozenset({
-        "abrir_aplicacion",
-        "proponer_app",
-        "control_multimedia",
-        "spotify_reproducir",
-        "control_youtube",
-        "analizar_video",
-        "control_discord_escritorio",
-        "control_orbe",
-        "captura_pantalla",
-        "grabar_pantalla",
-        "obs_cambiar_escena",
-        "obs_control",
-        "modo_stream",
-        "modo_juego",
-        "dispositivos_estado",
-        "dispositivos_control",
-        "leer_chat_stream",
-        "consultar_recursos",
-        "consultar_ram",
-        "consultar_hora",
-        "control_luz",
-        "esp32_comando",
-        "wol",
-        "instalar_software",
-        "configurar_confirmacion",
-        "generar_modelo_3d",
-    }),
-    "web_correo": frozenset({
-        "buscar_internet",
-        "investigar_y_abrir",
-        "abrir_pestanas",
-        "navegar_navegador",
-        "leer_pagina_navegador",
-        "interactuar_pagina_navegador",
-        "gmail_buscar",
-        "gmail_leer",
-        "gmail_enviar",
-        "mcp_listar_herramientas",
-        "mcp_ejecutar_herramienta",
-    }),
-    "memoria_agenda": frozenset({
-        "recordar",
-        "consultar_memoria_usuario",
-        "olvidar",
-        "guardar_nota",
-        "programar_tarea",
-        "listar_tareas_programadas",
-        "cancelar_tarea_programada",
-        "crear_documento",
-        "convertir_documentos",
-    }),
-    "seguridad_re": frozenset({
-        "escanear_seguridad",
-        "analizar_ingenieria_inversa",
-        "delegar_subtarea",
-        "explorar_repositorio",
-    }),
+    cat_id: meta["herramientas"] for cat_id, meta in CATEGORIAS_SKILLS.items()
+}
+
+# Mapa inverso herramienta -> categoría primaria (en orden de declaración de CATEGORIAS_SKILLS)
+_HERRAMIENTA_A_CATEGORIA: dict[str, str] = {}
+for _cat_id, _meta in CATEGORIAS_SKILLS.items():
+    for _tool in _meta["herramientas"]:
+        _HERRAMIENTA_A_CATEGORIA.setdefault(_tool, _cat_id)
+
+_ALIAS_CATEGORIAS: dict[str, str] = {
+    "codigo": "programacion_diseno",
+    "programacion": "programacion_diseno",
+    "diseno": "programacion_diseno",
+    "3d": "programacion_diseno",
+    "general": "programacion_diseno",
+    "seguridad": "ingenieria_inversa",
+    "seguridad_re": "ingenieria_inversa",
+    "re": "ingenieria_inversa",
+    "apps": "control_apps",
+    "escritorio": "control_apps",
+    "web": "control_apps",
+    "web_correo": "control_apps",
+    "avatar": "control_esfera_avatar",
+    "esfera": "control_esfera_avatar",
+    "orbe": "control_esfera_avatar",
+    "animacion": "control_esfera_avatar",
+    "memoria": "socializar",
+    "memoria_agenda": "socializar",
+    "charla": "socializar",
+    "sistema": "sistema_dispositivos",
+    "hardware": "sistema_dispositivos",
+    "dispositivos": "sistema_dispositivos",
+    "app_atenea": "autoreparacion",
+    "autorreparacion": "autoreparacion",
+    "mcp": "autoreparacion",
 }
 
 
+def normalizar_categoria(categoria: str) -> str:
+    """Normaliza un nombre/alias de categoría a uno de los 7 IDs oficiales."""
+    clave = str(categoria or "").strip().lower().replace(" ", "_").replace("-", "_")
+    if clave in CATEGORIAS_SKILLS:
+        return clave
+    return _ALIAS_CATEGORIAS.get(clave, "programacion_diseno")
+
+
+def obtener_categoria_de_herramienta(nombre: str) -> str:
+    """Devuelve el ID de categoría intuitiva de una herramienta nativa."""
+    return _HERRAMIENTA_A_CATEGORIA.get(str(nombre or "").strip(), "programacion_diseno")
+
+
+def resumen_categorias_skills() -> dict[str, dict[str, Any]]:
+    """Devuelve la estructura completa de categorías con sus herramientas y skills instaladas."""
+    instaladas_por_cat: dict[str, list[str]] = {c: [] for c in CATEGORIAS_SKILLS}
+    try:
+        from skills.installer import _cargar_manifiesto
+
+        for nom, datos in _cargar_manifiesto().get("skills", {}).items():
+            cid = normalizar_categoria(str((datos or {}).get("categoria") or ""))
+            instaladas_por_cat.setdefault(cid, []).append(nom)
+    except Exception:
+        pass
+
+    salida: dict[str, dict[str, Any]] = {}
+    for cid, meta in CATEGORIAS_SKILLS.items():
+        salida[cid] = {
+            "id": cid,
+            "nombre": meta["nombre"],
+            "cuando_usar": meta["cuando_usar"],
+            "herramientas": sorted(meta["herramientas"]),
+            "guias_md": list(meta["guias_md"]),
+            "skills_instaladas": sorted(instaladas_por_cat.get(cid, [])),
+        }
+    return salida
+
+
 def detectar_dominios_texto(texto: str) -> set[str]:
-    """Infiere qué dominios de herramientas necesita la petición del usuario."""
+    """Infiere intuitivamente qué categorías de skills necesita la petición del usuario."""
     low = str(texto or "").lower()
     if not low.strip():
         return set()
     activos: set[str] = set()
-    if any(k in low for k in (
-        "código", "codigo", "python", "pytest", "git", "commit", "rama", "diff", "bug",
-        "error", "función", "funcion", "clase", "archivo", "proyecto", "repo", "linter",
-        "ruff", "mypy", "servidor", "uvicorn", "npm", "cargo", "rust", "ts", "js", "api",
-        "parche", "editar", "refactor", "compila", "test", "prueba", "script", ".py",
-    )):
-        activos.add("codigo")
-    if any(k in low for k in (
-        "atenea", "overlay", "orbe", "esfera", "tu app", "skill", "autorrepar", "visor",
-    )):
-        activos.add("app_atenea")
-    if any(k in low for k in (
-        "spotify", "música", "musica", "volumen", "youtube", "discord", "obs", "stream",
-        "juego", "pantalla", "captura", "graba", "abre ", "abrir ", "ram", "cpu", "gpu",
-        "luz", "esp32", "3d", "glb", "triposr", "winget", "hora",
-        "video", "vídeo", "clip", "youtu.be", "youtube.com", "tiktok.com",
-    )):
-        activos.add("escritorio")
-    if any(k in low for k in (
-        "internet", "web", "busca en", "investiga", "navegador", "edge", "brave", "pestaña",
-        "url", "http", "gmail", "correo", "email", "mail", "mcp", "link",
-        "youtu.be", "youtube.com", "tiktok.com", "instagram.com", "vimeo.com",
-    )):
-        activos.add("web_correo")
-    if any(k in low for k in (
-        "recuerda", "recordar", "memoria", "olvida", "nota", "apunta", "recordatorio",
-        "programa", "alarma", "cada ", "todos los días", "todos los dias", "minutos",
-        "word", "docx", "pdf", "latex", "convierte", "documento",
-    )):
-        activos.add("memoria_agenda")
-    if any(k in low for k in (
-        "virus", "malware", "seguridad", "escanea", "antivirus", "zip", ".exe", "binario",
-        "ingeniería inversa", "ingenieria inversa", "gguf", "sqlite", "apk", "secretos",
-        "raro", "audita", "firewall",
-    )):
-        activos.add("seguridad_re")
+    for cat_id, meta in CATEGORIAS_SKILLS.items():
+        if any(k in low for k in meta["triggers"]):
+            activos.add(cat_id)
     return activos
 
 
@@ -455,7 +672,7 @@ def seleccionar_herramientas_por_contexto(
     solo_codigo: bool = False,
     incluir_skills_dinamicas: bool = False,
 ) -> list[dict[str, Any]]:
-    """Filtra el catálogo a los dominios relevantes (~12-25 tools en vez de 65+)."""
+    """Filtra el catálogo a las categorías intuitivas relevantes (~10-25 tools en vez de 75+)."""
     todas = listar_herramientas_disponibles(incluir_skills_dinamicas=incluir_skills_dinamicas)
     if solo_codigo:
         todas = [h for h in todas if h["nombre"] not in _HERRAMIENTAS_NO_CODIGO]
@@ -464,11 +681,11 @@ def seleccionar_herramientas_por_contexto(
 
     dominios = detectar_dominios_texto(texto)
     if not dominios:
-        # Sin dominio específico: devolver un conjunto compacto general (sin saturar)
+        # Charla natural sin triggers técnicos: mantener ligero con 'socializar' + accesos básicos
         permitidas = (
             _NUCLEO_UNIVERSAL
-            | _DOMINIOS_TOOLS["memoria_agenda"]
-            | {"buscar_internet", "abrir_aplicacion", "consultar_recursos", "consultar_hora", "delegar_subtarea"}
+            | _DOMINIOS_TOOLS["socializar"]
+            | {"buscar_internet", "abrir_aplicacion", "control_orbe", "control_avatar", "consultar_recursos"}
         )
     else:
         permitidas = set(_NUCLEO_UNIVERSAL)
@@ -477,7 +694,8 @@ def seleccionar_herramientas_por_contexto(
 
     filtradas = [
         h for h in todas
-        if h["nombre"] in permitidas or h.get("origen") == "skill_instalada"
+        if h["nombre"] in permitidas
+        or (h.get("origen") == "skill_instalada" and (not dominios or h.get("categoria") in dominios))
     ]
     return filtradas or todas
 

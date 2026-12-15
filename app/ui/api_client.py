@@ -261,6 +261,10 @@ class ApiLocal:
     def overlay(self, accion: str) -> dict[str, Any]:
         return self.peticion("POST", f"/voz/overlay/{accion}", timeout=15.0)
 
+    def overlay_avatar(self, accion: str) -> dict[str, Any]:
+        """Activa/retira el avatar que pasea por el escritorio."""
+        return self.peticion("POST", f"/voz/overlay/desktop/{accion}", timeout=15.0)
+
     def ejecutar(self, accion: str, parametros: dict[str, Any] | None = None) -> dict[str, Any]:
         return self.peticion(
             "POST", "/ejecutar", {"accion": accion, "parametros": parametros or {}}, timeout=120.0
@@ -397,6 +401,38 @@ class ApiLocal:
 
     def dispositivos_llamada(self, accion: str) -> dict[str, Any]:
         return self.peticion("POST", "/dispositivos/llamada", {"accion": accion})
+
+    # --- Ojos de Atenea (cámara trasera del teléfono) -------------------------
+    def ojos_estado(self) -> dict[str, Any]:
+        return self.peticion("GET", "/voz/ojos", timeout=8.0)
+
+    def ojos_activar(self) -> dict[str, Any]:
+        return self.peticion("POST", "/voz/ojos/activar", {}, timeout=20.0)
+
+    def ojos_desactivar(self) -> dict[str, Any]:
+        return self.peticion("POST", "/voz/ojos/desactivar", {}, timeout=8.0)
+
+    def ojos_preparar(self, serial: str = "") -> dict[str, Any]:
+        return self.peticion(
+            "POST", "/voz/ojos/preparar", {"serial": serial}, timeout=30.0
+        )
+
+    def ojos_cable_iniciar(self, serial: str = "") -> dict[str, Any]:
+        return self.peticion(
+            "POST", "/voz/ojos/cable/iniciar", {"serial": serial}, timeout=40.0
+        )
+
+    def ojos_cable_detener(self) -> dict[str, Any]:
+        return self.peticion("POST", "/voz/ojos/cable/detener", {}, timeout=10.0)
+
+    def ojos_frame(self, timeout: float = 6.0) -> bytes:
+        cabeceras = {"X-Atenea-Token": self.token}
+        peticion = Request(
+            self.base + "/voz/ojos/frame.jpg", headers=cabeceras, method="GET"
+        )
+        fn_urlopen = _resolver_urlopen()
+        with fn_urlopen(peticion, timeout=timeout) as respuesta:  # nosec B310 - loopback
+            return respuesta.read()
 
 
 def _lista(datos: dict[str, Any], clave: str) -> list[dict[str, Any]]:

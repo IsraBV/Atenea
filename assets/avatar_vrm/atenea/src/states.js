@@ -6,10 +6,11 @@
 // emotion: receta de face.js que se activa al entrar (null = conservar la actual)
 // moving: true = añade balanceo corporal, balanceo de brazos, sway de caderas
 export const STATES = {
-  idle:       { gaze: 'camera',       blink: [2, 6],     headFollow: 0.25, tilt: 0,    emotion: 'neutral', moving: false },
-  listening:  { gaze: 'camera',       blink: [2.5, 5],   headFollow: 0.2,  tilt: 0.03, emotion: 'listening', nod: true, moving: false },
-  thinking:   { gaze: 'camera',       blink: [3, 7],     headFollow: 0.3,  tilt: 0.07, emotion: 'thinking', moving: false },
-  speaking:   { gaze: 'camera',       blink: [2, 5],     headFollow: 0.25, tilt: 0,    emotion: null, moving: false },
+  idle:        { gaze: 'camera',       blink: [2, 6],     headFollow: 0.25, tilt: 0,     emotion: 'neutral', moving: false },
+  idle_sway:   { gaze: 'camera_drift', blink: [2.5, 6],   headFollow: 0.30, tilt: 0,     emotion: 'smile_soft', moving: false, posture: 'idle_sway' },
+  listening:   { gaze: 'camera',       blink: [2.5, 5],   headFollow: 0.2,  tilt: 0.03,  emotion: 'listening', nod: true, moving: false },
+  thinking:    { gaze: 'camera',       blink: [3, 7],     headFollow: 0.3,  tilt: 0.07,  emotion: 'thinking', moving: false },
+  speaking:    { gaze: 'camera',       blink: [2, 5],     headFollow: 0.25, tilt: 0,     emotion: null, moving: false },
 
   // --- Movimiento (Kyndred-style) ---
   walk:        { gaze: 'camera',       blink: [3, 7],     headFollow: 0.2,  tilt: 0,     emotion: 'neutral',    moving: true,  walkSpeed: 1.0, posture: 'stand' },
@@ -19,6 +20,8 @@ export const STATES = {
   perch:       { gaze: 'camera',       blink: [3, 6],     headFollow: 0.4,  tilt: -0.06, emotion: 'curious',    moving: false, posture: 'sit_ledge' },
   ledge:       { gaze: 'camera',       blink: [4, 8],     headFollow: 0.35, tilt: 0.08,  emotion: 'relaxed',    moving: false, posture: 'sit_ledge' },
   sit_taskbar: { gaze: 'camera',       blink: [4, 8],     headFollow: 0.35, tilt: 0.05,  emotion: 'smile_soft', moving: false, posture: 'sit_taskbar' },
+  sit_crossed: { gaze: 'camera',       blink: [3.5, 7],   headFollow: 0.38, tilt: -0.07, emotion: 'smile_soft', moving: false, posture: 'sit_crossed' },
+  sit_knees:   { gaze: 'camera',       blink: [3.5, 7.5], headFollow: 0.48, tilt: 0.06,  emotion: 'relaxed',    moving: false, posture: 'sit_knees' },
   sit_chill:   { gaze: 'camera',       blink: [3.5, 7],   headFollow: 0.4,  tilt: -0.16, emotion: 'smile_soft', moving: false, posture: 'sit_chill' },
   lie_down:    { gaze: 'camera',       blink: [4, 9],     headFollow: 0.3,  tilt: 0,     emotion: 'relaxed',    moving: false, posture: 'lie_down' },
   fall:        { gaze: 'away',         blink: [0.5, 1.5], headFollow: 0.1,  tilt: 0.18,  emotion: 'surprised',  awayX: -0.1, awayY: -0.3, moving: false, posture: 'fall' },

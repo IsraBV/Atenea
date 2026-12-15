@@ -67,7 +67,7 @@ from skills.gmail import buscar_correos as gmail_buscar
 from skills.gmail import enviar_correo as gmail_enviar
 from skills.gmail import leer_correo as gmail_leer
 from skills.game_mode import modo_juego
-from skills.hardware import apagar, control_luz, esp32_comando, suspender, wol
+from skills.hardware import apagar, control_luz, suspender, wol
 from skills.ingenieria_inversa import analizar_ingenieria_inversa
 from skills.mcp_bridge import mcp_ejecutar_herramienta, mcp_listar_herramientas
 from skills.memory import buscar_memoria_profunda, consultar_memoria_usuario, olvidar, recordar
@@ -81,6 +81,7 @@ from skills.notes import guardar_nota
 from skills.obs import cambiar_escena as obs_cambiar_escena
 from skills.obs import control_obs as obs_control
 from skills.orbe import control_orbe
+from skills.avatar_control import control_avatar
 from skills.game_mode import modo_juego
 from skills.research_and_open import investigar_y_abrir
 from skills.screen_capture import (
@@ -88,6 +89,8 @@ from skills.screen_capture import (
     grabar_pantalla,
     instalar_software,
 )
+from skills.ui_windows import inspeccionar_ui
+from skills.aprendizaje_uso import generar_resumen_aprendizaje
 from skills.seguridad import configurar_confirmacion
 from skills.spotify import reproducir as spotify_reproducir
 from skills.stream_chat import leer_chat_stream
@@ -129,6 +132,7 @@ REGISTRO: dict[str, Skill] = {
     "control_youtube": control_youtube,
     "analizar_video": analizar_video,
     "control_orbe": control_orbe,
+    "control_avatar": control_avatar,
     "listar_archivos": listar_archivos,
     "leer_archivo": leer_archivo,
     "buscar_en_archivos": buscar_en_archivos,
@@ -159,6 +163,8 @@ REGISTRO: dict[str, Skill] = {
     "olvidar": olvidar,
     "control_luz": control_luz,
     "captura_pantalla": captura_pantalla,
+    "inspeccionar_ui": inspeccionar_ui,
+    "generar_resumen_aprendizaje": generar_resumen_aprendizaje,
     "obs_cambiar_escena": obs_cambiar_escena,
     "obs_control": obs_control,
     "modo_stream": modo_stream,
@@ -180,7 +186,6 @@ REGISTRO: dict[str, Skill] = {
     "crear_documento": crear_documento,
     "editar_archivo": editar_archivo,
     "wol": wol,
-    "esp32_comando": esp32_comando,
     "grabar_pantalla": grabar_pantalla,
     "spotify_reproducir": spotify_reproducir,
     "buscar_internet": buscar_internet,

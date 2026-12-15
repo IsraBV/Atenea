@@ -1,0 +1,95 @@
+{
+  "voz": "VoiceLab-atenea_natural (Atenea Natural - VoiceStudio / Local)",
+  "clips": {
+    "Mmm… qué lindo, sigue así.": {
+      "file": "pat_love_1.wav",
+      "slug": "pat_love_1",
+      "emocion": "alegre"
+    },
+    "Jeje, me gusta cuando haces eso.": {
+      "file": "pat_love_2.wav",
+      "slug": "pat_love_2",
+      "emocion": "alegre"
+    },
+    "Mmm… así se siente bien.": {
+      "file": "pat_love_4.wav",
+      "slug": "pat_love_4",
+      "emocion": "serena"
+    },
+    "Oye… ya déjame en paz, me vas a despeinar.": {
+      "file": "pat_shy_1.wav",
+      "slug": "pat_shy_1",
+      "emocion": "molesta"
+    },
+    "¡B-basta ya! Déjame tranquila…": {
+      "file": "pat_shy_2.wav",
+      "slug": "pat_shy_2",
+      "emocion": "sorprendida"
+    },
+    "¡Oye! No me toques tanto, déjame en paz…": {
+      "file": "pat_shy_3.wav",
+      "slug": "pat_shy_3",
+      "emocion": "molesta"
+    },
+    "Mmm… ya estuvo bueno, ¿no? Déjame en paz.": {
+      "file": "pat_shy_4.wav",
+      "slug": "pat_shy_4",
+      "emocion": "molesta"
+    },
+    "¡Oye, oye, oye, bájame!": {
+      "file": "grab_1.wav",
+      "slug": "grab_1",
+      "emocion": "sorprendida"
+    },
+    "¡Hey! ¿A dónde me llevas? ¡Bájame!": {
+      "file": "grab_2.wav",
+      "slug": "grab_2",
+      "emocion": "sorprendida"
+    },
+    "¡Cuidado, bájame ya!": {
+      "file": "grab_3.wav",
+      "slug": "grab_3",
+      "emocion": "sorprendida"
+    },
+    "¡Oye! ¿Qué fue eso?": {
+      "file": "boop_1.wav",
+      "slug": "boop_1",
+      "emocion": "sorprendida"
+    },
+    "¡Hey, no me piques!": {
+      "file": "boop_2.wav",
+      "slug": "boop_2",
+      "emocion": "molesta"
+    },
+    "¿Mmm? ¿Me llamabas?": {
+      "file": "boop_3.wav",
+      "slug": "boop_3",
+      "emocion": "curiosa"
+    },
+    "¡Auch… un poco más suave la próxima!": {
+      "file": "fall_1.wav",
+      "slug": "fall_1",
+      "emocion": "sorprendida"
+    },
+    "¡Uf! Qué susto me diste.": {
+      "file": "fall_2.wav",
+      "slug": "fall_2",
+      "emocion": "sorprendida"
+    },
+    "Mmm… ¿eh? Ya desperté, ya desperté.": {
+      "file": "wake_1.wav",
+      "slug": "wake_1",
+      "emocion": "serena"
+    },
+    "Ay… qué suave.": {
+      "file": "pat_love_3.wav",
+      "slug": "pat_love_3",
+      "emocion": "serena"
+    },
+    "Ay… creo que me quedé dormidita.": {
+      "file": "wake_2.wav",
+      "slug": "wake_2",
+      "emocion": "serena"
+    }
+  }
+}

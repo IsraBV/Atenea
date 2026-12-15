@@ -13,9 +13,10 @@ const DEFAULT_EQUIPPED = {
 };
 
 // Mapea nombres de ranuras base de Atenea_def.vrm a sus nombres de material MToon
+// Nota: N00_010_01_Onepiece_00_CLOTH (66 polys) es el cuello de tortuga negro superior -> pertenece a 'top'!
 const BASE_MAT_MATCH = {
-  top: ['002_01_tops_01_cloth', 'tops_01_cloth'],
-  bottom: ['010_01_onepiece_00_cloth', 'bottoms_01_cloth'],
+  top: ['002_01_tops_01_cloth', 'tops_01_cloth', '010_01_onepiece_00_cloth'],
+  bottom: ['bottoms_01_cloth'],
   shoes: ['004_01_shoes_01_cloth', 'shoes_01_cloth'],
 };
 
@@ -68,13 +69,25 @@ export class WardrobeManager {
     // Indexar mallas/materiales de ropa base en Atenea_def.vrm para ocultar solo la capa reemplazada
     this.baseSlotPrimitives = { top: [], bottom: [], shoes: [] };
     this.bodySkinMaterial = null;
+    // VRoid Studio dejó 2 micro-triángulos flotantes de 1mm en las puntas del busto al borrar mallas transparentes;
+    // los retraemos 2.5cm hacia adentro cuando se cambia de prenda superior (y se restauran con el top base).
+    this._strayBustVerts = [];
     this.vrm.scene.traverse((obj) => {
       if (!obj.isMesh) return;
       const mats = Array.isArray(obj.material) ? obj.material : obj.material ? [obj.material] : [];
       mats.forEach((m, idx) => {
         const mn = String(m?.name || '').toLowerCase();
-        if (!this.bodySkinMaterial && mn.includes('body_00_skin')) {
-          this.bodySkinMaterial = m;
+        if (mn.includes('body_00_skin')) {
+          if (!this.bodySkinMaterial) this.bodySkinMaterial = m;
+          const pos = obj.geometry?.attributes?.position;
+          if (pos) {
+            for (let vi = 0; vi < pos.count; vi++) {
+              const vx = pos.getX(vi), vy = pos.getY(vi), vz = pos.getZ(vi);
+              if (Math.abs(vx) <= 0.082 && vy >= 1.060 && vy <= 1.112 && Math.abs(vz) >= 0.128) {
+                this._strayBustVerts.push({ pos, vi, ox: vx, oy: vy, oz: vz });
+              }
+            }
+          }
         }
         for (const [slot, keys] of Object.entries(BASE_MAT_MATCH)) {
           if (keys.some((k) => mn.includes(k))) {
@@ -249,6 +262,16 @@ export class WardrobeManager {
       }
 
       // 3) Actualizar visibilidad de ropa base de Atenea_def.vrm (cero clipping entre ropa base y nueva)
+      const hideTop = hiddenBaseSlots.has('top');
+      if (this._strayBustVerts.length) {
+        const touchedPos = new Set();
+        for (const sv of this._strayBustVerts) {
+          const nz = hideTop ? sv.oz - Math.sign(sv.oz) * 0.040 : sv.oz;
+          sv.pos.setXYZ(sv.vi, sv.ox, sv.oy, nz);
+          touchedPos.add(sv.pos);
+        }
+        for (const p of touchedPos) p.needsUpdate = true;
+      }
       for (const [slot, entries] of Object.entries(this.baseSlotPrimitives)) {
         const hide = hiddenBaseSlots.has(slot);
         for (const e of entries) {

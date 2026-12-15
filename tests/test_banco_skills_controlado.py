@@ -67,6 +67,7 @@ CASOS: list[tuple[str, dict[str, Any]]] = [
     ("abrir_aplicacion", {"app": "banco"}),
     ("control_multimedia", {"accion": "subir_volumen"}),
     ("control_orbe", {"emocion": "azul", "duracion": 5}),
+    ("control_avatar", {"accion": "estado"}),
     ("listar_archivos", {"carpeta": "__AUTORIZADA__"}),
     ("leer_archivo", {"ruta": "__ARCHIVO__"}),
     ("recordar", {"clave": "banco_clave", "valor": "banco_valor"}),
@@ -88,7 +89,6 @@ CASOS: list[tuple[str, dict[str, Any]]] = [
     ("crear_documento", {"tipo": "word", "titulo": "Banco", "contenido": "Prueba controlada"}),
     ("editar_archivo", {"ruta": "__EDITABLE__", "modo": "agregar", "cambios": "\nAñadido por el banco."}),
     ("wol", {}),
-    ("esp32_comando", {"dispositivo": "banco", "comando": "ping"}),
     ("grabar_pantalla", {"accion": "iniciar", "motor": "ffmpeg"}),
     ("spotify_reproducir", {"playlist": "Banco"}),
     ("buscar_internet", {"consulta": "resultado banco hoy"}),
@@ -461,10 +461,13 @@ def test_skill_se_ejecuta_de_verdad_en_entorno_controlado(banco: SimpleNamespace
 
 def test_catalogo_y_registro_estan_sincronizados() -> None:
     """Toda accion del catalogo tiene modelo; toda skill publica esta en el catalogo."""
+    from skills.installer import _cargar_manifiesto
+
+    dinamicas = set(_cargar_manifiesto().get("skills", {}).keys())
     for accion in schemas.ACCIONES:
         assert accion in schemas.MODELOS, f"{accion} sin modelo de parametros"
     for accion in REGISTRO_BASE:
-        if accion.startswith("skill_") or accion == "triposr":
+        if accion.startswith("skill_") or accion in dinamicas:
             continue
         assert accion in schemas.ACCIONES, f"skill {accion} no es ejecutable desde el orquestador"
 

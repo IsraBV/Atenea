@@ -31,3 +31,12 @@ config/qwen.local.toml
 config/perfiles_cerebro.local.toml
 assets/wardrobe/raw/
 assets/wardrobe/extracted/
+
+# local scratch
+.pid_overlay_desktop
+analyze_kyndred.py
+kyndred_analysis.json
+_tmp_*.png
+_tmp_*.txt
+skills/instaladas/xr_animator/repo/
+

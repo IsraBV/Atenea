@@ -21,7 +21,7 @@ from core.permissions import (
     validar_mac_wol,
 )
 
-PUERTO_ESP32_POR_DEFECTO = 8766
+PUERTO_HARDWARE_POR_DEFECTO = 8766
 DEMORA_APAGADO_SEGUNDOS = 60
 _TIPOS_MENSAJE = {"display", "relay", "led", "ping"}
 
@@ -41,7 +41,7 @@ def _conectar_websocket(
 def _validar_mensaje(mensaje: dict[str, Any]) -> None:
     tipo = mensaje.get("type")
     if tipo not in _TIPOS_MENSAJE:
-        raise PermissionDenied("tipo de mensaje ESP32 no permitido")
+        raise PermissionDenied("tipo de mensaje de hardware no permitido")
     if tipo == "relay":
         if (
             set(mensaje) != {"type", "id", "state"}
@@ -49,7 +49,7 @@ def _validar_mensaje(mensaje: dict[str, Any]) -> None:
             or not 0 <= mensaje["id"] <= 255
             or type(mensaje["state"]) is not bool
         ):
-            raise PermissionDenied("mensaje de rele ESP32 invalido")
+            raise PermissionDenied("mensaje de rele invalido")
     elif tipo == "display":
         if (
             set(mensaje) - {"type", "text", "color"}
@@ -63,7 +63,7 @@ def _validar_mensaje(mensaje: dict[str, Any]) -> None:
                 )
             )
         ):
-            raise PermissionDenied("mensaje display ESP32 invalido")
+            raise PermissionDenied("mensaje display invalido")
     elif tipo == "led":
         if (
             set(mensaje) != {"type", "r", "g", "b"}
@@ -72,9 +72,9 @@ def _validar_mensaje(mensaje: dict[str, Any]) -> None:
                 for c in "rgb"
             )
         ):
-            raise PermissionDenied("mensaje LED ESP32 invalido")
+            raise PermissionDenied("mensaje LED invalido")
     elif set(mensaje) != {"type"}:
-        raise PermissionDenied("mensaje ping ESP32 invalido")
+        raise PermissionDenied("mensaje ping invalido")
 
 
 def _enviar_mensaje(
@@ -97,7 +97,7 @@ def _enviar_mensaje(
             conexion.send(json.dumps(mensaje, separators=(",", ":"), ensure_ascii=True))
     except (OSError, TimeoutError, ssl.SSLError, WebSocketException) as exc:
         raise ConnectionError(
-            f"conexion ESP32 fallida ({exc}); estado del actuador {nombre} desconocido"
+            f"conexion de hardware fallida ({exc}); estado del actuador {nombre} desconocido"
         ) from exc
     return f"Comando enviado a {nombre}; el estado fisico no esta confirmado."
 
@@ -112,15 +112,6 @@ def control_luz(parametros: Any, permisos: Any) -> str:
         "id": dispositivo.relay_id,
         "state": parametros.estado == "on",
     }
-    return _enviar_mensaje(nombre, dispositivo, mensaje, permisos)
-
-
-def esp32_comando(parametros: Any, permisos: Any) -> str:
-    nombre = str(parametros.dispositivo).strip().lower()
-    dispositivo = permisos.dispositivo_de(nombre)
-    mensaje = dispositivo.comandos.get(parametros.comando)
-    if mensaje is None:
-        raise PermissionDenied(f"comando no permitido para el dispositivo: {parametros.comando}")
     return _enviar_mensaje(nombre, dispositivo, mensaje, permisos)
 
 

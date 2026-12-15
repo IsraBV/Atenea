@@ -1,11 +1,11 @@
 {
-  "version": "1.0",
+  "version": "1.1",
   "skills": {
     "triposr": {
       "nombre": "triposr",
       "descripcion": "This is the official codebase for TripoSR, a state-of-the-art open-source model for fast feedforward 3D reconstruction from a single image, collaboratively developed by Tripo AI and Stability AI.",
       "repo_url": "https://github.com/VAST-AI-Research/TripoSR",
-      "categoria": "general",
+      "categoria": "programacion_diseno",
       "tipo_entrada": "imagen",
       "triggers": [
         "triposr",
@@ -25,8 +25,52 @@
       ],
       "archivos": [
         "SKILL.md",
+        "adapter.py",
         "scripts/gradio_app.py",
         "scripts/run.py"
+      ]
+    },
+    "xr_animator": {
+      "nombre": "xr_animator",
+      "descripcion": "XR Animator (System Animator Online): captura de movimiento de cuerpo completo, manos y expresiones faciales con IA (MediaPipe/Three.js) desde webcam o video, con exportación a VRMA, BVH y VMD para el avatar VRM de Atenea.",
+      "repo_url": "https://github.com/ButzYung/SystemAnimatorOnline",
+      "categoria": "control_esfera_avatar",
+      "tipo_entrada": "archivo",
+      "extensiones_salida": [
+        ".vrma",
+        ".bvh",
+        ".vmd"
+      ],
+      "triggers": [
+        "xr animator",
+        "xranimator",
+        "xerre animator",
+        "equis erre animator",
+        "y quise re animator",
+        "y quise re, animator",
+        "x r animator",
+        "ex r animator",
+        "open xr animator",
+        "system animator",
+        "systemanimatoronline",
+        "mocap",
+        "captura de movimiento",
+        "animacion vrma",
+        "exportar vrma",
+        "importar animacion",
+        "bvh",
+        "vmd"
+      ],
+      "fecha_instalacion": "2026-12-14T13:55:00",
+      "ruta_guia": "skills/instaladas/xr_animator/SKILL.md",
+      "capacidades": [
+        "Captura de movimiento de cuerpo completo, manos y 52 blendshapes faciales ARKit desde webcam o video",
+        "Importación y gestión de animaciones .vrma, .bvh y .vmd para el avatar 3D VRM de Atenea",
+        "Apertura de XR Animator web/local y clonado bajo demanda del repositorio ButzYung/SystemAnimatorOnline"
+      ],
+      "archivos": [
+        "SKILL.md",
+        "adapter.py"
       ]
     }
   }

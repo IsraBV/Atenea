@@ -57,6 +57,23 @@ def test_captura_reciente_con_monitor_verde_autoriza_estado_actual(monkeypatch):
     assert "CAPTURA FRESCA AUTORIZADA" in ev.etiqueta()
 
 
+def test_camara_del_telefono_autoriza_estado_actual_sin_monitores(monkeypatch):
+    """Los ojos son un permiso explícito: no dependen de los monitores de la PC."""
+    monkeypatch.setattr(evidencia_visual, "_monitores_visibles", lambda: ())
+    ev = evidencia_visual.desde_camara(_JPEG)
+
+    assert ev.fresca_y_autorizada is True
+    assert ev.estado_actual_autorizado is True
+    assert "CÁMARA DEL TELÉFONO" in ev.etiqueta()
+
+
+def test_camara_vacia_no_crea_evidencia():
+    ev = evidencia_visual.desde_camara("")
+
+    assert ev.fresca_y_autorizada is False
+    assert ev.estado_actual_autorizado is False
+
+
 def test_historial_visual_se_marca_incluso_con_imagen_nueva():
     historial = [
         {"role": "assistant", "content": "Veo que tienes YouTube abierto"},

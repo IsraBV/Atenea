@@ -290,8 +290,8 @@ class VentanaAtenea:
         tb_lay.addStretch(1)
 
         self.combo_modo_top = QComboBox()
-        self.combo_modo_top.addItems(["Modo Trabajo", "Modo Juego", "Razonamiento Máximo"])
-        self.combo_modo_top.setToolTip("Cambiar perfil del cerebro Qwen4 (Trabajo / Juego / Razonamiento Máximo)")
+        self.combo_modo_top.addItems(["Normal", "Modo Juego", "Razonamiento Máximo"])
+        self.combo_modo_top.setToolTip("Cambiar modo del cerebro Qwen4 (Normal / Modo Juego / Razonamiento Máximo)")
         self.combo_modo_top.setFixedHeight(30)
         self.combo_modo_top.setMinimumWidth(168)
         self.combo_modo_top.setStyleSheet(
@@ -710,23 +710,20 @@ class VentanaAtenea:
         low = str(perfil_nombre or "").strip().lower()
         if "razonamiento" in low:
             objetivo = "Razonamiento Máximo"
-        elif en_juego or "juego" in low or "vram" in low:
+        elif en_juego or "juego" in low:
             objetivo = "Modo Juego"
         else:
-            objetivo = "Modo Trabajo"
+            objetivo = "Normal"
         if combo.currentText() != objetivo:
             combo.blockSignals(True)
             combo.setCurrentText(objetivo)
             combo.blockSignals(False)
 
     def _cambiar_modo_desde_topbar(self, nombre_modo: str) -> None:
-        preset = PERFILES_CEREBRO.get(nombre_modo)
-        if not preset or getattr(self, "_cambiando_modo_top", False):
+        preset_base = PERFILES_CEREBRO.get(nombre_modo)
+        if not preset_base or getattr(self, "_cambiando_modo_top", False):
             return
         self._cambiando_modo_top = True
-        datos = dict(preset)
-        datos["perfil"] = nombre_modo
-        datos["confirmar"] = True
 
         modal = getattr(self, "_modal_cambio_modo", None)
         if modal is None:
@@ -740,6 +737,19 @@ class VentanaAtenea:
             import time
 
             try:
+                # Cargar primero la versión personalizada guardada del modo para NO perder cambios del usuario
+                preset = dict(preset_base)
+                try:
+                    cfg_srv = self.api.configuracion()
+                    guardados = (cfg_srv or {}).get("perfiles_cerebro")
+                    if isinstance(guardados, dict) and isinstance(guardados.get(nombre_modo), dict):
+                        preset.update(guardados[nombre_modo])
+                except Exception:
+                    pass
+                datos = dict(preset)
+                datos["perfil"] = nombre_modo
+                datos["confirmar"] = True
+
                 resp = self.api.guardar_configuracion("cerebro", datos)
                 if not resp.get("servidor_listo") and hasattr(self.api, "estado_carga"):
                     self._puente.publicar(
@@ -761,6 +771,9 @@ class VentanaAtenea:
                 extra = " (solo chat, voz pausada)" if nombre_modo == "Razonamiento Máximo" else ""
                 self._puente.publicar(modal.marcar_lista, nombre_modo)
                 self._puente.publicar(self._toast, f"{nombre_modo} activado{extra}")
+                v_cfg = self._vistas_construidas.get("Configuración")
+                if v_cfg is not None and hasattr(v_cfg, "recargar"):
+                    self._puente.publicar(v_cfg.recargar)
             except Exception as exc:
                 self._puente.publicar(modal.marcar_error, str(exc))
                 self._puente.publicar(self._toast, f"No pude cambiar a {nombre_modo}: {exc}")

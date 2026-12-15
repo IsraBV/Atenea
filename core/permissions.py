@@ -169,7 +169,7 @@ class PermissionDenied(Exception):
 
 @dataclass(slots=True, frozen=True)
 class DispositivoHardware:
-    """Configuracion de un ESP32 autorizado; los secretos viven fuera del TOML."""
+    """Configuracion de un dispositivo de luz/hardware autorizado; los secretos viven fuera del TOML."""
 
     host: str
     puerto: int = 8766
@@ -195,6 +195,8 @@ class Config:
     eliminar_habilitado: bool = False
     sobrescribir_habilitado: bool = False
     bitacora_habilitada: bool = False
+    resumen_diario_habilitado: bool = False
+    hora_resumen_aprendizaje: str = "21:00"
     max_acciones_n2_n3_por_minuto: int = 10
     apps: dict[str, str] = field(default_factory=dict)
     apps_bloqueadas: dict[str, str] = field(default_factory=dict)
@@ -267,6 +269,12 @@ def cargar_config(dir_config: Path | None = None) -> Config:
     bitacora_habilitada = aprendizaje.get("bitacora_habilitada", False)
     if type(bitacora_habilitada) is not bool:
         raise TypeError("aprendizaje.bitacora_habilitada debe ser booleano")
+    resumen_diario_habilitado = aprendizaje.get("resumen_diario_habilitado", False)
+    if type(resumen_diario_habilitado) is not bool:
+        raise TypeError("aprendizaje.resumen_diario_habilitado debe ser booleano")
+    hora_resumen_aprendizaje = str(aprendizaje.get("hora_resumen", "21:00") or "21:00").strip()
+    if not __import__('re').fullmatch(r"[0-2]\d:[0-5]\d", hora_resumen_aprendizaje):
+        hora_resumen_aprendizaje = "21:00"
     apps_doc = _leer_toml(base / "allowed_apps.toml")
     blocked_doc = _leer_toml(base / "blocked_apps.toml")
     carpetas_doc = _leer_toml(base / "allowed_folders.toml")
@@ -326,6 +334,8 @@ def cargar_config(dir_config: Path | None = None) -> Config:
         terminal_habilitada=bool(seguridad.get("terminal_habilitada", False)),
         laguna_chat_habilitado=chat_laguna_habilitado,
         bitacora_habilitada=bitacora_habilitada,
+        resumen_diario_habilitado=resumen_diario_habilitado,
+        hora_resumen_aprendizaje=hora_resumen_aprendizaje,
         instalar_software_habilitado=bool(seguridad.get("instalar_software_habilitado", False)),
         eliminar_habilitado=bool(seguridad.get("eliminar_habilitado", False)),
         sobrescribir_habilitado=bool(seguridad.get("sobrescribir_habilitado", False)),
@@ -801,12 +811,6 @@ class Permisos:
             dispositivo = self.dispositivo_de(parametros.dispositivo)
             if dispositivo.relay_id is None:
                 raise PermissionDenied("el dispositivo no tiene un rele de luz configurado")
-        elif accion == "esp32_comando":
-            dispositivo = self.dispositivo_de(parametros.dispositivo)
-            if parametros.comando not in dispositivo.comandos:
-                raise PermissionDenied(
-                    f"comando no permitido para el dispositivo: {parametros.comando}"
-                )
         elif accion == "wol":
             validar_mac_wol(self.config.wol_mac)
             validar_config_wol(self.config.wol_broadcast, self.config.wol_puerto)

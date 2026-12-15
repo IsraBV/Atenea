@@ -1,4 +1,4 @@
-import { parseTags, autoActions } from './text.js';
+import { parseTags, autoActions } from './text.js?v=3';
 
 // El director convierte el texto del LLM en una línea de tiempo de acciones sobre la voz:
 //   prepare(textoCrudo) -> devuelve el texto LIMPIO para el TTS y deja las acciones listas
@@ -6,12 +6,14 @@ import { parseTags, autoActions } from './text.js';
 //   update(dt)           -> se llama en cada cuadro
 // Si el modelo no puso gestos, elige uno por palabras clave (con probabilidad y tiempo mínimo entre gestos).
 export class Director {
-  constructor({ face, states, procedural, gestures, effects = null, physics = null, cfg }) {
-    Object.assign(this, { face, states, procedural, gestures, effects, physics, cfg });
+  constructor({ face, states, procedural, gestures, effects = null, physics = null, animator = null, isDesktopMode = false, onSpeakText = null, cfg }) {
+    Object.assign(this, { face, states, procedural, gestures, effects, physics, animator, isDesktopMode, onSpeakText, cfg });
     this.now = 0; this.next = null; this.playing = null; this.rehearsing = null;
     this.idleIn = null; this.spoke = false;
     this.lastAny = -99; this.lastByName = {};
     this.lastSeq = 0; this.lastFallback = null;
+    this._autoPostureTimer = 26 + Math.random() * 14;
+    this._manualPostureUntil = 0;
     this.log = [];     // últimas acciones ejecutadas (para depurar)
   }
 
@@ -56,7 +58,25 @@ export class Director {
       this.idleIn -= dt;
       if (this.idleIn <= 0) {
         this.idleIn = null;
-        this.states.set('idle');
+        // No levantarla automáticamente si eligió quedarse sentada/cruzada/acostada/balanceándose
+        const keepPosture = ['sit_taskbar', 'sit_crossed', 'sit_knees', 'sit_chill', 'lie_down', 'idle_sway'].includes(this.states.name);
+        if (!keepPosture) this.states.set('idle');
+      }
+    }
+
+    // Coreografía autónoma suave en Modo Esfera (alterna los 5 balanceos naturales, sentadas y poses con gestos faciales)
+    if (this.animator && !this.isDesktopMode && !this.playing && this.now >= this._manualPostureUntil) {
+      this._autoPostureTimer -= dt;
+      if (this._autoPostureTimer <= 0) {
+        this._autoPostureTimer = 22 + Math.random() * 16;
+        const pool = [
+          'balanceo1', 'balanceo2', 'balanceo3', 'balanceo4', 'balanceo5',
+          'idle_sway', 'sit_knees', 'sit_crossed_legs', 'posando', 'sonrisa_timida',
+        ];
+        const cur = this.animator.activeBaseId || (this.states.name === 'sit_crossed' ? 'sit_crossed_legs' : this.states.name);
+        const cands = pool.filter((id) => id !== cur);
+        const pick = cands[Math.floor(Math.random() * cands.length)];
+        this.animator.play(pick, { force: false }).catch(() => {});
       }
     }
   }
@@ -71,11 +91,27 @@ export class Director {
     switch (a.type) {
       case 'gesto': {
         if (a.auto && (this.now - this.lastAny < gap || this.now - (this.lastByName[a.value] ?? -99) < 10)) return; // no gesticular de más
+        // Si existe clip .vrma para este gesto (tren superior o acción expresiva como reir/saludo), reproducirlo con su cara sincronizada
+        if (this.animator) {
+          const entry = this.animator.resolveClipEntry(a.value);
+          if (entry && (entry.meta?.layer === 'upper_body_gesture' || (entry.meta?.layer === 'full_body_action' && !['sit_taskbar', 'sit_crossed', 'sit_knees', 'sit_chill', 'lie_down'].includes(this.states.name)))) {
+            this.animator.play(entry.id, { force: true }).catch(() => {});
+            this.lastAny = this.now; this.lastByName[a.value] = this.now;
+            break;
+          }
+        }
         const def = this.gestures.play(a.value, { mirror: a.side === 'izq' });
         if (!def) return;
         this.lastAny = this.now; this.lastByName[a.value] = this.now;
         if (def.emo && !p.hasEmotion && this.cfg.gestureEmotion !== false) this.face.setEmotion(def.emo[0], def.emo[1], { ttl: def.dur });
         if (def.gaze) this.procedural.forceGaze(def.gaze[0], def.gaze[1]);
+        break;
+      }
+      case 'anim': {
+        if (this.animator) {
+          this._manualPostureUntil = this.now + 45;
+          this.animator.play(a.value, { force: true }).catch(() => {});
+        }
         break;
       }
       case 'emocion': {
@@ -128,13 +164,15 @@ export class Director {
         const rawText = String(dir.texto || '').trim();
         if (rawText) {
           const clean = this.prepare(rawText);
-          const estDur = Math.max(1.8, Math.min(18, (clean.length || 20) / 14));
+          const estDur = Math.max(2.4, Math.min(18, (clean.length || 20) / 13.5 + 1.0));
+          if (clean) this.onSpeakText?.(clean, estDur);
           this.begin(estDur);
           return;
         }
         const tags = [];
         if (dir.emocion) tags.push(`[emocion:${dir.emocion}:${Number(dir.intensidad || 0.75)}]`);
         if (dir.gesto) tags.push(`[gesto:${dir.gesto}]`);
+        if (dir.animacion) tags.push(`[anim:${dir.animacion}]`);
         if (dir.mirada) tags.push(`[mirada:${dir.mirada}]`);
         if (dir.efecto) tags.push(`[efecto:${dir.efecto}]`);
         if (tags.length) {

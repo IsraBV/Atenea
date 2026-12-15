@@ -82,6 +82,7 @@ def matar_procesos_overlay() -> None:
         pass
 
     # 2. Matar vía psutil cualquier proceso que esté ejecutando overlay_local.py
+    #    o el avatar de escritorio (overlay_desktop.py).
     try:
         import psutil
 
@@ -91,7 +92,7 @@ def matar_procesos_overlay() -> None:
                 if p.pid == pid_actual:
                     continue
                 cmd = " ".join(p.info.get("cmdline") or [])
-                if "overlay_local.py" in cmd:
+                if "overlay_local.py" in cmd or "overlay_desktop.py" in cmd:
                     if sys.platform == "win32":
                         import subprocess
 
@@ -1163,6 +1164,9 @@ def main() -> int:
         def _overlay(_icon=None, _item=None):
             _api_post_local("/voz/overlay/abrir", token)
 
+        def _avatar_escritorio(_icon=None, _item=None):
+            _api_post_local("/voz/overlay/desktop/toggle", token)
+
         def _salir(_icon=None, _item=None):
             salir_app(liberar_memoria=False)
 
@@ -1172,6 +1176,7 @@ def main() -> int:
         menu = Menu(
             Item("Abrir Atenea", _abrir, default=True),
             Item("Abrir overlay/dock", _overlay),
+            Item("Avatar paseando por el escritorio", _avatar_escritorio),
             Item("Salir", _salir),
             Item("Salir y liberar memoria", _salir_total),
         )

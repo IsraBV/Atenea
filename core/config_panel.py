@@ -624,9 +624,8 @@ _LLM_DEFAULTS: dict[str, Any] = {
     "modelo": "qwen4-35b-a3b",
     # Alias que anuncia llama-server; debe coincidir con --alias del motor.
     "alias": "qwen4-35b-a3b",
-    # Nombre del perfil elegido en el panel. Se persiste para que el overlay
-    # muestre el mismo nombre y el arranque respete la elección del usuario.
-    "perfil": "Trabajo",
+    # Nombre del perfil elegido en el panel (Normal / Modo Juego / Razonamiento Máximo).
+    "perfil": "Normal",
     # GGUF del cerebro. Los perfiles solo cambian el Tamano de la cache MoE.
     "ruta_modelo": r"C:\Users\ifgom\Atenea\models\Qwen4\Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf",
     "ruta_mmproj": r"C:\Users\ifgom\Atenea\models\Qwen4\mmproj-Qwen4-35B-A3B-Q8_0.gguf",
@@ -728,10 +727,12 @@ def _normalizar_valor_llm(clave: str, valor: Any, defecto: Any) -> Any:
         try:
             from core import perfiles_qwen
 
-            permitidos = tuple(perfiles_qwen.PERFILES_VISIBLES)
+            canon = perfiles_qwen.canonizar_nombre_visible(texto)
+            if canon:
+                return canon
         except Exception:  # noqa: BLE001 - defensa ante importes circulares
-            permitidos = ()
-        return texto if texto in permitidos else str(defecto)
+            pass
+        return str(defecto)
     if clave == "ruta_modelo":
         candidato = Path(texto).expanduser()
         if candidato.is_absolute() and candidato.suffix.lower() == ".gguf" and len(texto) <= 256:
@@ -814,8 +815,161 @@ def _literal_toml_llm(valor: Any) -> str:
     return json.dumps(str(valor), ensure_ascii=False)
 
 
+PERFILES_CEREBRO_BASE: dict[str, dict[str, Any]] = {
+    "Normal": {
+        "temperatura": 0.70, "top_p": 0.80, "top_k": 20, "presence_penalty": 1.5,
+        "cpu_moe": True, "n_cpu_moe": 0, "ngl": 99, "ctx_size": 16384, "batch_size": 1024,
+        "ubatch_size": 512, "cache_type_k": "q8_0", "cache_type_v": "q8_0",
+        "flash_attn": True, "thinking_habilitado": False, "reasoning_budget": 0,
+        "max_tokens": 3500, "kv_offload": True, "mmproj_offload": True,
+        "moe_cache_mib": 1024, "threads_batch": 16,
+    },
+    "Modo Juego": {
+        "temperatura": 0.75, "top_p": 0.85, "top_k": 40, "presence_penalty": 0.2,
+        "cpu_moe": True, "n_cpu_moe": 0, "ngl": 99, "ctx_size": 8192, "batch_size": 512,
+        "ubatch_size": 128, "cache_type_k": "q8_0", "cache_type_v": "q8_0",
+        "flash_attn": True, "thinking_habilitado": False, "reasoning_budget": 0,
+        "max_tokens": 384, "kv_offload": True, "mmproj_offload": False,
+        "moe_cache_mib": 0, "threads_batch": 8,
+    },
+    "Razonamiento Máximo": {
+        "temperatura": 0.60, "top_p": 0.95, "top_k": 40, "presence_penalty": 0.0,
+        "cpu_moe": True, "n_cpu_moe": 0, "ngl": 99, "ctx_size": 16384, "batch_size": 2048,
+        "ubatch_size": 2048, "cache_type_k": "q8_0", "cache_type_v": "q8_0",
+        "flash_attn": True, "thinking_habilitado": True, "reasoning_budget": 4096,
+        "max_tokens": 6000, "kv_offload": True, "mmproj_offload": True,
+        "moe_cache_mib": 2048, "threads_batch": 8,
+    },
+}
+
+_CLAVES_EDITABLES_PERFIL: frozenset[str] = frozenset({
+    "temperatura", "top_p", "top_k", "min_p", "typical_p",
+    "presence_penalty", "frequency_penalty", "repeat_penalty", "repeat_last_n",
+    "dynatemp_range", "dry_multiplier", "seed",
+    "thinking_habilitado", "thinking_en_voz", "reasoning_budget",
+    "max_tokens", "max_tokens_voz", "max_historial", "timeout_segundos",
+    "cpu_moe", "n_cpu_moe", "moe_cache_mib", "ngl", "mmproj_offload",
+    "kv_offload", "fit_habilitado", "fit_target", "ctx_size",
+    "cache_type_k", "cache_type_v", "batch_size", "ubatch_size",
+    "flash_attn", "threads", "threads_batch", "parallel", "load_mode",
+})
+
+
+def leer_overrides_perfil_cerebro(
+    nombre: str,
+    dir_config: Path | None = None,
+) -> dict[str, Any]:
+    """Devuelve solo los ajustes guardados en disco para un modo, o {} si aún no fue editado."""
+    base = Path(dir_config) if dir_config is not None else DIR_CONFIG
+    canon = _normalizar_valor_llm("perfil", nombre, "")
+    if canon not in PERFILES_CEREBRO_BASE:
+        return {}
+    ruta = base / "perfiles_cerebro.local.toml"
+    if not ruta.exists():
+        return {}
+    try:
+        with ruta.open("rb") as fh:
+            datos = tomllib.load(fh)
+    except (OSError, tomllib.TOMLDecodeError):
+        return {}
+    perfiles_raw = datos.get("perfiles", {})
+    if not isinstance(perfiles_raw, dict):
+        return {}
+    vals_raw = perfiles_raw.get(canon)
+    if not isinstance(vals_raw, dict):
+        return {}
+    limpio: dict[str, Any] = {}
+    for k, v in vals_raw.items():
+        if k not in _CLAVES_EDITABLES_PERFIL:
+            continue
+        defecto = _LLM_DEFAULTS.get(k)
+        if defecto is None:
+            continue
+        try:
+            limpio[k] = _normalizar_valor_llm(k, v, defecto)
+        except (TypeError, ValueError, OverflowError):
+            continue
+    return limpio
+
+
+def leer_perfiles_cerebro(dir_config: Path | None = None) -> dict[str, dict[str, Any]]:
+    """Devuelve los 3 modos oficiales con las modificaciones guardadas por el usuario."""
+    base = Path(dir_config) if dir_config is not None else DIR_CONFIG
+    resultado: dict[str, dict[str, Any]] = {
+        nombre: dict(vals) for nombre, vals in PERFILES_CEREBRO_BASE.items()
+    }
+    ruta = base / "perfiles_cerebro.local.toml"
+    if not ruta.exists():
+        return resultado
+    try:
+        with ruta.open("rb") as fh:
+            datos = tomllib.load(fh)
+    except (OSError, tomllib.TOMLDecodeError):
+        return resultado
+    perfiles_raw = datos.get("perfiles", {})
+    if not isinstance(perfiles_raw, dict):
+        return resultado
+    for nombre_raw, vals_raw in perfiles_raw.items():
+        if not isinstance(vals_raw, dict):
+            continue
+        nombre = _normalizar_valor_llm("perfil", nombre_raw, "")
+        if nombre not in resultado:
+            continue
+        for k, v in vals_raw.items():
+            if k not in _CLAVES_EDITABLES_PERFIL:
+                continue
+            defecto = _LLM_DEFAULTS.get(k)
+            if defecto is None:
+                continue
+            try:
+                resultado[nombre][k] = _normalizar_valor_llm(k, v, defecto)
+            except (TypeError, ValueError, OverflowError):
+                continue
+    return resultado
+
+
+def guardar_perfil_cerebro(
+    nombre: str,
+    valores: dict[str, Any],
+    dir_config: Path | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Persiste los ajustes personalizados del usuario para uno de los 3 modos."""
+    base = Path(dir_config) if dir_config is not None else DIR_CONFIG
+    canon = _normalizar_valor_llm("perfil", nombre, "")
+    if canon not in PERFILES_CEREBRO_BASE:
+        return leer_perfiles_cerebro(base)
+    todos = leer_perfiles_cerebro(base)
+    actual = dict(todos[canon])
+    for k, v in valores.items():
+        if k not in _CLAVES_EDITABLES_PERFIL:
+            continue
+        defecto = _LLM_DEFAULTS.get(k)
+        if defecto is None:
+            continue
+        try:
+            actual[k] = _normalizar_valor_llm(k, v, defecto)
+        except (TypeError, ValueError, OverflowError):
+            continue
+    todos[canon] = actual
+
+    base.mkdir(parents=True, exist_ok=True)
+    lineas: list[str] = [
+        "# Ajustes personalizados por modo (Normal, Modo Juego, Razonamiento Máximo).",
+        "# Se conservan exactamente como los dejó el usuario hasta que vuelva a cambiarlos.",
+    ]
+    for modo_nombre in PERFILES_CEREBRO_BASE:
+        lineas.append(f"\n[perfiles.{json.dumps(modo_nombre, ensure_ascii=False)}]")
+        for clave in _LLM_DEFAULTS:
+            if clave in _CLAVES_EDITABLES_PERFIL and clave in todos[modo_nombre]:
+                lineas.append(f"{clave} = {_literal_toml_llm(todos[modo_nombre][clave])}")
+    contenido = "\n".join(lineas).lstrip("\n") + "\n"
+    tomllib.loads(contenido)
+    _escribir_atomico(base / "perfiles_cerebro.local.toml", contenido)
+    return todos
+
+
 def guardar_llm(valores: dict[str, Any], dir_config: Path | None = None) -> dict[str, Any]:
-    """Guarda los ajustes editables de Qwen en qwen.local.toml, ignorado por Git."""
+    """Guarda los ajustes editables de Qwen en qwen.local.toml y los recuerda por modo."""
     base = Path(dir_config) if dir_config is not None else DIR_CONFIG
     local = leer_overrides_llm(base)
     for k, defecto in _LLM_DEFAULTS.items():
@@ -836,4 +990,9 @@ def guardar_llm(valores: dict[str, Any], dir_config: Path | None = None) -> dict
         contenido = "\n".join(lineas) + "\n"
         tomllib.loads(contenido)
         _escribir_atomico(base / "qwen.local.toml", contenido)
+        # Guardar también los parámetros modificados dentro del modo activo para que no se pierdan al cambiar de modo
+        perfil_activo = str(local.get("perfil") or _LLM_DEFAULTS["perfil"])
+        claves_editadas = {k: v for k, v in local.items() if k in _CLAVES_EDITABLES_PERFIL}
+        if perfil_activo in PERFILES_CEREBRO_BASE and claves_editadas:
+            guardar_perfil_cerebro(perfil_activo, claves_editadas, base)
     return leer_llm(base)

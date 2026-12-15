@@ -1,18 +1,19 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin } from '@pixiv/three-vrm';
-import { Procedural } from './procedural.js';
-import { Face } from './face.js';
+import { Procedural } from './procedural.js?v=15';
+import { Face } from './face.js?v=8';
 import { LipSync } from './lipsync.js';
-import { States } from './states.js';
+import { States } from './states.js?v=3';
 import { Gestures } from './gestures.js';
 import { Effects } from './effects.js';
 import { Physics } from './physics.js';
-import { Director } from './director.js';
-import { parseTags, SentenceStream } from './text.js';
+import { Director } from './director.js?v=4';
+import { parseTags, SentenceStream } from './text.js?v=3';
 import { buildSystemPrompt, QWEN_PARAMS, emotionList, gestureList } from './qwen.js';
 import { initDebug } from './debug.js';
-import { WardrobeManager } from './wardrobe.js';
+import { WardrobeManager } from './wardrobe.js?v=20';
+import { AvatarAnimator } from './animator.js?v=2';
 
 const params = new URLSearchParams(location.search);
 const isTransparent = params.get('transparent') === '1';
@@ -97,6 +98,9 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.setClearColor(0x000000, 0);
 renderer.autoClear = true;
+// Nota: ANGLE D3D11 (FXC) se bloquea >10s compilando PCFSoftShadowMap sobre 13 shaders MToon;
+// las sombras anime de nariz, rostro y ropa vienen nativamente de VRMC_materials_mtoon + keyLight lateral.
+renderer.shadowMap.enabled = false;
 
 canvas.addEventListener('webglcontextlost', (e) => {
   e.preventDefault();
@@ -149,9 +153,10 @@ if (!isDesktopMode && !isTransparent) {
     }
     lastX = e.clientX;
     lastY = e.clientY;
+    window._ateneaDragging = true;
     try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
   });
-  const endDrag = () => { dragMode = null; };
+  const endDrag = () => { dragMode = null; window._ateneaDragging = false; };
   window.addEventListener('pointerup', endDrag);
   window.addEventListener('pointercancel', endDrag);
   window.addEventListener('pointermove', (e) => {
@@ -194,14 +199,39 @@ if (!isDesktopMode && !isTransparent) {
   });
 }
 
-const keyLight = new THREE.DirectionalLight(0xfff5f8, 1.85);
-keyLight.position.set(1.1, 1.8, 2.2);
+// Iluminación calibrada estilo VRoid Studio para preservar 100% las sombras MToon exportadas en el VRM
+// (shadeColorFactor rosado en nariz/rostro/piel y lavanda en ropa blanca) + shadowMap real de flequillo/cuello/ropa.
+// Nota: Face_00_SKIN tiene shadingShiftFactor=+0.164, por lo que requiere luz lateral-frontal estilo VRoid Studio
+// para esculpir limpiamente la sombra de la nariz y la mejilla sin lavar el sombreado cel.
+const keyLight = new THREE.DirectionalLight(0xffffff, 2.40);
+keyLight.position.set(-2.45, 1.95, 0.45);
+keyLight.target.position.set(0, 0.85, 0);
 scene.add(keyLight);
-const rimLight = new THREE.DirectionalLight(0xf472b6, 0.65);
-rimLight.position.set(-1.6, 1.7, -1.5);
-scene.add(rimLight);
-const fillLight = new THREE.HemisphereLight(0xe9d5ff, 0x1e1b2e, 0.85);
+scene.add(keyLight.target);
+
+const fillLight = new THREE.HemisphereLight(0xf8f3ff, 0x3b2c54, 0.30);
 scene.add(fillLight);
+
+// Sombra de contacto suave bajo los pies en Modo Esfera (sin shadowMap costoso en D3D11, no aparece en escritorio)
+if (!isTransparent && !isDesktopMode) {
+  const sc = document.createElement('canvas');
+  sc.width = 128; sc.height = 128;
+  const sctx = sc.getContext('2d');
+  const sg = sctx.createRadialGradient(64, 64, 8, 64, 64, 62);
+  sg.addColorStop(0, 'rgba(0, 0, 0, 0.42)');
+  sg.addColorStop(0.55, 'rgba(0, 0, 0, 0.18)');
+  sg.addColorStop(1, 'rgba(0, 0, 0, 0.0)');
+  sctx.fillStyle = sg;
+  sctx.fillRect(0, 0, 128, 128);
+  const sTex = new THREE.CanvasTexture(sc);
+  const shadowFloor = new THREE.Mesh(
+    new THREE.CircleGeometry(0.58, 36),
+    new THREE.MeshBasicMaterial({ map: sTex, transparent: true, depthWrite: false }),
+  );
+  shadowFloor.rotation.x = -Math.PI / 2;
+  shadowFloor.position.y = 0.001;
+  scene.add(shadowFloor);
+}
 
 function resize() {
   const w = Math.max(1, canvas.clientWidth || window.innerWidth);
@@ -342,37 +372,41 @@ const _vAB = new THREE.Vector3();
 const _vClosest = new THREE.Vector3();
 
 function resolveSittingHandThighCollision() {
-  if (states.name !== 'sit_taskbar' && states.name !== 'doze') return;
+  if (states.name !== 'sit_taskbar' && states.name !== 'sit_crossed' && states.name !== 'doze') return;
   if ((procedural.lieProg ?? 0) > 0.04) return;
   vrm.scene.updateMatrixWorld(true);
-  const thighRadius = 0.048; // contacto real de la palma sobre la superficie superior del muslo (sin flotar ni clavarse)
+  const thighRadius = states.name === 'sit_crossed' ? 0.056 : 0.048; // contacto real de la palma sobre la superficie superior del muslo
   const handRadius = 0.008;
   const minClear = thighRadius + handRadius;
   let adjusted = false;
   for (const side of _thighPair) {
-    if (!side.upLeg || !side.loLeg || !side.hand || !side.upArmNorm || !side.loArmNorm) continue;
-    side.upLeg.getWorldPosition(_vA);
-    side.loLeg.getWorldPosition(_vB);
-    _vAB.subVectors(_vB, _vA);
-    const lenSq = Math.max(1e-5, _vAB.lengthSq());
-    // Verificar tanto la palma (hand) como los nudillos (mid) y tomar la mayor penetración real
+    if (!side.hand || !side.upArmNorm || !side.loArmNorm) continue;
+    // En sit_crossed la pierna superior cruza al lado opuesto: comprobar cada mano contra AMBOS muslos
+    const thighsToCheck = states.name === 'sit_crossed' ? _thighPair : [side];
     let maxPen = 0;
-    for (const ptBone of [side.hand, side.mid]) {
-      if (!ptBone) continue;
-      ptBone.getWorldPosition(_vP);
-      const tProj = Math.max(0.15, Math.min(0.96, _vP.clone().sub(_vA).dot(_vAB) / lenSq));
-      _vClosest.copy(_vA).addScaledVector(_vAB, tProj);
-      const horizDist = Math.hypot(_vP.x - _vClosest.x, _vP.z - _vClosest.z);
-      if (horizDist < thighRadius * 1.55) {
-        const pen = (_vClosest.y + minClear) - _vP.y;
-        if (pen > maxPen) maxPen = pen;
+    for (const leg of thighsToCheck) {
+      if (!leg.upLeg || !leg.loLeg) continue;
+      leg.upLeg.getWorldPosition(_vA);
+      leg.loLeg.getWorldPosition(_vB);
+      _vAB.subVectors(_vB, _vA);
+      const lenSq = Math.max(1e-5, _vAB.lengthSq());
+      for (const ptBone of [side.hand, side.mid]) {
+        if (!ptBone) continue;
+        ptBone.getWorldPosition(_vP);
+        const tProj = Math.max(0.15, Math.min(0.96, _vP.clone().sub(_vA).dot(_vAB) / lenSq));
+        _vClosest.copy(_vA).addScaledVector(_vAB, tProj);
+        const horizDist = Math.hypot(_vP.x - _vClosest.x, _vP.z - _vClosest.z);
+        if (horizDist < thighRadius * 1.65) {
+          const pen = (_vClosest.y + minClear) - _vP.y;
+          if (pen > maxPen) maxPen = pen;
+        }
       }
     }
     if (maxPen > 0.002) {
       // Levantar suavemente en vertical manteniendo la palma posada sobre el muslo
-      const liftRad = Math.min(0.32, Math.asin(Math.min(0.80, maxPen / 0.30)));
-      side.upArmNorm.rotation.z += side.sgn * liftRad * 0.42;
-      side.upArmNorm.rotation.x -= liftRad * 0.22;
+      const liftRad = Math.min(0.42, Math.asin(Math.min(0.85, maxPen / 0.28)));
+      side.upArmNorm.rotation.z += side.sgn * liftRad * 0.48;
+      side.upArmNorm.rotation.x -= liftRad * 0.24;
       adjusted = true;
     }
   }
@@ -406,7 +440,153 @@ const jawBone = vrm.humanoid?.getNormalizedBoneNode('jaw') || null;
 const gestures = new Gestures();
 const effects = new Effects(vrm, scene, cfg);
 const physics = new Physics(vrm, cfg);
-const director = new Director({ face, states, procedural, gestures, effects, physics, cfg });
+const bubbleEl = document.getElementById('speech-bubble');
+const _headBoneForBubble = vrm.humanoid?.getRawBoneNode('head') || null;
+const _bubbleWorld = new THREE.Vector3();
+const _bubbleState = {
+  fullText: '',
+  shownChars: 0,
+  charRate: 36,
+  hideAt: 0,
+  visible: false,
+};
+
+function showSpeechBubble(text, durationSec = 0) {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!bubbleEl || !clean) return;
+  // Limitar a un fragmento legible para que nunca tape todo el escritorio
+  const display = clean.length > 155 ? `${clean.slice(0, 152).trimEnd()}…` : clean;
+  const dur = durationSec > 0 ? durationSec : Math.max(2.8, Math.min(10.5, display.length / 14 + 1.6));
+  _bubbleState.fullText = display;
+  _bubbleState.shownChars = 0;
+  _bubbleState.charRate = Math.max(28, Math.min(62, display.length / Math.max(0.55, Math.min(2.2, dur * 0.42))));
+  _bubbleState.hideAt = performance.now() + dur * 1000;
+  _bubbleState.visible = true;
+  bubbleEl.textContent = display.slice(0, 1);
+  bubbleEl.classList.add('visible');
+}
+
+function hideSpeechBubble() {
+  _bubbleState.visible = false;
+  if (bubbleEl) bubbleEl.classList.remove('visible');
+}
+
+function updateSpeechBubble(dt) {
+  if (!_bubbleState.visible || !bubbleEl) return;
+  const now = performance.now();
+  // Si sigue hablando por TTS, extender suavemente la visibilidad del globo hasta poco después de callarse
+  if (voiceActive && now > _bubbleState.hideAt - 600) {
+    _bubbleState.hideAt = now + 1100;
+  }
+  if (now >= _bubbleState.hideAt) {
+    hideSpeechBubble();
+    return;
+  }
+  if (_bubbleState.shownChars < _bubbleState.fullText.length) {
+    _bubbleState.shownChars = Math.min(
+      _bubbleState.fullText.length,
+      _bubbleState.shownChars + dt * _bubbleState.charRate,
+    );
+    bubbleEl.textContent = _bubbleState.fullText.slice(0, Math.ceil(_bubbleState.shownChars));
+  }
+  if (_headBoneForBubble) {
+    _headBoneForBubble.getWorldPosition(_bubbleWorld);
+    _bubbleWorld.y += 0.30;
+    _bubbleWorld.project(camera);
+    const w = window.innerWidth || 400;
+    const h = window.innerHeight || 500;
+    const px = (_bubbleWorld.x * 0.5 + 0.5) * w;
+    const py = (-_bubbleWorld.y * 0.5 + 0.5) * h;
+    const bh = bubbleEl.offsetHeight || 38;
+    const bw = bubbleEl.offsetWidth || 180;
+    const clampedX = Math.max(bw * 0.5 + 10, Math.min(w - bw * 0.5 - 10, px));
+    const clampedTop = Math.max(10, Math.min(h - bh - 24, py - bh - 12));
+    bubbleEl.style.left = `${clampedX.toFixed(1)}px`;
+    bubbleEl.style.top = `${clampedTop.toFixed(1)}px`;
+  }
+}
+
+window.ateneaSayBubble = showSpeechBubble;
+window.ateneaHideBubble = hideSpeechBubble;
+
+// Caricia en la cabeza también en Modo Esfera (alterna enamorada <-> ruborizada tímida "déjame en paz" + voz + globo)
+if (!isDesktopMode && !isTransparent) {
+  const PAT_LOVE_LINES = [
+    'Mmm… qué lindo, sigue así.',
+    'Jeje, me gusta cuando haces eso.',
+    'Ay… qué suave.',
+  ];
+  const PAT_SHY_LINES = [
+    'Oye… ya déjame en paz, me vas a despeinar.',
+    '¡B-basta ya! Déjame tranquila…',
+    '¡Oye! No me toques tanto, déjame en paz…',
+    'Mmm… ya estuvo bueno, ¿no? Déjame en paz.',
+  ];
+  let patLastX = null;
+  let patAccum = 0;
+  let patAlt = 0;
+  let patCooldownUntil = 0;
+  const _patHeadProj = new THREE.Vector3();
+
+  canvas.addEventListener('pointermove', (e) => {
+    if (window._ateneaDragging || e.buttons !== 0 || !_headBoneForBubble) {
+      patLastX = null;
+      return;
+    }
+    const now = performance.now();
+    _headBoneForBubble.getWorldPosition(_patHeadProj);
+    _patHeadProj.y += 0.08;
+    _patHeadProj.project(camera);
+    const w = window.innerWidth || 600;
+    const h = window.innerHeight || 600;
+    const hx = (_patHeadProj.x * 0.5 + 0.5) * w;
+    const hy = (-_patHeadProj.y * 0.5 + 0.5) * h;
+    const nearHead = Math.abs(e.clientX - hx) <= 95 && Math.abs(e.clientY - hy) <= 95;
+    if (!nearHead) {
+      patLastX = null;
+      patAccum = Math.max(0, patAccum - 8);
+      return;
+    }
+    if (patLastX !== null) {
+      const dx = Math.abs(e.clientX - patLastX);
+      if (dx >= 2 && dx <= 65) {
+        patAccum += dx;
+        if (patAccum >= 110 && now >= patCooldownUntil) {
+          patAccum = 0;
+          patCooldownUntil = now + 3800;
+          const shyTurn = (patAlt % 2) === 1;
+          patAlt += 1;
+          const texto = shyTurn
+            ? PAT_SHY_LINES[Math.floor(Math.random() * PAT_SHY_LINES.length)]
+            : PAT_LOVE_LINES[Math.floor(Math.random() * PAT_LOVE_LINES.length)];
+          if (shyTurn) {
+            face.setEmotion('shy_pout', 0.95, { ttl: 3.4 });
+            gestures.play('negar');
+          } else {
+            face.setEmotion('love', 0.90, { ttl: 3.0 });
+          }
+          showSpeechBubble(texto, 3.4);
+          fetch('/overlay/avatar/reaccion', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              texto,
+              emocion: shyTurn ? 'shy_pout' : 'alegre',
+              hablar: true,
+              solo_overlay: true,
+            }),
+          }).catch(() => {});
+        }
+      }
+    }
+    patLastX = e.clientX;
+  });
+}
+
+const director = new Director({
+  face, states, procedural, gestures, effects, physics, cfg,
+  onSpeakText: (txt, dur) => showSpeechBubble(txt, dur),
+});
 face.onEmotionMeta = ({ fx, motion }) => {
   effects.setEmotionEffect(fx);
   procedural.setEmotionMotion(motion);
@@ -528,11 +708,14 @@ window.ateneaMoveSpeed = (pxPerSec = 0, widgetHeightPx = 460) => {
   }
 };
 
-// State with blending
+// State with blending (libera clip .vrma activo si el escritorio entra a caminar/sentarse/acostarse/agarrar)
 window.ateneaSetState = (state, blendDuration = 0.3) => {
   desktopLocomotionState = state;
   // Si Atenea está hablando/escuchando/pensando, priorizar la voz salvo en interacciones físicas directas
   if (voiceActive && !['grabbed', 'helicopter', 'fall', 'pat', 'boop'].includes(state)) return;
+  if (animator && ['walk', 'trot', 'grabbed', 'helicopter', 'fall', 'landing', 'perch', 'ledge', 'sit_taskbar', 'sit_crossed', 'sit_knees', 'sit_chill', 'lie_down', 'pat', 'boop', 'doze'].includes(state)) {
+    animator.stopBaseClip(Math.min(0.32, Math.max(0.14, blendDuration)));
+  }
   if (states && states.set) {
     states.set(state, blendDuration);
   }
@@ -552,9 +735,16 @@ const KYNDRED_GESTURE_MAP = {
   heli_landed:  { gesture: 'reir',       emotion: ['laugh', 0.9] },
   boop:         { gesture: 'risita',     emotion: ['blush', 0.85] },
   pat:          { gesture: null,         emotion: ['love', 0.85] },
+  pat_love:     { gesture: null,         emotion: ['love', 0.90] },
+  pat_shy:      { gesture: 'negar',      emotion: ['shy_pout', 0.95] },
   stretch:      { gesture: 'suspiro',    emotion: ['relaxed', 0.75] },
 };
 window.ateneaGesture = (name) => {
+  if (name === 'stretch' && animator) {
+    const pick = Math.random() < 0.5 ? 'estirarse' : 'estirarse2';
+    animator.play(pick, { force: true }).catch(() => {});
+    return;
+  }
   const mapped = KYNDRED_GESTURE_MAP[name];
   if (mapped) {
     if (mapped.emotion && face) face.setEmotion(mapped.emotion[0], mapped.emotion[1], { ttl: 2.5 });
@@ -654,6 +844,23 @@ const wardrobe = new WardrobeManager({
 window.ateneaWardrobe = wardrobe;
 wardrobe.init();
 
+// Motor de animaciones híbrido en 3 capas (.vrma + expresiones sincronizadas + transiciones SLERP + fallback procedural)
+const animator = new AvatarAnimator({ vrm, states, gestures, face });
+director.animator = animator;
+director.isDesktopMode = isDesktopMode;
+window.ateneaAnimator = animator;
+window.ateneaPlayAnim = (name, opts = {}) => animator.play(name, { force: true, ...(opts || {}) });
+window.ateneaStopAnim = (fade = 0.4) => animator.stopBaseClip(fade);
+await animator.init();
+// En Modo Esfera, saludar alegre al iniciar con la animación "Saluda al iniciar"
+if (!isDesktopMode && !isTransparent && params.get('noPoll') !== '1') {
+  setTimeout(() => {
+    if (!voiceActive && states.name === 'idle') {
+      animator.play('saluda_iniciar', { force: true }).catch(() => {});
+    }
+  }, 900);
+}
+
 // Polling autónomo hacia el servidor local de Atenea
 // - ?noPoll=1 desactiva polling totalmente
 // - ?desktop=1 (overlay de escritorio) mantiene lip-sync, emociones y gestos sincronizados con la voz,
@@ -680,12 +887,13 @@ async function pollAtenea() {
       const nextState = hablando ? 'speaking' : pensando ? 'thinking' : escuchando ? 'listening' : (isDesktopMode ? desktopLocomotionState : 'idle');
       if (nextState !== lastServerState) {
         lastServerState = nextState;
-        if (!isDesktopMode || voiceActive || !['grabbed', 'helicopter', 'fall', 'perch', 'ledge', 'sit_taskbar', 'sit_chill', 'lie_down'].includes(desktopLocomotionState)) {
+        if (!isDesktopMode || voiceActive || !['grabbed', 'helicopter', 'fall', 'perch', 'ledge', 'sit_taskbar', 'sit_crossed', 'sit_knees', 'sit_chill', 'lie_down', 'idle_sway'].includes(desktopLocomotionState)) {
           states.set(nextState);
         }
       }
     }
     director.applyServerDirective(d.director, d.emocion || 'neutral');
+    if (d.director?.animacion && animator) animator.syncFromServer(d.director.animacion);
     if (d.wardrobe && wardrobe) wardrobe.syncFromServer(d.wardrobe);
   } catch (_) {}
 }
@@ -711,7 +919,22 @@ renderer.setAnimationLoop(() => {
   lip.update(dt);
   face.setLipsync(lip.weights, lip.open);
   director.update(dt);
-  procedural.update(dt, t, states.cfg, lip.open, gestures.update(dt), face.headBias);
+  const gpNow = gestures.update(dt);
+  const vrmaBlend = animator.baseBlend;
+  procedural.restoreAdditiveBase();
+  if (vrmaBlend >= 0.98) {
+    animator.update(dt);
+    procedural.applyAdditiveLayer(dt, t, states.cfg, lip.open, gpNow, face.headBias, 1.0);
+  } else if (vrmaBlend > 0.02) {
+    procedural.update(dt, t, states.cfg, lip.open, gpNow, face.headBias);
+    procedural.snapshotPose();
+    animator.update(dt);
+    procedural.slerpFromSnapshot(vrmaBlend);
+    procedural.applyAdditiveLayer(dt, t, states.cfg, lip.open, gpNow, face.headBias, vrmaBlend);
+  } else {
+    procedural.update(dt, t, states.cfg, lip.open, gpNow, face.headBias);
+    animator.update(dt);
+  }
   // Cuando se queda acostada y recarga su cabeza en los brazos (lieNap), cerrar ojos suavemente y activar Z z z
   const lieNapNow = (procedural.lieNap ?? 0) > 0.45 && !voiceActive;
   if (lieNapNow) {
@@ -738,10 +961,14 @@ renderer.setAnimationLoop(() => {
   } else if (lieProg > 0.02) {
     const yawU = Math.max(0, Math.min(1, lieProg / 0.34));
     effectiveYawTarget = 0.88 * yawU * yawU * (3 - 2 * yawU);
-  } else if (states.name === 'sit_taskbar' || states.name === 'sit_chill') {
+  } else if (states.name === 'sit_knees') {
+    // Perfil 3/4 acogedor mirando hacia la izquierda (como el video de referencia)
+    effectiveYawTarget = -0.64;
+  } else if (states.name === 'sit_taskbar' || states.name === 'sit_crossed' || states.name === 'sit_chill' || states.name === 'idle_sway') {
     effectiveYawTarget = 0;
   }
-  overlayYaw += (effectiveYawTarget - overlayYaw) * Math.min(1, dt * 11);
+  const yawSpeed = (states.name === 'walk' || states.name === 'trot') ? 9.5 : 5.2;
+  overlayYaw += (effectiveYawTarget - overlayYaw) * Math.min(1, dt * yawSpeed);
   vrm.scene.rotation.y = overlayYaw;
   if (jawBone) jawBone.rotation.x = lip.jaw * cfg.jawMax; // + = abre la boca
   vrm.humanoid?.update();
@@ -791,26 +1018,28 @@ renderer.setAnimationLoop(() => {
       for (const bn of _rawHands) enforceSolidFloor(bn, 0.046);
       for (const bn of _rawFingers) enforceSolidFloor(bn, 0.022);
       for (const bn of _rawElbows) enforceSolidFloor(bn, 0.068);
-      // 3. Rodillas, muslos y torso (cuando se agacha, arrodilla, se sienta relajada o se acuesta)
-      if (lieProg > 0.01 || states.name === 'sit_chill') {
+      // 3. Rodillas, muslos y torso (cuando se agacha, arrodilla, se sienta relajada, abraza rodillas o se acuesta)
+      if (lieProg > 0.01 || states.name === 'sit_chill' || states.name === 'sit_knees') {
         for (const bn of _rawKnees) enforceSolidFloor(bn, 0.056);
-        for (const bn of _rawTorso) enforceSolidFloor(bn, states.name === 'sit_chill' ? 0.095 : 0.078);
+        for (const bn of _rawTorso) enforceSolidFloor(bn, (states.name === 'sit_chill' || states.name === 'sit_knees') ? 0.095 : 0.078);
       }
 
-      // Durante TODO el proceso de acostarse y estar acostada (o sentada chill), pegar el punto más bajo directo sobre la barra
+      // Durante TODO el proceso de acostarse y estar acostada (o sentada en el suelo), pegar el punto más bajo directo sobre la barra
       let targetLift = liftNeeded;
-      if ((lieProg > 0.04 || states.name === 'sit_chill') && Number.isFinite(lowestOuterNdc)) {
+      if ((lieProg > 0.04 || states.name === 'sit_chill' || states.name === 'sit_knees') && Number.isFinite(lowestOuterNdc)) {
         const flushDelta = (floorNdc - lowestOuterNdc) * (lowestOuterDepth * halfTan);
-        const wFlush = states.name === 'sit_chill' ? 1.0 : Math.min(1, (lieProg - 0.04) / 0.16);
+        const wFlush = (states.name === 'sit_chill' || states.name === 'sit_knees') ? 1.0 : Math.min(1, (lieProg - 0.04) / 0.16);
         targetLift = liftNeeded * (1 - wFlush) + flushDelta * wFlush;
         if (targetLift < liftNeeded) targetLift = liftNeeded;
       }
 
-      // Transición amortiguada con banda muerta de 2.5 mm en reposo/sentada para eliminar cualquier micro-temblor en pies/botas
+      // Transición amortiguada con banda muerta (más amplia estando acostada/dormida para eliminar cualquier temblor vertical)
       const liftDiff = targetLift - _floorLiftY;
-      const isCalmState = states.name === 'idle' || states.name === 'sit_taskbar' || states.name === 'sit_chill' || states.name === 'doze';
-      if (!isCalmState || Math.abs(liftDiff) > 0.0025) {
-        const floorRate = targetLift >= _floorLiftY ? 16 : 10;
+      const lieSettled = states.name === 'lie_down' && lieProg > 0.80;
+      const isCalmState = lieSettled || states.name === 'idle' || states.name === 'idle_sway' || states.name === 'sit_taskbar' || states.name === 'sit_crossed' || states.name === 'sit_knees' || states.name === 'sit_chill' || states.name === 'doze';
+      const deadband = lieSettled ? 0.009 : 0.0025;
+      if (!isCalmState || Math.abs(liftDiff) > deadband) {
+        const floorRate = lieSettled ? 4.2 : (targetLift >= _floorLiftY ? 12 : 8.5);
         _floorLiftY += liftDiff * Math.min(1, dt * floorRate);
       }
       vrm.scene.position.y = _floorLiftY;
@@ -819,6 +1048,7 @@ renderer.setAnimationLoop(() => {
   }
   effects.update(dt);
   wardrobe.update(dt);
+  updateSpeechBubble(dt);
   if (isTransparent) {
     renderer.setClearColor(0x000000, 0);
   }

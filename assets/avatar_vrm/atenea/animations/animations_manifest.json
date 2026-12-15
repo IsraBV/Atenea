@@ -1,0 +1,623 @@
+{
+  "version": 3,
+  "defaultFade": 0.48,
+  "postureCooldownSec": 1.6,
+  "clips": {
+    "idle_relaxed": {
+      "file": "idle_relaxed.vrma",
+      "layer": "base_posture",
+      "posture": "stand",
+      "loop": true,
+      "fade": 0.55,
+      "fallbackState": "idle",
+      "tags": [
+        "idle",
+        "de pie",
+        "relajada",
+        "reposo",
+        "stand",
+        "levantarse",
+        "pararse"
+      ]
+    },
+    "idle_weight_shift": {
+      "file": "idle_weight_shift.vrma",
+      "layer": "base_posture",
+      "posture": "stand",
+      "loop": true,
+      "fade": 0.65,
+      "fallbackState": "idle",
+      "tags": [
+        "idle",
+        "cambio de peso",
+        "natural",
+        "stand"
+      ]
+    },
+    "idle_sway": {
+      "file": "idle_sway.vrma",
+      "layer": "base_posture",
+      "posture": "stand",
+      "loop": true,
+      "fade": 0.6,
+      "fallbackState": "idle_sway",
+      "tags": [
+        "balanceo",
+        "balancearse",
+        "mecerse",
+        "sway",
+        "idle_sway",
+        "natural"
+      ]
+    },
+    "sit_idle": {
+      "file": "sit_idle.vrma",
+      "layer": "base_posture",
+      "posture": "sit",
+      "loop": true,
+      "fade": 0.5,
+      "fallbackState": "sit_taskbar",
+      "tags": [
+        "sentarse",
+        "sentada",
+        "sit",
+        "silla",
+        "descansar"
+      ]
+    },
+    "sit_knees": {
+      "file": "sit_knees.vrma",
+      "layer": "base_posture",
+      "posture": "sit_knees",
+      "loop": true,
+      "fade": 0.55,
+      "fallbackState": "sit_knees",
+      "tags": [
+        "rodillas",
+        "abrazar rodillas",
+        "sentada rodillas",
+        "sit_knees",
+        "sentada piso"
+      ]
+    },
+    "sit_crossed_legs": {
+      "file": "sit_crossed_legs.vrma",
+      "layer": "base_posture",
+      "posture": "sit_crossed",
+      "loop": true,
+      "fade": 0.52,
+      "fallbackState": "sit_crossed",
+      "tags": [
+        "cruzar piernas",
+        "piernas cruzadas",
+        "sit_crossed",
+        "elegante",
+        "coqueta",
+        "chill"
+      ]
+    },
+    "sit_chill": {
+      "file": "sit_chill.vrma",
+      "layer": "base_posture",
+      "posture": "sit_chill",
+      "loop": true,
+      "fade": 0.55,
+      "fallbackState": "sit_chill",
+      "tags": [
+        "sentada relajada",
+        "recargada",
+        "sit_chill",
+        "piso"
+      ]
+    },
+    "lie_prone_idle": {
+      "file": "lie_prone_idle.vrma",
+      "layer": "base_posture",
+      "posture": "lie",
+      "loop": true,
+      "fade": 0.6,
+      "fallbackState": "lie_down",
+      "tags": [
+        "acostarse",
+        "acostada",
+        "echarse",
+        "lie",
+        "lie_down",
+        "dormir"
+      ]
+    },
+    "stand_to_sit": {
+      "file": "stand_to_sit.vrma",
+      "layer": "transition",
+      "fromPosture": "stand",
+      "toPosture": "sit",
+      "loop": false,
+      "fade": 0.28,
+      "tags": [
+        "transicion"
+      ]
+    },
+    "sit_to_stand": {
+      "file": "sit_to_stand.vrma",
+      "layer": "transition",
+      "fromPosture": "sit",
+      "toPosture": "stand",
+      "loop": false,
+      "fade": 0.28,
+      "tags": [
+        "levantarse",
+        "pararse",
+        "transicion"
+      ]
+    },
+    "sit_to_crossed": {
+      "file": "sit_to_crossed.vrma",
+      "layer": "transition",
+      "fromPosture": "sit",
+      "toPosture": "sit_crossed",
+      "loop": false,
+      "fade": 0.28,
+      "tags": [
+        "cruzar piernas",
+        "transicion"
+      ]
+    },
+    "crossed_to_sit": {
+      "file": "crossed_to_sit.vrma",
+      "layer": "transition",
+      "fromPosture": "sit_crossed",
+      "toPosture": "sit",
+      "loop": false,
+      "fade": 0.28,
+      "tags": [
+        "descruzar piernas",
+        "transicion"
+      ]
+    },
+    "stand_to_lie": {
+      "file": "stand_to_lie.vrma",
+      "layer": "transition",
+      "fromPosture": "stand",
+      "toPosture": "lie",
+      "loop": false,
+      "fade": 0.3,
+      "tags": [
+        "acostarse",
+        "transicion"
+      ]
+    },
+    "lie_to_stand": {
+      "file": "lie_to_stand.vrma",
+      "layer": "transition",
+      "fromPosture": "lie",
+      "toPosture": "stand",
+      "loop": false,
+      "fade": 0.3,
+      "tags": [
+        "levantarse",
+        "transicion"
+      ]
+    },
+    "talk_explain_1": {
+      "file": "talk_explain_1.vrma",
+      "layer": "upper_body_gesture",
+      "loop": false,
+      "fade": 0.26,
+      "fallbackGesture": "explicar",
+      "tags": [
+        "hablar",
+        "explicar",
+        "gesticular"
+      ]
+    },
+    "wave_hi": {
+      "file": "wave_hi.vrma",
+      "layer": "upper_body_gesture",
+      "loop": false,
+      "fade": 0.24,
+      "fallbackGesture": "saludar",
+      "tags": [
+        "saludar",
+        "hola",
+        "adios",
+        "wave"
+      ]
+    },
+    "think_chin": {
+      "file": "think_chin.vrma",
+      "layer": "upper_body_gesture",
+      "loop": false,
+      "fade": 0.28,
+      "fallbackGesture": "pensar",
+      "tags": [
+        "pensar",
+        "duda",
+        "curiosa"
+      ]
+    },
+    "stretch_arms": {
+      "file": "estirarse.vrma",
+      "layer": "full_body_action",
+      "loop": false,
+      "fade": 0.32,
+      "fallbackState": "stretch",
+      "tags": [
+        "estirarse",
+        "estirar",
+        "despertar",
+        "stretch"
+      ],
+      "emotion": "relieved"
+    },
+    "avergonzada": {
+      "file": "avergonzada.vrma",
+      "layer": "full_body_action",
+      "posture": "stand",
+      "loop": false,
+      "fade": 0.4,
+      "emotion": "hazukashi",
+      "emotionIntensity": 1.0,
+      "tags": [
+        "avergonzada",
+        "pena",
+        "penosa",
+        "sonrojada",
+        "rascar cabeza",
+        "embarrassed",
+        "que pena"
+      ]
+    },
+    "balanceo1": {
+      "file": "balanceo1.vrma",
+      "layer": "base_posture",
+      "posture": "stand",
+      "loop": true,
+      "fade": 0.55,
+      "emotion": "relaxed",
+      "emotionIntensity": 0.85,
+      "tags": [
+        "balanceo",
+        "balanceo1",
+        "standby1",
+        "reposo suave",
+        "mecerse"
+      ]
+    },
+    "balanceo2": {
+      "file": "balanceo2.vrma",
+      "layer": "base_posture",
+      "posture": "stand",
+      "loop": true,
+      "fade": 0.55,
+      "emotion": "smile_soft",
+      "emotionIntensity": 0.9,
+      "tags": [
+        "balanceo2",
+        "standby2",
+        "cadera",
+        "confiada"
+      ]
+    },
+    "balanceo3": {
+      "file": "balanceo3.vrma",
+      "layer": "base_posture",
+      "posture": "stand",
+      "loop": true,
+      "fade": 0.55,
+      "emotion": "relaxed",
+      "emotionIntensity": 0.85,
+      "tags": [
+        "balanceo3",
+        "standby3",
+        "cabello",
+        "elegante"
+      ]
+    },
+    "balanceo4": {
+      "file": "balanceo4.vrma",
+      "layer": "base_posture",
+      "posture": "stand",
+      "loop": true,
+      "fade": 0.55,
+      "emotion": "curious",
+      "emotionIntensity": 0.75,
+      "tags": [
+        "balanceo4",
+        "standby4",
+        "pensativa",
+        "curiosa"
+      ]
+    },
+    "balanceo5": {
+      "file": "balanceo5.vrma",
+      "layer": "base_posture",
+      "posture": "stand",
+      "loop": true,
+      "fade": 0.55,
+      "emotion": "smirk",
+      "emotionIntensity": 0.85,
+      "tags": [
+        "balanceo5",
+        "standby5",
+        "brazos cruzados",
+        "esperando"
+      ]
+    },
+    "caminando1": {
+      "file": "caminando1.vrma",
+      "layer": "base_posture",
+      "posture": "walk",
+      "loop": true,
+      "fade": 0.32,
+      "emotion": "neutral",
+      "emotionIntensity": 0.7,
+      "tags": [
+        "caminando",
+        "caminando1",
+        "caminar",
+        "paseo"
+      ]
+    },
+    "caminando2": {
+      "file": "caminando2.vrma",
+      "layer": "base_posture",
+      "posture": "walk",
+      "loop": true,
+      "fade": 0.35,
+      "emotion": "smile_soft",
+      "emotionIntensity": 0.85,
+      "tags": [
+        "caminando2",
+        "caminar relajada",
+        "pasarela"
+      ]
+    },
+    "dejarla_caer": {
+      "file": "dejarla_caer.vrma",
+      "layer": "full_body_action",
+      "posture": "fall",
+      "loop": false,
+      "fade": 0.22,
+      "emotion": "shock_blank",
+      "emotionIntensity": 1.0,
+      "tags": [
+        "dejarla caer",
+        "caer",
+        "caida",
+        "soltar",
+        "fall"
+      ]
+    },
+    "elated": {
+      "file": "elated.vrma",
+      "layer": "full_body_action",
+      "posture": "stand",
+      "loop": false,
+      "fade": 0.3,
+      "emotion": "kiki",
+      "emotionIntensity": 1.0,
+      "tags": [
+        "elated",
+        "feliz",
+        "celebrar",
+        "victoria",
+        "ganamos",
+        "salto alegria",
+        "emocionada"
+      ]
+    },
+    "esoo": {
+      "file": "esoo.vrma",
+      "layer": "full_body_action",
+      "posture": "stand",
+      "loop": false,
+      "fade": 0.28,
+      "emotion": "nikkori",
+      "emotionIntensity": 1.0,
+      "tags": [
+        "esoo",
+        "eso",
+        "si",
+        "animo",
+        "festejar",
+        "puños",
+        "vamos"
+      ]
+    },
+    "estirarse": {
+      "file": "estirarse.vrma",
+      "layer": "full_body_action",
+      "posture": "stand",
+      "loop": false,
+      "fade": 0.38,
+      "emotion": "relieved",
+      "emotionIntensity": 0.95,
+      "tags": [
+        "estirarse",
+        "estirar",
+        "stretch",
+        "stretch1",
+        "desperezarse"
+      ]
+    },
+    "estirarse2": {
+      "file": "estirarse2.vrma",
+      "layer": "full_body_action",
+      "posture": "stand",
+      "loop": false,
+      "fade": 0.38,
+      "emotion": "niko",
+      "emotionIntensity": 0.9,
+      "tags": [
+        "estirarse2",
+        "stretch2",
+        "estirar hombros",
+        "girar torso"
+      ]
+    },
+    "estirarse_acostada": {
+      "file": "estirarse_acostada.vrma",
+      "layer": "full_body_action",
+      "posture": "lie",
+      "loop": false,
+      "fade": 0.5,
+      "emotion": "relieved",
+      "emotionIntensity": 0.95,
+      "tags": [
+        "estirarse acostada",
+        "estirar acostada",
+        "despertar acostada",
+        "estirarse_acostada"
+      ]
+    },
+    "hey": {
+      "file": "hey.vrma",
+      "layer": "full_body_action",
+      "posture": "stand",
+      "loop": false,
+      "fade": 0.32,
+      "emotion": "ninyari",
+      "emotionIntensity": 0.95,
+      "tags": [
+        "hey",
+        "oye",
+        "juguetona",
+        "asomarse",
+        "picara"
+      ]
+    },
+    "holaaa": {
+      "file": "holaaa.vrma",
+      "layer": "full_body_action",
+      "posture": "stand",
+      "loop": false,
+      "fade": 0.3,
+      "emotion": "happy",
+      "emotionIntensity": 1.0,
+      "tags": [
+        "holaaa",
+        "hola",
+        "saludo grande",
+        "saludar",
+        "wave"
+      ]
+    },
+    "perdimoos": {
+      "file": "perdimoos.vrma",
+      "layer": "full_body_action",
+      "posture": "stand",
+      "loop": false,
+      "fade": 0.32,
+      "emotion": "gloom",
+      "emotionIntensity": 1.0,
+      "tags": [
+        "perdimoos",
+        "perdimos",
+        "derrota",
+        "no puede ser",
+        "desesperacion",
+        "fallo",
+        "tristeza comica"
+      ]
+    },
+    "posando": {
+      "file": "posando.vrma",
+      "layer": "full_body_action",
+      "posture": "stand",
+      "loop": false,
+      "fade": 0.4,
+      "emotion": "wink_right",
+      "emotionIntensity": 1.0,
+      "tags": [
+        "posando",
+        "posar",
+        "pose",
+        "modelo",
+        "coqueta",
+        "orgullosa"
+      ]
+    },
+    "sonrisa_timida": {
+      "file": "sonrisa_timida.vrma",
+      "layer": "full_body_action",
+      "posture": "stand",
+      "loop": false,
+      "fade": 0.42,
+      "emotion": "shy",
+      "emotionIntensity": 1.0,
+      "tags": [
+        "sonrisa timida",
+        "sonrisa_timida",
+        "tierna",
+        "linda",
+        "ruborizada"
+      ]
+    },
+    "recostada": {
+      "file": "recostada.vrma",
+      "layer": "base_posture",
+      "posture": "lie",
+      "loop": true,
+      "fade": 0.6,
+      "emotion": "relaxed",
+      "emotionIntensity": 0.9,
+      "tags": [
+        "recostada",
+        "boca arriba",
+        "descansando",
+        "relajada acostada"
+      ]
+    },
+    "riendo": {
+      "file": "riendo.vrma",
+      "layer": "full_body_action",
+      "posture": "stand",
+      "loop": false,
+      "fade": 0.3,
+      "emotion": "laugh",
+      "emotionIntensity": 1.0,
+      "tags": [
+        "riendo",
+        "risa",
+        "reir",
+        "carcajada",
+        "jajaja",
+        "gracioso",
+        "chiste"
+      ]
+    },
+    "saluda_iniciar": {
+      "file": "saluda_iniciar.vrma",
+      "layer": "full_body_action",
+      "posture": "stand",
+      "loop": false,
+      "fade": 0.35,
+      "emotion": "kiki",
+      "emotionIntensity": 1.0,
+      "tags": [
+        "saluda al iniciar",
+        "saluda_iniciar",
+        "bienvenida",
+        "arranque",
+        "hola inicio"
+      ]
+    },
+    "timida": {
+      "file": "timida.vrma",
+      "layer": "full_body_action",
+      "posture": "stand",
+      "loop": false,
+      "fade": 0.42,
+      "emotion": "hazukashi",
+      "emotionIntensity": 1.0,
+      "tags": [
+        "timida",
+        "timidez",
+        "pena",
+        "nerviosa",
+        "manos atras",
+        "shy"
+      ]
+    }
+  }
+}

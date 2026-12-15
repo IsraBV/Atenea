@@ -25,19 +25,19 @@ const VROID_MORPH_MAP = {
   eyeWideRight:     [['Fcl_EYE_Surprised', 0.40], ['Fcl_EYE_Spread', 0.25]],
   eyeSquintLeft:    [['Fcl_EYE_Fun', 0.48], ['Fcl_EYE_Close_L', 0.20]],
   eyeSquintRight:   [['Fcl_EYE_Fun', 0.48], ['Fcl_EYE_Close_R', 0.20]],
-  mouthSmile:       [['Fcl_MTH_Joy', 0.65], ['Fcl_MTH_Fun', 0.42]],
-  mouthSmileLeft:   [['Fcl_MTH_Joy', 0.36], ['Fcl_MTH_Up', 0.28]],
-  mouthSmileRight:  [['Fcl_MTH_Joy', 0.36], ['Fcl_MTH_Up', 0.28]],
-  mouthFun:         [['Fcl_MTH_Fun', 1.0]],
+  mouthSmile:       [['Fcl_MTH_Up', 0.72], ['Fcl_MTH_Close', 0.28]],
+  mouthSmileLeft:   [['Fcl_MTH_Up', 0.42], ['Fcl_MTH_Close', 0.18]],
+  mouthSmileRight:  [['Fcl_MTH_Up', 0.42], ['Fcl_MTH_Close', 0.18]],
+  mouthFun:         [['Fcl_MTH_Fun', 0.85], ['Fcl_MTH_Joy', 0.35]],
   mouthSorrow:      [['Fcl_MTH_Sorrow', 1.0]],
   mouthAngry:       [['Fcl_MTH_Angry', 1.0]],
   mouthSurprised:   [['Fcl_MTH_Surprised', 1.0]],
-  mouthDown:        [['Fcl_MTH_Down', 1.0]],
-  mouthUp:          [['Fcl_MTH_Up', 1.0]],
-  mouthSmall:       [['Fcl_MTH_Small', 1.0]],
+  mouthDown:        [['Fcl_MTH_Down', 0.85], ['Fcl_MTH_Close', 0.35]],
+  mouthUp:          [['Fcl_MTH_Up', 1.0], ['Fcl_MTH_Close', 0.22]],
+  mouthSmall:       [['Fcl_MTH_Small', 0.75], ['Fcl_MTH_Close', 0.40]],
   mouthLarge:       [['Fcl_MTH_Large', 1.0]],
   mouthClose:       [['Fcl_MTH_Close', 1.0]],
-  mouthPucker:      [['Fcl_MTH_Small', 0.60], ['Fcl_MTH_U', 0.45]],
+  mouthPucker:      [['Fcl_MTH_Small', 0.55], ['Fcl_MTH_Close', 0.45]],
   mouthFunnel:      [['Fcl_MTH_O', 0.55], ['Fcl_MTH_Small', 0.35]],
   mouthRollLower:   [['Fcl_MTH_Close', 0.55]],
   mouthPressLeft:   [['Fcl_MTH_Close', 0.45]],
@@ -47,6 +47,8 @@ const VROID_MORPH_MAP = {
   eyeHeart:         [['Fcl_EYE_Surprised', 0.35]],
   eyeStar:          [['Fcl_EYE_Surprised', 0.38]],
   eyeSpiral:        [['Fcl_EYE_Close', 0.92]],
+  eyeBlank:         [['Fcl_EYE_Surprised', 0.72], ['Fcl_EYE_Spread', 0.55]],
+  tongueOut:        [['Fcl_MTH_Small', 0.42]],
 };
 
 function makeFaceOverlayTex(drawFn, size = 128) {
@@ -68,16 +70,17 @@ function makeFaceOverlayTex(drawFn, size = 128) {
 //   _fx efecto anime 2D/3D asociado · _motion micro-movimiento emocional ('tremble' | 'hop')
 //   _blush opacidad suave del rubor 3D en mejillas (0..1)
 export const RECIPES = {
-  neutral:    { eyeWideLeft: 0.22, eyeWideRight: 0.22, mouthSmileLeft: 0.26, mouthSmileRight: 0.26, browJoy: 0.14, _blush: 0.24 },
-  listening:  { eyeWideLeft: 0.34, eyeWideRight: 0.34, browSurprised: 0.22, mouthSmileLeft: 0.20, mouthSmileRight: 0.20, _blush: 0.24 },
-  smile_soft: { mouthSmile: 0.52, eyeSquintLeft: 0.28, eyeSquintRight: 0.28, browJoy: 0.38, _blush: 0.48, _head: [0.02, 0, 0.06] },
-  happy:      { eyeJoy: 0.94, mouthSmile: 0.78, mouthFun: 0.18, browJoy: 0.65, _blush: 0.78, _head: [0.03, 0, 0.11] },
-  laugh:      { eyeXD: 1.0, mouthFun: 0.65, mouthSmile: 0.55, browJoy: 0.72, _blush: 0.76, _fx: 'estrellas', _head: [-0.03, 0, 0.08] },
+  neutral:    { eyeWideLeft: 0.16, eyeWideRight: 0.16, mouthClose: 0.85, mouthUp: 0.28, browJoy: 0.12, _blush: 0.24 },
+  listening:  { eyeWideLeft: 0.28, eyeWideRight: 0.28, browSurprised: 0.18, mouthClose: 0.80, mouthUp: 0.24, _blush: 0.24 },
+  smile_soft: { mouthClose: 0.72, mouthUp: 0.68, eyeSquintLeft: 0.28, eyeSquintRight: 0.28, browJoy: 0.38, _blush: 0.48, _head: [0.02, 0, 0.06] },
+  happy:      { eyeJoy: 0.94, mouthSmile: 0.78, mouthFun: 0.24, browJoy: 0.65, _blush: 0.78, _head: [0.03, 0, 0.11] },
+  laugh:      { eyeXD: 1.0, mouthFun: 0.72, mouthSmile: 0.55, browJoy: 0.72, _blush: 0.76, _fx: 'estrellas', _head: [-0.03, 0, 0.08] },
   excited:    { eyeStar: 1.0, mouthFun: 0.55, mouthSmile: 0.45, browOuterUpLeft: 0.45, browOuterUpRight: 0.45, _head: [-0.04, 0, 0.05], _blush: 0.58, _fx: 'estrellas', _motion: 'hop' },
-  proud:      { mouthSmileLeft: 0.42, mouthSmileRight: 0.42, browOuterUpLeft: 0.28, browOuterUpRight: 0.28, eyeSquintLeft: 0.18, eyeSquintRight: 0.18, _blush: 0.30, _head: [-0.07, 0, 0.04] },
-  shy:        { mouthSmile: 0.28, browInnerUp: 0.40, eyeSquintLeft: 0.16, eyeSquintRight: 0.16, _head: [0.08, 0, 0.10], _gaze: 'down', _blush: 1.0, _tint: [1.0, 0.91, 0.91], _fx: 'sudor' },
-  love:       { eyeHeart: 1.0, mouthSmile: 0.62, browJoy: 0.42, _head: [0.03, 0, 0.10], _blush: 0.95, _tint: [1.0, 0.93, 0.94], _fx: 'corazones' },
-  relaxed:    { eyeWideLeft: 0.12, eyeWideRight: 0.12, mouthSmile: 0.26, browJoy: 0.20, _blush: 0.28 },
+  proud:      { mouthClose: 0.72, mouthUp: 0.52, browOuterUpLeft: 0.28, browOuterUpRight: 0.28, eyeSquintLeft: 0.18, eyeSquintRight: 0.18, _blush: 0.30, _head: [-0.07, 0, 0.04] },
+  shy:        { mouthClose: 0.78, mouthUp: 0.36, browInnerUp: 0.40, eyeSquintLeft: 0.16, eyeSquintRight: 0.16, _head: [0.08, 0, 0.10], _gaze: 'down', _blush: 1.0, _tint: [1.0, 0.91, 0.91], _fx: 'sudor' },
+  shy_pout:   { browInnerUp: 0.36, browAngry: 0.34, eyeSquintLeft: 0.22, eyeSquintRight: 0.22, mouthDown: 0.46, mouthPucker: 0.32, mouthClose: 0.65, _head: [0.05, -0.14, 0.09], _gaze: 'away', _blush: 1.0, _tint: [1.0, 0.88, 0.89], _fx: 'sudor' },
+  love:       { eyeHeart: 1.0, mouthClose: 0.68, mouthUp: 0.62, browJoy: 0.42, _head: [0.03, 0, 0.10], _blush: 0.95, _tint: [1.0, 0.93, 0.94], _fx: 'corazones' },
+  relaxed:    { eyeWideLeft: 0.10, eyeWideRight: 0.10, mouthClose: 0.82, mouthUp: 0.34, browJoy: 0.20, _blush: 0.28 },
   smirk:      { mouthSmileLeft: 0.56, browOuterUpLeft: 0.35, eyeSquintLeft: 0.20, _blush: 0.24 },
   sad:        { sad: 0.58, browInnerUp: 0.45, _head: [0.06, 0, 0.05], _gaze: 'down', _blush: 0.22, _fx: 'lagrimas' },
   worried:    { browInnerUp: 0.72, browSorrow: 0.26, mouthSmall: 0.18, _blush: 0.20, _fx: 'sudor' },
@@ -105,13 +108,33 @@ export const RECIPES = {
   concerned:  { browInnerUp: 0.68, browSorrow: 0.28, mouthSmall: 0.20, _blush: 0.22, _head: [0.03, 0, 0.04], _fx: 'sudor' },
   sleepy:     { blink: 0.96, relaxed: 0.35, _blush: 0.32, _head: [0.06, 0, 0.06], _gaze: 'down', _fx: 'zzz' },
   relieved:   { eyeJoy: 0.76, mouthSmile: 0.52, browJoy: 0.42, _blush: 0.48, _head: [0.02, 0, 0.06] },
+  // --- Biblioteca anime 35+ (inspirada en set expresivo: 喜・怒・驚き・恥ずかし・ジト・てへぺろ) ---
+  tehepero:     { eyeXD: 1.0, tongueOut: 1.0, browJoy: 0.52, _blush: 0.90, _fx: 'estrellas', _head: [0.02, 0, 0.14] },
+  ninyari:      { eyeSquintLeft: 0.58, eyeSquintRight: 0.58, mouthUp: 0.74, mouthClose: 0.68, browFun: 0.45, _blush: 0.52, _head: [0.04, 0, 0.08] },
+  wink_right:   { blinkRight: 1.0, eyeJoyL: 0.35, mouthUp: 0.65, mouthClose: 0.65, browOuterUpLeft: 0.30, _blush: 0.52, _head: [0.02, 0, -0.09], _ttl: 1.1 },
+  wink_left:    { blinkLeft: 1.0, eyeJoyR: 0.35, mouthUp: 0.65, mouthClose: 0.65, browOuterUpRight: 0.30, _blush: 0.52, _head: [0.02, 0, 0.09], _ttl: 1.1 },
+  niko:         { eyeJoy: 0.92, mouthUp: 0.62, mouthClose: 0.78, browJoy: 0.45, _blush: 0.52, _head: [0.02, 0, 0.06] },
+  nikkori:      { eyeJoy: 1.0, mouthSmile: 0.88, mouthFun: 0.35, browJoy: 0.75, _blush: 0.84, _fx: 'estrellas', _head: [0.03, 0, 0.10] },
+  kiki:         { eyeWideLeft: 0.32, eyeWideRight: 0.32, eyeStar: 1.0, mouthFun: 0.72, mouthSmile: 0.65, browJoy: 0.65, _blush: 0.74, _fx: 'estrellas', _head: [-0.03, 0, 0.07] },
+  oooh:         { eyeWideLeft: 0.56, eyeWideRight: 0.56, browSurprised: 0.52, oh: 0.58, mouthSmall: 0.45, _blush: 0.52, _head: [-0.03, 0, 0.05] },
+  jito:         { eyeSquintLeft: 0.78, eyeSquintRight: 0.78, browDownLeft: 0.25, browDownRight: 0.25, mouthClose: 0.90, mouthDown: 0.22, _blush: 0.22, _head: [0.03, 0, -0.04] },
+  buchigire:    { eyeSquintLeft: 0.68, eyeSquintRight: 0.68, browAngry: 0.94, mouthDown: 0.68, mouthAngry: 0.52, _gloom: 0.92, _blush: 0.45, _tint: [0.96, 0.82, 0.82], _fx: 'vena', _motion: 'tremble', _head: [0.06, 0, 0] },
+  fuman:        { eyeSquintLeft: 0.34, eyeSquintRight: 0.34, browAngry: 0.52, browInnerUp: 0.22, mouthDown: 0.60, mouthPucker: 0.35, _blush: 0.36, _head: [0.02, -0.06, -0.05] },
+  smug_intense: { eyeSquintLeft: 0.62, eyeSquintRight: 0.62, browAngry: 0.55, mouthFun: 0.58, mouthSmile: 0.72, _blush: 0.45, _head: [-0.04, 0, 0.08] },
+  akanbe:       { eyeJoy: 0.96, tongueOut: 1.0, browFun: 0.48, _blush: 0.68, _head: [0.02, 0, 0.13] },
+  shock_blank:  { eyeBlank: 1.0, browSurprised: 0.96, oh: 0.56, mouthSurprised: 0.50, _blush: 0.32, _fx: 'exclamacion', _motion: 'tremble', _head: [-0.06, 0, 0] },
+  hazukashi:    { eyeSquintLeft: 0.54, eyeSquintRight: 0.54, browInnerUp: 0.58, browSorrow: 0.28, mouthDown: 0.28, mouthSmall: 0.32, mouthClose: 0.72, _blush: 1.0, _tint: [1.0, 0.87, 0.88], _gaze: 'down', _fx: 'sudor', _head: [0.10, -0.06, 0.09] },
+  iyaso:        { eyeSquintLeft: 0.56, eyeSquintRight: 0.56, browSorrow: 0.48, browDownLeft: 0.42, browDownRight: 0.42, mouthAngry: 0.45, mouthDown: 0.52, _blush: 0.22, _fx: 'sudor', _head: [-0.04, -0.10, -0.08] },
+  gloom:        { eyeSquintLeft: 0.64, eyeSquintRight: 0.64, browSorrow: 0.80, mouthDown: 0.62, mouthClose: 0.80, _gloom: 0.95, _tint: [0.88, 0.89, 0.96], _gaze: 'down', _head: [0.10, 0, 0.04] },
+  deadpan_eh:   { eyeSquintLeft: 0.65, eyeSquintRight: 0.65, browSorrow: 0.22, oh: 0.28, mouthSmall: 0.30, _blush: 0.22, _head: [0.02, 0, -0.06] },
 };
 export const EMOTION_NAMES = Object.keys(RECIPES);
 
 // Expresiones con forma de boca propia: se atenúan mientras habla para no sumarse a los visemas.
 const MOUTHY = new Set([
   'happy', 'angry', 'sad', 'relaxed', 'surprised',
-  'mouthSmile', 'mouthFun', 'mouthSorrow', 'mouthAngry', 'mouthSurprised', 'mouthSmileLeft', 'mouthSmileRight',
+  'mouthSmile', 'mouthFun', 'mouthSorrow', 'mouthAngry', 'mouthSurprised',
+  'mouthSmileLeft', 'mouthSmileRight', 'mouthClose', 'mouthUp', 'mouthDown',
 ]);
 const LIP_NAMES = [
   'aa', 'ih', 'ou', 'ee', 'oh', 'mouthLarge', 'mouthSmall',
@@ -161,6 +184,9 @@ export class Face {
     this.blushTarget = 0;
     this.blushCur = 0;
     this.manualBlush = 0;
+    this.gloomTarget = 0;
+    this.gloomCur = 0;
+    this.gloomMat = null;
     this.activeFx = null;
     this.activeMotion = null;
     this.onEmotionMeta = null;
@@ -213,7 +239,7 @@ export class Face {
     const pR = new THREE.Vector3(); rEye.getWorldPosition(pR).applyMatrix4(invHead);
     const eyeSpacing = Math.max(0.04, Math.abs(pL.x - pR.x));
     const eyeMidY = (pL.y + pR.y) * 0.5;
-    const eyeZ = Math.max(pL.z, pR.z) + 0.056; // claramente delante de párpados y pestañas
+    const eyeZ = Math.max(pL.z, pR.z) + 0.058; // claramente delante de iris y pestañas sin clipping
 
     // Rubor anime suave en ambas mejillas si no existe Atenea_CheekBlush
     if (!this.blushMats.length) {
@@ -260,19 +286,132 @@ export class Face {
       });
       const grp = new THREE.Group();
       grp.visible = false;
-      const geo = new THREE.PlaneGeometry(eyeSpacing * 0.58, eyeSpacing * 0.38);
+      const geo = new THREE.PlaneGeometry(eyeSpacing * 0.72, eyeSpacing * 0.44);
       const mL = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: mkEyeChevron(true), transparent: true, depthWrite: false, depthTest: false }));
-      mL.position.set(pL.x * 1.18, pL.y - 0.014, eyeZ);
-      mL.rotation.y = 0.14;
-      mL.renderOrder = 8;
+      mL.position.set(pL.x * 1.92, pL.y - 0.008, eyeZ);
+      mL.rotation.y = 0.20;
+      mL.renderOrder = 999;
       const mR = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: mkEyeChevron(false), transparent: true, depthWrite: false, depthTest: false }));
-      mR.position.set(pR.x * 1.18, pR.y - 0.014, eyeZ);
-      mR.rotation.y = -0.14;
-      mR.renderOrder = 8;
+      mR.position.set(pR.x * 1.92, pR.y - 0.008, eyeZ);
+      mR.rotation.y = -0.20;
+      mR.renderOrder = 999;
       grp.add(mL, mR);
       headBone.add(grp);
       this.eyeOverlays.eyeXD = grp;
     }
+
+    // Helper para overlays binarios centrados exactamente sobre ambos iris (O_O shock, corazones, estrellas, espirales)
+    const addDualEyeOverlay = (key, tex, wScale = 0.72, hScale = 0.62, yOff = -0.006) => {
+      if (this.em.getExpression(key)) return;
+      const grp = new THREE.Group();
+      grp.visible = false;
+      const geo = new THREE.PlaneGeometry(eyeSpacing * wScale, eyeSpacing * hScale);
+      const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, depthTest: false });
+      const mL = new THREE.Mesh(geo, mat);
+      mL.position.set(pL.x * 1.92, pL.y + yOff, eyeZ + 0.002);
+      mL.rotation.y = 0.20; mL.renderOrder = 999;
+      const mR = new THREE.Mesh(geo, mat);
+      mR.position.set(pR.x * 1.92, pR.y + yOff, eyeZ + 0.002);
+      mR.rotation.y = -0.20; mR.renderOrder = 999;
+      grp.add(mL, mR);
+      headBone.add(grp);
+      this.eyeOverlays[key] = grp;
+    };
+
+    // Ojos blancos en shock O_O (驚き) cubriendo completamente el iris
+    addDualEyeOverlay('eyeBlank', makeFaceOverlayTex((ctx, s) => {
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#251a33';
+      ctx.lineWidth = 10;
+      ctx.beginPath();
+      ctx.arc(s * 0.5, s * 0.5, s * 0.42, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }), 0.86, 0.86, -0.006);
+
+    // Ojos con corazones ♥
+    addDualEyeOverlay('eyeHeart', makeFaceOverlayTex((ctx, s) => {
+      ctx.fillStyle = '#ff4d8d';
+      ctx.beginPath();
+      ctx.moveTo(s * 0.5, s * 0.78);
+      ctx.bezierCurveTo(s * 0.14, s * 0.52, s * 0.16, s * 0.22, s * 0.36, s * 0.24);
+      ctx.bezierCurveTo(s * 0.46, s * 0.25, s * 0.5, s * 0.35, s * 0.5, s * 0.38);
+      ctx.bezierCurveTo(s * 0.5, s * 0.35, s * 0.54, s * 0.25, s * 0.64, s * 0.24);
+      ctx.bezierCurveTo(s * 0.84, s * 0.22, s * 0.86, s * 0.52, s * 0.5, s * 0.78);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.75)';
+      ctx.beginPath();
+      ctx.arc(s * 0.38, s * 0.38, s * 0.07, 0, Math.PI * 2);
+      ctx.fill();
+    }), 0.44, 0.44, -0.008);
+
+    // Ojos con estrellitas ★
+    addDualEyeOverlay('eyeStar', makeFaceOverlayTex((ctx, s) => {
+      ctx.fillStyle = '#ffe566';
+      ctx.strokeStyle = '#ff9f1c';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      const cx = s * 0.5, cy = s * 0.5, r1 = s * 0.38, r2 = s * 0.13;
+      for (let i = 0; i < 8; i++) {
+        const a = (i * Math.PI) / 4;
+        const r = i % 2 === 0 ? r1 : r2;
+        const x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r;
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+    }), 0.46, 0.46, -0.008);
+
+    // Ojos espiral mareada 🌀
+    addDualEyeOverlay('eyeSpiral', makeFaceOverlayTex((ctx, s) => {
+      ctx.strokeStyle = '#3b2459';
+      ctx.lineWidth = 9;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      for (let a = 0; a < Math.PI * 4.5; a += 0.18) {
+        const r = (a / (Math.PI * 4.5)) * s * 0.38;
+        const x = s * 0.5 + Math.cos(a) * r;
+        const y = s * 0.5 + Math.sin(a) * r;
+        if (a === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }), 0.68, 0.68, -0.006);
+
+    // Sombra sombría anime difuminada sobre frente, ojos y puente nasal (sin bordes duros)
+    const gloomTex = makeFaceOverlayTex((ctx, s) => {
+      const g = ctx.createRadialGradient(s * 0.5, s * 0.36, s * 0.08, s * 0.5, s * 0.46, s * 0.48);
+      g.addColorStop(0, 'rgba(26, 16, 48, 0.78)');
+      g.addColorStop(0.55, 'rgba(34, 20, 58, 0.48)');
+      g.addColorStop(1, 'rgba(34, 20, 58, 0.0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, s, s);
+    });
+    this.gloomMat = new THREE.MeshBasicMaterial({ map: gloomTex, transparent: true, opacity: 0, depthWrite: false, depthTest: false });
+    const gMesh = new THREE.Mesh(new THREE.PlaneGeometry(eyeSpacing * 3.1, eyeSpacing * 1.55), this.gloomMat);
+    gMesh.position.set(0, eyeMidY + eyeSpacing * 0.06, eyeZ - 0.002);
+    gMesh.renderOrder = 7;
+    headBone.add(gMesh);
+
+    // Lengüita anime traviesa centrada exactamente en la boca (para tehepero / akanbe)
+    const tongueTex = makeFaceOverlayTex((ctx, s) => {
+      ctx.fillStyle = '#ff7b9c';
+      ctx.strokeStyle = '#b83c5e';
+      ctx.lineWidth = 7;
+      ctx.beginPath();
+      ctx.moveTo(s * 0.22, s * 0.18);
+      ctx.quadraticCurveTo(s * 0.5, s * 0.96, s * 0.78, s * 0.18);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    });
+    const tMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(eyeSpacing * 0.36, eyeSpacing * 0.34),
+      new THREE.MeshBasicMaterial({ map: tongueTex, transparent: true, depthWrite: false, depthTest: false }),
+    );
+    tMesh.position.set(0, eyeMidY - eyeSpacing * 1.46, eyeZ + 0.004);
+    tMesh.renderOrder = 9;
+    tMesh.visible = false;
+    headBone.add(tMesh);
+    this.eyeOverlays.tongueOut = tMesh;
   }
 
   setBlush(amount = 0) {
@@ -289,6 +428,7 @@ export class Face {
     this.headTarget = r._head ? r._head.map((v) => v * k) : [0, 0, 0];
     this.tintTarget = r._tint ? r._tint.map((v) => 1 + (v - 1) * Math.min(1, k)) : [1, 1, 1];
     this.blushTarget = r._blush ? clamp(r._blush * k, 0, 1) : 0;
+    this.gloomTarget = r._gloom ? clamp(r._gloom * k, 0, 1) : 0;
     this.activeFx = r._fx ?? null;
     this.activeMotion = r._motion ?? null;
     this.ttl = opts.ttl ?? r._ttl ?? null;
@@ -352,10 +492,10 @@ export class Face {
         this._microTimer -= dt;
         if (this._microTimer <= 0) {
           const pool = [
-            { expr: { mouthSmile: 0.34, eyeSquintLeft: 0.24, eyeSquintRight: 0.24, browJoy: 0.26 }, blush: 0.22, head: [0.02, 0, 0.06], dur: rand(2.0, 3.0) },
-            { expr: { eyeJoy: 0.78, mouthSmile: 0.50, browJoy: 0.42 }, blush: 0.38, head: [0.02, 0, -0.08], dur: rand(1.6, 2.3) },
-            { expr: { eyeWideLeft: 0.34, eyeWideRight: 0.34, browSurprised: 0.32, oh: 0.20 }, blush: 0.14, head: [-0.02, 0, 0.07], dur: rand(1.4, 2.1) },
-            { expr: { mouthDown: 0.26, mouthPucker: 0.20, browInnerUp: 0.18 }, blush: 0.18, head: [0.02, 0, -0.05], dur: rand(1.5, 2.2) },
+            { expr: { mouthUp: 0.42, mouthClose: 0.75, eyeSquintLeft: 0.22, eyeSquintRight: 0.22, browJoy: 0.26 }, blush: 0.22, head: [0.02, 0, 0.06], dur: rand(2.0, 3.0) },
+            { expr: { eyeJoy: 0.72, mouthUp: 0.55, mouthClose: 0.72, browJoy: 0.40 }, blush: 0.36, head: [0.02, 0, -0.08], dur: rand(1.6, 2.3) },
+            { expr: { eyeWideLeft: 0.30, eyeWideRight: 0.30, browSurprised: 0.28, mouthClose: 0.85 }, blush: 0.14, head: [-0.02, 0, 0.07], dur: rand(1.4, 2.1) },
+            { expr: { mouthDown: 0.22, mouthClose: 0.85, browInnerUp: 0.16 }, blush: 0.18, head: [0.02, 0, -0.05], dur: rand(1.5, 2.2) },
           ];
           this._micro = pool[Math.floor(Math.random() * pool.length)];
           this._microRem = this._micro.dur;
@@ -397,6 +537,8 @@ export class Face {
       bm.mat.opacity = bm.baseOpacity * this.blushCur;
       if (bm.mat.uniforms?.litFactor) bm.mat.uniforms.litFactor.value.w = bm.baseOpacity * this.blushCur;
     }
+    this.gloomCur = damp(this.gloomCur, this.gloomTarget, this.gloomTarget > this.gloomCur ? 6 : 3.5, dt);
+    if (this.gloomMat) this.gloomMat.opacity = this.gloomCur * 0.85;
 
     const speakFactor = 1 - 0.7 * this.mouthOpen;
     const out = {};
@@ -407,8 +549,8 @@ export class Face {
       const microAdd = microExpr ? (microExpr[n] ?? 0) : 0;
       const tgt = clamp(baseTgt + microAdd, 0, 1);
       const c = this.cur[n] ?? 0;
-      // Expresiones binarias de ojos 3D (eyeXD/Heart/Star/Spiral) entran limpias sin quedar a medias
-      const isBinaryEye = n === 'eyeXD' || n === 'eyeHeart' || n === 'eyeStar' || n === 'eyeSpiral';
+      // Expresiones binarias de ojos/lengua 3D (eyeXD/Heart/Star/Spiral/Blank/tongueOut) entran limpias sin quedar a medias
+      const isBinaryEye = n === 'eyeXD' || n === 'eyeHeart' || n === 'eyeStar' || n === 'eyeSpiral' || n === 'eyeBlank' || n === 'tongueOut';
       let v = isBinaryEye ? (tgt >= 0.45 ? 1 : 0) : damp(c, tgt, tgt > c ? 8.5 : 4.5, dt);
       if (tgt === 0 && v < 0.001) v = 0;
       this.cur[n] = v;
@@ -435,13 +577,13 @@ export class Face {
     }
     this._virtAccum = virtAccum;
 
-    // Mostrar overlay >< cuando eyeXD está activo en modelos VRoid sin Fcl_EYE_XD
-    if (this.eyeOverlays.eyeXD) {
-      this.eyeOverlays.eyeXD.visible = (out.eyeXD ?? 0) >= 0.45;
+    // Mostrar overlays procedurales 3D (eyeXD, eyeBlank, eyeHeart, eyeStar, eyeSpiral, tongueOut)
+    for (const [k, obj] of Object.entries(this.eyeOverlays)) {
+      if (obj) obj.visible = (out[k] ?? 0) >= 0.45 && (k !== 'tongueOut' || this.mouthOpen < 0.12);
     }
 
-    // No parpadear encima de eyeXD ni eyeJoy (^^ ya cierra los ojos con arco feliz); respetar blink de recetas (p. ej. sleepy)
-    const suppressAutoBlink = (out.eyeXD ?? 0) >= 0.45 || (out.eyeJoy ?? 0) > 0.55;
+    // No parpadear encima de eyeXD, eyeBlank ni eyeJoy; respetar blink de recetas (p. ej. sleepy)
+    const suppressAutoBlink = (out.eyeXD ?? 0) >= 0.45 || (out.eyeBlank ?? 0) >= 0.45 || (out.eyeJoy ?? 0) > 0.55;
     this.em.setValue('blink', suppressAutoBlink ? 0 : clamp(Math.max(out.blink ?? 0, this.blinkValue), 0, 1));
   }
 

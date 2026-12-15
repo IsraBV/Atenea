@@ -25,7 +25,8 @@ def dispositivos():
 
 
 def test_h5_registra_todas_las_skills():
-    assert {"control_luz", "wol", "esp32_comando", "apagar", "suspender"} <= set(REGISTRO)
+    assert {"control_luz", "wol", "apagar", "suspender"} <= set(REGISTRO)
+    assert "esp32_comando" not in REGISTRO
 
 
 def test_control_luz_usa_lista_blanca_token_tls_y_frame(monkeypatch, dispositivos):
@@ -106,39 +107,6 @@ def test_control_luz_rechaza_destino_publico_o_puerto_api(dispositivo):
     permisos = Permisos(Config(dispositivos={"cuarto": dispositivo}))
     with pytest.raises(PermissionDenied):
         permisos.comprobar("control_luz", SimpleNamespace(dispositivo="cuarto"))
-
-
-def test_esp32_solo_envia_comandos_de_lista_blanca(monkeypatch, dispositivos):
-    permisos = Permisos(Config(dispositivos=dispositivos))
-    mensajes = []
-    monkeypatch.setenv("ATENEA_ESP32_TOKEN", "token")
-
-    class Conexion:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_):
-            return None
-
-        def send(self, mensaje):
-            mensajes.append(json.loads(mensaje))
-
-    monkeypatch.setattr(
-        hardware,
-        "_conectar_websocket",
-        lambda *_args: Conexion(),
-    )
-
-    hardware.esp32_comando(
-        SimpleNamespace(dispositivo="cuarto", comando="ventilador_on"), permisos
-    )
-    assert mensajes == [{"type": "relay", "id": 2, "state": True}]
-
-    with pytest.raises(PermissionDenied, match="no permitido"):
-        permisos.comprobar(
-            "esp32_comando",
-            SimpleNamespace(dispositivo="cuarto", comando="abrir"),
-        )
 
 
 def test_falta_de_token_no_abre_conexion(monkeypatch, dispositivos):

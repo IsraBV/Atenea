@@ -128,7 +128,7 @@ _OBJETO_HERRAMIENTA = re.compile(
     r"calculadora|spotify|obs|discord|steam|vscode|notepad|paint|"
     r"terminal|powershell|cmd|software|paquete|archivo|carpeta|documento|internet|web|"
     r"repositorio|repo|github|url|enlace|link|p[aá]gina|"
-    r"skill|habilidad|herramienta|modelo\s*3d|luz|esp32|wol|memoria|"
+    r"skill|habilidad|herramienta|modelo\s*3d|luz|wol|memoria|"
     r"ram|cpu|gpu|volumen|m[uú]sica|nota|stream|mcp|word|excel|"
     r"powerpoint|explorador|bloc\s+de\s+notas)\b",
     re.IGNORECASE,
