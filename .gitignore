@@ -27,6 +27,8 @@ data/notas/*.md
 test_llama.log
 err.log
 out.log
+*.log
+monitoring/reports/
 
 scratch/
 config/qwen.local.toml
