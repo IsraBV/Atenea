@@ -25,10 +25,31 @@ data/atenea.db-wal
 data/notas/*.md
 
 test_llama.log
+err.log
+out.log
 
 scratch/
 config/qwen.local.toml
 config/perfiles_cerebro.local.toml
+config/*.local.toml
+config/*.local.json
+
+# Config local de maquina (no commitear cambios de configuracion).
+# Estos archivos se mantienen trackeados como defaults para clones,
+# pero se marcan skip-worktree en esta maquina para que tus cambios
+# locales no aparezcan en git status. (ver docs/ o el setup local)
+config/settings.toml
+config/stream_chat.json
+config/monitores_vision.json
+config/mcp_servers.json
+config/mapa_app.json
+config/allowed_apps.toml
+config/allowed_devices.toml
+config/allowed_folders.toml
+config/allowed_winget.toml
+config/blocked_apps.toml
+config/integridad.json
+
 assets/wardrobe/raw/
 assets/wardrobe/extracted/
 
