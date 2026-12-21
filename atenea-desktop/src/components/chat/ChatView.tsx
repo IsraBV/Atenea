@@ -1273,22 +1273,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     Escribe, arrastra imágenes o documentos, o pulsa tu atajo de voz para hablar con Atenea.
                   </p>
                 </div>
-                <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
-                  {[
-                    "Mira mi pantalla y dime qué ves",
-                    "Revisa el estado de OBS",
-                    "Activa el modo juego",
-                  ].map((s) => (
-                    <button
-                      key={s}
-                      type="button"
-                      onClick={() => sendPrompt(s)}
-                      className="btn-glass px-3.5 py-2 rounded-full text-xs text-[#C8D5EC] cursor-pointer"
-                    >
-                      {s}
-                    </button>
-                  ))}
-                </div>
               </SpotlightCard>
             </div>
           ) : (
