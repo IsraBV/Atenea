@@ -82,6 +82,65 @@ MAX_CARACTERES_SALIDA = 12_000
 _peticiones_activas = 0
 _bloqueo_peticiones = threading.Lock()
 
+# Registro de conexiones HTTP activas contra llama-server para cancelar de inmediato
+# al pulsar Detener y liberar la GPU sin esperar a que termine la generación.
+_conexiones_activas: dict[int, tuple[HTTPConnection, socket.socket | None]] = {}
+_bloqueo_conexiones = threading.Lock()
+_cancel_gen = 0
+
+
+def _registrar_conexion(conn: HTTPConnection, sock: socket.socket | None = None) -> None:
+    with _bloqueo_conexiones:
+        _conexiones_activas[id(conn)] = (conn, sock or getattr(conn, "sock", None))
+
+
+def _desregistrar_conexion(conn: HTTPConnection) -> None:
+    with _bloqueo_conexiones:
+        _conexiones_activas.pop(id(conn), None)
+
+
+def _esta_cancelado(gen_inicio: int) -> bool:
+    if _cancel_gen != gen_inicio:
+        return True
+    try:
+        from core import progreso
+
+        return bool(progreso.cancelado())
+    except Exception:
+        return False
+
+
+def abortar_peticiones_activas() -> int:
+    """Cierra los sockets HTTP activos hacia llama-server para abortar la GPU al instante."""
+    global _cancel_gen
+    with _bloqueo_conexiones:
+        _cancel_gen += 1
+        activas = list(_conexiones_activas.values())
+    cerradas = 0
+    for conn, sock_guardado in activas:
+        try:
+            sock = sock_guardado or getattr(conn, "sock", None)
+            if sock is not None:
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except Exception:
+                    pass
+                try:
+                    # En Windows Winsock, sock.close() no cierra el fd mientras HTTPResponse.fp
+                    # mantenga _io_refs > 0; _real_close fuerza closesocket() para desbloquear
+                    # de inmediato getresponse()/readline() y cortar el slot en llama-server.
+                    socket.socket._real_close(sock)
+                except Exception:
+                    try:
+                        sock.close()
+                    except Exception:
+                        pass
+            conn.close()
+            cerradas += 1
+        except Exception:
+            pass
+    return cerradas
+
 
 def hay_peticiones_activas() -> bool:
     """True mientras haya una petición de chat en curso contra llama-server."""
@@ -492,14 +551,23 @@ class ClienteLLMLocal:
         *,
         base: str = "/v1",
     ) -> dict[str, Any]:
+        gen_inicio = _cancel_gen
+        if _esta_cancelado(gen_inicio):
+            raise ErrorLLM("peticion cancelada por el usuario")
         datos = None if cuerpo is None else json.dumps(cuerpo).encode("utf-8")
         cabeceras = {"Content-Type": "application/json", "Accept": "application/json"}
         for intento in (0, 1):
+            if _esta_cancelado(gen_inicio):
+                raise ErrorLLM("peticion cancelada por el usuario")
             try:
                 conexion = HTTPConnection(
                     self._host, self._puerto, timeout=float(self.config.timeout)
                 )
+                _registrar_conexion(conexion)
                 try:
+                    if callable(getattr(conexion, "connect", None)):
+                        conexion.connect()
+                        _registrar_conexion(conexion, getattr(conexion, "sock", None))
                     conexion.request(
                         "POST" if datos is not None else "GET",
                         f"{base}{sufijo}",
@@ -511,12 +579,17 @@ class ClienteLLMLocal:
                         raise ErrorLLM(f"el LLM local respondio HTTP {respuesta.status}")
                     crudo = respuesta.read()
                 finally:
+                    _desregistrar_conexion(conexion)
                     conexion.close()
             except ErrorLLM as exc:
+                if _esta_cancelado(gen_inicio):
+                    raise ErrorLLM("peticion cancelada por el usuario") from exc
                 if intento == 0 and self._reintentar_tras_carga(exc):
                     continue
                 raise
             except (OSError, HTTPException) as exc:
+                if _esta_cancelado(gen_inicio):
+                    raise ErrorLLM("peticion cancelada por el usuario") from exc
                 fallo = ErrorLLM(f"sin respuesta del LLM local: {exc}")
                 if intento == 0 and self._reintentar_tras_carga(fallo):
                     continue
@@ -541,6 +614,9 @@ class ClienteLLMLocal:
         base: str = "/v1",
     ) -> dict[str, str]:
         """Petición con Server-Sent Events (SSE) para streaming en vivo token a token."""
+        gen_inicio = _cancel_gen
+        if _esta_cancelado(gen_inicio):
+            return {"texto": "", "pensamiento": "", "metricas": {}}
         cuerpo = dict(cuerpo)
         cuerpo["stream"] = True
         # llama.cpp solo entrega los timings finales si se pide el bloque usage.
@@ -549,27 +625,29 @@ class ClienteLLMLocal:
         datos = json.dumps(cuerpo).encode("utf-8")
         cabeceras = {"Content-Type": "application/json", "Accept": "text/event-stream"}
         for intento in (0, 1):
+            if _esta_cancelado(gen_inicio):
+                return {"texto": "", "pensamiento": "", "metricas": {}}
             chunks_contenido: list[str] = []
             chunks_pensamiento: list[str] = []
             metricas: dict[str, Any] = {}
             try:
                 conexion = HTTPConnection(self._host, self._puerto, timeout=float(self.config.timeout))
+                _registrar_conexion(conexion)
                 try:
+                    if callable(getattr(conexion, "connect", None)):
+                        conexion.connect()
+                        _registrar_conexion(conexion, getattr(conexion, "sock", None))
                     conexion.request("POST", f"{base}{sufijo}", body=datos, headers=cabeceras)
                     respuesta = conexion.getresponse()
                     if respuesta.status != 200:
                         raise ErrorLLM(f"el LLM local respondio HTTP {respuesta.status}")
                     while True:
-                        try:
-                            from core import progreso
-                            if progreso.cancelado():
-                                try:
-                                    conexion.close()
-                                except Exception:
-                                    pass
-                                break
-                        except Exception:
-                            pass
+                        if _esta_cancelado(gen_inicio):
+                            try:
+                                conexion.close()
+                            except Exception:
+                                pass
+                            return {"texto": "", "pensamiento": "", "metricas": {}}
                         linea = respuesta.readline()
                         if not linea:
                             break
@@ -609,13 +687,18 @@ class ClienteLLMLocal:
                         except Exception:
                             continue
                 finally:
+                    _desregistrar_conexion(conexion)
                     conexion.close()
             except ErrorLLM as exc:
+                if _esta_cancelado(gen_inicio):
+                    return {"texto": "", "pensamiento": "", "metricas": {}}
                 sin_texto = not chunks_contenido and not chunks_pensamiento
                 if intento == 0 and sin_texto and self._reintentar_tras_carga(exc):
                     continue
                 raise
             except (OSError, HTTPException) as exc:
+                if _esta_cancelado(gen_inicio):
+                    return {"texto": "", "pensamiento": "", "metricas": {}}
                 fallo = ErrorLLM(f"sin respuesta del LLM local: {exc}")
                 sin_texto = not chunks_contenido and not chunks_pensamiento
                 if intento == 0 and sin_texto and self._reintentar_tras_carga(fallo):
@@ -795,6 +878,9 @@ class ClienteLLMLocal:
             cuerpo["tool_choice"] = "auto"
 
         if usar_stream:
+            gen_inicio = _cancel_gen
+            if _esta_cancelado(gen_inicio):
+                return {"content": "", "tool_calls": [], "reasoning": ""}
             partes = urlsplit(self.config.url)
             ruta = f"{partes.path.rstrip('/')}/chat/completions"
             datos_bytes = json.dumps(cuerpo, ensure_ascii=False).encode("utf-8")
@@ -810,12 +896,18 @@ class ClienteLLMLocal:
                 partes.port or 1234,
                 timeout=max(float(self.config.timeout), 120.0),
             )
+            _registrar_conexion(conexion)
             try:
+                if callable(getattr(conexion, "connect", None)):
+                    conexion.connect()
+                    _registrar_conexion(conexion, getattr(conexion, "sock", None))
                 conexion.request("POST", ruta, body=datos_bytes, headers=cabeceras)
                 respuesta = conexion.getresponse()
                 if respuesta.status >= 400:
                     raise ErrorLLM(f"el LLM local respondio HTTP {respuesta.status}")
                 while True:
+                    if _esta_cancelado(gen_inicio):
+                        return {"content": "", "tool_calls": [], "reasoning": ""}
                     linea = respuesta.readline()
                     if not linea:
                         break
@@ -864,8 +956,11 @@ class ClienteLLMLocal:
                                 ):
                                     slot["arguments"] += fn["arguments"]
             except (OSError, HTTPException) as exc:
+                if _esta_cancelado(gen_inicio):
+                    return {"content": "", "tool_calls": [], "reasoning": ""}
                 raise ErrorLLM(f"sin respuesta del LLM local en stream agente: {exc}") from exc
             finally:
+                _desregistrar_conexion(conexion)
                 conexion.close()
 
             tool_calls_stream: list[dict[str, Any]] = []

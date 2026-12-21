@@ -725,8 +725,26 @@ def _suavizar_bordes_audio(arr: Any, sr: int, ms: float = 6.0) -> Any:
     return out
 
 
+def _sintesis_cancelada(cancel_gen: int | None) -> bool:
+    """Devuelve True si el usuario detuvo el audio o canceló la generación actual."""
+    if cancel_gen is not None and _playback_gen != cancel_gen:
+        return True
+    try:
+        from core import progreso
+
+        if progreso.cancelado():
+            return True
+    except Exception:
+        pass
+    return False
+
+
 def _sintetizar_chatterbox(
-    texto: str, voz_solicitada: str = "", velocidad: int = 0, emocion: str | None = None
+    texto: str,
+    voz_solicitada: str = "",
+    velocidad: int = 0,
+    emocion: str | None = None,
+    cancel_gen: int | None = None,
 ) -> tuple[bytes, str]:
     """Sintetiza audio con Chatterbox Multilingual (es/en) con clonación de voz, pausas emocionales y control de ritmo."""
     vcs = voces_clonadas()
@@ -807,6 +825,8 @@ def _sintetizar_chatterbox(
                 return _suavizar_bordes_audio(s, sr, ms=6.0)
 
             for idx_or, oracion in enumerate(oraciones):
+                if _sintesis_cancelada(cancel_gen):
+                    return b"", elegida["id"]
                 idioma_or = _detectar_oracion(oracion) or idioma_texto
                 lang_id = "en" if idioma_or == "en" else "es"
                 # Variación melódica por oración: las preguntas elevan y abren
@@ -832,6 +852,8 @@ def _sintetizar_chatterbox(
                     kwargs_gen["cfg_weight"] = cfg_or
 
                 seg = _sintetizar_una_clausula(oracion, kwargs_gen)
+                if _sintesis_cancelada(cancel_gen):
+                    return b"", elegida["id"]
 
                 # Guardia contra corte prematuro (early EOS) de Chatterbox:
                 # AlignmentStreamAnalyzer fuerza EOS si detecta 2x repetición de un token de audio,
@@ -845,13 +867,15 @@ def _sintetizar_chatterbox(
                     kw_retry["repetition_penalty"] = 1.85
                     kw_retry["temperature"] = min(0.92, temperatura + 0.06)
                     try:
+                        if _sintesis_cancelada(cancel_gen):
+                            return b"", elegida["id"]
                         seg_r1 = _sintetizar_una_clausula(oracion, kw_retry)
                         if len(seg_r1) > len(mejor_seg):
                             mejor_seg = seg_r1
                     except Exception:
                         pass
 
-                    if (len(mejor_seg) / float(sr)) < dur_min_esperada:
+                    if not _sintesis_cancelada(cancel_gen) and (len(mejor_seg) / float(sr)) < dur_min_esperada:
                         sub_partes = [
                             p.strip() for p in re.split(r"(?<=[,;:])\s+", oracion) if p.strip()
                         ]
@@ -859,6 +883,8 @@ def _sintetizar_chatterbox(
                             try:
                                 trozos: list[np.ndarray] = []
                                 for idx_sp, sp in enumerate(sub_partes):
+                                    if _sintesis_cancelada(cancel_gen):
+                                        return b"", elegida["id"]
                                     trozos.append(_sintetizar_una_clausula(sp, kw_retry))
                                     if idx_sp < len(sub_partes) - 1:
                                         trozos.append(np.zeros(int(sr * 0.14), dtype=np.float32))
@@ -904,13 +930,23 @@ def _sintetizar_chatterbox(
 
 
 def _sintetizar_clonada(
-    texto: str, voz_solicitada: str = "", velocidad: int = 0, emocion: str | None = None
+    texto: str,
+    voz_solicitada: str = "",
+    velocidad: int = 0,
+    emocion: str | None = None,
+    cancel_gen: int | None = None,
 ) -> tuple[bytes, str]:
     """Sintetiza voz clonada: usa siempre Chatterbox Multilingual (igual en Modo Trabajo y Modo Juego), con respaldo F5-TTS."""
+    if _sintesis_cancelada(cancel_gen):
+        return b"", VOZ_PREDETERMINADA
     # Motor único de voz clonada: Chatterbox Multilingual (se aparca en RAM tras hablar).
     try:
-        return _sintetizar_chatterbox(texto, voz_solicitada, velocidad=velocidad, emocion=emocion)
+        return _sintetizar_chatterbox(
+            texto, voz_solicitada, velocidad=velocidad, emocion=emocion, cancel_gen=cancel_gen
+        )
     except Exception as exc_cb:
+        if _sintesis_cancelada(cancel_gen):
+            return b"", VOZ_PREDETERMINADA
         # Fallback a F5-TTS solo si Chatterbox falla
         try:
             return _sintetizar_f5_tts_cpu(texto, voz_solicitada, velocidad=velocidad, emocion=emocion)
@@ -1636,11 +1672,15 @@ def hablar(
     emo_nombre = perfil["emocion"]
 
     # Siempre se usa la voz clonada local de Atenea (sin Edge-TTS ni SAPI Windows).
+    gen_inicio = _playback_gen
+    if _sintesis_cancelada(gen_inicio):
+        return {"ok": True, "cancelado": True, "caracteres": 0, "audio_b64": ""}
+
     voz_solicitada = (voz_nombre or "").strip() or VOZ_PREDETERMINADA
     try:
         try:
             audio_bytes, voz_id = _sintetizar_clonada(
-                limpio, voz_solicitada, velocidad=velocidad, emocion=emocion
+                limpio, voz_solicitada, velocidad=velocidad, emocion=emocion, cancel_gen=gen_inicio
             )
         except TypeError:
             audio_bytes, voz_id = _sintetizar_clonada(limpio, voz_solicitada)
@@ -1648,6 +1688,9 @@ def hablar(
         raise
     except Exception as exc:
         raise ErrorTTS(f"Error sintetizando voz de Atenea: {exc}") from exc
+
+    if not audio_bytes or _sintesis_cancelada(gen_inicio):
+        return {"ok": True, "cancelado": True, "caracteres": 0, "audio_b64": ""}
 
     audio_b64 = base64.b64encode(audio_bytes).decode("ascii")
     if reproducir_local:

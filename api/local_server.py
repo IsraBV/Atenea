@@ -2280,6 +2280,17 @@ def crear_app(
         from core import progreso, snapshots
         progreso.cancelar_todo()
         try:
+            from brain.conversacion import llm_local
+            llm_local.abortar_peticiones_activas()
+        except Exception:
+            pass
+        try:
+            from app.voz import tts_stream as _tts_stream
+            for _pid_s in list(getattr(_tts_stream, "_registro", {}).keys()):
+                _tts_stream.cerrar(_pid_s)
+        except Exception:
+            pass
+        try:
             from app.voz import tts_local
             tts_local.detener_audio()
         except Exception:
@@ -2317,12 +2328,24 @@ def crear_app(
     def cancelar_progreso() -> dict[str, Any]:
         from core import progreso
         progreso.cancelar_todo()
+        abortadas = 0
+        try:
+            from brain.conversacion import llm_local
+            abortadas = llm_local.abortar_peticiones_activas()
+        except Exception:
+            pass
+        try:
+            from app.voz import tts_stream as _tts_stream
+            for _pid_s in list(getattr(_tts_stream, "_registro", {}).keys()):
+                _tts_stream.cerrar(_pid_s)
+        except Exception:
+            pass
         try:
             from app.voz import tts_local
             tts_local.detener_audio()
         except Exception:
             pass
-        return {"ok": True}
+        return {"ok": True, "abortadas": abortadas}
 
     _audio_diferido: set[str] = set()
     _tts_lock = threading.Lock()
@@ -2548,6 +2571,8 @@ def crear_app(
 
     def _respaldo_stream(pid_stream: str, texto: str) -> None:
         # Solo se usa si el streaming no entregó audio o la respuesta cambió.
+        if progreso.cancelado(pid_stream):
+            return
         _respuesta_en_segundo_plano(pid_stream, texto, reproducir_local=True)
 
     try:
@@ -4755,6 +4780,8 @@ def crear_app(
                         )
                     if compacta is not None:
                         respuesta, pensamiento = compacta
+                if pid and progreso.cancelado(pid):
+                    return {"ok": False, "cancelado": True, "mensaje": "Generación cancelada."}
                 if not respuesta:
                     respuesta, pensamiento = orch.responder_conversacion_detalle(
                         prompt_img,
@@ -4765,11 +4792,14 @@ def crear_app(
                         conversacion_actual=conversacion_actual,
                         pregunta_usuario=texto,
                     )
+                if pid and progreso.cancelado(pid):
+                    return {"ok": False, "cancelado": True, "mensaje": "Generación cancelada."}
                 # Red de seguridad: si aun así el motor rechazó el contexto, se
                 # reintenta una sola vez con el historial reducido al resumen.
                 if (
                     str(respuesta or "").startswith("No pude responder con el modelo local.")
                     and not os.environ.get("PYTEST_CURRENT_TEST")
+                    and not (pid and progreso.cancelado(pid))
                 ):
                     try:
                         hist_reducido, _ = historial_dentro_del_contexto(
