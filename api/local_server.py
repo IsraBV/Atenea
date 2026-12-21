@@ -2122,15 +2122,17 @@ def crear_app(
             msg = limpiar_texto_para_tts(msg)
         except Exception:
             pass
-        # La voz lee la respuesta completa: el tope anterior de 1500 caracteres
-        # cortaba respuestas normales de 512 tokens a mitad de frase. Solo se
-        # limitan salidas gigantescas (código/documentos largos), por oración.
-        if len(msg) > 4000:
+        # La voz lee la respuesta COMPLETA. Antes se cortaba a 1500 y luego a
+        # 4000 caracteres, lo que acortaba respuestas normales de 512 tokens.
+        # Con la síntesis en streaming por oración no hay un WAV gigante: cada
+        # oración se genera y suena por separado, así que no recortamos. Solo
+        # una salvaguarda muy alta (20k) ante salidas patológicas accidentales.
+        if len(msg) > 20000:
             partes = [p.strip() for p in re.split(r'(?<=[.!?])\s+', msg) if p.strip()]
             if partes:
                 acum = ""
                 for p in partes:
-                    if len(acum) + len(p) <= 4000:
+                    if len(acum) + len(p) <= 20000:
                         acum = (acum + " " + p).strip()
                     else:
                         break
@@ -2211,6 +2213,27 @@ def crear_app(
                 archivo.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {mensaje}\n")
         except Exception:
             pass
+
+    def _emitir_audio_stream(b64: str, fmt: str, pid_stream: str) -> None:
+        """Entrega audio ya sintetizado al overlay/chat sin duplicar atenuación."""
+        if not b64 or progreso.cancelado(pid_stream):
+            return
+        progreso.emitir(
+            "audio", "", pid=pid_stream, audio_b64=_audio_para_ui(b64),
+            formato=fmt, ack=False,
+        )
+        _log_audio(f"tts_stream: audio emitido pid={pid_stream}")
+
+    def _respaldo_stream(pid_stream: str, texto: str) -> None:
+        # Solo se usa si el streaming no entregó audio o la respuesta cambió.
+        _respuesta_en_segundo_plano(pid_stream, texto, reproducir_local=True)
+
+    try:
+        from app.voz import tts_stream as _tts_stream
+
+        _tts_stream.registrar_backend(_sintetizar, _emitir_audio_stream, _respaldo_stream)
+    except Exception:
+        pass
 
     _ultimo_audio_discord: list[float] = [0.0]
 
@@ -2298,9 +2321,12 @@ def crear_app(
 
         def _t() -> None:
             progreso.usar(pid)
+            streaming_iniciado = False
             try:
                 from app.voz import tts_local
 
+                tts_local.iniciar_respuesta_streaming()
+                streaming_iniciado = True
                 _log_audio(f"resp2: inicio pid={pid} chars={len(texto)}")
                 if progreso.cancelado(pid):
                     _log_audio("resp2: cancelado al inicio")
@@ -2323,6 +2349,12 @@ def crear_app(
             except Exception as exc:
                 _log_audio(f"resp2: error={type(exc).__name__}:{str(exc)[:120]}")
             finally:
+                if streaming_iniciado:
+                    try:
+                        from app.voz import tts_local
+                        tts_local.finalizar_respuesta_streaming()
+                    except Exception:
+                        pass
                 progreso.finalizar(pid)
                 _audio_diferido.discard(pid)
 
@@ -2338,6 +2370,13 @@ def crear_app(
         try:
             return _chat_interno(peticion, pid)
         finally:
+            # Si la petición terminó antes de la sección de voz (comandos, acciones),
+            # cerramos el worker para que no quede un hilo sintetizando huérfano.
+            try:
+                from app.voz import tts_stream as _tts_stream
+                _tts_stream.cerrar(pid)
+            except Exception:
+                pass
             progreso.marcar_respondida(pid)
             if pid and pid not in _audio_diferido:
                 progreso.finalizar(pid)
@@ -2494,7 +2533,7 @@ def crear_app(
         _re_pantalla = re.compile(
             r"\b(?:pantalla|pantallas|monitor|monitores)\b"
             r"|\b(?:describe|describir|descr\u00edbeme|describeme|mira|mirar|veo|vi|qu\u00e9\s+hay|que\s+hay)\s+(?:en\s+)?(?:mi\s+)?escritorio\b"
-            r"|\b(?:puedes|podr\u00edas|podr\u00edas|sabes|logras?|llegas?|alcanzas?)\s+(?:a\s+)?(?:ver|mirar)\b"
+            r"|\b(?:puedes|podr\u00edas|podrias|sabes|logras?|llegas?|alcanzas?)\s+(?:a\s+)?(?:ver|mirar)\b"
             r"|\b(?:que|qu\u00e9)\s+(?:videos?|v\u00eddeos?|ves|estoy\s+viendo|hay\s+en\s+mi\s+pantalla|se\s+ve|muestran?)\b"
             r"|\b(?:describe|describir|descr\u00edbeme|describeme)\s+(?:que|qu\u00e9|lo\s+que|los\s+videos?|los\s+v\u00eddeos?)\b"
             r"|\bcomenta\s+(?:mi\s+)?(?:partida|juego|pantalla|stream|jugada)\b"
@@ -2593,12 +2632,12 @@ def crear_app(
                 "- Termina siempre tu respuesta con ideas y oraciones completas, sin cortar la frase a medias."
             )
         elif es_captura_overlay:
-            # Ya viene con el reporte visual estructurado desde el bot?n del overlay
+            # Ya viene con el reporte visual estructurado desde el botón del overlay
             pass
         elif pide_camara and not pide_pantalla_directa and not es_captura_overlay:
-            # 2. Ojos de Atenea: fotograma fresco de la c?mara trasera del tel?fono.
-            # Si Israel pregunt? por la c?mara y no hay frame fresco, intenta
-            # activar/despertar la c?mara por USB autom?ticamente (best-effort).
+            # 2. Ojos de Atenea: fotograma fresco de la cámara trasera del teléfono.
+            # Si Israel preguntó por la cámara y no hay frame fresco, intenta
+            # activar/despertar la cámara por USB automáticamente (best-effort).
             foto = ojos_telefono.data_url()
             if not foto:
                 try:
@@ -2607,12 +2646,12 @@ def crear_app(
                     adb_ojos = shutil.which("adb") or r"C:\Users\ifgom\AppData\Local\Atenea\platform-tools\adb.exe"
                     if bool(est_ojos.get("activo")) and serial_ojos and Path(adb_ojos).exists():
                         # Ojos activos pero frame viejo (pantalla apagada/bloqueada): despertar.
-                        ojos_telefono._despertar_y_desbloquear(adb_ojos, serial_ojos)
+                        ojos_telefono.despertar_y_preparar_camara(adb_ojos, serial_ojos)
                     elif Path(adb_ojos).exists():
-                        # No activos: intentar iniciar cable USB autom?ticamente.
+                        # No activos: intentar iniciar cable USB automáticamente.
                         ok_cable, _msg_cable = ojos_telefono.iniciar_cable(serial=serial_ojos)
                         if ok_cable and pid:
-                            progreso.registrar_paso(pid, "Activando la c?mara del tel?fono por USB...", "reading")
+                            progreso.registrar_paso(pid, "Activando la cámara del teléfono por USB...", "reading")
                     # Esperar un poco a que llegue el primer frame fresco.
                     import time as _time_ojos
                     for _ in range(12):
@@ -2621,26 +2660,26 @@ def crear_app(
                             break
                         _time_ojos.sleep(0.6)
                 except Exception:
-                    logger.debug("No se pudo activar autom?ticamente los ojos por USB", exc_info=True)
+                    logger.debug("No se pudo activar automáticamente los ojos por USB", exc_info=True)
             if foto:
                 imagenes = [foto]
                 evidencia = evidencia_visual.desde_camara(foto)
                 ojos_pedidos_sin_frame = False
                 contexto_pantallas = (
                     f"[{evidencia.etiqueta()}]\n"
-                    "[VISI?N EN VIVO POR LOS OJOS DE ATENEA - C?MARA TRASERA DEL TEL?FONO]:\n"
-                    "- Esta imagen llega ahora mismo de la c?mara trasera del tel?fono de Israel; "
-                    "es lo que t? est?s viendo en este instante.\n"
+                    "[VISIÓN EN VIVO POR LOS OJOS DE ATENEA - CÁMARA TRASERA DEL TELÉFONO]:\n"
+                    "- Esta imagen llega ahora mismo de la cámara trasera del teléfono de Israel; "
+                    "es lo que tú estás viendo en este instante.\n"
                     "- Describe y reacciona a lo que se ve con naturalidad y calidez, como si giraras "
-                    "la cabeza hacia ah?; nada de tono forense ni rob?tico.\n"
-                    "- Si algo est? borroso, oscuro o no se distingue, dilo con naturalidad; no lo inventes.\n"
-                    "- PROHIBIDO recitar URLs, marcas de interfaz o datos t?cnicos.\n"
-                    "- IDENTIDAD CLARA: la esfera/orbe del dock superior eres t? misma; Israel es la "
-                    "persona que sostiene el tel?fono.\n"
+                    "la cabeza hacia ahí; nada de tono forense ni robótico.\n"
+                    "- Si algo está borroso, oscuro o no se distingue, dilo con naturalidad; no lo inventes.\n"
+                    "- PROHIBIDO recitar URLs, marcas de interfaz o datos técnicos.\n"
+                    "- IDENTIDAD CLARA: la esfera/orbe del dock superior eres TÚ misma; Israel es la "
+                    "persona que sostiene el teléfono.\n"
                     "- Termina siempre tu respuesta con ideas y oraciones completas, sin cortar la frase."
                 )
                 if pid:
-                    progreso.registrar_paso(pid, "Mirando por los ojos del tel?fono...", "reading")
+                    progreso.registrar_paso(pid, "Mirando por los ojos del teléfono...", "reading")
             else:
                 ojos_pedidos_sin_frame = True
         elif es_consulta_pantalla and (not ojos_encendidos or pide_pantalla_directa):
@@ -3761,18 +3800,21 @@ def crear_app(
                         else getattr(orch, "cerebro", None)
                     )
                     r_rapido = getattr(cerebro, "_respaldo", None)
-                    usa_cerebro_inyectado = (
+                    es_cerebro_custom = (
                         r_rapido is None
                         and cerebro is not None
-                        and not hasattr(cerebro, "decidir_paso_agente")
                         and hasattr(cerebro, "interpretar")
                     )
-                    if r_rapido is None and not usa_cerebro_inyectado:
+                    usa_cerebro_inyectado = (
+                        es_cerebro_custom
+                        and not hasattr(cerebro, "decidir_paso_agente")
+                    )
+                    if r_rapido is None and not es_cerebro_custom:
                         r_rapido = CerebroReglas()
                     try:
                         p_regla = (
                             cerebro.interpretar(texto)
-                            if usa_cerebro_inyectado
+                            if es_cerebro_custom
                             else r_rapido.interpretar(texto, contexto=ctx_clasificador)
                         )
                         if getattr(p_regla, "accion", "desconocido") not in ("conversacion", "desconocido", "desambiguar"):
@@ -3980,17 +4022,17 @@ def crear_app(
                 _err_ojos = str(_est_ojos.get("ultimo_error") or "")
                 if "bloqueado con pin" in _err_ojos.lower() or "keyguard" in _err_ojos.lower():
                     respuesta = (
-                        "Tengo el tel?fono conectado, pero est? bloqueado con PIN/contrase?a/patr?n. "
-                        "Desbloqu?alo una vez y vuelve a pedirme que mire; yo me encargo de activar la c?mara."
+                        "Tengo el teléfono conectado, pero está bloqueado con PIN/contraseña/patrón. "
+                        "Desbloquéalo una vez y vuelve a pedirme que mire; yo me encargo de activar la cámara."
                     )
                 else:
                     respuesta = (
-                        "Todav?a no me llega imagen de la c?mara del tel?fono. Intent? activarla/despertarla por USB, "
-                        "pero no pude verla. Revisa que el Huawei est? conectado por USB con depuraci?n autorizada "
-                        "y que no tenga bloqueo por PIN (o desbloqu?alo una vez). En cuanto llegue imagen te digo qu? veo."
+                        "Todavía no me llega imagen de la cámara del teléfono. Intenté activarla/despertarla por USB, "
+                        "pero no pude verla. Revisa que el Huawei esté conectado por USB con depuración autorizada "
+                        "y que no tenga bloqueo por PIN (o desbloquéalo una vez). En cuanto llegue imagen te digo qué veo."
                     )
                 if pid:
-                    progreso.registrar_paso(pid, "C?mara del tel?fono sin imagen todav?a", "think")
+                    progreso.registrar_paso(pid, "Cámara del teléfono sin imagen todavía", "think")
             elif consulta_sin_evidencia:
                 # Sin imagen autorizada no se le pide al modelo que "vea": sus
                 # prompts de personalidad lo empujan a inventar el escritorio.
@@ -4118,6 +4160,13 @@ def crear_app(
                                 nombre_ag = getattr(prop_ag, "accion", "") or "esa acción"
                                 params_ag = dict(getattr(prop_ag, "parametros", {}) or {})
                                 nivel_ag = res_ag.get("nivel")
+                                if nivel_ag is None and nombre_ag:
+                                    try:
+                                        from core import schemas as _schemas_ag
+
+                                        nivel_ag = _schemas_ag.nivel_de(nombre_ag)
+                                    except KeyError:
+                                        nivel_ag = Nivel.N0
                                 pendiente_id = uuid.uuid4().hex
                                 error_revision = ""
                                 resumen_propuesta = ""
@@ -4579,18 +4628,38 @@ def crear_app(
                 try:
                     fuente_tts = respuesta_para_tts or respuesta
                     texto_hablar = _texto_para_hablar(fuente_tts, peticion.origen_voz)
-                    b64, fmt = _sintetizar(
-                        texto_hablar, reproducir_local=False, emocion=emo_resp
-                    )
-                    if b64:
-                        audio_ui = _audio_para_ui(b64)
-                        r["audio_b64"] = audio_ui
-                        r["formato"] = fmt
-                        if pid:
-                            progreso.emitir(
-                                "audio", "", pid=pid, audio_b64=audio_ui,
-                                formato=fmt, ack=False,
+                    if pid and texto_hablar:
+                        # Streaming por oraci�n: la primera se sintetiza y suena/entrega
+                        # de inmediato (sin esperar a que termine toda la respuesta).
+                        # origen_voz (overlay/llamada): reproduce local en servidor.
+                        # chat UI: emite audio por progreso para reproducci�n incremental.
+                        stream_tomo = False
+                        if peticion.origen_voz:
+                            try:
+                                from app.voz import tts_stream as _tts_stream
+
+                                if _tts_stream.activo(pid):
+                                    _tts_stream.cerrar(pid, texto_final=texto_hablar)
+                                    stream_tomo = True
+                            except Exception:
+                                stream_tomo = False
+                        if not stream_tomo:
+                            _respuesta_en_segundo_plano(
+                                pid,
+                                texto_hablar,
+                                reproducir_local=bool(peticion.origen_voz),
+                                emocion=emo_resp,
                             )
+                    else:
+                        b64, fmt = _sintetizar(
+                            texto_hablar,
+                            reproducir_local=bool(peticion.origen_voz),
+                            emocion=emo_resp,
+                        )
+                        if b64 and not bool(peticion.origen_voz):
+                            audio_ui = _audio_para_ui(b64)
+                            r["audio_b64"] = audio_ui
+                            r["formato"] = fmt
                 except Exception as exc:
                     _log_audio(
                         f"chat_conversacion: error={type(exc).__name__}:{str(exc)[:120]}"
@@ -4944,10 +5013,20 @@ def crear_app(
             _pen_et = getattr(resultado, "pensamiento", "")
             if isinstance(_pen_et, str) and _pen_et.strip():
                 _et.detalle = _pen_et.strip()[:1500]
-        orch.registrar_texto(
-            peticion.texto, propuesta.accion, resultado.decision, resultado.nivel
-        )
-        d = resultado.to_dict()
+        if resultado is None:
+            d = {
+                "ok": False,
+                "decision": "error",
+                "mensaje": "No se obtuvo resultado de la ejecuciA3n.",
+                "accion": propuesta.accion,
+                "nivel": int(nivel),
+            }
+            orch.registrar_texto(peticion.texto, propuesta.accion, "error", int(nivel))
+        else:
+            orch.registrar_texto(
+                peticion.texto, propuesta.accion, resultado.decision, resultado.nivel
+            )
+            d = resultado.to_dict()
         # La etiqueta de expresividad y la marca de color se capturan antes
         # de limpiar el texto (si no, Atenea pierde el control de su orbe).
         _marca_msg = aplicar_marca_orbe_respuesta(str(d.get("mensaje") or ""))

@@ -442,12 +442,28 @@ class Orquestador:
     def confirmaciones_requeridas(
         self, accion: str, nivel: Nivel, origen_voz: bool = False
     ) -> int:
-        """N3 destructivo exige doble confirmacion (secciones 6.2 y 7.3)."""
-        if not self.permisos.exige_confirmacion(nivel, accion, origen_voz=origen_voz):
-            return 0
-        if nivel == Nivel.N3 and accion in DOBLE_CONFIRMACION:
+        """Politica de confirmaciones (D6 actualizada, decision 2026-12-18).
+
+        - N0/N1: 0 confirmaciones (ejecucion directa).
+        - N2/N3: 1 confirmacion.
+        - Excepcion: acciones destructivas criticas mantienen doble confirmacion.
+        Las acciones marcadas como "siempre confirmar" por permisos (p. ej.
+        autorreparacion/instalacion/ejecucion de skills/codigo externo) se
+        confirman aunque sean N2; N3 destructivo sigue en doble.
+        """
+        if accion in DOBLE_CONFIRMACION:
             return 2
-        return 1
+        nivel_val = Nivel.N0 if nivel is None else Nivel(int(nivel))
+        if nivel_val <= Nivel.N1:
+            # Las acciones de codigo/instalacion siguen exigiendo confirmacion explicita.
+            if self.permisos.exige_confirmacion(nivel_val, accion, origen_voz=origen_voz):
+                return 1
+            return 0
+        # N2/N3: una confirmacion.
+        if self.permisos.exige_confirmacion(nivel_val, accion, origen_voz=origen_voz):
+            return 1
+        # Modo desarrollador activo: sin confirmacion (permisos/auditoria siguen).
+        return 0
 
     def _consumir_cuota(self, nivel: Nivel) -> bool:
         """Limite de acciones N2/N3 por minuto (seccion 7.2)."""
@@ -1887,9 +1903,35 @@ class Orquestador:
                     }
 
             # Dejar que Qwen responda directamente sin secuestrarle la respuesta
-            # con heurísticas deterministas ni plantillas fijas.
+            # con heuristicas deterministas ni plantillas fijas.
             if decision.get("tipo") == "respuesta":
                 respuesta_final = str(decision.get("respuesta") or "").strip()
+                # Red de seguridad: si ya hubo lectura local y el modelo vuelve a
+                # la evasiva ("pasame el codigo" / "no tengo acceso"), no devolver
+                # esa evasiva como analisis. Resumir con evidencia obtenida.
+                if (
+                    observaciones
+                    and intencion_agente.es_evasiva(respuesta_final)
+                    and (
+                        intencion_agente.requiere_agente(texto)
+                        or seguimiento_agente
+                    )
+                ):
+                    ultima = observaciones[-1] if isinstance(observaciones[-1], dict) else {}
+                    datos_ultima = ultima.get("datos") if isinstance(ultima, dict) else None
+                    ruta_leida = ""
+                    if isinstance(datos_ultima, dict):
+                        ruta_leida = str(
+                            datos_ultima.get("ruta_relativa")
+                            or datos_ultima.get("ruta")
+                            or ""
+                        )
+                    tramo = f" ({ruta_leida})" if ruta_leida else ""
+                    respuesta_final = (
+                        f"Ya lei el codigo relevante de Atenea{tramo}. "
+                        "Con esa evidencia puedo proponerte el arreglo en Modo Seguro "
+                        "si me confirmas; todavia no modifique nada."
+                    )
                 return {
                     "ok": True,
                     "estado": "completado",

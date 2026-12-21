@@ -801,6 +801,20 @@ def interpretar_apertura_app(texto: str) -> Propuesta | None:
         app_raw = resto.strip()
         arg_raw = ""
 
+    # Quitar contexto de lugar del usuario ("en mi computadora/pc/laptop")
+    # para no tragarnos una frase entera como nombre de app.
+    app_raw = re.sub(
+        r"\s+(?:en|desde)\s+(?:mi|la|el)\s+(?:computadora|computador|pc|ordenador|laptop|escritorio|maquina|m[?a]quina)\b.*$",
+        "", app_raw, flags=re.IGNORECASE,
+    ).strip()
+    app_raw = re.sub(r"\s+(?:por\s+favor|porfa|plis|please)\s*$", "", app_raw, flags=re.IGNORECASE).strip()
+    # "abre notion para ver mis pendientes" -> app=notion (cola = intenci?n, no nombre)
+    m_para = re.match(r"^(\S+)\s+(?:para|a|y\s+(?:ver|revisar|checar|mirar|hacer|abrir))\b", app_raw, re.IGNORECASE)
+    if m_para and _slug(m_para.group(1)):
+        cola = app_raw[m_para.end():].strip()
+        if not cola.lower().startswith(("http://", "https://", "www.")):
+            app_raw = m_para.group(1).strip()
+
     # Normalizar app_raw
     if "calculadora" in app_raw or app_raw in ("calc", "calculator"):
         app = "calculadora"
@@ -823,6 +837,11 @@ def interpretar_apertura_app(texto: str) -> Propuesta | None:
         arg_raw = app_raw
     else:
         app = _slug(app_raw)
+
+    # Si la "app" capturada es en realidad una orden/comando (no una app),
+    # no forzar abrir_aplicacion: dejar que el agente/otro manejador lo resuelva.
+    if app and re.search(r"(?:^|_)(comando|terminal|pytest|python|pip|npm|git|script|powershell|cmd)(?:_|$)", app):
+        return None
 
     if not app:
         return None
@@ -2122,6 +2141,11 @@ class CerebroReglas(Brain):
                 app = "obs"
             else:
                 app = _slug(objetivo)
+            if app and re.search(
+                r"(?:^|_)(comando|terminal|pytest|python|pip|npm|git|script|powershell|cmd)(?:_|$)",
+                app,
+            ):
+                return Propuesta(accion="conversacion", parametros={"texto": texto}, confianza=0.4)
             return Propuesta(
                 accion="abrir_aplicacion",
                 parametros={"app": app or _NO_ENTENDI},
