@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import { api } from "../../lib/api";
 import { playSoftChime, ttsAudioQueue, WavMicRecorder } from "../../lib/audio";
+import { requestAppPermission } from "../../lib/permissions";
 import type {
   ArchivoInfo,
   ChatAttachment,
@@ -91,14 +92,36 @@ function relativeTime(iso?: string): string {
   return d.toLocaleDateString("es-MX", { day: "2-digit", month: "short" });
 }
 
+const FOLLOWER_PREFIXES = new Set(["twitch", "kick", "tiktok", "panel", "youtube", "seguidor"]);
+
 function isFollowerChat(c: ChatSummary): boolean {
   if (c.es_seguidor) return true;
   const orig = String(c.origen || c.meta?.origen || "").toLowerCase();
-  if (orig.includes("seguidor") || orig.includes("stream") || orig.includes("twitch") || orig.includes("kick") || orig.includes("tiktok")) {
+  if (
+    orig.includes("seguidor") ||
+    orig.includes("stream") ||
+    orig.includes("twitch") ||
+    orig.includes("kick") ||
+    orig.includes("tiktok")
+  ) {
     return true;
   }
-  const title = (c.titulo || "").toLowerCase();
-  return title.startsWith("seguidor") || title.startsWith("chat seguidor");
+  const title = (c.titulo || "").trim().toLowerCase();
+  if (title.includes("·")) {
+    const prefix = title.split("·", 1)[0].trim();
+    if (FOLLOWER_PREFIXES.has(prefix)) return true;
+  }
+  if (title.includes(" - ")) {
+    const prefix = title.split(" - ", 1)[0].trim();
+    if (FOLLOWER_PREFIXES.has(prefix)) return true;
+  }
+  return (
+    title.startsWith("tiktok") ||
+    title.startsWith("twitch") ||
+    title.startsWith("kick") ||
+    title.startsWith("seguidor") ||
+    title.startsWith("chat seguidor")
+  );
 }
 
 function compressImageFile(file: File | Blob): Promise<string> {
@@ -598,6 +621,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
       } catch (err) {
         onToast(`Error transcribiendo: ${(err as Error).message}`, "error");
       }
+      return;
+    }
+
+    const allowed = await requestAppPermission("microphone");
+    if (!allowed) {
+      onToast("Permiso de micrófono denegado", "warn");
       return;
     }
 

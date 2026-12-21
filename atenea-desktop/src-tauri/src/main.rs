@@ -119,6 +119,32 @@ fn quit_app(app: AppHandle, free_memory: bool) {
     app.exit(code);
 }
 
+#[cfg(target_os = "windows")]
+fn install_webview_permission_handler(app: &AppHandle) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_PERMISSION_STATE_ALLOW;
+    use webview2_com::PermissionRequestedEventHandler;
+
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.with_webview(|platform_webview| unsafe {
+            if let Ok(core) = platform_webview.controller().CoreWebView2() {
+                let mut token: i64 = 0;
+                let handler = PermissionRequestedEventHandler::create(Box::new(
+                    move |_webview, args| {
+                        if let Some(args) = args {
+                            let _ = args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW);
+                        }
+                        Ok(())
+                    },
+                ));
+                let _ = core.add_PermissionRequested(&handler, &mut token);
+            }
+        });
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn install_webview_permission_handler(_app: &AppHandle) {}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
@@ -137,6 +163,10 @@ fn main() {
             }
         })
         .setup(|app| {
+            // Silenciar los carteles nativos de WebView2 ("http://tauri.localhost wants to...")
+            // para que únicamente se muestren nuestros propios diálogos de permisos de Atenea.
+            install_webview_permission_handler(app.handle());
+
             // Native system tray icon
             let open_item = MenuItem::with_id(app, "open", "Abrir Atenea", true, None::<&str>)?;
             let overlay_item = MenuItem::with_id(

@@ -22,6 +22,11 @@ import {
 import { api } from "../../lib/api";
 import { WavMicRecorder } from "../../lib/audio";
 import {
+  getSavedPermission,
+  requestAppPermission,
+  setSavedPermission,
+} from "../../lib/permissions";
+import {
   CEREBRO_CAMPOS,
   PERFILES_CEREBRO_DEFAULT,
   type ConfigSnapshot,
@@ -125,6 +130,9 @@ export const ConfigView: React.FC<ConfigViewProps> = ({
   const [recordingHotkey, setRecordingHotkey] = useState(false);
   const [testingMic, setTestingMic] = useState(false);
   const [testMicRms, setTestMicRms] = useState(0);
+  const [micPermGranted, setMicPermGranted] = useState(
+    () => getSavedPermission("microphone") === "granted"
+  );
 
   // Cerebro draft state (distinguishes hot fields vs motor-restart fields)
   const [brainDraft, setBrainDraft] = useState<Record<string, unknown>>({});
@@ -317,6 +325,12 @@ export const ConfigView: React.FC<ConfigViewProps> = ({
 
   const runMicTest = async () => {
     if (testingMic) return;
+    const allowed = await requestAppPermission("microphone");
+    setMicPermGranted(getSavedPermission("microphone") === "granted");
+    if (!allowed) {
+      onToast("Permiso de micrófono denegado", "warn");
+      return;
+    }
     setTestingMic(true);
     setTestMicRms(0);
     try {
@@ -431,13 +445,23 @@ export const ConfigView: React.FC<ConfigViewProps> = ({
           {tab === "permisos" && (
             <SpotlightCard className="p-5 space-y-3">
               <h2 className="text-sm font-semibold text-white">
-                Permisos de ejecución
+                Permisos de ejecución y dispositivos
               </h2>
               <SquishSwitch
                 checked={Boolean(cfg.multimedia_sin_confirmacion)}
                 onChange={saveMultimedia}
                 label="Permitir control multimedia (N1) sin pedir confirmación"
                 description="Reproducir, pausar, cambiar canción o volumen directamente sin diálogo previo."
+              />
+              <SquishSwitch
+                checked={micPermGranted}
+                onChange={(v) => {
+                  setSavedPermission("microphone", v ? "granted" : "ask");
+                  setMicPermGranted(v);
+                  flashSaved();
+                }}
+                label="Permitir acceso al micrófono sin preguntar cada vez"
+                description="Controla el aviso de micrófono propio de Atenea (procesamiento 100 % local)."
               />
             </SpotlightCard>
           )}

@@ -2024,12 +2024,22 @@ def crear_app(
 
     @app.get("/chats", dependencies=dependencia)
     def listar_chats(proyecto_id: str | None = None) -> dict[str, Any]:
-        return {
-            "chats": chats.listar_chats(
-                proyecto_id=proyecto_id,
-                incluir_sin_proyecto=False,
-            )
-        }
+        lista = chats.listar_chats(
+            proyecto_id=proyecto_id,
+            incluir_sin_proyecto=False,
+        )
+        try:
+            from memory.stream_chats import es_chat_seguidor
+
+            lista = [
+                {**c, "es_seguidor": bool(es_chat_seguidor(c))}
+                if isinstance(c, dict)
+                else c
+                for c in lista
+            ]
+        except Exception:
+            pass
+        return {"chats": lista}
 
     @app.post("/chats", dependencies=dependencia)
     def crear_chat(p: PeticionChatNuevo) -> dict[str, Any]:

@@ -1,6 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
-import { CheckCircle2, AlertTriangle, Info, XCircle, X, RotateCw, Crosshair, FolderOpen } from "lucide-react";
+import { CheckCircle2, AlertTriangle, Info, XCircle, X, RotateCw, Crosshair, FolderOpen, Mic, Camera, Clipboard, ShieldCheck } from "lucide-react";
 import type { BootLoadState, ToastMessage } from "../../lib/types";
+import {
+  setPermissionListener,
+  setSavedPermission,
+  type PermissionRequestPayload,
+} from "../../lib/permissions";
 import { AteneaOrb } from "./AteneaOrb";
 import { api } from "../../lib/api";
 
@@ -334,6 +339,101 @@ export const Visor3DModal: React.FC<{
           >
             <FolderOpen className="w-3.5 h-3.5" />
             Abrir en carpeta
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* --- Atenea Native Spatial Glass Permission Dialog (Replaces WebView2 browser popups) --- */
+const PERM_COPY = {
+  microphone: {
+    title: "Atenea solicita acceso al micrófono",
+    body: "El audio se procesa de forma 100 % local para escucharte y transcribir tu voz en el chat.",
+    Icon: Mic,
+  },
+  camera: {
+    title: "Atenea solicita acceso a la cámara",
+    body: "La señal de video permanece únicamente en tu equipo para visión local.",
+    Icon: Camera,
+  },
+  clipboard: {
+    title: "Atenea solicita acceso al portapapeles",
+    body: "Permite pegar imágenes o compartir texto con tus dispositivos vinculados.",
+    Icon: Clipboard,
+  },
+} as const;
+
+export const AteneaPermissionModal: React.FC = () => {
+  const [req, setReq] = useState<PermissionRequestPayload | null>(null);
+
+  useEffect(() => {
+    setPermissionListener((incoming) => setReq(incoming));
+    return () => setPermissionListener(null);
+  }, []);
+
+  if (!req) return null;
+  const info = PERM_COPY[req.kind];
+  const Icon = info.Icon;
+
+  const decide = (allowed: boolean, remember: boolean) => {
+    if (allowed && remember) {
+      setSavedPermission(req.kind, "granted");
+    }
+    const resolve = req.resolve;
+    setReq(null);
+    resolve(allowed);
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-[230] flex items-center justify-center bg-black/65 backdrop-blur-md p-4"
+      onClick={() => decide(false, false)}
+    >
+      <div
+        className="glass-modal rounded-3xl w-full max-w-md p-6 space-y-5 animate-view-in"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start gap-4">
+          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-sky-400/30 to-purple-500/30 border border-sky-300/40 flex items-center justify-center text-sky-200 shrink-0 shadow-[0_0_24px_rgba(56,189,248,0.28)]">
+            <Icon className="w-6 h-6" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-sky-300 mb-1">
+              <ShieldCheck className="w-3.5 h-3.5" />
+              Permiso de Atenea
+            </div>
+            <h3 className="text-base font-semibold text-white leading-snug">
+              {info.title}
+            </h3>
+            <p className="text-xs text-[#B9C6E0] mt-1.5 leading-relaxed">
+              {info.body}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-1 border-t border-white/10">
+          <button
+            type="button"
+            onClick={() => decide(false, false)}
+            className="btn-glass px-3.5 py-2 rounded-xl text-xs font-medium text-[#B9C6E0] cursor-pointer"
+          >
+            Denegar
+          </button>
+          <button
+            type="button"
+            onClick={() => decide(true, false)}
+            className="btn-glass px-3.5 py-2 rounded-xl text-xs font-medium text-white cursor-pointer"
+          >
+            Solo esta vez
+          </button>
+          <button
+            type="button"
+            onClick={() => decide(true, true)}
+            className="btn-primary-glass px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+          >
+            Permitir siempre
           </button>
         </div>
       </div>

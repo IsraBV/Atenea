@@ -33,6 +33,7 @@ import { ImmersiveSphereModal } from "./components/ImmersiveSphereModal";
 import { AteneaOrb } from "./components/ui/AteneaOrb";
 import { spawnClickSpark } from "./components/ui/ClickSpark";
 import {
+  AteneaPermissionModal,
   ModeSwitchModal,
   SplashOverlay,
   ToastStack,
@@ -712,6 +713,7 @@ export default function App() {
       />
 
       <ModeSwitchModal state={modeSwitch} />
+      <AteneaPermissionModal />
       <SplashOverlay state={bootState} visible={splashVisible} />
       <ToastStack
         toasts={toasts}
