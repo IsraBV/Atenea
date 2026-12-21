@@ -417,11 +417,15 @@ export class Procedural {
     //   6) 0.60-0.76 (lieElbowR): baja PRIMER codo (derecho) con peso inclinando el torso a la derecha
     //   7) 0.72-0.88 (lieElbowL + lieProne): baja SEGUNDO codo (izquierdo) y asienta cadera/muslos boca abajo
     //   8) 0.84-1.00 (lieChinR -> lieChinL + lieSettle): sube mano derecha, luego izquierda y empieza pataleo alternado
+    // Cuando PostureTransitionController controla el cambio de postura (ej. acostarse/levantarse),
+    // sincronizar lieProg externamente en vez de avanzar en paralelo para evitar doble movimiento.
     const inAir = posture === 'grabbed' || posture === 'fall' || posture === 'helicopter';
-    const lieTarget = posture === 'lie_down' ? 1 : 0;
-    const lieStep = inAir ? (dt / 0.16) : (lieTarget > this.lieProg ? (dt / 3.20) : (dt / 2.40));
-    if (this.lieProg < lieTarget) this.lieProg = Math.min(lieTarget, this.lieProg + lieStep);
-    else if (this.lieProg > lieTarget) this.lieProg = Math.max(lieTarget, this.lieProg - lieStep);
+    if (!this.transitionActive) {
+      const lieTarget = posture === 'lie_down' ? 1 : 0;
+      const lieStep = inAir ? (dt / 0.16) : (lieTarget > this.lieProg ? (dt / 3.20) : (dt / 2.40));
+      if (this.lieProg < lieTarget) this.lieProg = Math.min(lieTarget, this.lieProg + lieStep);
+      else if (this.lieProg > lieTarget) this.lieProg = Math.max(lieTarget, this.lieProg - lieStep);
+    }
     const airCancel = Math.max(0, 1 - Math.min(1, wGrab + wFall + wHeli));
     const lp = this.lieProg;
     const lieSquat    = smoothstep(0.00, 0.18, lp) * (1 - smoothstep(0.22, 0.42, lp)) * airCancel;
@@ -436,14 +440,14 @@ export class Procedural {
     const lieChinL    = smoothstep(0.89, 0.99, lp) * airCancel; // 2da mano sube a la mejilla
     const lieSettle   = smoothstep(0.90, 1.00, lp) * airCancel; // pataleo relajado boca abajo
     // Tras ~2.6s acostada tranquila (sin cursor/click llamándola), recarga suavemente su cabeza sobre los brazos y se queda dormidita (Z z z)
-    if (lieTarget === 1 && lp > 0.96 && airCancel > 0.9 && this.attention.t <= 0.15) {
+    if (posture === 'lie_down' && !this.transitionActive && lp > 0.96 && airCancel > 0.9 && this.attention.t <= 0.15) {
       this.lieRestTimer += dt;
-    } else if (lieTarget === 1 && lp > 0.96 && this.attention.t > 0.15) {
+    } else if (posture === 'lie_down' && !this.transitionActive && lp > 0.96 && this.attention.t > 0.15) {
       this.lieRestTimer = Math.max(0, this.lieRestTimer - dt * 3.0);
     } else {
       this.lieRestTimer = 0;
     }
-    const napTarget = (lieTarget === 1 && this.lieRestTimer >= 2.6) ? 1 : 0;
+    const napTarget = (posture === 'lie_down' && !this.transitionActive && this.lieRestTimer >= 2.6) ? 1 : 0;
     this.lieNap = damp(this.lieNap, napTarget, napTarget > 0.5 ? 0.85 : 3.6, dt) * lieSettle;
     const lieNap = smoothstep(0.0, 1.0, this.lieNap);
     const lieAny      = smoothstep(0.00, 0.14, lp) * airCancel;
@@ -648,13 +652,14 @@ export class Procedural {
       const chillYaw   = (isLeftLeg ? 0.20 : -0.10) * wSitChill;
       const chillFootPoint = (isLeftLeg ? (0.16 + chillSway * 0.6) : 0.24) * wSitChill;
 
-      // En sit_crossed (pierna derecha claramente ENCIMA de la izquierda, muslo sobre muslo sin cruce en X de pantorrillas)
-      const crossFootSway = Math.sin(t * 1.45) * 0.042 * wSitCrossed;
-      const crossThigh = (isLeftLeg ? -1.26 : -1.65) * wSitCrossed;
-      const crossKnee  = (isLeftLeg ? 1.32 : (1.76 + crossFootSway)) * wSitCrossed;
-      const crossSpread = (isLeftLeg ? -0.10 : 0.46) * wSitCrossed;
-      const crossYaw   = (isLeftLeg ? 0.02 : -0.24) * wSitCrossed;
-      const crossFootPoint = (isLeftLeg ? 0.02 : (0.26 + crossFootSway * 0.7)) * wSitCrossed;
+      // En sit_crossed: muslo derecho RECARGADO suavemente directamente sobre el muslo izquierdo (sin flotar arriba)
+      // Ángulo relativo entre muslos ~10° (-1.30 vs -1.46 rad) = contacto físico natural muslo sobre muslo
+      const crossFootSway = Math.sin(t * 1.45) * 0.036 * wSitCrossed;
+      const crossThigh = (isLeftLeg ? -1.30 : -1.46) * wSitCrossed;
+      const crossKnee  = (isLeftLeg ? 1.34 : (1.56 + crossFootSway)) * wSitCrossed;
+      const crossSpread = (isLeftLeg ? -0.05 : 0.34) * wSitCrossed;
+      const crossYaw   = (isLeftLeg ? 0.03 : -0.18) * wSitCrossed;
+      const crossFootPoint = (isLeftLeg ? 0.02 : (0.20 + crossFootSway * 0.55)) * wSitCrossed;
 
       // En sit_knees (pose exacta del video: sentada plana en el piso con glúteos y suelas al MISMO nivel, rodillas altas pegadas al pecho)
       const kneesThigh = (isLeftLeg ? -2.42 : -2.36) * wSitKnees;
@@ -865,30 +870,30 @@ export class Procedural {
       let up = [n[ph + 3](t) * 0.03 * na0 + idleArmRoll, -sgn * fwd, -sgn * drop];
       let lo = [idleForearmRoll, -sgn * elbow, 0];
       let ha = [n[ph + 2](t * 1.3) * 0.05 * na0 + idleWristPron, -sgn * wristLag, sgn * (-0.04 + idleWristDroop - 0.08 * g * w2 + this.armWristLag)];
-      // Al sentarse (barra de tareas / dormitando): codos abajo junto a la cintura y manos descansando suaves en regazo
+      // Al sentarse (barra de tareas / dormitando): brazos relajados a los costados y manos reposando suaves sobre los muslos/regazo
       const wLap = Math.min(1, wSitFloor + wDoze);
       if (wLap > 0.01) {
-        const lapSway = Math.sin(t * 1.1 + ph) * 0.008;
-        const lapUp = [0.06 + lapSway, -sgn * 0.16, -sgn * 1.34];
-        const lapLo = [0.18, -sgn * 0.86, 0.0];
-        const lapHa = [0.16, -sgn * 0.10, -sgn * 0.14];
+        const lapSway = Math.sin(t * 1.1 + ph) * 0.007;
+        const lapUp = [0.10 + lapSway, -sgn * 0.24, -sgn * 1.24];
+        const lapLo = [0.34, -sgn * 0.96, 0.0];
+        const lapHa = [0.22, -sgn * (-0.04), -sgn * 0.08];
         up = up.map((v, i) => v + (lapUp[i] - v) * wLap);
         lo = lo.map((v, i) => v + (lapLo[i] - v) * wLap);
         ha = ha.map((v, i) => v + (lapHa[i] - v) * wLap);
       }
-      // En sit_crossed: antebrazos hacia adelante e interior con palmas descansando suaves ENCIMA del regazo/muslo cruzado (sin torcer muñecas hacia atrás)
+      // En sit_crossed: codos relajados al costado y ambas manos reposando con naturalidad juntas sobre el muslo superior recargado
       if (wSitCrossedArms > 0.01) {
         const isRight = side === 'right';
-        const cSway = Math.sin(t * 1.05 + ph) * 0.008;
+        const cSway = Math.sin(t * 1.05 + ph) * 0.007;
         const cUp = isRight
-          ? [0.16 + cSway, -sgn * 0.38, -sgn * 1.12]
-          : [0.14 + cSway, -sgn * 0.34, -sgn * 1.14];
+          ? [0.14 + cSway, -sgn * 0.28, -sgn * 1.18]
+          : [0.14 + cSway, -sgn * 0.24, -sgn * 1.20];
         const cLo = isRight
-          ? [0.46, -sgn * 1.24, 0.0]
-          : [0.46, -sgn * 1.18, 0.0];
+          ? [0.42, -sgn * 1.06, 0.0]
+          : [0.40, -sgn * 1.00, 0.0];
         const cHa = isRight
-          ? [0.42, -sgn * (-0.08), -sgn * 0.06]
-          : [0.42, -sgn * (-0.06), -sgn * 0.08];
+          ? [0.24, -sgn * (-0.06), -sgn * 0.06]
+          : [0.24, -sgn * (-0.04), -sgn * 0.06];
         up = up.map((v, i) => v + (cUp[i] - v) * wSitCrossedArms);
         lo = lo.map((v, i) => v + (cLo[i] - v) * wSitCrossedArms);
         ha = ha.map((v, i) => v + (cHa[i] - v) * wSitCrossedArms);

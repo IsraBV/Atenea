@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin } from '@pixiv/three-vrm';
-import { Procedural } from './procedural.js?v=16';
+import { Procedural } from './procedural.js?v=17';
 import { Face } from './face.js?v=8';
 import { LipSync } from './lipsync.js';
 import { States } from './states.js?v=3';
@@ -15,7 +15,7 @@ import { initDebug } from './debug.js';
 import { WardrobeManager } from './wardrobe.js?v=20';
 import { AvatarAnimator } from './animator.js?v=4';
 import { PoseInertializer } from './inertializer.js?v=1';
-import { PostureTransitionController, stateToPostureFamily } from './transitions.js?v=1';
+import { PostureTransitionController, stateToPostureFamily } from './transitions.js?v=2';
 
 const params = new URLSearchParams(location.search);
 const isTransparent = params.get('transparent') === '1';
@@ -375,15 +375,14 @@ const _vClosest = new THREE.Vector3();
 
 function resolveSittingHandThighCollision() {
   if (states.name !== 'sit_taskbar' && states.name !== 'sit_crossed' && states.name !== 'doze') return;
-  if ((procedural.lieProg ?? 0) > 0.04) return;
+  if (transitions.isTransitioning || (procedural.lieProg ?? 0) > 0.04) return;
   vrm.scene.updateMatrixWorld(true);
-  const thighRadius = states.name === 'sit_crossed' ? 0.056 : 0.048; // contacto real de la palma sobre la superficie superior del muslo
+  const thighRadius = states.name === 'sit_crossed' ? 0.048 : 0.044;
   const handRadius = 0.008;
   const minClear = thighRadius + handRadius;
   let adjusted = false;
   for (const side of _thighPair) {
     if (!side.hand || !side.upArmNorm || !side.loArmNorm) continue;
-    // En sit_crossed la pierna superior cruza al lado opuesto: comprobar cada mano contra AMBOS muslos
     const thighsToCheck = states.name === 'sit_crossed' ? _thighPair : [side];
     let maxPen = 0;
     for (const leg of thighsToCheck) {
@@ -398,17 +397,16 @@ function resolveSittingHandThighCollision() {
         const tProj = Math.max(0.15, Math.min(0.96, _vP.clone().sub(_vA).dot(_vAB) / lenSq));
         _vClosest.copy(_vA).addScaledVector(_vAB, tProj);
         const horizDist = Math.hypot(_vP.x - _vClosest.x, _vP.z - _vClosest.z);
-        if (horizDist < thighRadius * 1.65) {
+        if (horizDist < thighRadius * 1.55) {
           const pen = (_vClosest.y + minClear) - _vP.y;
           if (pen > maxPen) maxPen = pen;
         }
       }
     }
-    if (maxPen > 0.002) {
-      // Levantar suavemente en vertical manteniendo la palma posada sobre el muslo
-      const liftRad = Math.min(0.42, Math.asin(Math.min(0.85, maxPen / 0.28)));
-      side.upArmNorm.rotation.z += side.sgn * liftRad * 0.48;
-      side.upArmNorm.rotation.x -= liftRad * 0.24;
+    if (maxPen > 0.003) {
+      const liftRad = Math.min(0.32, Math.asin(Math.min(0.80, maxPen / 0.28)));
+      side.upArmNorm.rotation.z += side.sgn * liftRad * 0.36;
+      side.upArmNorm.rotation.x -= liftRad * 0.16;
       adjusted = true;
     }
   }
@@ -708,8 +706,8 @@ function pickWalkMocapClip(state) {
   if (state === 'trot') return 'caminando_activa';
   const emo = face?.current || 'neutral';
   if (['happy', 'excited', 'laugh', 'love', 'nikkori', 'kiki'].includes(emo)) return 'caminando2';
-  // Alternar orgánicamente entre caminata femenina elegante (70%) y caminata natural fluida (30%)
-  const pick = Math.random() < 0.72 ? 'caminando1' : 'caminando_normal';
+  // Alternar equilibradamente entre caminata femenina erguida y caminata natural relajada
+  const pick = Math.random() < 0.52 ? 'caminando1' : 'caminando_normal';
   _lastWalkClip = pick;
   return pick;
 }
@@ -1146,9 +1144,12 @@ renderer.setAnimationLoop(() => {
     animator.update(dt);
   }
 
-  // 3. Evaluar Grafo Biomecánico de Transiciones de Postura (si está levantándose/sentándose/acostándose)
+  // 3. Evaluar Grafo Biomecánico de Transiciones de Postura (sincronizando lieProg para 0 peleas de poses)
+  procedural.transitionActive = transitions.isTransitioning;
   const trNow = transitions.update(dt);
   if (trNow) {
+    if (trNow.toFamily === 'lie') procedural.lieProg = trNow.progress;
+    else if (trNow.fromFamily === 'lie') procedural.lieProg = 1 - trNow.progress;
     procedural.applyTransitionPose(trNow, t);
   }
 
