@@ -175,25 +175,67 @@ fn install_webview_permission_handler(win: &tauri::WebviewWindow) {
 #[cfg(not(target_os = "windows"))]
 fn install_webview_permission_handler(_win: &tauri::WebviewWindow) {}
 
-fn position_dock_window(app: &AppHandle, width_log: f64, height_log: f64) {
+fn find_monitor_for_cursor(app: &AppHandle, cx: i32, cy: i32) -> (i32, i32, i32, i32, f64) {
+    if let Ok(monitors) = app.available_monitors() {
+        for m in monitors {
+            let p = m.position();
+            let s = m.size();
+            let mx = p.x;
+            let my = p.y;
+            let mw = s.width as i32;
+            let mh = s.height as i32;
+            if cx >= mx && cx < mx + mw && cy >= my && cy < my + mh {
+                return (mx, my, mw, mh, m.scale_factor());
+            }
+        }
+    }
+    app.primary_monitor()
+        .ok()
+        .flatten()
+        .map(|m| {
+            let p = m.position();
+            let s = m.size();
+            (p.x, p.y, s.width as i32, s.height as i32, m.scale_factor())
+        })
+        .unwrap_or((0, 0, 1920, 1080, 1.0))
+}
+
+fn position_dock_on_monitor(
+    app: &AppHandle,
+    mon_x: i32,
+    mon_y: i32,
+    mon_w: i32,
+    sf: f64,
+    width_log: f64,
+    height_log: f64,
+) {
     if let Some(dock) = app.get_webview_window("dock") {
-        let (mon_x, mon_y, mon_w, sf) = app
-            .primary_monitor()
+        let mon_x_log = mon_x as f64 / sf;
+        let mon_y_log = mon_y as f64 / sf;
+        let mon_w_log = mon_w as f64 / sf;
+        let x = mon_x_log + ((mon_w_log - width_log) / 2.0).max(0.0);
+        // Pegado al borde superior (y = mon_y) para que la cápsula nazca limpia desde el marco
+        let y = mon_y_log;
+        let _ = dock.set_size(LogicalSize::new(width_log, height_log));
+        let _ = dock.set_position(LogicalPosition::new(x, y));
+    }
+}
+
+fn position_dock_window(app: &AppHandle, width_log: f64, height_log: f64) {
+    let (mx, my, mw, _, sf) = if let Some((cx, cy)) = get_cursor_pos() {
+        find_monitor_for_cursor(app, cx, cy)
+    } else {
+        app.primary_monitor()
             .ok()
             .flatten()
             .map(|m| {
                 let p = m.position();
                 let s = m.size();
-                let f = m.scale_factor();
-                (p.x as f64 / f, p.y as f64 / f, s.width as f64 / f, f)
+                (p.x, p.y, s.width as i32, s.height as i32, m.scale_factor())
             })
-            .unwrap_or((0.0, 0.0, 1920.0, 1.0));
-        let _ = sf;
-        let x = mon_x + ((mon_w - width_log) / 2.0).max(0.0);
-        let y = mon_y + 6.0;
-        let _ = dock.set_size(LogicalSize::new(width_log, height_log));
-        let _ = dock.set_position(LogicalPosition::new(x, y));
-    }
+            .unwrap_or((0, 0, 1920, 1080, 1.0))
+    };
+    position_dock_on_monitor(app, mx, my, mw, sf, width_log, height_log);
 }
 
 #[tauri::command]
@@ -367,16 +409,26 @@ fn main() {
             install_webview_permission_handler(&dock_win);
             position_dock_window(app.handle(), 430.0, 64.0);
 
-            // Hilo nativo de auto-ocultar y revelar al tocar el borde superior (25 Hz)
+            // Hilo nativo de auto-ocultar y revelar con animación suave estilo Bloom (60fps CSS + multimonitor)
             let dock_handle = app.handle().clone();
             let dock_cfg = Arc::clone(&dock_shared);
             std::thread::spawn(move || {
                 let mut hide_countdown_ms: i32 = 0;
+                let mut closing_anim_ms: i32 = 0;
+                let mut is_closing = false;
                 let mut visible_state = true;
-                let mut first_grace_ms: i32 = 3800; // visible brevemente al arrancar
+                let mut first_grace_ms: i32 = 3400;
+                let mut active_mon: (i32, i32, i32, i32, f64) = (0, 0, 1920, 1080, 1.0);
+
+                let emit_open = |h: &AppHandle| {
+                    let _ = h.emit_to("dock", "dock-visibility", true);
+                };
+                let emit_close = |h: &AppHandle| {
+                    let _ = h.emit_to("dock", "dock-visibility", false);
+                };
 
                 loop {
-                    std::thread::sleep(std::time::Duration::from_millis(40));
+                    std::thread::sleep(std::time::Duration::from_millis(25));
                     let cfg = match dock_cfg.lock() {
                         Ok(g) => g.clone(),
                         Err(_) => continue,
@@ -387,74 +439,130 @@ fn main() {
 
                     if !cfg.enabled {
                         if visible_state {
+                            emit_close(&dock_handle);
                             let _ = dock.hide();
                             visible_state = false;
+                            is_closing = false;
                         }
                         continue;
                     }
 
                     if first_grace_ms > 0 {
-                        first_grace_ms -= 40;
+                        first_grace_ms -= 25;
                     }
 
-                    let (mon_x, mon_y, mon_w, mon_h, sf) = dock_handle
-                        .primary_monitor()
-                        .ok()
-                        .flatten()
-                        .map(|m| {
-                            let p = m.position();
-                            let s = m.size();
-                            (p.x, p.y, s.width as i32, s.height as i32, m.scale_factor())
-                        })
-                        .unwrap_or((0, 0, 1920, 1080, 1.0));
+                    let cursor = get_cursor_pos();
+                    let cur_mon = if let Some((cx, cy)) = cursor {
+                        find_monitor_for_cursor(&dock_handle, cx, cy)
+                    } else {
+                        active_mon
+                    };
+                    let (mon_x, mon_y, mon_w, mon_h, sf) = if visible_state {
+                        active_mon
+                    } else {
+                        cur_mon
+                    };
+
+                    // Si se está ejecutando la animación de subida, esperar 205ms antes de hide()
+                    if is_closing {
+                        // Cancelar cierre al instante si el usuario vuelve al borde o fija el dock
+                        let reentered = if let Some((cx, cy)) = cursor {
+                            let dock_w_phys = (cfg.width_log * sf).round() as i32;
+                            let dock_left = mon_x + (mon_w - dock_w_phys) / 2;
+                            let dock_right = dock_left + dock_w_phys;
+                            let sens_phys = ((cfg.sensitivity_px as f64) * sf).round() as i32;
+                            cy <= mon_y + sens_phys + 8
+                                && cx >= dock_left - 70
+                                && cx <= dock_right + 70
+                        } else {
+                            false
+                        };
+                        if reentered || cfg.keep_open || !cfg.auto_hide {
+                            is_closing = false;
+                            closing_anim_ms = 0;
+                            emit_open(&dock_handle);
+                            continue;
+                        }
+                        closing_anim_ms += 25;
+                        if closing_anim_ms >= 210 {
+                            let _ = dock.hide();
+                            visible_state = false;
+                            is_closing = false;
+                            closing_anim_ms = 0;
+                        }
+                        continue;
+                    }
 
                     // Bloquear apertura en juegos a pantalla completa si no está fijado/forzado
                     if cfg.block_games && !cfg.keep_open && is_fullscreen_game_active(mon_w, mon_h) {
                         if visible_state {
-                            let _ = dock.hide();
-                            visible_state = false;
+                            emit_close(&dock_handle);
+                            is_closing = true;
+                            closing_anim_ms = 0;
                         }
                         continue;
                     }
 
                     if !cfg.auto_hide || cfg.keep_open || first_grace_ms > 0 {
                         if !visible_state {
-                            position_dock_window(&dock_handle, cfg.width_log, cfg.height_log);
+                            active_mon = cur_mon;
+                            position_dock_on_monitor(
+                                &dock_handle,
+                                active_mon.0,
+                                active_mon.1,
+                                active_mon.2,
+                                active_mon.4,
+                                cfg.width_log,
+                                cfg.height_log,
+                            );
                             let _ = dock.show();
+                            emit_open(&dock_handle);
                             visible_state = true;
                         }
                         hide_countdown_ms = 0;
                         continue;
                     }
 
-                    if let Some((cx, cy)) = get_cursor_pos() {
-                        let dock_w_phys = (cfg.width_log * sf).round() as i32;
-                        let dock_h_phys = (cfg.height_log * sf).round() as i32;
-                        let dock_left = mon_x + (mon_w - dock_w_phys) / 2;
+                    if let Some((cx, cy)) = cursor {
+                        let (tx, ty, tw, _th, tsf) = if visible_state { active_mon } else { cur_mon };
+                        let dock_w_phys = (cfg.width_log * tsf).round() as i32;
+                        let dock_h_phys = (cfg.height_log * tsf).round() as i32;
+                        let dock_left = tx + (tw - dock_w_phys) / 2;
                         let dock_right = dock_left + dock_w_phys;
-                        let sens_phys = ((cfg.sensitivity_px as f64) * sf).round() as i32;
+                        let sens_phys = ((cfg.sensitivity_px as f64) * tsf).round() as i32;
 
-                        let at_top_trigger = cy <= mon_y + sens_phys
+                        let at_top_trigger = cy <= ty + sens_phys
                             && cx >= dock_left - 80
                             && cx <= dock_right + 80;
                         let inside_dock = visible_state
                             && cx >= dock_left - 24
                             && cx <= dock_right + 24
-                            && cy >= mon_y
-                            && cy <= mon_y + dock_h_phys + 24;
+                            && cy >= ty
+                            && cy <= ty + dock_h_phys + 24;
 
                         if at_top_trigger || inside_dock {
                             hide_countdown_ms = 0;
                             if !visible_state {
-                                position_dock_window(&dock_handle, cfg.width_log, cfg.height_log);
+                                active_mon = cur_mon;
+                                position_dock_on_monitor(
+                                    &dock_handle,
+                                    active_mon.0,
+                                    active_mon.1,
+                                    active_mon.2,
+                                    active_mon.4,
+                                    cfg.width_log,
+                                    cfg.height_log,
+                                );
                                 let _ = dock.show();
+                                emit_open(&dock_handle);
                                 visible_state = true;
                             }
                         } else if visible_state {
-                            hide_countdown_ms += 40;
-                            if hide_countdown_ms >= 900 {
-                                let _ = dock.hide();
-                                visible_state = false;
+                            hide_countdown_ms += 25;
+                            if hide_countdown_ms >= 650 {
+                                emit_close(&dock_handle);
+                                is_closing = true;
+                                closing_anim_ms = 0;
                                 hide_countdown_ms = 0;
                             }
                         }

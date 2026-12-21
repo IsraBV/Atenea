@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import {
   AppWindow,
   Camera,
@@ -100,6 +101,7 @@ const VoiceWave9: React.FC<{ active: boolean; recording: boolean; gameMode: bool
 export const TopDockView: React.FC = () => {
   const containerRef = useRef<HTMLDivElement>(null);
 
+  const [dockVisible, setDockVisible] = useState(true);
   const [expanded, setExpanded] = useState(false);
   const [subpanel, setSubpanel] = useState<SubpanelId>("none");
   const [dockTheme, setDockTheme] = useState<DockTheme>(() => {
@@ -144,11 +146,33 @@ export const TopDockView: React.FC = () => {
     setTimeout(() => setStatusFlash((cur) => (cur === msg ? "" : cur)), 2400);
   }, []);
 
-  // Make document strictly transparent for the floating dock window
+  // Make document strictly transparent for the floating dock window + listen for smooth Rust slide open/close
   useEffect(() => {
     document.documentElement.style.background = "transparent";
     document.body.style.background = "transparent";
     document.documentElement.style.fontSize = "14px";
+
+    let unlisten: (() => void) | null = null;
+    listen<boolean>("dock-visibility", (ev) => {
+      const show = Boolean(ev.payload);
+      if (show) {
+        // Trigger clean entrance on next animation frame so browser always animates from top bezel
+        setDockVisible(false);
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => setDockVisible(true));
+        });
+      } else {
+        setDockVisible(false);
+      }
+    })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {});
+
+    return () => {
+      unlisten?.();
+    };
   }, []);
 
   // Load initial config + poll live state
@@ -312,11 +336,22 @@ export const TopDockView: React.FC = () => {
   const scenes = obs.escenas && obs.escenas.length ? obs.escenas.slice(0, 6) : ["Charla / Cámara", "Juego / Pantalla", "Pausa / BRB"];
 
   return (
-    <div className="w-full p-1.5 select-none bg-transparent">
+    <div className="w-full pt-1.5 px-2 pb-2 select-none bg-transparent overflow-hidden">
       <div
         ref={containerRef}
-        style={capsuleStyle}
-        className="w-full rounded-[22px] backdrop-blur-2xl text-[#F8FAFC] px-3 py-2 space-y-2.5 transition-all duration-200"
+        style={{
+          ...capsuleStyle,
+          transform: dockVisible
+            ? "translate3d(0, 0, 0) scale(1)"
+            : "translate3d(0, -112%, 0) scale(0.95)",
+          opacity: dockVisible ? 1 : 0,
+          transition: dockVisible
+            ? "transform 240ms cubic-bezier(0.16, 1, 0.3, 1), opacity 190ms ease-out"
+            : "transform 185ms cubic-bezier(0.4, 0, 0.2, 1), opacity 160ms ease-in",
+          transformOrigin: "50% 0%",
+          willChange: "transform, opacity",
+        }}
+        className="w-full rounded-b-[22px] rounded-t-[14px] backdrop-blur-2xl text-[#F8FAFC] px-3 py-2 space-y-2.5"
       >
         {/* TOP COMPACT CAPSULE STRIP */}
         <div className="flex items-center justify-between gap-2">
