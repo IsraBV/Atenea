@@ -60,6 +60,7 @@ const BONES = [
   'leftShoulder', 'rightShoulder', 'leftUpperArm', 'rightUpperArm', 'leftLowerArm', 'rightLowerArm',
   'leftHand', 'rightHand',
   'leftUpperLeg', 'rightUpperLeg', 'leftLowerLeg', 'rightLowerLeg', 'leftFoot', 'rightFoot',
+  'leftToes', 'rightToes',
 ];
 
 export class Procedural {
@@ -319,8 +320,8 @@ export class Procedural {
 
     // --- Movimiento y estados estilo Kyndred ---
     const posture = S.posture || 'stand';
-    // Seguro estricto anti-caminar-en-el-sitio: si la ventana no reportó avance real en los últimos 260 ms, NO caminar
-    const recentMove = !this.speedControlled || ((performance.now() - this.lastMovePing) < 260 && this.moveSpeedPx > 6.0);
+    // Seguro estricto anti-caminar-en-el-sitio: si la ventana no reportó avance real en los últimos 650 ms, NO caminar
+    const recentMove = !this.speedControlled || ((performance.now() - this.lastMovePing) < 650 && this.moveSpeedPx > 5.0);
     const isMoving = S.moving === true && recentMove;
     const walkSpeed = S.walkSpeed ?? 1.0;
     const blend = (key, target, rate = 6) => {
@@ -725,6 +726,13 @@ export class Procedural {
       const walkFootRoll = -(pelvicDrop + uz) * wMove * 0.65 - (hipRollStand + uz) * wSway * standFactor * 0.72;
       const footPitch = Math.max(-0.46, Math.min(0.46, -(ux + lx) * flatFootWeight + walkFootWorld + ledgeFootPoint + lieFootPoint + grabFootPoint + chillFootPoint + crossFootPoint));
       b[`${side}Foot`].rotation.set(footPitch, 0, walkFootRoll);
+      // Articulación real de dedos del pie (Toe-Roll en push-off al caminar + apoyo al agacharse/arrodillarse)
+      const toeNode = b[`${side}Toes`];
+      if (toeNode) {
+        const pushOffToe = smoothstep(0.44, 0.56, u) * (1 - smoothstep(0.56, 0.70, u)) * -0.44 * wMove;
+        const kneelToe = -0.32 * Math.min(1, lieAllFours + lieSquat * 0.6);
+        toeNode.rotation.set(pushOffToe + kneelToe, 0, 0);
+      }
     };
     legs('left', uL, 1, 0);
     legs('right', uR, -1, 0.5);
@@ -1024,33 +1032,130 @@ export class Procedural {
       if (th.td) th.td.rotation.set(0.06 * thumbClose, s * 0.24 * thumbClose, -s * 0.14 * thumbClose);
     }
 
-    // Objetivo de la mirada: SIEMPRE mira directamente a la cámara en espacio mundo (sin importar rotación en cuartos 3D)
-    const rawHead = this.vrm.humanoid?.getRawBoneNode('head') || b.head;
+    // Objetivo de la mirada ORGÁNICO: combina dirección cámara/frente + sacadas oculares reales (this.eye.x/y)
+    // y atención al cursor para eliminar la mirada fija congelada de maniquí.
+    this._applyNaturalGazeTarget();
+
+    // Kyndred-style: fall physics & lookAt transitions
+    this._updateFall(dt);
+    this._updateLookAt(dt);
+  }
+
+  /**
+   * Calcula un objetivo 3D natural para `vrm.lookAt` combinando la posición de la cámara (o frente de la cabeza)
+   * con las sacadas oculares/cursor (`this.eye.x`, `this.eye.y`) para que los ojos se muevan vivos y orgánicos.
+   */
+  _applyNaturalGazeTarget() {
+    const rawHead = this.vrm.humanoid?.getRawBoneNode('head') || this.b.head;
     rawHead.getWorldPosition(this._headPos);
     rawHead.getWorldQuaternion(this._headQuat);
     this._headFwd.set(0, 0, 1).applyQuaternion(this._headQuat).normalize();
 
     if (this.lookAtTarget) {
       this.gazeTarget.position.copy(this.lookAtTarget);
-    } else if (this.camera) {
-      this._toCam.subVectors(this.camera.position, this._headPos);
-      const camDist = this._toCam.length();
-      const camDir = this._toCam.clone().divideScalar(Math.max(1e-4, camDist));
-      const inFront = this._headFwd.dot(camDir);
-      if (inFront > 0.15) {
-        // Mirar directo al lente de la cámara (ojos 100% centrados y naturales)
-        this.gazeTarget.position.copy(this.camera.position);
-      } else {
-        // Si el usuario gira la cámara detrás de su nuca, mirar recto hacia adelante para no voltear ojos
-        this.gazeTarget.position.copy(this._headPos).addScaledVector(this._headFwd, 2.0);
-      }
-    } else {
-      this.gazeTarget.position.copy(this._headPos).addScaledVector(this._headFwd, 2.0);
+      return;
     }
 
-    // Kyndred-style: fall physics & lookAt transitions
-    this._updateFall(dt);
-    this._updateLookAt(dt);
+    // Dirección base: hacia cámara si está en el hemisferio frontal, si no recto hacia adelante
+    let baseDir;
+    let dist = 2.0;
+    if (this.camera) {
+      this._toCam.subVectors(this.camera.position, this._headPos);
+      dist = Math.max(0.8, this._toCam.length());
+      const camDir = this._toCam.clone().divideScalar(Math.max(1e-4, dist));
+      const inFront = this._headFwd.dot(camDir);
+      baseDir = inFront > 0.12 ? camDir : this._headFwd.clone();
+    } else {
+      baseDir = this._headFwd.clone();
+    }
+
+    // Aplicar offset angular real de ojos (sacadas + atención al cursor + desvío sutil en reposo)
+    const eyeYaw = Math.max(-0.55, Math.min(0.55, this.eye.x * 0.72));
+    const eyePitch = Math.max(-0.36, Math.min(0.36, this.eye.y * 0.65));
+    if (Math.abs(eyeYaw) > 1e-3 || Math.abs(eyePitch) > 1e-3) {
+      const up = new THREE.Vector3(0, 1, 0);
+      const right = new THREE.Vector3().crossVectors(up, baseDir);
+      if (right.lengthSq() > 1e-5) {
+        right.normalize();
+        const trueUp = new THREE.Vector3().crossVectors(baseDir, right).normalize();
+        baseDir.addScaledVector(right, Math.sin(eyeYaw) * 0.92);
+        baseDir.addScaledVector(trueUp, Math.sin(eyePitch) * 0.85);
+        baseDir.normalize();
+      }
+    }
+    this.gazeTarget.position.copy(this._headPos).addScaledVector(baseDir, dist);
+  }
+
+  /**
+   * Aplica una pose biomecánica de transición (`PostureTransitionController`) mezclando suavemente
+   * sobre todos los huesos normalizados (incluyendo clavículas, pies, puntas y dedos) sin saltos.
+   */
+  applyTransitionPose(tr, t = 0) {
+    if (!tr || !tr.pose || tr.weight <= 0.002) return;
+    const p = tr.pose;
+    const w = Math.max(0, Math.min(1, tr.weight));
+    const b = this.b;
+    const mixEuler = (node, arr) => {
+      if (!node || !arr) return;
+      node.rotation.x += (arr[0] - node.rotation.x) * w;
+      node.rotation.y += (arr[1] - node.rotation.y) * w;
+      node.rotation.z += (arr[2] - node.rotation.z) * w;
+    };
+    if (b.hips) {
+      const tgtX = this.hipsRestX + p.hipsX;
+      const tgtY = this.hipsRestY + p.hipsY;
+      b.hips.position.x += (tgtX - b.hips.position.x) * w;
+      b.hips.position.y += (tgtY - b.hips.position.y) * w;
+    }
+    mixEuler(b.hips, p.hips);
+    mixEuler(b.spine, p.spine);
+    mixEuler(b.chest, p.chest);
+    mixEuler(b.upperChest, p.upperChest);
+    mixEuler(b.neck, p.neck);
+    mixEuler(b.head, p.head);
+    mixEuler(b.leftShoulder, p.lSh);
+    mixEuler(b.rightShoulder, p.rSh);
+    mixEuler(b.leftUpperArm, p.lUpA);
+    mixEuler(b.rightUpperArm, p.rUpA);
+    mixEuler(b.leftLowerArm, p.lLoA);
+    mixEuler(b.rightLowerArm, p.rLoA);
+    mixEuler(b.leftHand, p.lHa);
+    mixEuler(b.rightHand, p.rHa);
+    mixEuler(b.leftUpperLeg, p.lUpL);
+    mixEuler(b.rightUpperLeg, p.rUpL);
+    mixEuler(b.leftLowerLeg, p.lLoL);
+    mixEuler(b.rightLowerLeg, p.rLoL);
+    mixEuler(b.leftFoot, p.lFt);
+    mixEuler(b.rightFoot, p.rFt);
+    mixEuler(b.leftToes, p.lToe);
+    mixEuler(b.rightToes, p.rToe);
+
+    // Dedos y pulgares coherentes con apoyo de palmas o empuje durante la transición
+    const fc = p.fingerCurl ?? 0.6;
+    for (const f of this.fingers) {
+      const targetZ = f.sign * f.amt * (fc + f.fi * 0.08 + Math.sin(t * 2.1 + f.fi) * 0.02);
+      f.node.rotation.z += (targetZ - f.node.rotation.z) * w;
+    }
+    const thumbOpen = p.thumbOpen ?? 0.2;
+    const thumbClose = 1 - thumbOpen;
+    for (const th of this.thumbs) {
+      const s = th.sgn;
+      if (th.tm) {
+        th.tm.rotation.x += (0.24 * thumbClose - th.tm.rotation.x) * w;
+        th.tm.rotation.y += (s * (0.48 * thumbClose - 0.10 * thumbOpen) - th.tm.rotation.y) * w;
+        th.tm.rotation.z += (-s * 0.16 * thumbClose - th.tm.rotation.z) * w;
+      }
+      if (th.tp) {
+        th.tp.rotation.x += (0.10 * thumbClose - th.tp.rotation.x) * w;
+        th.tp.rotation.y += (s * 0.28 * thumbClose - th.tp.rotation.y) * w;
+        th.tp.rotation.z += (-s * 0.18 * thumbClose - th.tp.rotation.z) * w;
+      }
+      if (th.td) {
+        th.td.rotation.x += (0.06 * thumbClose - th.td.rotation.x) * w;
+        th.td.rotation.y += (s * 0.24 * thumbClose - th.td.rotation.y) * w;
+        th.td.rotation.z += (-s * 0.14 * thumbClose - th.td.rotation.z) * w;
+      }
+    }
   }
 
   /** Restaura los huesos aditivos antes de mixer.update(dt) para evitar acumulación exponencial durante fadeIn/crossFade. */
@@ -1071,7 +1176,7 @@ export class Procedural {
 
     // Guardar cuaterniones limpios del mixer antes de multiplicar el delta aditivo de este frame
     const saved = [];
-    for (const bn of [b.chest, b.upperChest, b.neck, b.head]) {
+    for (const bn of [b.chest, b.upperChest, b.leftShoulder, b.rightShoulder, b.neck, b.head]) {
       if (bn) saved.push([bn, bn.quaternion.clone()]);
     }
     this._addSaved = saved;
@@ -1088,9 +1193,11 @@ export class Procedural {
       bone.quaternion.multiply(this._addQuat);
     };
 
-    // Respiración suave aditiva en pecho y hombros
+    // Respiración suave aditiva en pecho y elevación sutil de clavículas
     mulDelta(b.chest, -br * 0.016 * A, 0, 0);
-    mulDelta(b.upperChest, -br * 0.010 * A, 0, 0);
+    mulDelta(b.upperChest, -br * 0.011 * A, 0, 0);
+    mulDelta(b.leftShoulder, 0, 0, br * 0.010 * A);
+    mulDelta(b.rightShoulder, 0, 0, -br * 0.010 * A);
 
     // Mirada y seguimiento suave de cabeza (cuello 40% / cabeza 60%)
     const gh = gp ? gp.head : [0, 0, 0];
@@ -1100,22 +1207,22 @@ export class Procedural {
     mulDelta(b.neck, pitch * 0.4, yaw * 0.4, roll * 0.4);
     mulDelta(b.head, pitch * 0.6, yaw * 0.6, roll * 0.6);
 
-    // Mantener mirada hacia la cámara en espacio mundo
-    const rawHead = this.vrm.humanoid?.getRawBoneNode('head') || b.head;
-    rawHead.getWorldPosition(this._headPos);
-    rawHead.getWorldQuaternion(this._headQuat);
-    this._headFwd.set(0, 0, 1).applyQuaternion(this._headQuat).normalize();
-    if (this.lookAtTarget) {
-      this.gazeTarget.position.copy(this.lookAtTarget);
-    } else if (this.camera) {
-      this._toCam.subVectors(this.camera.position, this._headPos);
-      const camDir = this._toCam.clone().divideScalar(Math.max(1e-4, this._toCam.length()));
-      if (this._headFwd.dot(camDir) > 0.15) {
-        this.gazeTarget.position.copy(this.camera.position);
-      } else {
-        this.gazeTarget.position.copy(this._headPos).addScaledVector(this._headFwd, 2.0);
-      }
+    // Mantener manos y dedos relajados y vivos incluso durante clips .vrma (los .vrma mocap no animan los 30 huesos de dedos)
+    const isMovingNow = S.moving === true;
+    for (const f of this.fingers) {
+      const micro = Math.sin(t * (1.4 + f.fi * 0.25) + (f.side === 'left' ? 0 : 1.7)) * 0.06;
+      const baseCurl = (isMovingNow ? 0.84 : 0.92) + f.fi * 0.13 + micro;
+      f.node.rotation.z = f.sign * f.amt * baseCurl;
     }
+    for (const th of this.thumbs) {
+      const s = th.sgn;
+      if (th.tm) th.tm.rotation.set(0.22, s * 0.44, -s * 0.15);
+      if (th.tp) th.tp.rotation.set(0.09, s * 0.24, -s * 0.16);
+      if (th.td) th.td.rotation.set(0.05, s * 0.20, -s * 0.12);
+    }
+
+    // Mirada orgánica con sacadas y cursor en espacio mundo
+    this._applyNaturalGazeTarget();
     this._updateLookAt(dt);
   }
 

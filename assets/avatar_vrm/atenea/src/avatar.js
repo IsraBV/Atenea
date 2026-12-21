@@ -1,19 +1,21 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin } from '@pixiv/three-vrm';
-import { Procedural } from './procedural.js?v=15';
+import { Procedural } from './procedural.js?v=16';
 import { Face } from './face.js?v=8';
 import { LipSync } from './lipsync.js';
 import { States } from './states.js?v=3';
 import { Gestures } from './gestures.js';
 import { Effects } from './effects.js';
-import { Physics } from './physics.js';
-import { Director } from './director.js?v=4';
+import { Physics } from './physics.js?v=2';
+import { Director } from './director.js?v=5';
 import { parseTags, SentenceStream } from './text.js?v=3';
 import { buildSystemPrompt, QWEN_PARAMS, emotionList, gestureList } from './qwen.js';
 import { initDebug } from './debug.js';
 import { WardrobeManager } from './wardrobe.js?v=20';
-import { AvatarAnimator } from './animator.js?v=2';
+import { AvatarAnimator } from './animator.js?v=4';
+import { PoseInertializer } from './inertializer.js?v=1';
+import { PostureTransitionController, stateToPostureFamily } from './transitions.js?v=1';
 
 const params = new URLSearchParams(location.search);
 const isTransparent = params.get('transparent') === '1';
@@ -684,10 +686,34 @@ window.ateneaCamera = (opts = {}) => {
 
 // Smooth facing rotation for walking (perfil real ~83° al caminar horizontalmente sobre la barra de tareas)
 let overlayYaw = 0;
+let overlayYawPrev = 0;
 let overlayYawTarget = 0;
 let lastWalkDir = 1;
 let desktopLocomotionState = 'idle';
 let voiceActive = false;
+let currentWalkSpeedPx = 0;
+let currentWalkWidgetH = 440;
+let _lastWalkClip = 'caminando1';
+let _deferredClipAfterRise = null;
+
+const inertializer = new PoseInertializer(vrm);
+const transitions = new PostureTransitionController();
+window.ateneaInertializer = inertializer;
+window.ateneaTransitions = transitions;
+window.__ateneaTransitioning = false;
+window.ateneaIsTransitioning = () => transitions.isTransitioning;
+
+// Elegir el clip mocap real (Bandai Namco) adecuado según estado de ánimo y velocidad
+function pickWalkMocapClip(state) {
+  if (state === 'trot') return 'caminando_activa';
+  const emo = face?.current || 'neutral';
+  if (['happy', 'excited', 'laugh', 'love', 'nikkori', 'kiki'].includes(emo)) return 'caminando2';
+  // Alternar orgánicamente entre caminata femenina elegante (70%) y caminata natural fluida (30%)
+  const pick = Math.random() < 0.72 ? 'caminando1' : 'caminando_normal';
+  _lastWalkClip = pick;
+  return pick;
+}
+
 window.ateneaFacing = (dir) => {
   const d = Number(dir) || 0;
   if (Math.abs(d) > 0.1) lastWalkDir = d > 0 ? 1 : -1;
@@ -701,24 +727,108 @@ window.ateneaGrabVelocity = (vx = 0) => {
   }
 };
 
-// Velocidad real de desplazamiento en píxeles/s para sincronizar zancadas sin patinar
+// Inercia física real de la ventana del escritorio (vel/accel normalizados -> torso lean + SpringBone cabello/falda)
+window.ateneaExternalMotion = (velX = 0, velY = 0, accelX = 0, accelY = 0) => {
+  const payload = {
+    velX: Number(velX) || 0,
+    velY: Number(velY) || 0,
+    accelX: Number(accelX) || 0,
+    accelY: Number(accelY) || 0,
+    yawVel: (overlayYaw - overlayYawPrev) * 30,
+  };
+  inertializer.setExternalMotion(payload);
+  physics.setExternalInertia(payload);
+};
+
+// Velocidad real de desplazamiento en píxeles/s para sincronizar zancadas mocap y procedural sin patinar
 window.ateneaMoveSpeed = (pxPerSec = 0, widgetHeightPx = 460) => {
+  currentWalkSpeedPx = Math.max(0, Number(pxPerSec) || 0);
+  if (Number.isFinite(widgetHeightPx) && widgetHeightPx > 100) {
+    currentWalkWidgetH = widgetHeightPx;
+  }
   if (procedural && procedural.setMoveSpeed) {
-    procedural.setMoveSpeed(pxPerSec, widgetHeightPx);
+    procedural.setMoveSpeed(currentWalkSpeedPx, currentWalkWidgetH);
   }
 };
 
-// State with blending (libera clip .vrma activo si el escritorio entra a caminar/sentarse/acostarse/agarrar)
-window.ateneaSetState = (state, blendDuration = 0.3) => {
+// Alias seguros por si cualquier consumidor antiguo manda nombres cortos ('grab', 'sit', 'lie')
+const STATE_ALIASES = {
+  grab: 'grabbed',
+  sit: 'sit_taskbar',
+  lie: 'lie_down',
+};
+
+function applyStateDirect(state, blendDuration = 0.3) {
+  if (state === 'walk' || state === 'trot') {
+    states.set(state);
+    if (animator) {
+      const clipId = pickWalkMocapClip(state);
+      if (animator.activeBaseId !== clipId) {
+        animator.play(clipId, { force: true, fade: Math.max(0.24, blendDuration) }).catch(() => {});
+      }
+    }
+    inertializer.triggerTransition(Math.max(0.16, blendDuration * 0.7));
+    return;
+  }
+  if (animator && ['idle', 'idle_sway', 'grabbed', 'helicopter', 'fall', 'landing', 'perch', 'ledge', 'sit_taskbar', 'sit_crossed', 'sit_knees', 'sit_chill', 'lie_down', 'pat', 'boop', 'doze'].includes(state)) {
+    animator.stopBaseClip(Math.min(0.36, Math.max(0.16, blendDuration)));
+  }
+  if (states && states.set) {
+    states.set(state);
+  }
+  inertializer.triggerTransition(Math.max(0.14, blendDuration * 0.75));
+}
+
+transitions.onCompleted = (doneState, doneFam) => {
+  window.__ateneaTransitioning = false;
+  // Sincronizar lieProg para que al terminar una transición hacia/desde lie_down no haya tirones
+  if (doneFam === 'lie') {
+    procedural.lieProg = 1.0;
+  } else {
+    procedural.lieProg = 0.0;
+  }
+  applyStateDirect(doneState, 0.24);
+  if (doneFam === 'stand' && _deferredClipAfterRise && animator) {
+    const pending = _deferredClipAfterRise;
+    _deferredClipAfterRise = null;
+    animator.play(pending.id, { force: true, fade: pending.fade }).catch(() => {});
+  }
+};
+
+// State con grafo biomecánico de transiciones + inercialización (nunca teletransporta entre posturas incompatibles)
+window.ateneaSetState = (rawState, blendDuration = 0.3) => {
+  const state = STATE_ALIASES[rawState] || rawState;
   desktopLocomotionState = state;
   // Si Atenea está hablando/escuchando/pensando, priorizar la voz salvo en interacciones físicas directas
   if (voiceActive && !['grabbed', 'helicopter', 'fall', 'pat', 'boop'].includes(state)) return;
-  if (animator && ['walk', 'trot', 'grabbed', 'helicopter', 'fall', 'landing', 'perch', 'ledge', 'sit_taskbar', 'sit_crossed', 'sit_knees', 'sit_chill', 'lie_down', 'pat', 'boop', 'doze'].includes(state)) {
-    animator.stopBaseClip(Math.min(0.32, Math.max(0.14, blendDuration)));
+
+  // Interacciones aéreas (agarrar / caer / helicóptero) cancelan de inmediato cualquier transición de suelo
+  const destFam = stateToPostureFamily(state);
+  if (destFam === 'air') {
+    transitions.cancel();
+    window.__ateneaTransitioning = false;
+    procedural.lieProg = 0;
+    applyStateDirect(state, Math.min(0.16, blendDuration));
+    return;
   }
-  if (states && states.set) {
-    states.set(state, blendDuration);
+
+  // Si estamos pasando entre dos familias físicas incompatibles (ej. acostada -> sentada, sentada -> caminar, acostada -> caminar),
+  // ejecutar la secuencia biomecánica completa (apoyar manos, empujar peso, descruzar, levantarse) antes de activar el destino!
+  const startedTransition = transitions.requestTransition(states.name, state);
+  if (startedTransition) {
+    window.__ateneaTransitioning = true;
+    if (animator) animator.stopBaseClip(0.22);
+    // Pre-posicionar el estado destino en `states` solo si NO es walk/trot (caminar empieza cuando ya está de pie)
+    if (state !== 'walk' && state !== 'trot') {
+      states.set(state);
+    } else {
+      states.set('idle');
+    }
+    inertializer.triggerTransition(0.24);
+    return;
   }
+
+  applyStateDirect(state, blendDuration);
 };
 
 // One-shot gestures (incluye mapeo de reacciones estilo Kyndred a gestos/emociones reales)
@@ -787,10 +897,11 @@ window.ateneaLookAtScreen = (normX, normY, duration = 1.0) => {
   }
 };
 
-// Facial expressions with weight and fade
-window.ateneaExpression = (name, weight = 1.0, fade = 0.5) => {
+// Facial expressions with weight and fade/ttl (acepta número o { ttl })
+window.ateneaExpression = (name, weight = 1.0, fadeOrOpts = null) => {
   if (face && face.setEmotion) {
-    face.setEmotion(name, weight, fade);
+    const opts = (fadeOrOpts && typeof fadeOrOpts === 'object') ? fadeOrOpts : {};
+    face.setEmotion(name, weight, opts);
   }
 };
 
@@ -844,9 +955,20 @@ const wardrobe = new WardrobeManager({
 window.ateneaWardrobe = wardrobe;
 wardrobe.init();
 
-// Motor de animaciones híbrido en 3 capas (.vrma + expresiones sincronizadas + transiciones SLERP + fallback procedural)
-const animator = new AvatarAnimator({ vrm, states, gestures, face });
+// Motor de animaciones híbrido en 3 capas (.vrma + expresiones sincronizadas + inercialización + fallback procedural)
+const animator = new AvatarAnimator({
+  vrm,
+  states,
+  gestures,
+  face,
+  onRequestState: (st, fade) => window.ateneaSetState(st, fade),
+});
+animator.onDeferClipAfterRise = (id, fade) => {
+  _deferredClipAfterRise = { id, fade };
+};
+animator.onTransition = (fadeSec) => inertializer.triggerTransition(fadeSec);
 director.animator = animator;
+director.onRequestState = (st, fade) => window.ateneaSetState(st, fade);
 director.isDesktopMode = isDesktopMode;
 window.ateneaAnimator = animator;
 window.ateneaPlayAnim = (name, opts = {}) => animator.play(name, { force: true, ...(opts || {}) });
@@ -867,7 +989,10 @@ if (!isDesktopMode && !isTransparent && params.get('noPoll') !== '1') {
 //   y cede el estado de locomoción al overlay cuando no está hablando/pensando/escuchando.
 const noPoll = params.get('noPoll') === '1';
 let lastServerState = null;
+let pollInFlight = false;
 async function pollAtenea() {
+  if (pollInFlight) return;
+  pollInFlight = true;
   try {
     const r = await fetch('/overlay/avatar/estado', { cache: 'no-store' });
     if (!r.ok) return;
@@ -887,15 +1012,18 @@ async function pollAtenea() {
       const nextState = hablando ? 'speaking' : pensando ? 'thinking' : escuchando ? 'listening' : (isDesktopMode ? desktopLocomotionState : 'idle');
       if (nextState !== lastServerState) {
         lastServerState = nextState;
-        if (!isDesktopMode || voiceActive || !['grabbed', 'helicopter', 'fall', 'perch', 'ledge', 'sit_taskbar', 'sit_crossed', 'sit_knees', 'sit_chill', 'lie_down', 'idle_sway'].includes(desktopLocomotionState)) {
-          states.set(nextState);
+        if (!isDesktopMode || voiceActive || !['grabbed', 'helicopter', 'fall', 'perch', 'ledge', 'sit_taskbar', 'sit_crossed', 'sit_knees', 'sit_chill', 'lie_down', 'idle_sway', 'walk', 'trot'].includes(desktopLocomotionState)) {
+          if (!transitions.isTransitioning) states.set(nextState);
         }
       }
     }
     director.applyServerDirective(d.director, d.emocion || 'neutral');
     if (d.director?.animacion && animator) animator.syncFromServer(d.director.animacion);
     if (d.wardrobe && wardrobe) wardrobe.syncFromServer(d.wardrobe);
-  } catch (_) {}
+  } catch (_) {
+  } finally {
+    pollInFlight = false;
+  }
 }
 if (!noPoll) {
   const pollMs = Math.max(33, Math.min(500, Number(params.get('poll')) || 33));
@@ -904,12 +1032,82 @@ if (!noPoll) {
   console.log('[atenea] Polling desactivado (noPoll=1)');
 }
 
-// Bucle principal v2.4. El orden importa.
+// Bucle principal v3.0 (Mocap real + Grafo Biomecánico + Inercialización Dead Blending + Floor-Clamp pre-SpringBones).
 const clock = new THREE.Clock();
 let t = 0;
 let accum = 0;
 const fpsCap = Math.max(0, Math.min(120, Number(params.get('fps')) || 0));
 const frameInterval = fpsCap > 0 ? 1 / fpsCap : 0;
+
+function applySolidFloorBeforePhysics(dt, lieProg) {
+  if (!_hasFloorRef || (!isDesktopMode && camState.dist < 2.2)) return;
+  if (_AIR_STATES.has(states.name)) {
+    _floorLiftY += (0 - _floorLiftY) * Math.min(1, dt * 10);
+    vrm.scene.position.y = _floorLiftY;
+    return;
+  }
+  vrm.scene.position.y = 0;
+  vrm.scene.updateMatrixWorld(true);
+  camera.updateMatrixWorld();
+  const halfTan = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
+  const floorNdc = isDesktopMode ? -0.962 : -0.96;
+  const worldFloorY = 0.0;
+  let liftNeeded = 0;
+  let lowestOuterNdc = Infinity;
+  let lowestOuterDepth = camera.position.z;
+
+  const enforceSolidFloor = (bn, meshRadiusM, refWorldY = worldFloorY) => {
+    bn.getWorldPosition(_footTmp);
+    _footTmp.y -= meshRadiusM;
+    if (_footTmp.y < refWorldY) {
+      liftNeeded = Math.max(liftNeeded, refWorldY - _footTmp.y);
+    }
+    _ndcTmp.copy(_footTmp).project(camera);
+    if (_ndcTmp.y < lowestOuterNdc) {
+      lowestOuterNdc = _ndcTmp.y;
+      lowestOuterDepth = Math.max(0.5, camera.position.z - _footTmp.z);
+    }
+    if (_ndcTmp.y < floorNdc) {
+      const depth = Math.max(0.5, camera.position.z - _footTmp.z);
+      liftNeeded = Math.max(liftNeeded, (floorNdc - _ndcTmp.y) * (depth * halfTan));
+    }
+  };
+
+  for (const bn of _rawFeet) enforceSolidFloor(bn, 0.076, Math.max(worldFloorY, _floorRefFootY - 0.076));
+  if (Number.isFinite(_floorRefToeY)) {
+    for (const bn of _rawToes) enforceSolidFloor(bn, 0.042, Math.max(worldFloorY, _floorRefToeY - 0.042));
+  }
+  for (const bn of _rawHands) enforceSolidFloor(bn, 0.046);
+  for (const bn of _rawFingers) enforceSolidFloor(bn, 0.022);
+  for (const bn of _rawElbows) enforceSolidFloor(bn, 0.068);
+  const lowBodyActive = lieProg > 0.01 || transitions.isTransitioning || states.name === 'sit_chill' || states.name === 'sit_knees';
+  if (lowBodyActive) {
+    for (const bn of _rawKnees) enforceSolidFloor(bn, 0.056);
+    for (const bn of _rawTorso) enforceSolidFloor(bn, (states.name === 'sit_chill' || states.name === 'sit_knees') ? 0.095 : 0.078);
+  }
+
+  let targetLift = liftNeeded;
+  if ((lieProg > 0.04 || transitions.isTransitioning || states.name === 'sit_chill' || states.name === 'sit_knees') && Number.isFinite(lowestOuterNdc)) {
+    const flushDelta = (floorNdc - lowestOuterNdc) * (lowestOuterDepth * halfTan);
+    const wFlush = (states.name === 'sit_chill' || states.name === 'sit_knees' || transitions.isTransitioning)
+      ? 0.92
+      : Math.min(1, (lieProg - 0.04) / 0.16);
+    targetLift = liftNeeded * (1 - wFlush) + flushDelta * wFlush;
+    if (targetLift < liftNeeded) targetLift = liftNeeded;
+  }
+
+  const liftDiff = targetLift - _floorLiftY;
+  const lieSettled = states.name === 'lie_down' && lieProg > 0.80 && !transitions.isTransitioning;
+  const isCalmState = !transitions.isTransitioning && (lieSettled || states.name === 'idle' || states.name === 'idle_sway' || states.name === 'sit_taskbar' || states.name === 'sit_crossed' || states.name === 'sit_knees' || states.name === 'sit_chill' || states.name === 'doze');
+  const deadband = lieSettled ? 0.009 : 0.0022;
+  if (!isCalmState || Math.abs(liftDiff) > deadband) {
+    const floorRate = lieSettled ? 4.2 : (targetLift >= _floorLiftY ? 16 : 11);
+    _floorLiftY += liftDiff * Math.min(1, dt * floorRate);
+  }
+  vrm.scene.position.y = _floorLiftY;
+  vrm.scene.updateMatrixWorld(true);
+}
+
 renderer.setAnimationLoop(() => {
   accum += clock.getDelta();
   if (frameInterval > 0 && accum < frameInterval) return;
@@ -920,8 +1118,20 @@ renderer.setAnimationLoop(() => {
   face.setLipsync(lip.weights, lip.open);
   director.update(dt);
   const gpNow = gestures.update(dt);
-  const vrmaBlend = animator.baseBlend;
+
+  // 1. Restaurar pose limpia previa al filtro inercial y a la capa aditiva
+  inertializer.restoreRaw();
   procedural.restoreAdditiveBase();
+
+  // Sincronizar velocidad del clip mocap de caminata con la velocidad real en píxeles/s (cero patinaje!)
+  if ((states.name === 'walk' || states.name === 'trot') && animator.hasActiveBaseClip && !transitions.isTransitioning) {
+    const refPxPerSec = Math.max(85, currentWalkWidgetH * 0.27);
+    const scale = currentWalkSpeedPx > 4 ? (currentWalkSpeedPx / refPxPerSec) : 0.45;
+    animator.setActiveTimeScale(scale);
+  }
+
+  // 2. Evaluar capa base (.vrma mocap) + capa procedural / aditiva
+  const vrmaBlend = animator.baseBlend;
   if (vrmaBlend >= 0.98) {
     animator.update(dt);
     procedural.applyAdditiveLayer(dt, t, states.cfg, lip.open, gpNow, face.headBias, 1.0);
@@ -935,8 +1145,44 @@ renderer.setAnimationLoop(() => {
     procedural.update(dt, t, states.cfg, lip.open, gpNow, face.headBias);
     animator.update(dt);
   }
+
+  // 3. Evaluar Grafo Biomecánico de Transiciones de Postura (si está levantándose/sentándose/acostándose)
+  const trNow = transitions.update(dt);
+  if (trNow) {
+    procedural.applyTransitionPose(trNow, t);
+  }
+
+  // 4. Orientación suave del cuerpo (yaw) con velocidad angular para inercia de torso y cabello
+  const lieProg = procedural.lieProg ?? 0;
+  let effectiveYawTarget = overlayYawTarget;
+  if (trNow && trNow.pose) {
+    effectiveYawTarget = trNow.pose.yaw ?? 0;
+  } else if (_AIR_STATES.has(states.name)) {
+    effectiveYawTarget = 0;
+  } else if (states.name === 'walk' || states.name === 'trot') {
+    if (Math.abs(effectiveYawTarget) < 1.0) effectiveYawTarget = lastWalkDir * 1.44;
+  } else if (lieProg > 0.02) {
+    const yawU = Math.max(0, Math.min(1, lieProg / 0.34));
+    effectiveYawTarget = 0.88 * yawU * yawU * (3 - 2 * yawU);
+  } else if (states.name === 'sit_knees') {
+    effectiveYawTarget = -0.64;
+  } else if (states.name === 'idle' || states.name === 'sit_taskbar' || states.name === 'sit_crossed' || states.name === 'sit_chill' || states.name === 'idle_sway') {
+    effectiveYawTarget = 0;
+  }
+  overlayYawPrev = overlayYaw;
+  const yawSpeed = (states.name === 'walk' || states.name === 'trot') ? 8.2 : 5.0;
+  overlayYaw += (effectiveYawTarget - overlayYaw) * Math.min(1, dt * yawSpeed);
+  vrm.scene.rotation.y = overlayYaw;
+
+  // 5. Inercialización (Dead Blending en cuaterniones) + Overlapping Action + Clavículas + Dynamic Body Lean
+  inertializer.apply(dt, {
+    isVrmaActive: vrmaBlend > 0.25,
+    stateName: states.name,
+    overlayYaw,
+  });
+
   // Cuando se queda acostada y recarga su cabeza en los brazos (lieNap), cerrar ojos suavemente y activar Z z z
-  const lieNapNow = (procedural.lieNap ?? 0) > 0.45 && !voiceActive;
+  const lieNapNow = !transitions.isTransitioning && (procedural.lieNap ?? 0) > 0.45 && !voiceActive;
   if (lieNapNow) {
     if (!window._ateneaLieNapActive || face.current !== 'sleepy' || effects.continuous !== 'zzz') {
       window._ateneaLieNapActive = true;
@@ -949,103 +1195,17 @@ renderer.setAnimationLoop(() => {
     if (effects.continuous === 'zzz') effects.setEmotionEffect(null);
   }
   face.update(dt, states.cfg);
-  physics.update(dt, procedural.lieProg ?? 0);
-  // Nunca caminar mirando al frente: si está en walk/trot, garantizar giro de perfil hacia la dirección de marcha
-  // Al acostarse/levantarse: girar suavemente a 3/4 (+0.88 rad) desde que empieza a bajar la primera rodilla
-  const lieProg = procedural.lieProg ?? 0;
-  let effectiveYawTarget = overlayYawTarget;
-  if (_AIR_STATES.has(states.name)) {
-    effectiveYawTarget = 0;
-  } else if (states.name === 'walk' || states.name === 'trot') {
-    if (Math.abs(effectiveYawTarget) < 1.0) effectiveYawTarget = lastWalkDir * 1.44;
-  } else if (lieProg > 0.02) {
-    const yawU = Math.max(0, Math.min(1, lieProg / 0.34));
-    effectiveYawTarget = 0.88 * yawU * yawU * (3 - 2 * yawU);
-  } else if (states.name === 'sit_knees') {
-    // Perfil 3/4 acogedor mirando hacia la izquierda (como el video de referencia)
-    effectiveYawTarget = -0.64;
-  } else if (states.name === 'sit_taskbar' || states.name === 'sit_crossed' || states.name === 'sit_chill' || states.name === 'idle_sway') {
-    effectiveYawTarget = 0;
-  }
-  const yawSpeed = (states.name === 'walk' || states.name === 'trot') ? 9.5 : 5.2;
-  overlayYaw += (effectiveYawTarget - overlayYaw) * Math.min(1, dt * yawSpeed);
-  vrm.scene.rotation.y = overlayYaw;
-  if (jawBone) jawBone.rotation.x = lip.jaw * cfg.jawMax; // + = abre la boca
+  if (jawBone) jawBone.rotation.x = lip.jaw * cfg.jawMax;
+
+  // 6. Aplicar huesos -> resolver contacto manos/muslos -> aplicar PISO SÓLIDO ANTES de SpringBones (0 lag de 1 frame!)
   vrm.humanoid?.update();
   resolveSittingHandThighCollision();
-  vrm.update(dt); // aplica huesos, mirada, expresiones y spring bones
-  face.applyPostUpdate(); // aplica morph targets virtuales Fcl_* sin que ExpressionManager los sobrescriba
-  // PISO SÓLIDO (barra de tareas): mantener pies/manos/codos/torso sobre el suelo
-  if (_hasFloorRef && (isDesktopMode || camState.dist >= 2.2)) {
-    if (_AIR_STATES.has(states.name)) {
-      _floorLiftY += (0 - _floorLiftY) * Math.min(1, dt * 10);
-      vrm.scene.position.y = _floorLiftY;
-    } else {
-      vrm.scene.position.y = 0;
-      vrm.scene.updateMatrixWorld(true);
-      camera.updateMatrixWorld();
-      const halfTan = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
-      const floorNdc = isDesktopMode ? -0.962 : -0.96;
-      const worldFloorY = 0.0;
-      let liftNeeded = 0;
-      let lowestOuterNdc = Infinity;
-      let lowestOuterDepth = camera.position.z;
+  applySolidFloorBeforePhysics(dt, lieProg);
 
-      const enforceSolidFloor = (bn, meshRadiusM, refWorldY = worldFloorY) => {
-        bn.getWorldPosition(_footTmp);
-        // Punto más bajo REAL de la superficie exterior de esta parte del cuerpo
-        _footTmp.y -= meshRadiusM;
-        if (_footTmp.y < refWorldY) {
-          liftNeeded = Math.max(liftNeeded, refWorldY - _footTmp.y);
-        }
-        _ndcTmp.copy(_footTmp).project(camera);
-        if (_ndcTmp.y < lowestOuterNdc) {
-          lowestOuterNdc = _ndcTmp.y;
-          lowestOuterDepth = Math.max(0.5, camera.position.z - _footTmp.z);
-        }
-        if (_ndcTmp.y < floorNdc) {
-          const depth = Math.max(0.5, camera.position.z - _footTmp.z);
-          liftNeeded = Math.max(liftNeeded, (floorNdc - _ndcTmp.y) * (depth * halfTan));
-        }
-      };
-
-      // 1. Botas y puntas (calibrado al grosor real de la suela y tacón para que nunca rocen el borde inferior al caminar)
-      for (const bn of _rawFeet) enforceSolidFloor(bn, 0.076, Math.max(worldFloorY, _floorRefFootY - 0.076));
-      if (Number.isFinite(_floorRefToeY)) {
-        for (const bn of _rawToes) enforceSolidFloor(bn, 0.042, Math.max(worldFloorY, _floorRefToeY - 0.042));
-      }
-      // 2. Manos, dedos y codos (grosor real de palma/manga sobre la barra)
-      for (const bn of _rawHands) enforceSolidFloor(bn, 0.046);
-      for (const bn of _rawFingers) enforceSolidFloor(bn, 0.022);
-      for (const bn of _rawElbows) enforceSolidFloor(bn, 0.068);
-      // 3. Rodillas, muslos y torso (cuando se agacha, arrodilla, se sienta relajada, abraza rodillas o se acuesta)
-      if (lieProg > 0.01 || states.name === 'sit_chill' || states.name === 'sit_knees') {
-        for (const bn of _rawKnees) enforceSolidFloor(bn, 0.056);
-        for (const bn of _rawTorso) enforceSolidFloor(bn, (states.name === 'sit_chill' || states.name === 'sit_knees') ? 0.095 : 0.078);
-      }
-
-      // Durante TODO el proceso de acostarse y estar acostada (o sentada en el suelo), pegar el punto más bajo directo sobre la barra
-      let targetLift = liftNeeded;
-      if ((lieProg > 0.04 || states.name === 'sit_chill' || states.name === 'sit_knees') && Number.isFinite(lowestOuterNdc)) {
-        const flushDelta = (floorNdc - lowestOuterNdc) * (lowestOuterDepth * halfTan);
-        const wFlush = (states.name === 'sit_chill' || states.name === 'sit_knees') ? 1.0 : Math.min(1, (lieProg - 0.04) / 0.16);
-        targetLift = liftNeeded * (1 - wFlush) + flushDelta * wFlush;
-        if (targetLift < liftNeeded) targetLift = liftNeeded;
-      }
-
-      // Transición amortiguada con banda muerta (más amplia estando acostada/dormida para eliminar cualquier temblor vertical)
-      const liftDiff = targetLift - _floorLiftY;
-      const lieSettled = states.name === 'lie_down' && lieProg > 0.80;
-      const isCalmState = lieSettled || states.name === 'idle' || states.name === 'idle_sway' || states.name === 'sit_taskbar' || states.name === 'sit_crossed' || states.name === 'sit_knees' || states.name === 'sit_chill' || states.name === 'doze';
-      const deadband = lieSettled ? 0.009 : 0.0025;
-      if (!isCalmState || Math.abs(liftDiff) > deadband) {
-        const floorRate = lieSettled ? 4.2 : (targetLift >= _floorLiftY ? 12 : 8.5);
-        _floorLiftY += liftDiff * Math.min(1, dt * floorRate);
-      }
-      vrm.scene.position.y = _floorLiftY;
-      vrm.scene.updateMatrixWorld(true);
-    }
-  }
+  // 7. Física SpringBone viva (gravedad real + inercia de ventana + micro-brisa) y update VRM final
+  physics.update(dt, lieProg);
+  vrm.update(dt);
+  face.applyPostUpdate();
   effects.update(dt);
   wardrobe.update(dt);
   updateSpeechBubble(dt);

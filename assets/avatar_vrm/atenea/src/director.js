@@ -43,7 +43,9 @@ export class Director {
   begin(duration = 0) {
     const n = this.next ?? { actions: [], hasEmotion: false }; this.next = null;
     this.idleIn = null; this.spoke = true;
-    this.states.set('speaking');
+    // Si está sentada o acostada, conservar su postura física al hablar en vez de pararla bruscamente
+    const keepPosture = ['sit_taskbar', 'sit_crossed', 'sit_knees', 'sit_chill', 'lie_down'].includes(this.states.name);
+    if (!keepPosture) this.states.set('speaking');
     this.playing = { events: n.actions.map((a) => ({ ...a, t: this._time(a.frac, duration) })), clock: 0, hasEmotion: n.hasEmotion, i: 0 };
     this._runDue();
   }
@@ -119,7 +121,10 @@ export class Director {
         if (r?._gaze) this.procedural.forceGaze(r._gaze, 3.5);
         break;
       }
-      case 'estado': this.states.set(a.value); break;
+      case 'estado':
+        if (this.onRequestState) this.onRequestState(a.value, 0.32);
+        else this.states.set(a.value);
+        break;
       case 'mirada': this.procedural.forceGaze(a.value, a.amount ?? 3); break;
       case 'efecto': {
         const dur = a.amount ?? 3.5;

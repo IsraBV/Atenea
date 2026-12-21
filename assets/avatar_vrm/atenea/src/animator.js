@@ -40,11 +40,12 @@ function normText(s) {
  * - Capa 2 (Vida Aditiva): cede suavemente el control a procedural.js cuando no hay clip .vrma o aplica vida aditiva encima.
  */
 export class AvatarAnimator {
-  constructor({ vrm, states, gestures, face = null }) {
+  constructor({ vrm, states, gestures, face = null, onRequestState = null }) {
     this.vrm = vrm;
     this.states = states;
     this.gestures = gestures;
     this.face = face;
+    this.onRequestState = onRequestState;
 
     this.mixer = new THREE.AnimationMixer(vrm.scene);
     this.loader = new GLTFLoader();
@@ -65,6 +66,7 @@ export class AvatarAnimator {
     this._lastPostureChangeAt = 0;
     this._lastServerAnim = '';
     this.baseBlend = 0;               // 0 = procedural pleno, 1 = clip .vrma domina Capa 0
+    this.onTransition = null;         // callback (fadeSec) -> dispara PoseInertializer
     this._onFinished = (e) => this._handleActionFinished(e);
     this.mixer.addEventListener('finished', this._onFinished);
   }
@@ -237,25 +239,35 @@ export class AvatarAnimator {
     this.face.setEmotion(emo, intensity, { ttl });
   }
 
-  _startBaseAction(id, clip, { fade = 0.48, loop = true, oneShot = false, meta = null } = {}) {
+  _startBaseAction(id, clip, { fade = 0.48, loop = true, oneShot = false, meta = null, timeScale = 1 } = {}) {
     const nextAction = this.mixer.clipAction(clip);
     nextAction.reset();
     nextAction.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, loop ? Infinity : 1);
-    nextAction.clampWhenFinished = !loop && !oneShot;
+    // Siempre clampWhenFinished en clips no-loop para evitar pop instantáneo a T-pose antes del fadeOut
+    nextAction.clampWhenFinished = !loop;
     nextAction.enabled = true;
-    nextAction.setEffectiveTimeScale(1);
+    nextAction.setEffectiveTimeScale(Math.max(0.25, Math.min(2.2, Number(timeScale) || 1)));
     nextAction.setEffectiveWeight(1);
     nextAction.play();
 
+    const safeFade = Math.max(0.16, fade);
     if (this.activeBaseAction && this.activeBaseAction !== nextAction) {
-      this.activeBaseAction.crossFadeTo(nextAction, Math.max(0.14, fade), false);
+      this.activeBaseAction.crossFadeTo(nextAction, safeFade, false);
     } else if (fade > 0.05) {
-      nextAction.fadeIn(fade);
+      nextAction.fadeIn(safeFade);
     }
     this.activeBaseAction = nextAction;
     this.activeBaseId = id;
     this._activeOneShot = !!oneShot;
+    this.onTransition?.(Math.min(0.28, safeFade * 0.65));
     if (meta) this._applyPairedEmotion(meta, clip.duration, loop);
+  }
+
+  /** Ajusta suavemente la velocidad de reproducción del clip activo (p. ej. sincronizar caminata mocap con px/s reales). */
+  setActiveTimeScale(scale = 1.0) {
+    if (!this.activeBaseAction) return;
+    const clamped = Math.max(0.35, Math.min(1.85, Number(scale) || 1.0));
+    this.activeBaseAction.setEffectiveTimeScale(clamped);
   }
 
   _handleActionFinished(e) {
@@ -330,6 +342,14 @@ export class AvatarAnimator {
 
     // Acción expresiva de cuerpo completo (one-shot .vrma con emoción facial sincronizada y retorno suave)
     if (meta.layer === 'full_body_action') {
+      // Si el clip requiere estar de pie y Atenea está sentada/acostada, primero levantarse biomecánicamente!
+      const curSt = this.states?.name || 'idle';
+      const isLow = curSt === 'lie_down' || curSt.startsWith('sit_');
+      if (isLow && meta.posture === 'stand' && this.onRequestState && this.onDeferClipAfterRise) {
+        this.onDeferClipAfterRise(id, fadeSec);
+        this.onRequestState('idle', 0.30);
+        return { ok: true, mode: 'deferred_after_rise', id };
+      }
       const actClip = await this.loadVrmaClip(meta.file, { upperBodyOnly: false });
       if (actClip) {
         if (!this._activeOneShot && this.activeBaseId) {
@@ -383,11 +403,15 @@ export class AvatarAnimator {
       return { ok: true, mode: 'vrma_base', id, steps: chain.map((s) => s.id), emotion: meta.emotion || null };
     }
 
-    // Fallback transparente al estado procedural mejorado mientras se captura el .vrma en XR Animator
+    // Fallback transparente al estado procedural mejorado (usando el grafo biomecánico de transiciones si existe)
     this.stopBaseClip(fadeSec);
     if (meta.posture) this.currentPosture = meta.posture;
-    if (meta.fallbackState && this.states) {
-      this.states.set(meta.fallbackState);
+    if (meta.fallbackState) {
+      if (this.onRequestState) {
+        this.onRequestState(meta.fallbackState, fadeSec);
+      } else if (this.states) {
+        this.states.set(meta.fallbackState);
+      }
       return { ok: true, mode: 'procedural_fallback', id, state: meta.fallbackState };
     }
     return { ok: false, reason: 'clip_missing', id };
@@ -398,9 +422,11 @@ export class AvatarAnimator {
     this._activeOneShot = false;
     this._returnToBaseId = null;
     if (this.activeBaseAction) {
-      this.activeBaseAction.fadeOut(Math.max(0.12, fade));
+      const f = Math.max(0.14, fade);
+      this.activeBaseAction.fadeOut(f);
       this.activeBaseAction = null;
       this.activeBaseId = null;
+      this.onTransition?.(Math.min(0.24, f * 0.6));
     }
   }
 

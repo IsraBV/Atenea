@@ -363,13 +363,56 @@
       "layer": "base_posture",
       "posture": "walk",
       "loop": true,
-      "fade": 0.35,
+      "fade": 0.30,
       "emotion": "smile_soft",
       "emotionIntensity": 0.85,
       "tags": [
         "caminando2",
-        "caminar relajada",
+        "caminar alegre",
         "pasarela"
+      ]
+    },
+    "caminando_normal": {
+      "file": "caminando_normal.vrma",
+      "layer": "base_posture",
+      "posture": "walk",
+      "loop": true,
+      "fade": 0.30,
+      "emotion": "neutral",
+      "emotionIntensity": 0.65,
+      "tags": [
+        "caminando_normal",
+        "caminar normal",
+        "paseo"
+      ]
+    },
+    "caminando_activa": {
+      "file": "caminando_activa.vrma",
+      "layer": "base_posture",
+      "posture": "walk",
+      "loop": true,
+      "fade": 0.28,
+      "emotion": "smile_soft",
+      "emotionIntensity": 0.80,
+      "tags": [
+        "caminando_activa",
+        "caminar rapido",
+        "trote"
+      ]
+    },
+    "reverencia": {
+      "file": "reverencia.vrma",
+      "layer": "full_body_action",
+      "posture": "stand",
+      "loop": false,
+      "fade": 0.38,
+      "emotion": "smile_soft",
+      "emotionIntensity": 0.85,
+      "tags": [
+        "reverencia",
+        "bow",
+        "gracias",
+        "inclinarse"
       ]
     },
     "dejarla_caer": {
