@@ -364,7 +364,7 @@ pub fn validar_comando_terminal(
     if autoedicion_codigo {
         return Ok(texto.to_string());
     }
-    let raiz_res = resolve_path_like_python(Path::new(raiz));
+    let mut raiz_res: Option<PathBuf> = None;
     let re = RE_SPLIT.get_or_init(|| Regex::new(r#"[\s"'&|;]+"#).unwrap());
     for token in re.split(texto) {
         let limpio = token.trim().trim_matches(['"', '\'']);
@@ -379,7 +379,8 @@ pub fn validar_comando_terminal(
         let has_venv = resuelta
             .components()
             .any(|c| c.as_os_str().to_string_lossy().eq_ignore_ascii_case(".venv"));
-        if path_is_relative_to(&resuelta, &raiz_res) && !has_venv {
+        let raiz_canon = raiz_res.get_or_insert_with(|| resolve_path_like_python(Path::new(raiz)));
+        if path_is_relative_to(&resuelta, raiz_canon) && !has_venv {
             return Err(denied(
                 "el terminal no puede ejecutar comandos sobre el codigo de Atenea",
             ));

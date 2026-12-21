@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterator
 
+from core import rust_rules
 from core.modo_confirmacion import esta_activo as _modo_desarrollador_activo
 from core.schemas import Nivel
 
@@ -174,8 +175,6 @@ _NOMBRES_SENSIBLES_CODIGO = frozenset({"memoria.db", "auditoria.jsonl", "spotify
 
 def _es_sensible_en_codigo(candidato: Path) -> bool:
     """Dentro del código de Atenea, solo secretos/estado siguen protegidos."""
-    from core import rust_rules
-
     mod = rust_rules.cargar_modulo()
     if mod is not None:
         return bool(mod.es_sensible_en_codigo(str(candidato), str(RAIZ)))
@@ -416,8 +415,6 @@ class Permisos:
         Siguen bloqueadas las rutas UNC y los segmentos '..' (AT-07). Las rutas
         relativas se resuelven contra la primera carpeta configurada.
         """
-        from core import rust_rules
-
         mod = rust_rules.cargar_modulo()
         if mod is not None:
             alcance_temporal = proyecto_autorizado_actual()
@@ -474,8 +471,6 @@ class Permisos:
         return candidato
 
     def _es_ruta_protegida(self, candidato: Path) -> bool:
-        from core import rust_rules
-
         mod = rust_rules.cargar_modulo()
         if mod is not None:
             estado_raw = str(Path(os.environ.get("LOCALAPPDATA", "")) / "Atenea")
@@ -501,8 +496,6 @@ class Permisos:
 
     def validar_cwd_terminal(self, ruta: str = "") -> Path:
         """Carpeta de trabajo del terminal: nunca el código propio."""
-        from core import rust_rules
-
         mod = rust_rules.cargar_modulo()
         if mod is not None:
             alcance_temporal = proyecto_autorizado_actual()
@@ -542,8 +535,6 @@ class Permisos:
         del entorno virtual (``.venv``) para poder instalar paquetes con
         ``python -m pip`` sin prohibir el propio ejecutable de Atenea.
         """
-        from core import rust_rules
-
         mod = rust_rules.cargar_modulo()
         if mod is not None:
             try:
@@ -584,8 +575,6 @@ class Permisos:
 
     def validar_paquete(self, paquete: str, gestor: str = "pip") -> str:
         """Nombre de paquete sin caracteres de shell (inyección)."""
-        from core import rust_rules
-
         mod = rust_rules.cargar_modulo()
         if mod is not None:
             try:
@@ -606,8 +595,6 @@ class Permisos:
         """Determina si un nombre, id o ruta de ejecutable está en la lista negra."""
         if not app_o_exe:
             return False
-        from core import rust_rules
-
         mod = rust_rules.cargar_modulo()
         if mod is not None:
             return bool(
@@ -751,8 +738,6 @@ class Permisos:
             raise PermissionDenied(f"el ejecutable '{ejecutable}' esta en la lista negra (bloqueado). Atenea tiene prohibido interactuar con ella.")
 
         # 5. Validaciones de formato y seguridad
-        from core import rust_rules
-
         mod = rust_rules.cargar_modulo()
         if mod is not None:
             try:
@@ -785,8 +770,6 @@ class Permisos:
 
     def validar_obs(self) -> None:
         """Valida que OBS solo se controle por WebSocket en loopback."""
-        from core import rust_rules
-
         mod = rust_rules.cargar_modulo()
         if mod is not None:
             try:
@@ -819,8 +802,6 @@ class Permisos:
         dispositivo = self.config.dispositivos.get(clave)
         if dispositivo is None:
             raise PermissionDenied(f"dispositivo no permitido: {nombre}")
-        from core import rust_rules
-
         mod = rust_rules.cargar_modulo()
         if mod is not None:
             try:
@@ -904,8 +885,6 @@ class Permisos:
 
     def denegacion_chat(self, accion: str) -> str:
         """Mensaje de bloqueo si el chat actual apagó la capacidad requerida."""
-        from core import rust_rules
-
         mod = rust_rules.cargar_modulo()
         if mod is not None:
             return str(mod.denegacion_chat(str(accion), _PERMISOS_CHAT.get()))
@@ -942,8 +921,6 @@ class Permisos:
         denegado = self.denegacion_chat(accion)
         if denegado:
             raise PermissionDenied(denegado)
-        from core import rust_rules
-
         mod = rust_rules.cargar_modulo()
         if accion == "listar_archivos":
             self.validar_ruta(parametros.carpeta)
@@ -1115,8 +1092,6 @@ class Permisos:
         - Modo desarrollador (temporal): omite confirmacion solo para acciones no
           sensibles; permisos, cuotas, rutas protegidas y auditoria siguen igual.
         """
-        from core import rust_rules
-
         mod = rust_rules.cargar_modulo()
         if mod is not None:
             return bool(
@@ -1157,8 +1132,6 @@ class Permisos:
 
         N1/N2 aceptan s/si/y. N3 exige 'si' explicito: una 's' suelta no basta (AT-08).
         """
-        from core import rust_rules
-
         mod = rust_rules.cargar_modulo()
         if mod is not None:
             return bool(
@@ -1181,8 +1154,6 @@ class Permisos:
 
 
 def validar_mac_wol(mac: str | None) -> str:
-    from core import rust_rules
-
     mod = rust_rules.cargar_modulo()
     if mod is not None:
         try:
@@ -1199,8 +1170,6 @@ def validar_mac_wol(mac: str | None) -> str:
 
 
 def validar_config_wol(broadcast: str, puerto: int) -> None:
-    from core import rust_rules
-
     mod = rust_rules.cargar_modulo()
     if mod is not None:
         try:
