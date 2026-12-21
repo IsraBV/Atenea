@@ -13,6 +13,7 @@ interface ImmersiveSphereModalProps {
   listening: boolean;
   rms: number;
   chatAudioEnabled: boolean;
+  pttMode?: "hold" | "toggle";
   onClose: () => void;
   onSelectEmotion: (emocion: string, duracion: number) => void;
   onToggleOverlay3D: () => void;
@@ -33,6 +34,7 @@ export const ImmersiveSphereModal: React.FC<ImmersiveSphereModalProps> = ({
   gameMode,
   listening,
   chatAudioEnabled,
+  pttMode = "hold",
   onClose,
   onToggleOverlay3D,
   onToast,
@@ -189,6 +191,7 @@ export const ImmersiveSphereModal: React.FC<ImmersiveSphereModalProps> = ({
               gameMode={gameMode}
               immersiveMode
               chatAudioEnabled={chatAudioEnabled}
+              pttMode={pttMode}
               onToast={onToast}
               onGeneratingChange={onGeneratingChange}
               onListeningChange={onListeningChange}

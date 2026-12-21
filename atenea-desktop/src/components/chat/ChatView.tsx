@@ -186,6 +186,7 @@ interface ChatViewProps {
   gameMode: boolean;
   immersiveMode?: boolean;
   chatAudioEnabled: boolean;
+  pttMode?: "hold" | "toggle";
   pendingPrompt?: string | null;
   onPendingPromptConsumed?: () => void;
   onToast: (text: string, level?: "info" | "ok" | "warn" | "error") => void;
@@ -200,6 +201,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   gameMode,
   immersiveMode = false,
   chatAudioEnabled,
+  pttMode = "hold",
   pendingPrompt,
   onPendingPromptConsumed,
   onToast,
@@ -236,8 +238,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const [micRms, setMicRms] = useState(0);
   const recorderRef = useRef<WavMicRecorder | null>(null);
   const recordingRef = useRef(false);
-  const pttPressStartRef = useRef<number>(0);
+  const micStartingRef = useRef(false);
+  const pttPressedRef = useRef(false);
+  const stopAfterStartRef = useRef(false);
+  const pttModeRef = useRef<"hold" | "toggle">(pttMode);
   recordingRef.current = recording;
+  pttModeRef.current = pttMode;
 
   // Modals
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
@@ -604,36 +610,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
     onToast("Generación detenida", "info");
   };
 
-  // Microphone start/stop + transcription (soporta clic toggle Y PTT mantener-y-soltar)
-  const startMic = useCallback(async () => {
-    if (recordingRef.current) return;
-    const allowed = await requestAppPermission("microphone");
-    if (!allowed) {
-      onToast("Permiso de micrófono denegado", "warn");
-      return;
-    }
-
-    try {
-      api.vozActividad().catch(() => {});
-      const rec = new WavMicRecorder();
-      recorderRef.current = rec;
-      await rec.start((rms) => {
-        setMicRms(rms);
-        onListeningChange?.(true, rms);
-      });
-      recordingRef.current = true;
-      setRecording(true);
-      onListeningChange?.(true, 0.05);
-      playSoftChime("start");
-    } catch (err) {
-      recorderRef.current = null;
-      recordingRef.current = false;
-      setRecording(false);
-      onToast(`No se pudo abrir el micrófono: ${(err as Error).message}`, "error");
-    }
-  }, [onListeningChange, onToast]);
-
   const stopMicAndTranscribe = useCallback(async () => {
+    stopAfterStartRef.current = false;
     if (!recordingRef.current) return;
     recordingRef.current = false;
     setRecording(false);
@@ -664,34 +642,89 @@ export const ChatView: React.FC<ChatViewProps> = ({
     }
   }, [onListeningChange, onToast, sendPrompt]);
 
+  // Microphone start/stop + transcription (soporta clic toggle Y PTT mantener-y-soltar sin cuelgues)
+  const startMic = useCallback(
+    async (fromPtt = false) => {
+      if (recordingRef.current || micStartingRef.current) return;
+      micStartingRef.current = true;
+      stopAfterStartRef.current = false;
+      try {
+        const allowed = await requestAppPermission("microphone");
+        if (!allowed) {
+          onToast("Permiso de micrófono denegado", "warn");
+          return;
+        }
+        // Si el usuario ya soltó la tecla en modo mantener pulsado mientras pedía permiso, abortar sin colgar
+        if (fromPtt && pttModeRef.current === "hold" && !pttPressedRef.current) {
+          return;
+        }
+
+        api.vozActividad().catch(() => {});
+        const rec = new WavMicRecorder();
+        recorderRef.current = rec;
+        await rec.start((rms) => {
+          setMicRms(rms);
+          onListeningChange?.(true, rms);
+        });
+        recordingRef.current = true;
+        setRecording(true);
+        onListeningChange?.(true, 0.05);
+        playSoftChime("start");
+
+        // Si soltó la tecla justo mientras se inicializaba el micrófono, detener y transcribir enseguida
+        if (
+          stopAfterStartRef.current ||
+          (fromPtt && pttModeRef.current === "hold" && !pttPressedRef.current)
+        ) {
+          stopAfterStartRef.current = false;
+          setTimeout(() => {
+            if (recordingRef.current) stopMicAndTranscribe();
+          }, 90);
+        }
+      } catch (err) {
+        recorderRef.current = null;
+        recordingRef.current = false;
+        setRecording(false);
+        onToast(`No se pudo abrir el micrófono: ${(err as Error).message}`, "error");
+      } finally {
+        micStartingRef.current = false;
+      }
+    },
+    [onListeningChange, onToast, stopMicAndTranscribe]
+  );
+
   const toggleMic = useCallback(async () => {
     if (recordingRef.current) {
       await stopMicAndTranscribe();
     } else {
-      await startMic();
+      await startMic(false);
     }
   }, [startMic, stopMicAndTranscribe]);
 
   const onPttPress = useCallback(() => {
-    if (recordingRef.current) {
-      // Ya estaba grabando (modo toque/toggle): detener y enviar
-      pttPressStartRef.current = 0;
-      stopMicAndTranscribe();
+    pttPressedRef.current = true;
+    if (pttModeRef.current === "toggle") {
+      if (recordingRef.current) {
+        stopMicAndTranscribe();
+      } else {
+        startMic(true);
+      }
       return;
     }
-    pttPressStartRef.current = Date.now();
-    startMic();
+    // Modo mantener pulsado ("hold"): empezar a escuchar mientras siga sostenida
+    stopAfterStartRef.current = false;
+    if (!recordingRef.current && !micStartingRef.current) {
+      startMic(true);
+    }
   }, [startMic, stopMicAndTranscribe]);
 
   const onPttRelease = useCallback(() => {
-    const startedAt = pttPressStartRef.current;
-    if (!startedAt || !recordingRef.current) return;
-    const heldMs = Date.now() - startedAt;
-    // Si sostuvo la tecla >= 300 ms (Push-To-Talk real), al soltar detiene, transcribe y envía automáticamente;
-    // si solo dio un toque rápido (< 300 ms), sigue grabando en modo toggle hasta volver a pulsar!
-    if (heldMs >= 300) {
-      pttPressStartRef.current = 0;
+    pttPressedRef.current = false;
+    if (pttModeRef.current !== "hold") return;
+    if (recordingRef.current) {
       stopMicAndTranscribe();
+    } else if (micStartingRef.current) {
+      stopAfterStartRef.current = true;
     }
   }, [stopMicAndTranscribe]);
 
@@ -1690,7 +1723,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       sendPrompt();
                     }
                   }}
-                  placeholder="Escribe a Atenea, pega una imagen (Ctrl+V) o habla por micrófono…"
+                  placeholder="Escribe a Atenea"
                   className="flex-1 bg-transparent resize-none outline-none text-sm text-white placeholder:text-[#7C8DB0] py-2 max-h-60 select-text"
                 />
 

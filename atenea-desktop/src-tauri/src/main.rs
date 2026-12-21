@@ -98,6 +98,76 @@ fn reveal_main_window(app: &AppHandle) {
 }
 
 #[cfg(target_os = "windows")]
+fn is_vk_down(vk: i32) -> bool {
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetAsyncKeyState(vkey: i32) -> i16;
+    }
+    unsafe { (GetAsyncKeyState(vk) as u16 & 0x8000) != 0 }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn is_vk_down(_vk: i32) -> bool {
+    false
+}
+
+fn shortcut_to_vks(normalized: &str) -> Vec<i32> {
+    let mut vks = Vec::new();
+    for raw_part in normalized.split('+') {
+        let p = raw_part.trim().to_lowercase();
+        let vk = match p.as_str() {
+            "control" | "ctrl" => Some(0x11), // VK_CONTROL
+            "alt" => Some(0x12),              // VK_MENU
+            "shift" => Some(0x10),            // VK_SHIFT
+            "super" | "meta" | "win" => Some(0x5B), // VK_LWIN
+            "space" => Some(0x20),
+            "tab" => Some(0x09),
+            "enter" | "return" => Some(0x0D),
+            "escape" | "esc" => Some(0x1B),
+            "backspace" => Some(0x08),
+            "delete" | "del" => Some(0x2E),
+            "insert" => Some(0x2D),
+            "home" => Some(0x24),
+            "end" => Some(0x23),
+            "pageup" => Some(0x21),
+            "pagedown" => Some(0x22),
+            "up" | "arrowup" => Some(0x26),
+            "down" | "arrowdown" => Some(0x28),
+            "left" | "arrowleft" => Some(0x25),
+            "right" | "arrowright" => Some(0x27),
+            "capslock" => Some(0x14),
+            other if other.len() == 1 => {
+                let b = other.as_bytes()[0].to_ascii_uppercase();
+                if b.is_ascii_uppercase() || b.is_ascii_digit() {
+                    Some(b as i32)
+                } else {
+                    None
+                }
+            }
+            other if other.starts_with('f') && other.len() <= 3 => other[1..]
+                .parse::<i32>()
+                .ok()
+                .filter(|&n| (1..=24).contains(&n))
+                .map(|n| 0x6F + n),
+            _ => None,
+        };
+        if let Some(code) = vk {
+            if !vks.contains(&code) {
+                vks.push(code);
+            }
+        }
+    }
+    vks
+}
+
+fn are_all_vks_down(vks: &[i32]) -> bool {
+    if vks.is_empty() {
+        return false;
+    }
+    vks.iter().all(|&vk| is_vk_down(vk))
+}
+
+#[cfg(target_os = "windows")]
 fn get_cursor_pos() -> Option<(i32, i32)> {
     use windows::Win32::Foundation::POINT;
     use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
@@ -269,6 +339,7 @@ fn register_ptt_shortcut(
     let app_clone = app.clone();
     let dock_shared = Arc::clone(&dock_state.0);
     let ptt_held = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let vks = Arc::new(shortcut_to_vks(&normalized));
     app.global_shortcut()
         .on_shortcut(normalized.as_str(), move |_app, _shortcut, event| {
             if event.state() == ShortcutState::Pressed {
@@ -281,6 +352,30 @@ fn register_ptt_shortcut(
                 }
                 let _ = app_clone.emit("ptt-state", true);
                 let _ = app_clone.emit_to("dock", "dock-ptt-state", true);
+
+                // En Windows, RegisterHotKey (WM_HOTKEY) NO garantiza eventos Released
+                // (en especial con combinaciones como Alt+A al soltar Alt o A).
+                // Monitoreamos el estado físico real con GetAsyncKeyState cada 20 ms
+                // para detectar el instante exacto en que se suelta la tecla.
+                let watcher_held = Arc::clone(&ptt_held);
+                let watcher_app = app_clone.clone();
+                let watcher_vks = Arc::clone(&vks);
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(35));
+                    let started = std::time::Instant::now();
+                    while watcher_held.load(std::sync::atomic::Ordering::SeqCst) {
+                        if !are_all_vks_down(&watcher_vks)
+                            || started.elapsed() > std::time::Duration::from_secs(120)
+                        {
+                            if watcher_held.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                                let _ = watcher_app.emit("ptt-state", false);
+                                let _ = watcher_app.emit_to("dock", "dock-ptt-state", false);
+                            }
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                    }
+                });
             } else if event.state() == ShortcutState::Released {
                 if !ptt_held.swap(false, std::sync::atomic::Ordering::SeqCst) {
                     return;

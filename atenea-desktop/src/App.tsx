@@ -81,6 +81,7 @@ export default function App() {
   const [listening, setListening] = useState(false);
   const [micRms, setMicRms] = useState(0);
   const [chatAudioEnabled, setChatAudioEnabled] = useState(false);
+  const [pttMode, setPttMode] = useState<"hold" | "toggle">("hold");
   const [minimizeOnClose, setMinimizeOnClose] = useState(true);
 
   // Splash & Crash notice
@@ -246,6 +247,9 @@ export default function App() {
         const cfg = await api.obtenerConfiguracion();
         const voz = (cfg.voz?.voz || cfg.voz || {}) as Record<string, unknown>;
         if (voz.push_to_talk_tecla) syncPttShortcut(String(voz.push_to_talk_tecla));
+        if (voz.push_to_talk_modo === "toggle" || voz.push_to_talk_modo === "hold") {
+          setPttMode(voz.push_to_talk_modo);
+        }
         setChatAudioEnabled(Boolean(voz.chat_reproducir_audio));
         setMinimizeOnClose(cfg.sistema?.minimizar_al_cerrar !== false);
       } catch {
@@ -693,6 +697,7 @@ export default function App() {
                 orbState={orbState}
                 gameMode={gameMode}
                 chatAudioEnabled={chatAudioEnabled}
+                pttMode={pttMode}
                 pendingPrompt={pendingPrompt}
                 onPendingPromptConsumed={() => setPendingPrompt(null)}
                 onToast={pushToast}
@@ -751,6 +756,7 @@ export default function App() {
         listening={listening}
         rms={micRms}
         chatAudioEnabled={chatAudioEnabled}
+        pttMode={pttMode}
         onClose={() => setImmersiveOpen(false)}
         onSelectEmotion={handleSelectEmotion}
         onToggleOverlay3D={async () => {
