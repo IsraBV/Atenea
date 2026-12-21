@@ -620,9 +620,9 @@ export class Procedural {
     const sitShR_Y =  0.11 * wSitLap + 0.20 * wSitKneesArms - 0.14 * wSitChill;
     const sitShL_Z = -0.04 * wSitLap + 0.04 * wSitKneesArms - 0.06 * wSitChill + swayLag1 * 0.03;
     const sitShR_Z =  0.04 * wSitLap - 0.04 * wSitKneesArms + 0.06 * wSitChill + swayLag1 * 0.03;
-    // Hombros relajados y caídos naturalmente (sin hombros cuadrados de maniquí) + respiración + balanceo
-    b.leftShoulder.rotation.set(0, -pelvicYaw * 0.25 + lieShL_Y + sitShL_Y - 0.03 * standFactor, shz('left', -0.095 + br * 0.011 * A + shLift - walkShoulder + lieShL_Z + sitShL_Z));
-    b.rightShoulder.rotation.set(0, -pelvicYaw * 0.25 + lieShR_Y + sitShR_Y + 0.03 * standFactor, shz('right', 0.095 - br * 0.011 * A - shLift - walkShoulder + lieShR_Z + sitShR_Z));
+    // Hombros relajados y naturales (sin hundir los brazos hacia la cadera) + respiración + balanceo
+    b.leftShoulder.rotation.set(0, -pelvicYaw * 0.25 + lieShL_Y + sitShL_Y - 0.02 * standFactor, shz('left', -0.055 + br * 0.010 * A + shLift - walkShoulder + lieShL_Z + sitShL_Z));
+    b.rightShoulder.rotation.set(0, -pelvicYaw * 0.25 + lieShR_Y + sitShR_Y + 0.02 * standFactor, shz('right', 0.055 - br * 0.010 * A - shLift - walkShoulder + lieShR_Z + sitShR_Z));
 
     // Piernas: contrapposto + marcha biomecánica con doble pico de rodilla + sentada + aterrizaje + pataleo
     const uL = Math.max(0, this.shift) * c.stance * standFactor;
@@ -791,17 +791,18 @@ export class Procedural {
     const arm = (side, sgn, k, ph) => {
       const w = 0.5 + 0.5 * n[ph](t * 0.7);
       const w2 = 0.5 + 0.5 * n[ph + 1](t * 0.9);
-      // Postura de pie relajada, femenina y asimétrica (brazos sueltos cerca del cuerpo, nada de A-pose abierta de robot):
-      const sideAsym = (side === 'left' ? 1 : -1) * sh * 0.045;
-      const idleArmWave = Math.sin(t * 0.72 + ph) * 0.022 * standFactor;
-      const idleElbWave = Math.sin(t * 0.58 + ph * 1.3) * 0.032 * standFactor;
-      const baseDrop = Math.max(1.33, Math.min(c.armDrop, 1.40));
-      const swayArmDrop = -sgn * swayLag2 * 0.045;
-      const swayArmFwd = (side === 'left' ? swayLag2 : -swayLag2) * 0.038;
-      const swayArmElb = Math.abs(swayLag2) * 0.04;
-      let drop = baseDrop + (side === 'left' ? 0.02 : 0.00) * standFactor + sideAsym + swayArmDrop + idleArmWave * 0.4 - g * 0.12 * w2 + n[ph + 2](t) * 0.014 * na0;
-      let fwd = Math.max(0.03, c.armFwd) + (side === 'left' ? 0.01 : 0.06) * standFactor - sideAsym * 0.5 + swayArmFwd + idleArmWave + g * 0.16 * w;
-      let elbow = Math.max(0.22, Math.min(0.42, c.elbow * k)) + (side === 'left' ? -0.02 : 0.08) * standFactor + swayArmElb + idleElbWave + g * (0.25 + 0.35 * w);
+      // Postura de pie relajada, femenina y con holgura limpia fuera de caderas/muslos:
+      // Cuando la cadera se desplaza hacia un lado (contrapposto), el brazo de ESE lado se abre ligeramente para rodearla sin hundirse!
+      const hipOutwardClear = (side === 'left' ? Math.max(0, -sh) : Math.max(0, sh)) * 0.095;
+      const idleArmWave = Math.sin(t * 0.72 + ph) * 0.018 * standFactor;
+      const idleElbWave = Math.sin(t * 0.58 + ph * 1.3) * 0.028 * standFactor;
+      const baseDrop = Math.max(1.18, Math.min(c.armDrop, 1.24));
+      const swayArmDrop = -sgn * swayLag2 * 0.040;
+      const swayArmFwd = (side === 'left' ? swayLag2 : -swayLag2) * 0.035;
+      const swayArmElb = Math.abs(swayLag2) * 0.035;
+      let drop = baseDrop - hipOutwardClear + (side === 'left' ? -0.01 : 0.01) * standFactor + swayArmDrop + idleArmWave * 0.35 - g * 0.12 * w2 + n[ph + 2](t) * 0.012 * na0;
+      let fwd = Math.max(0.06, c.armFwd) + (side === 'left' ? 0.02 : 0.06) * standFactor + hipOutwardClear * 0.35 + swayArmFwd + idleArmWave + g * 0.16 * w;
+      let elbow = Math.max(0.20, Math.min(0.36, c.elbow * k)) + (side === 'left' ? 0.0 : 0.06) * standFactor + swayArmElb + idleElbWave + g * (0.25 + 0.35 * w);
 
       // Al caminar: brazos con holgura natural fuera de la chaqueta entallada (dedos nunca rozan ni atraviesan el faldón)
       let wristLag = 0;

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin } from '@pixiv/three-vrm';
-import { Procedural } from './procedural.js?v=18';
+import { Procedural } from './procedural.js?v=19';
 import { Face } from './face.js?v=8';
 import { LipSync } from './lipsync.js';
 import { States } from './states.js?v=3';
@@ -407,6 +407,71 @@ function resolveSittingHandThighCollision() {
       const liftRad = Math.min(0.32, Math.asin(Math.min(0.80, maxPen / 0.28)));
       side.upArmNorm.rotation.z += side.sgn * liftRad * 0.36;
       side.upArmNorm.rotation.x -= liftRad * 0.16;
+      adjusted = true;
+    }
+  }
+  if (adjusted) vrm.humanoid.update();
+}
+
+// Barrera física de pie / balanceo / caminata: impide que muñecas, manos o mangas se hundan en las caderas/muslos
+const _hipsRawNode = vrm.humanoid?.getRawBoneNode('hips') || null;
+const _vHipPos = new THREE.Vector3();
+const _vHipRight = new THREE.Vector3();
+const _vRel = new THREE.Vector3();
+const _qHipWorld = new THREE.Quaternion();
+
+function resolveStandingArmHipCollision() {
+  if (_AIR_STATES.has(states.name) || transitions.isTransitioning) return;
+  if (states.name === 'lie_down' || states.name.startsWith('sit_') || states.name === 'doze' || (procedural.lieProg ?? 0) > 0.04) return;
+  if (!_hipsRawNode) return;
+  vrm.scene.updateMatrixWorld(true);
+  _hipsRawNode.getWorldPosition(_vHipPos);
+  _hipsRawNode.getWorldQuaternion(_qHipWorld);
+  // Eje +X local de hips apunta hacia la izquierda del avatar en mundo
+  _vHipRight.set(1, 0, 0).applyQuaternion(_qHipWorld).normalize();
+
+  const hipHalfWidth = 0.165; // semiancho real cadera/muslo + manga puffer + palma
+  let adjusted = false;
+
+  for (const side of _thighPair) {
+    if (!side.hand || !side.upArmNorm || !side.upLeg || !side.loLeg) continue;
+    let maxPen = 0;
+    // 1. Comprobar distancia lateral respecto al centro de caderas y cápsula del muslo del mismo lado
+    side.upLeg.getWorldPosition(_vA);
+    side.loLeg.getWorldPosition(_vB);
+    _vAB.subVectors(_vB, _vA);
+    const lenSq = Math.max(1e-5, _vAB.lengthSq());
+
+    for (const ptBone of [side.hand, side.mid]) {
+      if (!ptBone) continue;
+      ptBone.getWorldPosition(_vP);
+      // Solo actuar si la mano está a la altura de cadera/muslos (no cuando saluda arriba)
+      if (_vP.y > _vHipPos.y + 0.12 || _vP.y < _vHipPos.y - 0.42) continue;
+
+      // Distancia al muslo (cápsula 3D real)
+      const tProj = Math.max(0.0, Math.min(0.85, _vP.clone().sub(_vA).dot(_vAB) / lenSq));
+      _vClosest.copy(_vA).addScaledVector(_vAB, tProj);
+      const distThigh = _vP.distanceTo(_vClosest);
+      const minThighClear = 0.118; // radio muslo (~0.078) + manga/mano (~0.040)
+      if (distThigh < minThighClear) {
+        maxPen = Math.max(maxPen, minThighClear - distThigh);
+      }
+
+      // Comprobación extra contra el volumen lateral de la cadera en la altura de pelvis
+      if (Math.abs(_vP.y - _vHipPos.y) < 0.11) {
+        _vRel.subVectors(_vP, _vHipPos);
+        const lateral = _vRel.dot(_vHipRight) * side.sgn; // >0 = lado exterior correcto del brazo
+        const depth = Math.hypot(_vRel.x - _vHipRight.x * (_vRel.dot(_vHipRight)), _vRel.z - _vHipRight.z * (_vRel.dot(_vHipRight)));
+        if (depth < 0.13 && lateral < hipHalfWidth) {
+          maxPen = Math.max(maxPen, hipHalfWidth - lateral);
+        }
+      }
+    }
+
+    if (maxPen > 0.002) {
+      // Abrir el hombro hacia afuera lo mínimo necesario (en el eje Z del brazo normalizado)
+      const pushRad = Math.min(0.45, Math.asin(Math.min(0.85, maxPen / 0.44)));
+      side.upArmNorm.rotation.z += side.sgn * pushRad;
       adjusted = true;
     }
   }
@@ -1220,9 +1285,10 @@ renderer.setAnimationLoop(() => {
   face.update(dt, states.cfg);
   if (jawBone) jawBone.rotation.x = lip.jaw * cfg.jawMax;
 
-  // 6. Aplicar huesos -> resolver contacto manos/muslos -> aplicar PISO SÓLIDO ANTES de SpringBones (0 lag de 1 frame!)
+  // 6. Aplicar huesos -> resolver contacto brazos/piernas -> aplicar PISO SÓLIDO ANTES de SpringBones (0 lag de 1 frame!)
   vrm.humanoid?.update();
   resolveSittingHandThighCollision();
+  resolveStandingArmHipCollision();
   applySolidFloorBeforePhysics(dt, lieProg);
 
   // 7. Física SpringBone viva (gravedad real + inercia de ventana + micro-brisa) y update VRM final
