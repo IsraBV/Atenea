@@ -6,7 +6,6 @@ import {
   Camera,
   ChevronDown,
   ChevronRight,
-  ChevronUp,
   Eye,
   EyeOff,
   Gamepad2,
@@ -98,10 +97,46 @@ const VoiceWave9: React.FC<{ active: boolean; recording: boolean; gameMode: bool
   );
 };
 
+/* Liquid Dynamic Island Accordion (smooth height + scale + blur-in) */
+const LiquidCollapse: React.FC<{
+  open: boolean;
+  children: React.ReactNode;
+}> = ({ open, children }) => (
+  <div
+    style={{
+      display: "grid",
+      gridTemplateRows: open ? "1fr" : "0fr",
+      transition: open
+        ? "grid-template-rows 300ms cubic-bezier(0.16, 1, 0.3, 1)"
+        : "grid-template-rows 210ms cubic-bezier(0.4, 0, 0.2, 1)",
+    }}
+  >
+    <div className="overflow-hidden">
+      <div
+        style={{
+          opacity: open ? 1 : 0,
+          transform: open
+            ? "translate3d(0, 0, 0) scale(1)"
+            : "translate3d(0, -10px, 0) scale(0.96)",
+          filter: open ? "blur(0px)" : "blur(5px)",
+          transition: open
+            ? "opacity 240ms ease-out 40ms, transform 300ms cubic-bezier(0.16, 1, 0.3, 1), filter 240ms ease-out"
+            : "opacity 140ms ease-in, transform 180ms ease-in, filter 140ms ease-in",
+          transformOrigin: "50% 0%",
+          pointerEvents: open ? "auto" : "none",
+        }}
+      >
+        {children}
+      </div>
+    </div>
+  </div>
+);
+
 export const TopDockView: React.FC = () => {
   const containerRef = useRef<HTMLDivElement>(null);
 
   const [dockVisible, setDockVisible] = useState(true);
+  const [pttLive, setPttLive] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [subpanel, setSubpanel] = useState<SubpanelId>("none");
   const [dockTheme, setDockTheme] = useState<DockTheme>(() => {
@@ -146,17 +181,18 @@ export const TopDockView: React.FC = () => {
     setTimeout(() => setStatusFlash((cur) => (cur === msg ? "" : cur)), 2400);
   }, []);
 
-  // Make document strictly transparent for the floating dock window + listen for smooth Rust slide open/close
+  // Make document strictly transparent for the floating dock window + listen for smooth Rust slide open/close & PTT
   useEffect(() => {
     document.documentElement.style.background = "transparent";
     document.body.style.background = "transparent";
     document.documentElement.style.fontSize = "14px";
 
-    let unlisten: (() => void) | null = null;
+    const unlisteners: Array<() => void> = [];
+    let pttHoldTimer: ReturnType<typeof setTimeout> | null = null;
+
     listen<boolean>("dock-visibility", (ev) => {
       const show = Boolean(ev.payload);
       if (show) {
-        // Trigger clean entrance on next animation frame so browser always animates from top bezel
         setDockVisible(false);
         requestAnimationFrame(() => {
           requestAnimationFrame(() => setDockVisible(true));
@@ -165,13 +201,27 @@ export const TopDockView: React.FC = () => {
         setDockVisible(false);
       }
     })
-      .then((fn) => {
-        unlisten = fn;
-      })
+      .then((fn) => unlisteners.push(fn))
+      .catch(() => {});
+
+    listen<boolean>("dock-ptt-state", (ev) => {
+      const pressed = Boolean(ev.payload);
+      if (pressed) {
+        if (pttHoldTimer) clearTimeout(pttHoldTimer);
+        setPttLive(true);
+        setDockVisible(true);
+      } else {
+        // Mantener visible un momento tras soltar para ver la transcripción/respuesta
+        if (pttHoldTimer) clearTimeout(pttHoldTimer);
+        pttHoldTimer = setTimeout(() => setPttLive(false), 1800);
+      }
+    })
+      .then((fn) => unlisteners.push(fn))
       .catch(() => {});
 
     return () => {
-      unlisten?.();
+      if (pttHoldTimer) clearTimeout(pttHoldTimer);
+      unlisteners.forEach((u) => u());
     };
   }, []);
 
@@ -232,19 +282,22 @@ export const TopDockView: React.FC = () => {
       } catch {
         // silent
       }
-    }, 650);
+    }, 300);
     return () => {
       clearInterval(slowId);
       clearInterval(fastId);
     };
   }, [refreshAll]);
 
-  // Sync Rust auto-hide behavior whenever dock state changes
+  const isListening = Boolean(orb.escuchando) || pttLive;
+
+  // Sync Rust auto-hide behavior whenever dock state changes (including PTT/voice listening!)
   useEffect(() => {
     const keepOpen =
       expanded ||
       subpanel !== "none" ||
       Boolean(orb.hablando) ||
+      isListening ||
       Boolean(incomingCall);
     invoke("dock_set_behavior", {
       enabled: true,
@@ -253,7 +306,7 @@ export const TopDockView: React.FC = () => {
       blockGames,
       keepOpen,
     }).catch(() => {});
-  }, [expanded, subpanel, orb.hablando, incomingCall, autoHide, sensitivity, blockGames]);
+  }, [expanded, subpanel, orb.hablando, isListening, incomingCall, autoHide, sensitivity, blockGames]);
 
   // Auto-resize the transparent Tauri dock window to match exact DOM capsule height
   useEffect(() => {
@@ -341,26 +394,33 @@ export const TopDockView: React.FC = () => {
         ref={containerRef}
         style={{
           ...capsuleStyle,
+          borderColor: isListening
+            ? "rgba(248, 113, 113, 0.72)"
+            : (capsuleStyle.border as string | undefined),
+          boxShadow: isListening
+            ? "0 16px 44px rgba(239, 68, 68, 0.34), inset 0 1px 0 rgba(254, 202, 202, 0.35)"
+            : capsuleStyle.boxShadow,
           transform: dockVisible
             ? "translate3d(0, 0, 0) scale(1)"
             : "translate3d(0, -112%, 0) scale(0.95)",
           opacity: dockVisible ? 1 : 0,
           transition: dockVisible
-            ? "transform 240ms cubic-bezier(0.16, 1, 0.3, 1), opacity 190ms ease-out"
+            ? "transform 240ms cubic-bezier(0.16, 1, 0.3, 1), opacity 190ms ease-out, box-shadow 220ms ease"
             : "transform 185ms cubic-bezier(0.4, 0, 0.2, 1), opacity 160ms ease-in",
           transformOrigin: "50% 0%",
           willChange: "transform, opacity",
         }}
-        className="w-full rounded-b-[22px] rounded-t-[14px] backdrop-blur-2xl text-[#F8FAFC] px-3 py-2 space-y-2.5"
+        className="w-full rounded-b-[22px] rounded-t-[14px] backdrop-blur-2xl text-[#F8FAFC] px-3 py-2"
       >
         {/* TOP COMPACT CAPSULE STRIP */}
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <AteneaOrb
               size={30}
-              emocion={orb.emocion}
+              emocion={isListening ? "escuchando" : orb.emocion}
               colorOverride={orb.color}
               hablando={orb.hablando}
+              escuchando={isListening}
               gameMode={gameMode}
               onClick={() => invoke("dock_open_main_window", { section: "chat" }).catch(() => {})}
               onSelectEmotion={(em, dur) => {
@@ -369,16 +429,20 @@ export const TopDockView: React.FC = () => {
               }}
               title="Clic: abrir Atenea · Clic derecho: cambiar emoción"
             />
-            <VoiceWave9 active={Boolean(orb.hablando)} recording={false} gameMode={gameMode} />
+            <VoiceWave9 active={Boolean(orb.hablando)} recording={isListening} gameMode={gameMode} />
             <div className="min-w-0">
               <div className="text-xs font-semibold text-white truncate">
                 {statusFlash ||
-                  (orb.hablando
+                  (isListening
+                    ? "Escuchando…"
+                    : orb.hablando
                     ? "Atenea hablando…"
                     : model.perfil_nombre || "Atenea")}
               </div>
               <div className="text-[10px] text-[#9FB0CE] truncate">
-                {visibles.length > 0
+                {isListening
+                  ? "Habla ahora con Atenea"
+                  : visibles.length > 0
                   ? `Viendo ${visibles.length} monitor(es)`
                   : pal.label}
               </div>
@@ -390,7 +454,7 @@ export const TopDockView: React.FC = () => {
               type="button"
               onClick={cycleTheme}
               title="Cambiar tema: Spatial Glass / Negro Bloom / Morado"
-              className="w-7 h-7 rounded-full hover:bg-white/12 flex items-center justify-center text-[#C8D5EC] cursor-pointer transition"
+              className="w-7 h-7 rounded-full hover:bg-white/12 flex items-center justify-center text-[#C8D5EC] cursor-pointer transition active:scale-90"
             >
               <Palette className="w-3.5 h-3.5" />
             </button>
@@ -398,13 +462,19 @@ export const TopDockView: React.FC = () => {
               type="button"
               onClick={() => toggleSub("ajustes")}
               title="Ajustes rápidos de Atenea"
-              className={`w-7 h-7 rounded-full flex items-center justify-center cursor-pointer transition ${
+              className={`w-7 h-7 rounded-full flex items-center justify-center cursor-pointer transition active:scale-90 ${
                 subpanel === "ajustes"
                   ? "bg-sky-400/25 text-white"
                   : "hover:bg-white/12 text-[#C8D5EC]"
               }`}
             >
-              <Settings className="w-3.5 h-3.5" />
+              <Settings
+                className="w-3.5 h-3.5"
+                style={{
+                  transform: subpanel === "ajustes" ? "rotate(60deg)" : "rotate(0deg)",
+                  transition: "transform 280ms cubic-bezier(0.34, 1.56, 0.64, 1)",
+                }}
+              />
             </button>
             <button
               type="button"
@@ -415,13 +485,17 @@ export const TopDockView: React.FC = () => {
                 });
               }}
               title={expanded ? "Contraer dock" : "Expandir centro de control"}
-              className="w-7 h-7 rounded-full hover:bg-white/12 flex items-center justify-center text-white cursor-pointer transition"
+              className={`w-7 h-7 rounded-full flex items-center justify-center cursor-pointer transition active:scale-90 ${
+                expanded ? "bg-sky-400/22 text-sky-200" : "hover:bg-white/12 text-white"
+              }`}
             >
-              {expanded ? (
-                <ChevronUp className="w-4 h-4" />
-              ) : (
-                <ChevronDown className="w-4 h-4" />
-              )}
+              <ChevronDown
+                className="w-4 h-4"
+                style={{
+                  transform: expanded ? "rotate(180deg)" : "rotate(0deg)",
+                  transition: "transform 320ms cubic-bezier(0.34, 1.56, 0.64, 1)",
+                }}
+              />
             </button>
           </div>
         </div>
@@ -459,9 +533,9 @@ export const TopDockView: React.FC = () => {
           </div>
         )}
 
-        {/* EXPANDED CONTROL CENTER */}
-        {expanded && (
-          <div className="space-y-2.5 pt-0.5">
+        {/* EXPANDED CONTROL CENTER (Liquid Dynamic Island unfold) */}
+        <LiquidCollapse open={expanded}>
+          <div className="space-y-2.5 pt-2">
             {/* 2x2 Control Tiles */}
             <div className="grid grid-cols-2 gap-2">
               {/* Micrófono */}
@@ -661,11 +735,11 @@ export const TopDockView: React.FC = () => {
               </button>
             </div>
           </div>
-        )}
+        </LiquidCollapse>
 
         {/* SUBPANEL 1: VISIÓN (MONITORES) */}
-        {subpanel === "vision" && (
-          <div className="p-2.5 rounded-2xl bg-white/[0.05] border border-white/10 space-y-2">
+        <LiquidCollapse open={subpanel === "vision"}>
+          <div className="mt-2 p-2.5 rounded-2xl bg-white/[0.05] border border-white/10 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
                 <Monitor className="w-3.5 h-3.5 text-sky-300" />
@@ -821,11 +895,11 @@ export const TopDockView: React.FC = () => {
               </button>
             </div>
           </div>
-        )}
+        </LiquidCollapse>
 
         {/* SUBPANEL 2: OBS STUDIO */}
-        {subpanel === "obs" && (
-          <div className="p-2.5 rounded-2xl bg-white/[0.05] border border-white/10 space-y-2">
+        <LiquidCollapse open={subpanel === "obs"}>
+          <div className="mt-2 p-2.5 rounded-2xl bg-white/[0.05] border border-white/10 space-y-2">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-xs font-semibold text-white mr-1">OBS</span>
               <button
@@ -925,11 +999,11 @@ export const TopDockView: React.FC = () => {
               </button>
             </div>
           </div>
-        )}
+        </LiquidCollapse>
 
         {/* SUBPANEL 3: AJUSTES RÁPIDOS */}
-        {subpanel === "ajustes" && (
-          <div className="p-2.5 rounded-2xl bg-white/[0.05] border border-white/10 space-y-2.5">
+        <LiquidCollapse open={subpanel === "ajustes"}>
+          <div className="mt-2 p-2.5 rounded-2xl bg-white/[0.05] border border-white/10 space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-white">
                 Ajustes rápidos de Atenea
@@ -996,11 +1070,11 @@ export const TopDockView: React.FC = () => {
               </button>
             </div>
           </div>
-        )}
+        </LiquidCollapse>
 
         {/* SUBPANEL 4: CONFIGURACIÓN DEL OVERLAY */}
-        {subpanel === "overlay_cfg" && (
-          <div className="p-2.5 rounded-2xl bg-white/[0.05] border border-white/10 space-y-2.5">
+        <LiquidCollapse open={subpanel === "overlay_cfg"}>
+          <div className="mt-2 p-2.5 rounded-2xl bg-white/[0.05] border border-white/10 space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-white">
                 Configuración del Dock
@@ -1069,7 +1143,7 @@ export const TopDockView: React.FC = () => {
               </div>
             </div>
           </div>
-        )}
+        </LiquidCollapse>
       </div>
     </div>
   );

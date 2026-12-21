@@ -252,6 +252,7 @@ fn get_backend_config() -> BackendConfig {
 fn register_ptt_shortcut(
     app: AppHandle,
     state: State<'_, PttState>,
+    dock_state: State<'_, DockState>,
     hotkey: String,
 ) -> Result<(), String> {
     let normalized = normalize_shortcut(&hotkey);
@@ -266,10 +267,18 @@ fn register_ptt_shortcut(
         let _ = app.global_shortcut().unregister(prev);
     }
     let app_clone = app.clone();
+    let dock_shared = Arc::clone(&dock_state.0);
     app.global_shortcut()
         .on_shortcut(normalized.as_str(), move |_app, _shortcut, event| {
             if event.state() == ShortcutState::Pressed {
+                // Desplegar el dock superior al instante al pulsar la tecla de hablar
+                if let Ok(mut d) = dock_shared.lock() {
+                    d.keep_open = true;
+                }
                 let _ = app_clone.emit("ptt-triggered", ());
+                let _ = app_clone.emit_to("dock", "dock-ptt-state", true);
+            } else if event.state() == ShortcutState::Released {
+                let _ = app_clone.emit_to("dock", "dock-ptt-state", false);
             }
         })
         .map_err(|e| e.to_string())?;

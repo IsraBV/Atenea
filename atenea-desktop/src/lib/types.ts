@@ -14,6 +14,7 @@ export interface OrbState {
   version?: number;
   duracion?: number;
   hablando?: boolean;
+  escuchando?: boolean;
   fijado?: boolean;
   conectado?: boolean;
 }
