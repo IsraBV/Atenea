@@ -289,6 +289,7 @@ _VOZ_DEFAULTS: dict[str, Any] = {
     "stt_idioma": "es",
     "stt_modelo": "large-v3-turbo",
     "tts_habilitado": False,
+    "chat_reproducir_audio": True,
     "overlay_habilitado": False,
     "curiosidad_proactiva": True,
     "intervalo_curiosidad_minutos": 12,

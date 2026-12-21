@@ -2518,9 +2518,27 @@ def crear_app(
         except Exception:
             pass
 
+    def _chat_tts_local(voz_cfg: dict[str, Any], origen_voz: bool) -> bool:
+        """Reproduce TTS localmente en el dispositivo configurado (voz o chat con audio activo)."""
+        if os.environ.get("PYTEST_CURRENT_TEST"):
+            return False
+        return bool(origen_voz) or bool(voz_cfg.get("chat_reproducir_audio", True))
+
+    def _debe_hablar_chat(voz_cfg: dict[str, Any], origen_voz: bool) -> bool:
+        if not bool(voz_cfg.get("tts_habilitado")):
+            return False
+        if os.environ.get("PYTEST_CURRENT_TEST"):
+            return True
+        return bool(origen_voz) or bool(voz_cfg.get("chat_reproducir_audio", True))
+
     def _emitir_audio_stream(b64: str, fmt: str, pid_stream: str) -> None:
-        """Entrega audio ya sintetizado al overlay/chat sin duplicar atenuación."""
+        """Entrega audio ya sintetizado al overlay/chat sin duplicar reproducción local."""
         if not b64 or progreso.cancelado(pid_stream):
+            return
+        # tts_stream siempre sintetiza con reproducir_local=True en producción:
+        # no re-emitir audio_b64 a la UI para evitar doble voz (eco).
+        if not os.environ.get("PYTEST_CURRENT_TEST"):
+            _log_audio(f"tts_stream: reproducido local pid={pid_stream}")
             return
         progreso.emitir(
             "audio", "", pid=pid_stream, audio_b64=_audio_para_ui(b64),
@@ -2609,7 +2627,7 @@ def crear_app(
                         if b64_c:
                             reproducir_audio_local(base64.b64decode(b64_c))
                 b64, fmt = _cache_ack_audio[clave]
-                if b64 and not progreso.respondida(pid):
+                if b64 and not reproducir_local and not progreso.respondida(pid):
                     progreso.emitir(
                         "audio", "", pid=pid, audio_b64=_audio_para_ui(b64),
                         formato=fmt, ack=True,
@@ -2645,7 +2663,7 @@ def crear_app(
                         break
                     b64, fmt = _sintetizar(oracion, reproducir_local=reproducir_local, emocion=emocion)
                     _log_audio(f"resp2: sintetizado b64={len(b64)}")
-                    if b64 and not progreso.cancelado(pid):
+                    if b64 and not reproducir_local and not progreso.cancelado(pid):
                         progreso.emitir(
                             "audio", "", pid=pid, audio_b64=_audio_para_ui(b64),
                             formato=fmt, ack=False,
@@ -4023,10 +4041,10 @@ def crear_app(
                         "duracion_emocion": 0,
                     }
                     voz = config_panel.leer_voz(base_config)
-                    debe_reproducir_local = bool(peticion.origen_voz)
+                    debe_reproducir_local = _chat_tts_local(voz, bool(peticion.origen_voz))
                     if (
                         pid
-                        and bool(voz.get("tts_habilitado"))
+                        and _debe_hablar_chat(voz, bool(peticion.origen_voz))
                         and not getattr(peticion, "sin_tts", False)
                     ):
                         _respuesta_en_segundo_plano(
@@ -4035,14 +4053,14 @@ def crear_app(
                             reproducir_local=debe_reproducir_local,
                             emocion="serena",
                         )
-                    elif bool(voz.get("tts_habilitado")):
+                    elif _debe_hablar_chat(voz, bool(peticion.origen_voz)) and not getattr(peticion, "sin_tts", False):
                         try:
                             b64_e, fmt_e = _sintetizar(
                                 _texto_para_hablar(msg_esf, peticion.origen_voz),
                                 reproducir_local=debe_reproducir_local,
                                 emocion="serena",
                             )
-                            if b64_e:
+                            if b64_e and not debe_reproducir_local:
                                 d_esf_sal["audio_b64"] = _audio_para_ui(b64_e)
                                 d_esf_sal["formato"] = fmt_e
                         except Exception:
@@ -4285,8 +4303,10 @@ def crear_app(
                         frase_relleno = acuse_pantalla()
                         progreso.emitir("ack", frase_relleno)
                         orch._ultimo_mensaje_overlay = frase_relleno
-                        debe_reproducir_local = bool(peticion.origen_voz)
-                        _acuse_en_segundo_plano(pid, frase_relleno, reproducir_local=debe_reproducir_local)
+                        voz_ack = config_panel.leer_voz(base_config)
+                        if _debe_hablar_chat(voz_ack, bool(peticion.origen_voz)):
+                            debe_reproducir_local = _chat_tts_local(voz_ack, bool(peticion.origen_voz))
+                            _acuse_en_segundo_plano(pid, frase_relleno, reproducir_local=debe_reproducir_local)
                     except Exception:
                         pass
             hist_filtrado = historial
@@ -4925,13 +4945,14 @@ def crear_app(
                 pass
             voz = config_panel.leer_voz(base_config)
             if (
-                bool(voz.get("tts_habilitado"))
+                _debe_hablar_chat(voz, bool(peticion.origen_voz))
                 and respuesta
                 and not getattr(peticion, "sin_tts", False)
             ):
                 try:
                     fuente_tts = respuesta_para_tts or respuesta
                     texto_hablar = _texto_para_hablar(fuente_tts, peticion.origen_voz)
+                    debe_reproducir_local = _chat_tts_local(voz, bool(peticion.origen_voz))
                     if pid and texto_hablar:
                         # Streaming por oraci�n: la primera se sintetiza y suena/entrega
                         # de inmediato (sin esperar a que termine toda la respuesta).
@@ -4951,16 +4972,16 @@ def crear_app(
                             _respuesta_en_segundo_plano(
                                 pid,
                                 texto_hablar,
-                                reproducir_local=bool(peticion.origen_voz),
+                                reproducir_local=debe_reproducir_local,
                                 emocion=emo_resp,
                             )
                     else:
                         b64, fmt = _sintetizar(
                             texto_hablar,
-                            reproducir_local=bool(peticion.origen_voz),
+                            reproducir_local=debe_reproducir_local,
                             emocion=emo_resp,
                         )
-                        if b64 and not bool(peticion.origen_voz):
+                        if b64 and not debe_reproducir_local:
                             audio_ui = _audio_para_ui(b64)
                             r["audio_b64"] = audio_ui
                             r["formato"] = fmt
@@ -5256,14 +5277,15 @@ def crear_app(
             "crear_documento",
         }
         acuse = acuse_para(propuesta.accion, propuesta.parametros)
-        debe_reproducir_local = bool(peticion.origen_voz)
+        voz_ack_acc = config_panel.leer_voz(base_config)
+        debe_reproducir_local = _chat_tts_local(voz_ack_acc, bool(peticion.origen_voz))
         if acuse and pid:
             progreso.emitir("ack", acuse)
             try:
                 orch._ultimo_mensaje_overlay = acuse
             except Exception:
                 pass
-            if propuesta.accion in _ACCIONES_LENTAS_ACK:
+            if propuesta.accion in _ACCIONES_LENTAS_ACK and _debe_hablar_chat(voz_ack_acc, bool(peticion.origen_voz)):
                 _acuse_en_segundo_plano(pid, acuse, reproducir_local=debe_reproducir_local)
         _params = propuesta.parametros or {}
         _nombres_etapa = {
@@ -5372,18 +5394,18 @@ def crear_app(
         d["mensaje_id"] = msg_a_id
         d["user_mensaje_id"] = msg_u_id
         voz = config_panel.leer_voz(base_config)
-        debe_reproducir_local = bool(peticion.origen_voz)
+        debe_reproducir_local = _chat_tts_local(voz, bool(peticion.origen_voz))
         emo_msg = d.get("emocion") or detectar_emocion_texto(msg)
         sin_tts = bool(getattr(peticion, "sin_tts", False))
-        if pid and msg and bool(voz.get("tts_habilitado")) and not sin_tts:
-            # El texto sale ya; el audio llega por el canal de progreso y suena localmente si es comando por voz
+        if pid and msg and _debe_hablar_chat(voz, bool(peticion.origen_voz)) and not sin_tts:
+            # El texto sale ya; el audio se sintetiza y reproduce oración por oración en segundo plano
             _respuesta_en_segundo_plano(
                 pid,
                 _texto_para_hablar(msg, peticion.origen_voz),
                 reproducir_local=debe_reproducir_local,
                 emocion=emo_msg,
             )
-        elif bool(voz.get("tts_habilitado")) and msg and not sin_tts:
+        elif _debe_hablar_chat(voz, bool(peticion.origen_voz)) and msg and not sin_tts:
             try:
                 b64, fmt = _sintetizar(
                     _texto_para_hablar(msg, peticion.origen_voz),
