@@ -726,43 +726,46 @@ export const ConfigView: React.FC<ConfigViewProps> = ({
                 </div>
 
                 <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      try {
-                        await api.spotifyAutorizar();
-                        onToast("Completa la autorización de Spotify en el navegador", "info");
-                        pollIntegrationAuth("spotify", 40, 1500);
-                      } catch (err) {
-                        onToast((err as Error).message, "error");
+                  {!(cfg.spotify?.conectado || cfg.spotify?.autorizado) ? (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await api.spotifyAutorizar();
+                          onToast("Completa la autorización de Spotify en el navegador", "info");
+                          pollIntegrationAuth("spotify", 40, 1500);
+                        } catch (err) {
+                          onToast((err as Error).message, "error");
+                        }
+                      }}
+                      className="btn-primary-glass px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+                    >
+                      Conectar Spotify
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setConfirmState({
+                          open: true,
+                          title: "Desvincular Spotify",
+                          body: "¿Desconectar tu cuenta de Spotify de Atenea?",
+                          danger: true,
+                          confirmLabel: "Desvincular",
+                          onConfirm: async () => {
+                            setConfirmState(null);
+                            await api.spotifyDesvincular().catch(() => {});
+                            setPlaylists([]);
+                            await loadAll();
+                            onToast("Spotify desvinculado", "info");
+                          },
+                        })
                       }
-                    }}
-                    className="btn-primary-glass px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer"
-                  >
-                    Conectar Spotify
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setConfirmState({
-                        open: true,
-                        title: "Desvincular Spotify",
-                        body: "¿Desconectar tu cuenta de Spotify de Atenea?",
-                        danger: true,
-                        confirmLabel: "Desvincular",
-                        onConfirm: async () => {
-                          setConfirmState(null);
-                          await api.spotifyDesvincular().catch(() => {});
-                          setPlaylists([]);
-                          await loadAll();
-                          onToast("Spotify desvinculado", "info");
-                        },
-                      })
-                    }
-                    className="btn-glass px-3.5 py-2 rounded-xl text-xs cursor-pointer"
-                  >
-                    Desvincular
-                  </button>
+                      className="btn-glass px-3.5 py-2 rounded-xl text-xs cursor-pointer"
+                    >
+                      Desvincular
+                    </button>
+                  )}
                 </div>
 
                 <div className="space-y-1.5">
@@ -851,42 +854,45 @@ export const ConfigView: React.FC<ConfigViewProps> = ({
                 )}
 
                 <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      try {
-                        await api.gmailAutorizar();
-                        onToast("Completa el inicio de sesión de Gmail en el navegador", "info");
-                        pollIntegrationAuth("gmail", 60, 1000);
-                      } catch (err) {
-                        onToast((err as Error).message, "error");
+                  {!cfg.gmail?.autorizado ? (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await api.gmailAutorizar();
+                          onToast("Completa el inicio de sesión de Gmail en el navegador", "info");
+                          pollIntegrationAuth("gmail", 60, 1000);
+                        } catch (err) {
+                          onToast((err as Error).message, "error");
+                        }
+                      }}
+                      className="btn-primary-glass px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+                    >
+                      Conectar Gmail
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setConfirmState({
+                          open: true,
+                          title: "Desvincular Gmail",
+                          body: "¿Desconectar tu cuenta de Gmail de Atenea?",
+                          danger: true,
+                          confirmLabel: "Desvincular",
+                          onConfirm: async () => {
+                            setConfirmState(null);
+                            await api.gmailDesvincular().catch(() => {});
+                            await loadAll();
+                            onToast("Gmail desvinculado", "info");
+                          },
+                        })
                       }
-                    }}
-                    className="btn-primary-glass px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer"
-                  >
-                    Conectar Gmail
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setConfirmState({
-                        open: true,
-                        title: "Desvincular Gmail",
-                        body: "¿Desconectar tu cuenta de Gmail de Atenea?",
-                        danger: true,
-                        confirmLabel: "Desvincular",
-                        onConfirm: async () => {
-                          setConfirmState(null);
-                          await api.gmailDesvincular().catch(() => {});
-                          await loadAll();
-                          onToast("Gmail desvinculado", "info");
-                        },
-                      })
-                    }
-                    className="btn-glass px-3.5 py-2 rounded-xl text-xs cursor-pointer"
-                  >
-                    Desvincular
-                  </button>
+                      className="btn-glass px-3.5 py-2 rounded-xl text-xs cursor-pointer"
+                    >
+                      Desvincular
+                    </button>
+                  )}
                 </div>
               </SpotlightCard>
             </div>
