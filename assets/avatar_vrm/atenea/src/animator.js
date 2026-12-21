@@ -266,7 +266,7 @@ export class AvatarAnimator {
   /** Ajusta suavemente la velocidad de reproducción del clip activo (p. ej. sincronizar caminata mocap con px/s reales). */
   setActiveTimeScale(scale = 1.0) {
     if (!this.activeBaseAction) return;
-    const clamped = Math.max(0.35, Math.min(1.85, Number(scale) || 1.0));
+    const clamped = Math.max(0.10, Math.min(1.65, Number(scale) || 1.0));
     this.activeBaseAction.setEffectiveTimeScale(clamped);
   }
 

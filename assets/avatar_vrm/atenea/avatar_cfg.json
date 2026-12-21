@@ -1,8 +1,8 @@
 {
-  "armDrop": 1.24,
-  "armFwd": 0.08,
-  "elbow": 0.44,
-  "fingerCurl": 0.92,
+  "armDrop": 1.35,
+  "armFwd": 0.06,
+  "elbow": 0.30,
+  "fingerCurl": 0.88,
   "gestureAmp": 1.0,
   "stance": 1.0,
   "breathHz": 0.24,

@@ -524,10 +524,11 @@ export class Procedural {
       const landGeomDrop = 0.39 * (1 - Math.cos(landThighAng)) + 0.39 * (1 - Math.cos(Math.max(0, landKneeAng - landThighAng)));
       const landSquash = -landGeomDrop * wLandImp;
       const stretchLift = 0.025 * wStretch;
-      // En balanceo natural (idle_sway) la cadera traslada suavemente ±2.5 cm mientras los pies compensan para permanecer clavados
+      // En balanceo natural (idle_sway) o contrapposto de pie, la cadera traslada suavemente sobre la pierna de apoyo
       const lieWeightX = -0.07 * (liePlantR - liePlantL) - 0.06 * wOneElbow - 0.08 * lieProne;
+      const standShiftX = -sh * 0.024;
       const swayHipX = swayWave * 0.026;
-      b.hips.position.x = this.hipsRestX + lateralShift + lieWeightX + swayHipX;
+      b.hips.position.x = this.hipsRestX + lateralShift + lieWeightX + standShiftX + swayHipX;
       b.hips.position.y = this.hipsRestY + comBob + swayBob + hopY + sitDrop + landSquash + stretchLift;
     }
 
@@ -565,27 +566,27 @@ export class Procedural {
     const lieNapRestChest = 0.22 * lieNap; // baja suavemente el pecho para apoyar la mejilla sobre los brazos doblados
     const lieNapRestUpper = 0.10 * lieNap;
 
-    // Hips: contrapposto natural (pies siempre plantados, cadera ligeramente ladeada y cintura viva hacia arriba)
-    const hipRollStand = -0.054 * sh - swayWave * 0.052;
+    // Hips: contrapposto natural femenino (cadera ladeada hacia la pierna de apoyo, cintura viva y curva en S orgánica)
+    const hipRollStand = -0.068 * sh - swayWave * 0.052;
     b.hips.rotation.set(
-      comBob * 0.35 + sitLean + dozeLean + walkLean * 0.4 + landLean * 0.65 - (0.10 + 0.12 * this.fallSpeedNorm) * wFall + stretchArch * 0.3 + lieProneX,
-      0.055 * sh + swayWave * 0.055 + pelvicYaw + heliSpin + lieAsymY * 0.35 + sitChillYaw,
+      comBob * 0.35 + sitLean + dozeLean + walkLean * 0.4 + landLean * 0.65 - (0.10 + 0.12 * this.fallSpeedNorm) * wFall + stretchArch * 0.3 + lieProneX + 0.015 * standFactor,
+      0.085 * sh + swayWave * 0.055 + pelvicYaw + heliSpin + lieAsymY * 0.35 + sitChillYaw,
       hipRollStand + pelvicDrop + grabSwing + lieAsymZ * 0.45 + sitChillRoll
     );
-    // Cintura para arriba (spine, chest, upperChest): balanceo orgánico vivo, respiración y curva natural en S
-    const idleAliveSway = (Math.sin(t * 0.85) * 0.026 + Math.sin(t * 0.39) * 0.015) * standFactor * (1 - wSway * 0.5);
-    const idleAliveYaw = Math.sin(t * 0.52) * 0.028 * standFactor;
-    const idleBreathPitch = br * 0.014 * A * standFactor;
+    // Cintura para arriba (spine, chest, upperChest): compensa contrapposto en S suave, respiración viva y micro-balanceo
+    const idleAliveSway = (Math.sin(t * 0.85) * 0.024 + Math.sin(t * 0.39) * 0.014) * standFactor * (1 - wSway * 0.5);
+    const idleAliveYaw = Math.sin(t * 0.52) * 0.024 * standFactor;
+    const idleBreathPitch = br * 0.015 * A * standFactor;
     const kneesBreath = Math.sin(t * 1.15) * 0.014 * wSitKneesTorso;
     b.spine.rotation.set(
-      -br * 0.006 * A - idleBreathPitch * 0.5 + walkLean * 0.35 + dozeLean * 0.6 + landLean * 0.75 + stretchArch * 0.5 + lieSpineFlex - 0.26 * lieProne + lieNapRestSpine - lieBreath - 0.12 * wSitChill + (0.22 + kneesBreath) * wSitKneesTorso,
-      n[2](t) * 0.018 * na0 + idleAliveYaw - swayLag1 * 0.042 - pelvicYaw * 0.55 + lieAsymY * 0.55 + trembleRot * 0.35 - 0.08 * wSitChill,
-      0.052 * sh + idleAliveSway + swayLag1 * 0.055 + n[1](t) * 0.014 * na0 - pelvicDrop * 0.55 + grabSwing * 0.45 + patSway * 0.75 + trembleRot * 0.65 + lieAsymZ * 0.55 + 0.03 * wSitChill
+      -br * 0.006 * A - idleBreathPitch * 0.5 + walkLean * 0.35 + dozeLean * 0.6 + landLean * 0.75 + stretchArch * 0.5 + lieSpineFlex - 0.26 * lieProne + lieNapRestSpine - lieBreath - 0.12 * wSitChill + (0.22 + kneesBreath) * wSitKneesTorso + 0.020 * standFactor,
+      n[2](t) * 0.018 * na0 + idleAliveYaw - 0.040 * sh - swayLag1 * 0.042 - pelvicYaw * 0.55 + lieAsymY * 0.55 + trembleRot * 0.35 - 0.08 * wSitChill,
+      0.062 * sh + idleAliveSway + swayLag1 * 0.055 + n[1](t) * 0.014 * na0 - pelvicDrop * 0.55 + grabSwing * 0.45 + patSway * 0.75 + trembleRot * 0.65 + lieAsymZ * 0.55 + 0.03 * wSitChill
     );
     b.chest.rotation.set(
       -br * 0.020 * A - idleBreathPitch + walkLean * 0.25 + dozeLean * 0.4 + landLean * 0.55 + stretchArch * 0.6 + lieSpineFlex * 0.8 - 0.34 * lieProne + lieNapRestChest - lieBreath - 0.08 * wSitChill + (0.20 + kneesBreath) * wSitKneesTorso,
-      -0.025 * sh + idleAliveYaw * 0.7 - swayLag1 * 0.035 - pelvicYaw * 0.65 + lieAsymY * 0.45 + trembleRot * 0.25 - 0.12 * wSitChill,
-      0.036 * sh + idleAliveSway * 0.75 + swayLag1 * 0.046 - pelvicDrop * 0.45 + patSway * 0.60 + trembleRot * 0.65 + lieAsymZ * 0.40 + 0.04 * wSitChill
+      -0.045 * sh + idleAliveYaw * 0.7 - swayLag1 * 0.035 - pelvicYaw * 0.65 + lieAsymY * 0.45 + trembleRot * 0.25 - 0.12 * wSitChill,
+      0.044 * sh + idleAliveSway * 0.75 + swayLag1 * 0.046 - pelvicDrop * 0.45 + patSway * 0.60 + trembleRot * 0.65 + lieAsymZ * 0.40 + 0.04 * wSitChill
     );
     b.upperChest?.rotation.set(
       -br * 0.014 * A + landLean * 0.25 + stretchArch * 0.3 + 0.10 * lieSquat - 0.22 * lieProne + lieNapRestUpper + 0.06 * wSitKneesTorso,
@@ -619,8 +620,9 @@ export class Procedural {
     const sitShR_Y =  0.11 * wSitLap + 0.20 * wSitKneesArms - 0.14 * wSitChill;
     const sitShL_Z = -0.04 * wSitLap + 0.04 * wSitKneesArms - 0.06 * wSitChill + swayLag1 * 0.03;
     const sitShR_Z =  0.04 * wSitLap - 0.04 * wSitKneesArms + 0.06 * wSitChill + swayLag1 * 0.03;
-    b.leftShoulder.rotation.set(0, -pelvicYaw * 0.25 + lieShL_Y + sitShL_Y, shz('left', -0.05 + br * 0.008 * A + shLift - walkShoulder + lieShL_Z + sitShL_Z));
-    b.rightShoulder.rotation.set(0, -pelvicYaw * 0.25 + lieShR_Y + sitShR_Y, shz('right', 0.05 - br * 0.008 * A - shLift - walkShoulder + lieShR_Z + sitShR_Z));
+    // Hombros relajados y caídos naturalmente (sin hombros cuadrados de maniquí) + respiración + balanceo
+    b.leftShoulder.rotation.set(0, -pelvicYaw * 0.25 + lieShL_Y + sitShL_Y - 0.03 * standFactor, shz('left', -0.095 + br * 0.011 * A + shLift - walkShoulder + lieShL_Z + sitShL_Z));
+    b.rightShoulder.rotation.set(0, -pelvicYaw * 0.25 + lieShR_Y + sitShR_Y + 0.03 * standFactor, shz('right', 0.095 - br * 0.011 * A - shLift - walkShoulder + lieShR_Z + sitShR_Z));
 
     // Piernas: contrapposto + marcha biomecánica con doble pico de rodilla + sentada + aterrizaje + pataleo
     const uL = Math.max(0, this.shift) * c.stance * standFactor;
@@ -713,15 +715,15 @@ export class Procedural {
       const lieSpread = 0.07 * sgn * lieAny;
       const lieBob = lieKick;
 
-      // Compensar el pequeño roll de cadera (hipRollStand) y el traslado en idle_sway para que las piernas y pies queden 100% clavados al piso
+      // Compensar el roll de cadera (hipRollStand) y el desplazamiento de contrapposto para pies 100% firmes y naturales
       const swayUnweight = Math.max(0, isLeftLeg ? -swayWave : swayWave);
       const swayLegX = -0.055 * swayUnweight;
       const swayKneeX = 0.11 * swayUnweight;
-      const swayLegZ = -swayWave * 0.032; // compensación de cadera lateral para anclar pies
-      const ux = -(0.02 + 0.11 * un) * standFactor + swayLegX + walkThigh + sitThigh + landThigh + kick + heliLegs + lieThigh;
-      const lx = (0.04 + 0.20 * un) * standFactor + swayKneeX + walkKnee + sitKnee + landKnee + grabKnee + lieKnee;
-      const uz = (0.038 * sgn) * c.stance * standFactor - hipRollStand * standFactor + swayLegZ + walkAdduct + sitSpread + dragLegRoll + lieSpread;
-      const uy = 0.065 * sgn * c.stance * standFactor + walkFootYaw + chillYaw + crossYaw + kneesYaw;
+      const swayLegZ = -swayWave * 0.032;
+      const ux = -(0.015 + 0.16 * un) * standFactor + swayLegX + walkThigh + sitThigh + landThigh + kick + heliLegs + lieThigh;
+      const lx = (0.03 + 0.26 * un) * standFactor + swayKneeX + walkKnee + sitKnee + landKnee + grabKnee + lieKnee;
+      const uz = (0.022 * sgn + 0.032 * sgn * un) * c.stance * standFactor - hipRollStand * standFactor + swayLegZ + walkAdduct + sitSpread + dragLegRoll + lieSpread;
+      const uy = (0.05 + 0.09 * un) * sgn * c.stance * standFactor + walkFootYaw + chillYaw + crossYaw + kneesYaw;
       b[`${side}UpperLeg`].rotation.set(ux, uy, uz);
       b[`${side}LowerLeg`].rotation.set(lx, 0, 0);
       const flatFootWeight = Math.min(1, standFactor + wMove + wSitFloor + wSitKnees + wDoze + lieFlatFoot + wLandImp + (isLeftLeg ? wSitCrossed : 0));
@@ -789,17 +791,17 @@ export class Procedural {
     const arm = (side, sgn, k, ph) => {
       const w = 0.5 + 0.5 * n[ph](t * 0.7);
       const w2 = 0.5 + 0.5 * n[ph + 1](t * 0.9);
-      // Postura de pie relajada, orgánica y asimétrica (nunca tiesa ni simétrica como maniquí):
-      const sideAsym = (side === 'left' ? 1 : -1) * sh * 0.055;
-      const idleArmWave = Math.sin(t * 0.72 + ph) * 0.030 * standFactor;
-      const idleElbWave = Math.sin(t * 0.58 + ph * 1.3) * 0.045 * standFactor;
-      const baseDrop = Math.min(c.armDrop, 1.24);
-      const swayArmDrop = -sgn * swayLag2 * 0.055;
-      const swayArmFwd = (side === 'left' ? swayLag2 : -swayLag2) * 0.045;
-      const swayArmElb = Math.abs(swayLag2) * 0.05;
-      let drop = baseDrop - 0.015 * standFactor + sideAsym + swayArmDrop + idleArmWave * 0.5 - g * 0.10 * w2 + n[ph + 2](t) * 0.016 * na0;
-      let fwd = Math.max(c.armFwd, 0.10) + (side === 'left' ? 0.03 : 0.09) * standFactor - sideAsym * 0.7 + swayArmFwd + idleArmWave + g * 0.14 * w;
-      let elbow = Math.max(0.46, c.elbow * k) + (side === 'left' ? 0.06 : 0.16) * standFactor + swayArmElb + idleElbWave + g * (0.25 + 0.35 * w);
+      // Postura de pie relajada, femenina y asimétrica (brazos sueltos cerca del cuerpo, nada de A-pose abierta de robot):
+      const sideAsym = (side === 'left' ? 1 : -1) * sh * 0.045;
+      const idleArmWave = Math.sin(t * 0.72 + ph) * 0.022 * standFactor;
+      const idleElbWave = Math.sin(t * 0.58 + ph * 1.3) * 0.032 * standFactor;
+      const baseDrop = Math.max(1.33, Math.min(c.armDrop, 1.40));
+      const swayArmDrop = -sgn * swayLag2 * 0.045;
+      const swayArmFwd = (side === 'left' ? swayLag2 : -swayLag2) * 0.038;
+      const swayArmElb = Math.abs(swayLag2) * 0.04;
+      let drop = baseDrop + (side === 'left' ? 0.02 : 0.00) * standFactor + sideAsym + swayArmDrop + idleArmWave * 0.4 - g * 0.12 * w2 + n[ph + 2](t) * 0.014 * na0;
+      let fwd = Math.max(0.03, c.armFwd) + (side === 'left' ? 0.01 : 0.06) * standFactor - sideAsym * 0.5 + swayArmFwd + idleArmWave + g * 0.16 * w;
+      let elbow = Math.max(0.22, Math.min(0.42, c.elbow * k)) + (side === 'left' ? -0.02 : 0.08) * standFactor + swayArmElb + idleElbWave + g * (0.25 + 0.35 * w);
 
       // Al caminar: brazos con holgura natural fuera de la chaqueta entallada (dedos nunca rozan ni atraviesan el faldón)
       let wristLag = 0;
@@ -861,12 +863,12 @@ export class Procedural {
         airArmRoll = -0.22 * wUp;
         airWristFlex = 0.22 * wUp;
       }
-      // En reposo de pie y al caminar: ligera rotación interna natural del brazo/antebrazo y muñeca relajada
+      // En reposo de pie: rotación suave hacia los muslos (palmas mirando naturalmente hacia adentro y muñecas sueltas)
       const stretchRoll = -0.45 * wStretch;
-      const idleArmRoll = -0.16 * standFactor - 0.08 * wMove + airArmRoll + stretchRoll;
-      const idleForearmRoll = 0.24 * standFactor + 0.16 * wMove + 0.28 * Math.max(0, this.armAirPos);
-      const idleWristPron = 0.28 * standFactor + 0.16 * wMove;
-      const idleWristDroop = -0.14 * standFactor - 0.06 * wMove + airWristFlex;
+      const idleArmRoll = -0.06 * standFactor - 0.08 * wMove + airArmRoll + stretchRoll;
+      const idleForearmRoll = 0.08 * standFactor + 0.14 * wMove + 0.24 * Math.max(0, this.armAirPos);
+      const idleWristPron = 0.12 * standFactor + 0.14 * wMove;
+      const idleWristDroop = -0.08 * standFactor - 0.06 * wMove + airWristFlex;
       let up = [n[ph + 3](t) * 0.03 * na0 + idleArmRoll, -sgn * fwd, -sgn * drop];
       let lo = [idleForearmRoll, -sgn * elbow, 0];
       let ha = [n[ph + 2](t * 1.3) * 0.05 * na0 + idleWristPron, -sgn * wristLag, sgn * (-0.04 + idleWristDroop - 0.08 * g * w2 + this.armWristLag)];

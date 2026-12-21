@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin } from '@pixiv/three-vrm';
-import { Procedural } from './procedural.js?v=17';
+import { Procedural } from './procedural.js?v=18';
 import { Face } from './face.js?v=8';
 import { LipSync } from './lipsync.js';
 import { States } from './states.js?v=3';
@@ -13,7 +13,7 @@ import { parseTags, SentenceStream } from './text.js?v=3';
 import { buildSystemPrompt, QWEN_PARAMS, emotionList, gestureList } from './qwen.js';
 import { initDebug } from './debug.js';
 import { WardrobeManager } from './wardrobe.js?v=20';
-import { AvatarAnimator } from './animator.js?v=4';
+import { AvatarAnimator } from './animator.js?v=5';
 import { PoseInertializer } from './inertializer.js?v=1';
 import { PostureTransitionController, stateToPostureFamily } from './transitions.js?v=2';
 
@@ -685,6 +685,7 @@ window.ateneaCamera = (opts = {}) => {
 // Smooth facing rotation for walking (perfil real ~83° al caminar horizontalmente sobre la barra de tareas)
 let overlayYaw = 0;
 let overlayYawPrev = 0;
+let overlayYawVel = 0;
 let overlayYawTarget = 0;
 let lastWalkDir = 1;
 let desktopLocomotionState = 'idle';
@@ -693,6 +694,14 @@ let currentWalkSpeedPx = 0;
 let currentWalkWidgetH = 440;
 let _lastWalkClip = 'caminando1';
 let _deferredClipAfterRise = null;
+
+// Velocidad real (m/s) medida en los BVH originales de Bandai Namco para sincronizar zancadas 1:1 sin patinaje
+const WALK_CLIP_MPS = {
+  caminando1: 0.916,
+  caminando2: 1.424,
+  caminando_normal: 1.281,
+  caminando_activa: 1.478,
+};
 
 const inertializer = new PoseInertializer(vrm);
 const transitions = new PostureTransitionController();
@@ -1121,10 +1130,14 @@ renderer.setAnimationLoop(() => {
   inertializer.restoreRaw();
   procedural.restoreAdditiveBase();
 
-  // Sincronizar velocidad del clip mocap de caminata con la velocidad real en píxeles/s (cero patinaje!)
+  // Sincronizar velocidad del clip mocap de caminata 1:1 con la velocidad real en píxeles/s (geometría exacta de cámara!)
   if ((states.name === 'walk' || states.name === 'trot') && animator.hasActiveBaseClip && !transitions.isTransitioning) {
-    const refPxPerSec = Math.max(85, currentWalkWidgetH * 0.27);
-    const scale = currentWalkSpeedPx > 4 ? (currentWalkSpeedPx / refPxPerSec) : 0.45;
+    const halfTan = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
+    const visHeightM = Math.max(0.5, 2 * camState.dist * halfTan);
+    const pxPerMeter = currentWalkWidgetH / visHeightM;
+    const clipMps = WALK_CLIP_MPS[animator.activeBaseId] ?? 1.05;
+    const refPxPerSec = Math.max(120, clipMps * pxPerMeter);
+    const scale = currentWalkSpeedPx > 3 ? (currentWalkSpeedPx / refPxPerSec) : 0.12;
     animator.setActiveTimeScale(scale);
   }
 
@@ -1171,8 +1184,17 @@ renderer.setAnimationLoop(() => {
     effectiveYawTarget = 0;
   }
   overlayYawPrev = overlayYaw;
-  const yawSpeed = (states.name === 'walk' || states.name === 'trot') ? 8.2 : 5.0;
-  overlayYaw += (effectiveYawTarget - overlayYaw) * Math.min(1, dt * yawSpeed);
+  // Resorte críticamente amortiguado con velocidad angular acotada (giro humano suave ~0.55-0.65s, nunca latigazo brusco)
+  const yawHalfLife = (states.name === 'walk' || states.name === 'trot') ? 0.24 : 0.28;
+  const yawGamma = (0.69314718056 * 2.0) / yawHalfLife;
+  const yawJ0 = overlayYaw - effectiveYawTarget;
+  const yawJ1 = overlayYawVel + yawJ0 * yawGamma;
+  const yawExp = Math.exp(-yawGamma * dt);
+  const nextYaw = yawExp * (yawJ0 + yawJ1 * dt) + effectiveYawTarget;
+  const maxStep = 2.9 * dt; // máx ~166°/s
+  const stepDelta = Math.max(-maxStep, Math.min(maxStep, nextYaw - overlayYaw));
+  overlayYaw += stepDelta;
+  overlayYawVel = Math.max(-2.9, Math.min(2.9, yawExp * (overlayYawVel - yawJ1 * yawGamma * dt)));
   vrm.scene.rotation.y = overlayYaw;
 
   // 5. Inercialización (Dead Blending en cuaterniones) + Overlapping Action + Clavículas + Dynamic Body Lean
