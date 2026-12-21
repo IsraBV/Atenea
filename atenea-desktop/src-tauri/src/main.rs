@@ -3,10 +3,13 @@
 use serde::Serialize;
 use std::io::{self, BufRead};
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+use tauri::{
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State, WebviewUrl,
+    WebviewWindowBuilder, WindowEvent,
+};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 #[derive(Serialize)]
@@ -17,6 +20,33 @@ struct BackendConfig {
 }
 
 struct PttState(Mutex<Option<String>>);
+
+#[derive(Clone)]
+struct DockBehavior {
+    enabled: bool,
+    auto_hide: bool,
+    sensitivity_px: i32,
+    block_games: bool,
+    keep_open: bool,
+    width_log: f64,
+    height_log: f64,
+}
+
+impl Default for DockBehavior {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            auto_hide: true,
+            sensitivity_px: 6,
+            block_games: true,
+            keep_open: false,
+            width_log: 430.0,
+            height_log: 64.0,
+        }
+    }
+}
+
+struct DockState(Arc<Mutex<DockBehavior>>);
 
 fn read_local_token() -> String {
     if let Ok(tok) = std::env::var("ATENEA_TOKEN") {
@@ -64,6 +94,105 @@ fn reveal_main_window(app: &AppHandle) {
         let _ = win.show();
         let _ = win.unminimize();
         let _ = win.set_focus();
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn get_cursor_pos() -> Option<(i32, i32)> {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let mut pt = POINT::default();
+    unsafe {
+        if GetCursorPos(&mut pt).is_ok() {
+            return Some((pt.x, pt.y));
+        }
+    }
+    None
+}
+
+#[cfg(not(target_os = "windows"))]
+fn get_cursor_pos() -> Option<(i32, i32)> {
+    None
+}
+
+#[cfg(target_os = "windows")]
+fn is_fullscreen_game_active(screen_w: i32, screen_h: i32) -> bool {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClassNameW, GetForegroundWindow, GetWindowRect,
+    };
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.0.is_null() {
+            return false;
+        }
+        let mut cls = [0u16; 64];
+        let len = GetClassNameW(fg, &mut cls);
+        let cls_name = String::from_utf16_lossy(&cls[..len as usize]);
+        // Desktop / shell / taskbar never count as fullscreen game
+        if matches!(
+            cls_name.as_str(),
+            "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+        ) {
+            return false;
+        }
+        let mut r = RECT::default();
+        if GetWindowRect(fg, &mut r).is_err() {
+            return false;
+        }
+        let w = r.right - r.left;
+        let h = r.bottom - r.top;
+        w >= screen_w && h >= screen_h && r.left <= 0 && r.top <= 0
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn is_fullscreen_game_active(_screen_w: i32, _screen_h: i32) -> bool {
+    false
+}
+
+#[cfg(target_os = "windows")]
+fn install_webview_permission_handler(win: &tauri::WebviewWindow) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_PERMISSION_STATE_ALLOW;
+    use webview2_com::PermissionRequestedEventHandler;
+
+    let _ = win.with_webview(|platform_webview| unsafe {
+        if let Ok(core) = platform_webview.controller().CoreWebView2() {
+            let mut token: i64 = 0;
+            let handler = PermissionRequestedEventHandler::create(Box::new(
+                move |_webview, args| {
+                    if let Some(args) = args {
+                        let _ = args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW);
+                    }
+                    Ok(())
+                },
+            ));
+            let _ = core.add_PermissionRequested(&handler, &mut token);
+        }
+    });
+}
+
+#[cfg(not(target_os = "windows"))]
+fn install_webview_permission_handler(_win: &tauri::WebviewWindow) {}
+
+fn position_dock_window(app: &AppHandle, width_log: f64, height_log: f64) {
+    if let Some(dock) = app.get_webview_window("dock") {
+        let (mon_x, mon_y, mon_w, sf) = app
+            .primary_monitor()
+            .ok()
+            .flatten()
+            .map(|m| {
+                let p = m.position();
+                let s = m.size();
+                let f = m.scale_factor();
+                (p.x as f64 / f, p.y as f64 / f, s.width as f64 / f, f)
+            })
+            .unwrap_or((0.0, 0.0, 1920.0, 1.0));
+        let _ = sf;
+        let x = mon_x + ((mon_w - width_log) / 2.0).max(0.0);
+        let y = mon_y + 6.0;
+        let _ = dock.set_size(LogicalSize::new(width_log, height_log));
+        let _ = dock.set_position(LogicalPosition::new(x, y));
     }
 }
 
@@ -119,60 +248,233 @@ fn quit_app(app: AppHandle, free_memory: bool) {
     app.exit(code);
 }
 
-#[cfg(target_os = "windows")]
-fn install_webview_permission_handler(app: &AppHandle) {
-    use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_PERMISSION_STATE_ALLOW;
-    use webview2_com::PermissionRequestedEventHandler;
+#[tauri::command]
+fn dock_set_size(app: AppHandle, state: State<'_, DockState>, width: f64, height: f64) {
+    let w = width.clamp(280.0, 560.0);
+    let h = height.clamp(56.0, 760.0);
+    if let Ok(mut guard) = state.0.lock() {
+        guard.width_log = w;
+        guard.height_log = h;
+    }
+    position_dock_window(&app, w, h);
+}
 
-    if let Some(win) = app.get_webview_window("main") {
-        let _ = win.with_webview(|platform_webview| unsafe {
-            if let Ok(core) = platform_webview.controller().CoreWebView2() {
-                let mut token: i64 = 0;
-                let handler = PermissionRequestedEventHandler::create(Box::new(
-                    move |_webview, args| {
-                        if let Some(args) = args {
-                            let _ = args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW);
-                        }
-                        Ok(())
-                    },
-                ));
-                let _ = core.add_PermissionRequested(&handler, &mut token);
+#[tauri::command]
+fn dock_set_behavior(
+    app: AppHandle,
+    state: State<'_, DockState>,
+    enabled: Option<bool>,
+    auto_hide: Option<bool>,
+    sensitivity_px: Option<i32>,
+    block_games: Option<bool>,
+    keep_open: Option<bool>,
+) {
+    let mut should_show = false;
+    let mut should_hide = false;
+    if let Ok(mut guard) = state.0.lock() {
+        if let Some(v) = enabled {
+            guard.enabled = v;
+            if !v {
+                should_hide = true;
             }
-        });
+        }
+        if let Some(v) = auto_hide {
+            guard.auto_hide = v;
+            if !v && guard.enabled {
+                should_show = true;
+            }
+        }
+        if let Some(v) = sensitivity_px {
+            guard.sensitivity_px = v.clamp(2, 24);
+        }
+        if let Some(v) = block_games {
+            guard.block_games = v;
+        }
+        if let Some(v) = keep_open {
+            guard.keep_open = v;
+            if v && guard.enabled {
+                should_show = true;
+            }
+        }
+    }
+    if let Some(dock) = app.get_webview_window("dock") {
+        if should_hide {
+            let _ = dock.hide();
+        } else if should_show {
+            let _ = dock.show();
+        }
     }
 }
 
-#[cfg(not(target_os = "windows"))]
-fn install_webview_permission_handler(_app: &AppHandle) {}
+#[tauri::command]
+fn dock_open_main_window(app: AppHandle, section: Option<String>) {
+    reveal_main_window(&app);
+    if let Some(sec) = section {
+        let _ = app.emit("navigate-section", sec);
+    }
+}
 
 fn main() {
+    let dock_shared = Arc::new(Mutex::new(DockBehavior::default()));
+
     tauri::Builder::default()
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_shell::init())
         .manage(PttState(Mutex::new(None)))
+        .manage(DockState(Arc::clone(&dock_shared)))
         .invoke_handler(tauri::generate_handler![
             get_backend_config,
             register_ptt_shortcut,
             hide_to_tray,
             quit_app,
+            dock_set_size,
+            dock_set_behavior,
+            dock_open_main_window,
         ])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                let _ = window.emit("window-close-requested", ());
+                if window.label() == "dock" {
+                    let _ = window.hide();
+                } else {
+                    let _ = window.emit("window-close-requested", ());
+                }
             }
         })
-        .setup(|app| {
-            // Silenciar los carteles nativos de WebView2 ("http://tauri.localhost wants to...")
-            // para que únicamente se muestren nuestros propios diálogos de permisos de Atenea.
-            install_webview_permission_handler(app.handle());
+        .setup(move |app| {
+            // Silenciar popups genéricos de WebView2 en ventana principal
+            if let Some(main_win) = app.get_webview_window("main") {
+                install_webview_permission_handler(&main_win);
+            }
+
+            // Crear Dock Superior nativo (transparente, sin bordes, siempre arriba, auto-ocultable)
+            let dock_win = WebviewWindowBuilder::new(
+                app,
+                "dock",
+                WebviewUrl::App("index.html?view=dock".into()),
+            )
+            .title("Atenea Dock")
+            .inner_size(430.0, 64.0)
+            .transparent(true)
+            .decorations(false)
+            .shadow(false)
+            .always_on_top(true)
+            .resizable(false)
+            .skip_taskbar(true)
+            .visible(true)
+            .build()?;
+
+            install_webview_permission_handler(&dock_win);
+            position_dock_window(app.handle(), 430.0, 64.0);
+
+            // Hilo nativo de auto-ocultar y revelar al tocar el borde superior (25 Hz)
+            let dock_handle = app.handle().clone();
+            let dock_cfg = Arc::clone(&dock_shared);
+            std::thread::spawn(move || {
+                let mut hide_countdown_ms: i32 = 0;
+                let mut visible_state = true;
+                let mut first_grace_ms: i32 = 3800; // visible brevemente al arrancar
+
+                loop {
+                    std::thread::sleep(std::time::Duration::from_millis(40));
+                    let cfg = match dock_cfg.lock() {
+                        Ok(g) => g.clone(),
+                        Err(_) => continue,
+                    };
+                    let Some(dock) = dock_handle.get_webview_window("dock") else {
+                        continue;
+                    };
+
+                    if !cfg.enabled {
+                        if visible_state {
+                            let _ = dock.hide();
+                            visible_state = false;
+                        }
+                        continue;
+                    }
+
+                    if first_grace_ms > 0 {
+                        first_grace_ms -= 40;
+                    }
+
+                    let (mon_x, mon_y, mon_w, mon_h, sf) = dock_handle
+                        .primary_monitor()
+                        .ok()
+                        .flatten()
+                        .map(|m| {
+                            let p = m.position();
+                            let s = m.size();
+                            (p.x, p.y, s.width as i32, s.height as i32, m.scale_factor())
+                        })
+                        .unwrap_or((0, 0, 1920, 1080, 1.0));
+
+                    // Bloquear apertura en juegos a pantalla completa si no está fijado/forzado
+                    if cfg.block_games && !cfg.keep_open && is_fullscreen_game_active(mon_w, mon_h) {
+                        if visible_state {
+                            let _ = dock.hide();
+                            visible_state = false;
+                        }
+                        continue;
+                    }
+
+                    if !cfg.auto_hide || cfg.keep_open || first_grace_ms > 0 {
+                        if !visible_state {
+                            position_dock_window(&dock_handle, cfg.width_log, cfg.height_log);
+                            let _ = dock.show();
+                            visible_state = true;
+                        }
+                        hide_countdown_ms = 0;
+                        continue;
+                    }
+
+                    if let Some((cx, cy)) = get_cursor_pos() {
+                        let dock_w_phys = (cfg.width_log * sf).round() as i32;
+                        let dock_h_phys = (cfg.height_log * sf).round() as i32;
+                        let dock_left = mon_x + (mon_w - dock_w_phys) / 2;
+                        let dock_right = dock_left + dock_w_phys;
+                        let sens_phys = ((cfg.sensitivity_px as f64) * sf).round() as i32;
+
+                        let at_top_trigger = cy <= mon_y + sens_phys
+                            && cx >= dock_left - 80
+                            && cx <= dock_right + 80;
+                        let inside_dock = visible_state
+                            && cx >= dock_left - 24
+                            && cx <= dock_right + 24
+                            && cy >= mon_y
+                            && cy <= mon_y + dock_h_phys + 24;
+
+                        if at_top_trigger || inside_dock {
+                            hide_countdown_ms = 0;
+                            if !visible_state {
+                                position_dock_window(&dock_handle, cfg.width_log, cfg.height_log);
+                                let _ = dock.show();
+                                visible_state = true;
+                            }
+                        } else if visible_state {
+                            hide_countdown_ms += 40;
+                            if hide_countdown_ms >= 900 {
+                                let _ = dock.hide();
+                                visible_state = false;
+                                hide_countdown_ms = 0;
+                            }
+                        }
+                    }
+                }
+            });
 
             // Native system tray icon
             let open_item = MenuItem::with_id(app, "open", "Abrir Atenea", true, None::<&str>)?;
+            let dock_item = MenuItem::with_id(
+                app,
+                "dock",
+                "Mostrar dock superior",
+                true,
+                None::<&str>,
+            )?;
             let overlay_item = MenuItem::with_id(
                 app,
                 "overlay",
-                "Mostrar / ocultar Overlay 3D",
+                "Mostrar / ocultar Avatar 3D",
                 true,
                 None::<&str>,
             )?;
@@ -186,7 +488,13 @@ fn main() {
             )?;
             let menu = Menu::with_items(
                 app,
-                &[&open_item, &overlay_item, &quit_item, &quit_free_item],
+                &[
+                    &open_item,
+                    &dock_item,
+                    &overlay_item,
+                    &quit_item,
+                    &quit_free_item,
+                ],
             )?;
 
             let mut tray_builder = TrayIconBuilder::new()
@@ -194,6 +502,11 @@ fn main() {
                 .tooltip("Atenea")
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => reveal_main_window(app),
+                    "dock" => {
+                        if let Some(d) = app.get_webview_window("dock") {
+                            let _ = d.show();
+                        }
+                    }
                     "overlay" => {
                         let _ = app.emit("tray-toggle-overlay", ());
                     }

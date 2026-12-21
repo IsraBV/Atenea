@@ -453,4 +453,62 @@ export const api = {
     const blob = await res.blob();
     return URL.createObjectURL(blob);
   },
+
+  // Top Dock controls (Volume, Discord, OBS Stream Overlays, Vision Monitors)
+  vozVolumen: () => req<{ volumen?: number }>("/voz/volumen"),
+  setVozVolumen: (volumen: number) =>
+    req<{ volumen?: number }>("/voz/volumen", {
+      method: "POST",
+      body: { volumen },
+    }),
+  discordEstado: () =>
+    req<{
+      conectado?: boolean;
+      en_canal?: boolean;
+      canal?: string;
+      servidor?: string;
+    }>("/discord/estado"),
+  discordDesconectar: () =>
+    req("/discord/desconectar", { method: "POST", body: {} }),
+  obsStreamOverlayEstado: () =>
+    req<{ esfera?: boolean; chat?: boolean; esfera_activa?: boolean; chat_activo?: boolean }>(
+      "/obs/stream_overlay/estado"
+    ),
+  obsStreamOverlayToggle: (tipo: "esfera" | "chat") =>
+    req("/obs/stream_overlay/toggle", { method: "POST", body: { tipo } }),
+  visionMonitores: () =>
+    req<{
+      ok?: boolean;
+      monitores?: Array<{
+        indice?: number;
+        nombre?: string;
+        ancho?: number;
+        alto?: number;
+        principal?: boolean;
+      }>;
+      visibles?: number[];
+      modo_stream?: boolean;
+      comentario_auto?: boolean;
+    }>("/vision/monitores"),
+  visionToggleMonitor: (indice: number) =>
+    req<{
+      monitores?: Array<{ indice?: number; nombre?: string; ancho?: number; alto?: number; principal?: boolean }>;
+      visibles?: number[];
+      activo?: boolean;
+    }>("/vision/monitores/toggle", { method: "POST", body: { indice } }),
+  visionMonitoresTodos: (visibles: boolean) =>
+    req<{
+      monitores?: Array<{ indice?: number; nombre?: string; ancho?: number; alto?: number; principal?: boolean }>;
+      visibles?: number[];
+    }>("/vision/monitores/todos", { method: "POST", body: { visibles } }),
+  visionComentarPantalla: () =>
+    req<{ ok?: boolean; mensaje?: string }>("/vision/comentar-pantalla", {
+      method: "POST",
+      body: {},
+    }),
+  visionChatLg: () =>
+    req<{ ok?: boolean; mensaje?: string }>("/vision/chat-lg", {
+      method: "POST",
+      body: {},
+    }),
 };

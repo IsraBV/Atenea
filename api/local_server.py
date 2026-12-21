@@ -733,6 +733,94 @@ def crear_app(
         config_panel.borrar_token_local()
         return {"ok": True}
 
+    def _estado_vision_monitores() -> dict[str, Any]:
+        from app.voz import vision_local
+
+        tel = vision_local.obtener_telemetria()
+        monitores = tel.get("monitores") or []
+        visibles = sorted(int(i) for i in vision_local.cargar_monitores_visibles())
+        voz = config_panel.leer_voz(base_config)
+        return {
+            "ok": True,
+            "monitores": monitores,
+            "visibles": visibles,
+            "modo_stream": bool(voz.get("vision_modo_stream", False)),
+            "comentario_auto": bool(voz.get("comentario_pantalla_habilitado", True)),
+        }
+
+    @app.get("/vision/monitores", dependencies=dependencia)
+    def vision_listar_monitores() -> dict[str, Any]:
+        try:
+            return _estado_vision_monitores()
+        except Exception as exc:
+            return {"ok": False, "monitores": [], "visibles": [], "error": str(exc)}
+
+    @app.post("/vision/monitores/toggle", dependencies=dependencia)
+    def vision_toggle_monitor(p: dict[str, Any] = Body(default_factory=dict)) -> dict[str, Any]:
+        from app.voz import vision_local
+
+        idx = int(p.get("indice", 0))
+        activo = bool(vision_local.toggle_monitor_visible(idx))
+        return {**_estado_vision_monitores(), "indice": idx, "activo": activo}
+
+    @app.post("/vision/monitores/todos", dependencies=dependencia)
+    def vision_monitores_todos(p: dict[str, Any] = Body(default_factory=dict)) -> dict[str, Any]:
+        from app.voz import vision_local
+
+        if bool(p.get("visibles")):
+            tel = vision_local.obtener_telemetria()
+            total = len(tel.get("monitores") or []) or 1
+            vision_local.fijar_monitores_visibles(list(range(total)))
+        else:
+            vision_local.fijar_monitores_visibles([])
+        return _estado_vision_monitores()
+
+    @app.post("/vision/comentar-pantalla", dependencies=dependencia)
+    def vision_comentar_pantalla() -> dict[str, Any]:
+        from app.voz import vision_local
+
+        visibles = vision_local.cargar_monitores_visibles()
+        if not visibles:
+            return {
+                "ok": False,
+                "mensaje": "Todos los monitores están en rojo (privados). Pon al menos uno en verde.",
+            }
+        voz = config_panel.leer_voz(base_config)
+        b64 = vision_local.capturar_b64(voz)
+        if not b64:
+            return {"ok": False, "mensaje": "No se pudo capturar pantalla."}
+
+        def _worker() -> None:
+            try:
+                resumen = vision_local.analizar_pantalla_multimodal(
+                    b64,
+                    "Haz un comentario breve, natural y amigable en español sobre lo que ves en pantalla ahora mismo.",
+                )
+                texto = str(resumen or "").strip()
+                if texto:
+                    _sintetizar(texto, reproducir_local=True, emocion="curiosa")
+            except Exception as exc:
+                logger.warning("Error comentando pantalla desde dock: %s", exc)
+
+        threading.Thread(target=_worker, daemon=True, name="atenea-dock-comment").start()
+        return {"ok": True, "mensaje": "Mirando tu pantalla…"}
+
+    @app.post("/vision/chat-lg", dependencies=dependencia)
+    def vision_chat_lg() -> dict[str, Any]:
+        from app.voz import vision_local
+
+        def _worker() -> None:
+            try:
+                res = vision_local.capturar_chat_pantalla_lg()
+                texto = str(res.get("respuesta") or res.get("texto") or "").strip()
+                if texto:
+                    _sintetizar(texto, reproducir_local=True, emocion="alegre")
+            except Exception as exc:
+                logger.warning("Error leyendo chat LG desde dock: %s", exc)
+
+        threading.Thread(target=_worker, daemon=True, name="atenea-dock-chat-lg").start()
+        return {"ok": True, "mensaje": "Leyendo chat en pantalla…"}
+
     @app.get("/capacidades", dependencies=dependencia)
     def obtener_capacidades() -> dict[str, Any]:
         """Devuelve los visores UI, runtimes y hardware detectados en la app Atenea."""

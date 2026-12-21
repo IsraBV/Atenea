@@ -59,6 +59,18 @@ html[data-ui-scale="compact"] { font-size: 15px !important; }
 html[data-ui-scale="normal"] { font-size: 17px !important; }
 html[data-ui-scale="large"] { font-size: 19px !important; }
 
+html.is-dock {
+  font-size: 14px !important;
+}
+
+html.is-dock,
+html.is-dock body,
+html.is-dock #root {
+  background: transparent !important;
+  background-color: transparent !important;
+  overflow: hidden !important;
+}
+
 html, body, #root {
   width: 100%;
   height: 100%;

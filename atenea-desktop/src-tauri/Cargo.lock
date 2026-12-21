@@ -61,6 +61,7 @@ dependencies = [
  "tauri-plugin-global-shortcut",
  "tauri-plugin-shell",
  "webview2-com",
+ "windows",
 ]
 
 [[package]]

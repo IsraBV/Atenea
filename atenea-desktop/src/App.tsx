@@ -275,6 +275,14 @@ export default function App() {
               .catch(() => {});
           })
         );
+        unlisteners.push(
+          await listen<string>("navigate-section", (ev) => {
+            const target = ev.payload as SectionId;
+            if (NAV_ITEMS.some((i) => i.id === target)) {
+              setSection(target);
+            }
+          })
+        );
       } catch {
         // Not running inside Tauri shell (plain Vite dev)
       }
