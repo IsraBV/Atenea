@@ -726,8 +726,8 @@ def _suavizar_bordes_audio(arr: Any, sr: int, ms: float = 6.0) -> Any:
 
 
 def _sintesis_cancelada(cancel_gen: int | None) -> bool:
-    """Devuelve True si el usuario detuvo el audio o canceló la generación actual."""
-    if cancel_gen is not None and _playback_gen != cancel_gen:
+    """Devuelve True solo si el usuario detuvo explícitamente el audio o canceló el turno actual."""
+    if cancel_gen is not None and _tts_cancel_gen != cancel_gen:
         return True
     try:
         from core import progreso
@@ -1101,6 +1101,7 @@ _volumen_vivo_pct: int | None = None
 _volumen_vivo_mtime: int = 0
 _volumen_vivo_ultimo_check: float = 0.0
 _playback_gen: int = 0
+_tts_cancel_gen: int = 0
 _playback_lock = threading.Lock()
 
 
@@ -1632,9 +1633,10 @@ def reproducir_audio_local(datos: bytes, texto: str = "") -> bool:
 
 def detener_audio() -> None:
     """Detiene cualquier reproducción de audio local en curso y vacía la cola."""
-    global _playback_gen
+    global _playback_gen, _tts_cancel_gen
     with _playback_lock:
         _playback_gen += 1
+        _tts_cancel_gen += 1
     _evento_detener_audio.set()
     _limpiar_envolvente_boca(limpiar_subtitulo=True)
     _reproduciendo_ahora.clear()
@@ -1695,7 +1697,7 @@ def hablar(
     emo_nombre = perfil["emocion"]
 
     # Siempre se usa la voz clonada local de Atenea (sin Edge-TTS ni SAPI Windows).
-    gen_inicio = _playback_gen
+    gen_inicio = _tts_cancel_gen
     if _sintesis_cancelada(gen_inicio):
         return {"ok": True, "cancelado": True, "caracteres": 0, "audio_b64": ""}
 
