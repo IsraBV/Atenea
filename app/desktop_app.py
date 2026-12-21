@@ -1128,9 +1128,9 @@ def main() -> int:
         env_tauri = dict(os.environ)
         env_tauri["ATENEA_API_URL"] = f"http://{HOST}:{PUERTO}"
         env_tauri["ATENEA_TOKEN"] = str(token or "")
-        proc_tauri = subprocess.Popen(
+        proc_tauri = _subprocess.Popen(
             [str(exe_tauri)],
-            stdin=subprocess.PIPE,
+            stdin=_subprocess.PIPE,
             env=env_tauri,
             cwd=str(RAIZ),
         )
