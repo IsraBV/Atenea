@@ -8,41 +8,59 @@ pytestmark = pytest.mark.at
 
 
 def test_at_02_abrir_app_confirma(tmp_path):
-    """AT-02. Abrir calculadora: pide confirmacion; con n no ejecuta, con s si."""
+    """AT-02 (D6 2026-12-18). N1 ejecuta directo; N2 exige confirmacion (n niega, s ejecuta)."""
     llamadas = []
     auditoria = RegistroAuditoria(tmp_path / "auditoria.jsonl")
     orquestador = Orquestador(
         permisos=Permisos(
-            Config(modo_estricto=True, apps={"calculadora": "calc.exe"})
+            Config(
+                modo_estricto=True,
+                internet_habilitado=True,
+                apps={"calculadora": "calc.exe"},
+            )
         ),
         auditoria=auditoria,
         ejecutor=lambda accion, parametros, permisos: llamadas.append(accion)
-        or "Abriendo calc.exe",
+        or f"Ejecutado {accion}",
     )
 
-    # El ejecutor es falso: la prueba nunca lanza calc.exe.
-    negada = orquestador.procesar_texto(
+    # N1 (abrir_aplicacion): ejecucion directa sin confirmacion (politica D6 actualizada).
+    directa = orquestador.procesar_texto(
         "Abre la calculadora", confirmador=lambda *_: "n"
+    )
+    assert directa.ok is True
+    assert directa.decision == "aceptada"
+    assert directa.accion == "abrir_aplicacion"
+    assert llamadas == ["abrir_aplicacion"]
+
+    # N2 (buscar_internet): sigue exigiendo confirmacion explicita.
+    negada = orquestador.ejecutar_propuesta(
+        {"accion": "buscar_internet", "parametros": {"consulta": "rust pyo3"}},
+        confirmador=lambda *_: "n",
     )
     assert negada.ok is False
     assert negada.decision == "sin_confirmacion"
-    assert llamadas == []
+    assert llamadas == ["abrir_aplicacion"]
 
-    aceptada = orquestador.procesar_texto(
-        "Abre la calculadora", confirmador=lambda *_: "s"
+    aceptada = orquestador.ejecutar_propuesta(
+        {"accion": "buscar_internet", "parametros": {"consulta": "rust pyo3"}},
+        confirmador=lambda *_: "s",
     )
     assert aceptada.ok is True
     assert aceptada.decision == "aceptada"
-    assert aceptada.accion == "abrir_aplicacion"
-    assert llamadas == ["abrir_aplicacion"]
+    assert aceptada.accion == "buscar_internet"
+    assert llamadas == ["abrir_aplicacion", "buscar_internet"]
 
     lineas = auditoria.leer()
-    assert [linea["decision"] for linea in lineas] == ["sin_confirmacion", "aceptada"]
-    assert all(linea["nivel"] == 1 for linea in lineas)
-    assert all(linea["accion"] == "abrir_aplicacion" for linea in lineas)
+    assert [linea["decision"] for linea in lineas] == [
+        "aceptada",
+        "sin_confirmacion",
+        "aceptada",
+    ]
+    assert [linea["nivel"] for linea in lineas] == [1, 2, 2]
 
 
-def test_abrir_navegador_con_sitio_web(tmp_path):
+def test_abrir_navegador_con_sitio_web(tmp_path, monkeypatch):
     llamadas = []
     auditoria = RegistroAuditoria(tmp_path / "auditoria.jsonl")
     orquestador = Orquestador(
@@ -78,21 +96,26 @@ def test_abrir_navegador_con_sitio_web(tmp_path):
     r2c = orquestador.procesar_texto("En el navegador YouTube")
     assert r2c.ok is True
 
-    # 3. Test de skill real abrir_aplicacion
-    from types import SimpleNamespace
+    # 3. Test de skill real abrir_aplicacion (sin lanzar pestanas reales en Windows)
+    import os
     import subprocess
+    from types import SimpleNamespace
     from unittest.mock import MagicMock
     from skills.apps import abrir_aplicacion
-    popen_args = []
-    orig_p = subprocess.Popen
-    subprocess.Popen = lambda args, **kw: popen_args.append(args) or MagicMock()
-    try:
-        msg1 = abrir_aplicacion(SimpleNamespace(app="edge", argumento="twitch"), orquestador.permisos)
-        assert "twitch" in msg1.lower()
-        assert "https://www.twitch.tv" in popen_args[-1]
 
-        msg2 = abrir_aplicacion(SimpleNamespace(app="youtube", argumento=""), orquestador.permisos)
-        assert "youtube" in msg2.lower()
-        assert "https://www.youtube.com" in popen_args[-1]
-    finally:
-        subprocess.Popen = orig_p
+    abiertos: list[str] = []
+    monkeypatch.setattr(
+        subprocess,
+        "Popen",
+        lambda args, **kw: abiertos.append(" ".join(str(a) for a in args)) or MagicMock(),
+    )
+    if hasattr(os, "startfile"):
+        monkeypatch.setattr(os, "startfile", lambda target: abiertos.append(str(target)))
+
+    msg1 = abrir_aplicacion(SimpleNamespace(app="edge", argumento="twitch"), orquestador.permisos)
+    assert "twitch" in msg1.lower()
+    assert any("https://www.twitch.tv" in x for x in abiertos)
+
+    msg2 = abrir_aplicacion(SimpleNamespace(app="youtube", argumento=""), orquestador.permisos)
+    assert "youtube" in msg2.lower()
+    assert any("https://www.youtube.com" in x for x in abiertos)

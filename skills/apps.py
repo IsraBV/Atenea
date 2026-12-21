@@ -238,6 +238,28 @@ _RE_EVENTOS_VOZ = re.compile(
     re.IGNORECASE,
 )
 
+# El modelo a veces se escapa a caracteres CJK (ej. "以色列" = Israel) y se
+# ven como símbolos raros en el chat y en la voz. Se normalizan aquí, en el
+# único punto por el que pasa TODO texto antes de mostrarse o hablarse.
+_MAPA_CJK = {
+    "以色列": "Israel",
+    "以色列人": "israelí",
+    "中国": "China",
+    "日本": "Japón",
+    "韩国": "Corea",
+    "美国": "Estados Unidos",
+}
+_RE_CJK = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]+")
+
+
+def _limpiar_cjk(t: str) -> str:
+    for orig, dest in _MAPA_CJK.items():
+        t = t.replace(orig, dest)
+    # Cualquier resto de ideograma/hiragana/hangul suelto se descarta para que
+    # nunca aparezca un "símbolo rarísimo" en pantalla ni se lo trague el TTS.
+    t = _RE_CJK.sub("", t)
+    return re.sub(r"[ \t]{2,}", " ", t).strip()
+
 
 def sanitizar_texto_salida(texto: str, *, conservar_eventos_voz: bool = False) -> str:
     """Sanitiza todo texto devuelto por Atenea: reemplaza URLs por nombres limpios y elimina jerga prohibida.
@@ -262,7 +284,8 @@ def sanitizar_texto_salida(texto: str, *, conservar_eventos_voz: bool = False) -
         t_limpio = re.sub(r"[ \t]{2,}", " ", t_limpio)
         t_limpio = re.sub(r"\s+([,.;:!?])", r"\1", t_limpio).strip()
     res = reemplazar_urls_por_nombre_natural(t_limpio)
-    return limpiar_jerga_prohibida(res)
+    res = limpiar_jerga_prohibida(res)
+    return _limpiar_cjk(res)
 
 
 def resolver_url(objetivo: str) -> str:
@@ -368,11 +391,12 @@ def abrir_aplicacion(parametros: Any, permisos: Any) -> str:
 
     # Si parece app instalada (aunque STT la escribió mal), no convertir a búsqueda web.
     app_instalada = None
-    try:
-        from core.app_resolver import resolver_app
-        app_instalada = resolver_app(app_id)
-    except Exception:
-        app_instalada = None
+    if not es_navegador:
+        try:
+            from core.app_resolver import resolver_app
+            app_instalada = resolver_app(app_id)
+        except Exception:
+            app_instalada = None
 
     if es_navegador or (url_sitio and not app_instalada):
         url_dest = resolver_url(argumento) or argumento or url_sitio
