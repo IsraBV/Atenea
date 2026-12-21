@@ -111,15 +111,34 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   );
 };
 
-/* --- Splash Boot Screen --- */
+/* --- Splash Boot Screen (smooth fade-out transition) --- */
 export const SplashOverlay: React.FC<{
   state: BootLoadState;
   visible: boolean;
 }> = ({ state, visible }) => {
-  if (!visible) return null;
+  const [mounted, setMounted] = useState(visible);
+
+  useEffect(() => {
+    if (visible) {
+      setMounted(true);
+    } else {
+      const id = setTimeout(() => setMounted(false), 360);
+      return () => clearTimeout(id);
+    }
+  }, [visible]);
+
+  if (!mounted) return null;
   const pct = Math.max(0, Math.min(100, Math.round(state.porcentaje)));
   return (
-    <div className="fixed inset-0 z-[220] flex items-center justify-center bg-[#070B16]/95 backdrop-blur-2xl transition-opacity duration-300">
+    <div
+      style={{
+        opacity: visible ? 1 : 0,
+        transform: visible ? "scale(1)" : "scale(1.03)",
+        transition: "opacity 320ms cubic-bezier(0.16, 1, 0.3, 1), transform 320ms cubic-bezier(0.16, 1, 0.3, 1)",
+        pointerEvents: visible ? "auto" : "none",
+      }}
+      className="fixed inset-0 z-[220] flex items-center justify-center bg-[#070B16]/95 backdrop-blur-2xl"
+    >
       <div className="glass-modal rounded-3xl w-full max-w-md p-8 flex flex-col items-center text-center gap-5">
         <AteneaOrb size={108} emocion="serena" interactive={false} />
         <div className="space-y-1">

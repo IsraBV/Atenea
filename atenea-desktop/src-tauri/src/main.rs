@@ -365,6 +365,11 @@ fn dock_open_main_window(app: AppHandle, section: Option<String>) {
     }
 }
 
+#[tauri::command]
+fn main_window_ready(app: AppHandle) {
+    reveal_main_window(&app);
+}
+
 fn main() {
     let dock_shared = Arc::new(Mutex::new(DockBehavior::default()));
 
@@ -381,6 +386,7 @@ fn main() {
             dock_set_size,
             dock_set_behavior,
             dock_open_main_window,
+            main_window_ready,
         ])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
@@ -397,6 +403,16 @@ fn main() {
             if let Some(main_win) = app.get_webview_window("main") {
                 install_webview_permission_handler(&main_win);
             }
+            // Respaldo de seguridad: mostrar la ventana principal si el frontend tarda >1.5s
+            let fallback_handle = app.handle().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(1500));
+                if let Some(win) = fallback_handle.get_webview_window("main") {
+                    if !win.is_visible().unwrap_or(true) {
+                        reveal_main_window(&fallback_handle);
+                    }
+                }
+            });
 
             // Crear Dock Superior nativo (transparente, sin bordes, siempre arriba, auto-ocultable)
             let dock_win = WebviewWindowBuilder::new(

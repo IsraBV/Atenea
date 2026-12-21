@@ -121,6 +121,19 @@ export default function App() {
     []
   );
 
+  const [uiReady, setUiReady] = useState(false);
+
+  // Reveal native Tauri window ONLY after first dark Spatial Glass frame paints (zero white flash)
+  useEffect(() => {
+    const raf1 = requestAnimationFrame(() => {
+      setUiReady(true);
+      requestAnimationFrame(() => {
+        invoke("main_window_ready").catch(() => {});
+      });
+    });
+    return () => cancelAnimationFrame(raf1);
+  }, []);
+
   // Apply saved UI scale preference (auto / compact / normal / large)
   useEffect(() => {
     try {
@@ -214,11 +227,12 @@ export default function App() {
       }
       if (alive) setSplashVisible(false);
 
-      // Check crash notice once ready
+      // Check crash notice once ready — show it ONCE and consume immediately so it never repeats
       try {
         const cn = await api.cierreEstado();
         if (alive && cn.hubo_cierre_inesperado) {
           setCrashNotice(cn);
+          api.cierreDescartar().catch(() => {});
         }
       } catch {
         // ignore
@@ -446,7 +460,14 @@ export default function App() {
     NAV_ITEMS.find((i) => i.id === section)?.label || "Atenea";
 
   return (
-    <div className="w-full h-full flex flex-col relative overflow-hidden bg-[#070B16] text-[#F8FAFC]">
+    <div
+      style={{
+        opacity: uiReady ? 1 : 0,
+        transform: uiReady ? "scale(1)" : "scale(0.988)",
+        transition: "opacity 280ms cubic-bezier(0.16, 1, 0.3, 1), transform 300ms cubic-bezier(0.16, 1, 0.3, 1)",
+      }}
+      className="w-full h-full flex flex-col relative overflow-hidden bg-[#070B16] text-[#F8FAFC]"
+    >
       {/* Emotion-Reactive Spatial Glass Ambient Aurora & DotGrid */}
       <div className="aurora-stage">
         <div className="aurora-blob aurora-blob-a" />
