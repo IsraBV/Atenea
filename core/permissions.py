@@ -163,6 +163,39 @@ def _flag_env(nombre: str, valor: bool) -> bool:
     return valor
 
 
+_SEGMENTOS_SENSIBLES_CODIGO = frozenset({
+    ".git",
+    ".venv",
+    "venv",
+    "checkpoints",
+})
+_NOMBRES_SENSIBLES_CODIGO = frozenset({"memoria.db", "auditoria.jsonl", "spotify_token.json"})
+
+
+def _es_sensible_en_codigo(candidato: Path) -> bool:
+    """Dentro del código de Atenea, solo secretos/estado siguen protegidos."""
+    from core import rust_rules
+
+    mod = rust_rules.cargar_modulo()
+    if mod is not None:
+        return bool(mod.es_sensible_en_codigo(str(candidato), str(RAIZ)))
+    try:
+        partes = candidato.resolve().relative_to(RAIZ.resolve()).parts
+    except ValueError:
+        return False
+    if not partes:
+        return True  # nunca operar sobre la raíz completa
+    for parte in partes:
+        low = parte.lower()
+        if low in _SEGMENTOS_SENSIBLES_CODIGO or low in _NOMBRES_SENSIBLES_CODIGO:
+            return True
+        if low.startswith(".env") or "token" in low or "secret" in low or "password" in low:
+            return True
+    if candidato.suffix.lower() in {".db", ".sqlite", ".sqlite3", ".pem", ".key"}:
+        return True
+    return False
+
+
 class PermissionDenied(Exception):
     """La accion no esta permitida. Se registra y no se ejecuta."""
 
@@ -194,6 +227,10 @@ class Config:
     instalar_software_habilitado: bool = False
     eliminar_habilitado: bool = False
     sobrescribir_habilitado: bool = False
+    # Decisión de Israel 2026-12-16: Atenea puede ver y editar TODO su código
+    # (con confirmación, snapshot y auditoría). Secretos, .git/.venv y su
+    # estado/memoria siguen protegidos. False por defecto (opt-in en settings).
+    autoedicion_codigo: bool = False
     bitacora_habilitada: bool = False
     resumen_diario_habilitado: bool = False
     hora_resumen_aprendizaje: str = "21:00"
@@ -339,6 +376,9 @@ def cargar_config(dir_config: Path | None = None) -> Config:
         instalar_software_habilitado=bool(seguridad.get("instalar_software_habilitado", False)),
         eliminar_habilitado=bool(seguridad.get("eliminar_habilitado", False)),
         sobrescribir_habilitado=bool(seguridad.get("sobrescribir_habilitado", False)),
+        autoedicion_codigo=_flag_env(
+            "ATENEA_AUTOEDICION_CODIGO", bool(seguridad.get("autoedicion_codigo", False))
+        ),
         max_acciones_n2_n3_por_minuto=int(
             seguridad.get("max_acciones_n2_n3_por_minuto", 10)
         ),
@@ -376,6 +416,26 @@ class Permisos:
         Siguen bloqueadas las rutas UNC y los segmentos '..' (AT-07). Las rutas
         relativas se resuelven contra la primera carpeta configurada.
         """
+        from core import rust_rules
+
+        mod = rust_rules.cargar_modulo()
+        if mod is not None:
+            alcance_temporal = proyecto_autorizado_actual()
+            estado_raw = str(Path(os.environ.get("LOCALAPPDATA", "")) / "Atenea")
+            try:
+                resuelta = mod.validar_ruta(
+                    str(ruta),
+                    escritura,
+                    [str(c) for c in self._carpetas],
+                    str(alcance_temporal) if alcance_temporal is not None else None,
+                    str(RAIZ),
+                    estado_raw,
+                    bool(getattr(self.config, "autoedicion_codigo", False)),
+                )
+            except mod.RustPermissionDenied as exc:
+                raise PermissionDenied(str(exc)) from None
+            return Path(resuelta)
+
         texto = str(ruta).strip()
         if not texto:
             raise PermissionDenied("ruta vacia")
@@ -413,10 +473,24 @@ class Permisos:
 
         return candidato
 
-    @staticmethod
-    def _es_ruta_protegida(candidato: Path) -> bool:
+    def _es_ruta_protegida(self, candidato: Path) -> bool:
+        from core import rust_rules
+
+        mod = rust_rules.cargar_modulo()
+        if mod is not None:
+            estado_raw = str(Path(os.environ.get("LOCALAPPDATA", "")) / "Atenea")
+            return bool(
+                mod.es_ruta_protegida(
+                    str(candidato),
+                    str(RAIZ),
+                    estado_raw,
+                    bool(getattr(self.config, "autoedicion_codigo", False)),
+                )
+            )
         if candidato == RAIZ or candidato.is_relative_to(RAIZ):
-            return True
+            if not getattr(self.config, "autoedicion_codigo", False):
+                return True
+            return _es_sensible_en_codigo(candidato)
         estado = Path(os.environ.get("LOCALAPPDATA", "")) / "Atenea"
         if estado.exists() or str(estado).strip(os.sep):
             try:
@@ -427,13 +501,35 @@ class Permisos:
 
     def validar_cwd_terminal(self, ruta: str = "") -> Path:
         """Carpeta de trabajo del terminal: nunca el código propio."""
+        from core import rust_rules
+
+        mod = rust_rules.cargar_modulo()
+        if mod is not None:
+            alcance_temporal = proyecto_autorizado_actual()
+            estado_raw = str(Path(os.environ.get("LOCALAPPDATA", "")) / "Atenea")
+            try:
+                resuelta = mod.validar_cwd_terminal(
+                    str(ruta),
+                    [str(c) for c in self._carpetas],
+                    str(self.config.carpeta_salida) if self.config.carpeta_salida else None,
+                    str(alcance_temporal) if alcance_temporal is not None else None,
+                    str(Path.home()),
+                    str(RAIZ),
+                    estado_raw,
+                    bool(getattr(self.config, "autoedicion_codigo", False)),
+                )
+            except mod.RustPermissionDenied as exc:
+                raise PermissionDenied(str(exc)) from None
+            return Path(resuelta)
         if not str(ruta).strip():
             base = proyecto_autorizado_actual() or self.config.carpeta_salida or (
                 self._carpetas[0] if self._carpetas else Path.home()
             )
             return Path(base).resolve()
         candidato = self.validar_ruta(ruta)
-        if candidato == RAIZ or candidato.is_relative_to(RAIZ):
+        if (
+            candidato == RAIZ or candidato.is_relative_to(RAIZ)
+        ) and not getattr(self.config, "autoedicion_codigo", False):
             raise PermissionDenied("el terminal no puede trabajar dentro del codigo de Atenea")
         if not candidato.is_dir():
             raise PermissionDenied(f"la carpeta de trabajo no existe: {candidato}")
@@ -446,9 +542,27 @@ class Permisos:
         del entorno virtual (``.venv``) para poder instalar paquetes con
         ``python -m pip`` sin prohibir el propio ejecutable de Atenea.
         """
+        from core import rust_rules
+
+        mod = rust_rules.cargar_modulo()
+        if mod is not None:
+            try:
+                return str(
+                    mod.validar_comando_terminal(
+                        str(comando or ""),
+                        str(RAIZ),
+                        bool(getattr(self.config, "autoedicion_codigo", False)),
+                    )
+                )
+            except mod.RustPermissionDenied as exc:
+                raise PermissionDenied(str(exc)) from None
         texto = str(comando or "").strip()
         if not texto:
             raise PermissionDenied("comando vacio")
+        if getattr(self.config, "autoedicion_codigo", False):
+            # Con autoedición activa el terminal puede trabajar sobre el código
+            # (git, pytest, ruff...). Sigue siendo N3 con confirmación.
+            return texto
         for token in re.split(r"[\s\"'&|;]+", texto):
             limpio = token.strip().strip("\"'")
             if not limpio:
@@ -470,6 +584,14 @@ class Permisos:
 
     def validar_paquete(self, paquete: str, gestor: str = "pip") -> str:
         """Nombre de paquete sin caracteres de shell (inyección)."""
+        from core import rust_rules
+
+        mod = rust_rules.cargar_modulo()
+        if mod is not None:
+            try:
+                return str(mod.validar_paquete(str(paquete or ""), str(gestor)))
+            except mod.RustPermissionDenied as exc:
+                raise PermissionDenied(str(exc)) from None
         nombre = str(paquete or "").strip()
         if not nombre or len(nombre) > 200:
             raise PermissionDenied("nombre de paquete invalido")
@@ -484,6 +606,17 @@ class Permisos:
         """Determina si un nombre, id o ruta de ejecutable está en la lista negra."""
         if not app_o_exe:
             return False
+        from core import rust_rules
+
+        mod = rust_rules.cargar_modulo()
+        if mod is not None:
+            return bool(
+                mod.esta_en_lista_negra(
+                    str(app_o_exe),
+                    self.config.lista_negra,
+                    self.config.apps_bloqueadas,
+                )
+            )
         cand = str(app_o_exe).strip().lower()
         cand_stem = Path(cand).stem.lower() if ("/" in cand or "\\" in cand or cand.endswith(".exe")) else cand
         if cand in self.config.lista_negra or cand_stem in self.config.lista_negra:
@@ -618,6 +751,15 @@ class Permisos:
             raise PermissionDenied(f"el ejecutable '{ejecutable}' esta en la lista negra (bloqueado). Atenea tiene prohibido interactuar con ella.")
 
         # 5. Validaciones de formato y seguridad
+        from core import rust_rules
+
+        mod = rust_rules.cargar_modulo()
+        if mod is not None:
+            try:
+                return str(mod.validar_ejecutable_formato(str(ejecutable), str(RAIZ)))
+            except mod.RustPermissionDenied as exc:
+                raise PermissionDenied(str(exc)) from None
+
         if str(ejecutable).lower().startswith("shell:appsfolder\\"):
             if any(c in ejecutable for c in ['"', "'", ";", "&", "|", "`", "\n", "\r"]):
                 raise PermissionDenied("AppID de AppsFolder invalido")
@@ -643,6 +785,20 @@ class Permisos:
 
     def validar_obs(self) -> None:
         """Valida que OBS solo se controle por WebSocket en loopback."""
+        from core import rust_rules
+
+        mod = rust_rules.cargar_modulo()
+        if mod is not None:
+            try:
+                mod.validar_obs(
+                    str(self.config.obs_host),
+                    int(self.config.obs_puerto),
+                    str(self.config.obs_password_env),
+                    float(self.config.obs_timeout),
+                )
+                return
+            except mod.RustPermissionDenied as exc:
+                raise PermissionDenied(str(exc)) from None
         host = str(self.config.obs_host).strip()
         try:
             ip = ipaddress.ip_address(host)
@@ -663,6 +819,20 @@ class Permisos:
         dispositivo = self.config.dispositivos.get(clave)
         if dispositivo is None:
             raise PermissionDenied(f"dispositivo no permitido: {nombre}")
+        from core import rust_rules
+
+        mod = rust_rules.cargar_modulo()
+        if mod is not None:
+            try:
+                mod.validar_dispositivo_hardware(
+                    str(dispositivo.host),
+                    int(dispositivo.puerto),
+                    str(dispositivo.token_env),
+                    dispositivo.relay_id,
+                )
+                return dispositivo
+            except mod.RustPermissionDenied as exc:
+                raise PermissionDenied(str(exc)) from None
         try:
             ip = ipaddress.ip_address(dispositivo.host)
         except ValueError as exc:
@@ -734,6 +904,11 @@ class Permisos:
 
     def denegacion_chat(self, accion: str) -> str:
         """Mensaje de bloqueo si el chat actual apagó la capacidad requerida."""
+        from core import rust_rules
+
+        mod = rust_rules.cargar_modulo()
+        if mod is not None:
+            return str(mod.denegacion_chat(str(accion), _PERMISOS_CHAT.get()))
         if accion in self._ACCIONES_LECTURA_ARCHIVOS and not self._permiso_chat(
             "leer_archivos"
         ):
@@ -767,6 +942,9 @@ class Permisos:
         denegado = self.denegacion_chat(accion)
         if denegado:
             raise PermissionDenied(denegado)
+        from core import rust_rules
+
+        mod = rust_rules.cargar_modulo()
         if accion == "listar_archivos":
             self.validar_ruta(parametros.carpeta)
         elif accion == "leer_archivo":
@@ -775,13 +953,43 @@ class Permisos:
             self.validar_ruta(parametros.ruta, escritura=True)
         elif accion == "eliminar_archivo":
             self.validar_ruta(parametros.ruta, escritura=True)
-            if not self.config.eliminar_habilitado:
+            if mod is not None:
+                try:
+                    mod.comprobar_politica_accion(
+                        accion,
+                        self.config.internet_habilitado,
+                        self.config.spotify_habilitado,
+                        self.config.spotify_client_id,
+                        self.config.terminal_habilitada,
+                        self.config.instalar_software_habilitado,
+                        self.config.eliminar_habilitado,
+                        self.config.sobrescribir_habilitado,
+                        proyecto_autorizado_actual() is not None,
+                    )
+                except mod.RustPermissionDenied as exc:
+                    raise PermissionDenied(str(exc)) from None
+            elif not self.config.eliminar_habilitado:
                 raise PermissionDenied(
                     "eliminar archivos esta deshabilitado hasta activarlo en configuracion"
                 )
         elif accion == "sobrescribir_archivo":
             self.validar_ruta(parametros.ruta, escritura=True)
-            if not self.config.sobrescribir_habilitado:
+            if mod is not None:
+                try:
+                    mod.comprobar_politica_accion(
+                        accion,
+                        self.config.internet_habilitado,
+                        self.config.spotify_habilitado,
+                        self.config.spotify_client_id,
+                        self.config.terminal_habilitada,
+                        self.config.instalar_software_habilitado,
+                        self.config.eliminar_habilitado,
+                        self.config.sobrescribir_habilitado,
+                        proyecto_autorizado_actual() is not None,
+                    )
+                except mod.RustPermissionDenied as exc:
+                    raise PermissionDenied(str(exc)) from None
+            elif not self.config.sobrescribir_habilitado:
                 raise PermissionDenied(
                     "sobrescribir archivos esta deshabilitado hasta activarlo en configuracion"
                 )
@@ -814,16 +1022,8 @@ class Permisos:
         elif accion == "wol":
             validar_mac_wol(self.config.wol_mac)
             validar_config_wol(self.config.wol_broadcast, self.config.wol_puerto)
-        elif accion == "spotify_reproducir":
-            if not self.config.spotify_habilitado:
-                raise PermissionDenied(
-                    "Spotify esta deshabilitado; active el modulo opt-in en el panel"
-                )
-            if not self.config.internet_habilitado:
-                raise PermissionDenied("internet esta deshabilitado en la configuracion")
-            if not self.config.spotify_client_id:
-                raise PermissionDenied("falta el client_id de Spotify en la configuracion")
         elif accion in {
+            "spotify_reproducir",
             "buscar_internet",
             "investigar_programacion",
             "investigar_y_abrir",
@@ -831,47 +1031,103 @@ class Permisos:
             "gmail_buscar",
             "gmail_leer",
             "gmail_enviar",
-        } and not self.config.internet_habilitado:
-            raise PermissionDenied("internet esta deshabilitado en la configuracion")
-        elif (
-            accion == "instalar_software"
-            and not self.config.instalar_software_habilitado
-            and proyecto_autorizado_actual() is None
-        ):
-            raise PermissionDenied("instalar software esta deshabilitado en la configuracion")
-        elif accion == "ejecutar_terminal":
-            if not self.config.terminal_habilitada:
+            "instalar_software",
+            "ejecutar_terminal",
+            "instalar_paquete",
+            "configurar_confirmacion",
+        }:
+            if mod is not None:
+                modo_param = (
+                    str(getattr(parametros, "modo", ""))
+                    if accion == "configurar_confirmacion"
+                    else None
+                )
+                try:
+                    mod.comprobar_politica_accion(
+                        accion,
+                        self.config.internet_habilitado,
+                        self.config.spotify_habilitado,
+                        self.config.spotify_client_id,
+                        self.config.terminal_habilitada,
+                        self.config.instalar_software_habilitado,
+                        self.config.eliminar_habilitado,
+                        self.config.sobrescribir_habilitado,
+                        proyecto_autorizado_actual() is not None,
+                        modo_param,
+                    )
+                except mod.RustPermissionDenied as exc:
+                    raise PermissionDenied(str(exc)) from None
+            elif accion == "spotify_reproducir":
+                if not self.config.spotify_habilitado:
+                    raise PermissionDenied(
+                        "Spotify esta deshabilitado; active el modulo opt-in en el panel"
+                    )
+                if not self.config.internet_habilitado:
+                    raise PermissionDenied("internet esta deshabilitado en la configuracion")
+                if not self.config.spotify_client_id:
+                    raise PermissionDenied("falta el client_id de Spotify en la configuracion")
+            elif accion in {
+                "buscar_internet",
+                "investigar_programacion",
+                "investigar_y_abrir",
+                "research_and_open",
+                "gmail_buscar",
+                "gmail_leer",
+                "gmail_enviar",
+            } and not self.config.internet_habilitado:
+                raise PermissionDenied("internet esta deshabilitado en la configuracion")
+            elif (
+                accion == "instalar_software"
+                and not self.config.instalar_software_habilitado
+                and proyecto_autorizado_actual() is None
+            ):
+                raise PermissionDenied("instalar software esta deshabilitado en la configuracion")
+            elif accion == "ejecutar_terminal" and not self.config.terminal_habilitada:
                 raise PermissionDenied("el terminal esta deshabilitado en la configuracion")
-            self.validar_comando_terminal(getattr(parametros, "comando", ""))
-            self.validar_cwd_terminal(getattr(parametros, "cwd", ""))
-        elif accion == "instalar_paquete":
-            if not self.config.instalar_software_habilitado:
+            elif accion == "instalar_paquete" and not self.config.instalar_software_habilitado:
                 raise PermissionDenied("instalar paquetes esta deshabilitado en la configuracion")
-            self.validar_paquete(
-                getattr(parametros, "paquete", ""),
-                str(getattr(parametros, "gestor", "pip")).strip().lower(),
-            )
-        elif accion == "configurar_confirmacion":
-            if str(getattr(parametros, "modo", "")).strip().lower() not in {
-                "por_comando",
-                "desarrollador",
-            }:
-                raise PermissionDenied("modo de confirmacion desconocido")
+            elif accion == "configurar_confirmacion":
+                if str(getattr(parametros, "modo", "")).strip().lower() not in {
+                    "por_comando",
+                    "desarrollador",
+                }:
+                    raise PermissionDenied("modo de confirmacion desconocido")
+
+            if accion == "ejecutar_terminal":
+                self.validar_comando_terminal(getattr(parametros, "comando", ""))
+                self.validar_cwd_terminal(getattr(parametros, "cwd", ""))
+            elif accion == "instalar_paquete":
+                self.validar_paquete(
+                    getattr(parametros, "paquete", ""),
+                    str(getattr(parametros, "gestor", "pip")).strip().lower(),
+                )
 
     # ------------------------------------------------------- confirmaciones
     def exige_confirmacion(self, nivel: Nivel, accion: str = "", *, origen_voz: bool = False) -> bool:
-        """N3 se confirma siempre; en modo estricto se confirma todo salvo N0 (D6).
+        """Politica de confirmacion (D6 actualizada, decision 2026-12-18).
 
-        El unico alivio multimedia permitido es ``control_multimedia`` en N1, y solo si
-        Israel lo activo expresamente en el panel. Es revocable, queda auditado
-        y nunca alcanza a N2/N3.
-
-        R5 por voz: los comandos por voz NO exigen confirmación para acciones
-        no destructivas (N1 y N2: abrir aplicaciones, multimedia, Spotify, etc.),
-        permitiendo ejecución fluida e inmediata sin interrupciones.
-        N3 (destructivo como borrar archivos) siempre exige confirmación explícita.
+        - N0/N1: sin confirmacion.
+        - N2: una confirmacion.
+        - N3: una confirmacion (la doble se reserva a acciones destructivas
+          concretas, controlada por el orquestador).
+        - Acciones que instalan/ejecutan codigo externo o tocan proyecto/correo
+          sensible: SIEMPRE confirman, incluso por voz o en modo desarrollador.
+        - Modo desarrollador (temporal): omite confirmacion solo para acciones no
+          sensibles; permisos, cuotas, rutas protegidas y auditoria siguen igual.
         """
-        # La autorreparación y las acciones que instalan o ejecutan código
+        from core import rust_rules
+
+        mod = rust_rules.cargar_modulo()
+        if mod is not None:
+            return bool(
+                mod.exige_confirmacion(
+                    int(nivel),
+                    str(accion),
+                    bool(_modo_desarrollador_activo()),
+                    bool(origen_voz),
+                )
+            )
+        # La autorreparacion y las acciones que instalan o ejecutan codigo
         # externo siempre requieren permiso, incluso por voz o en modo desarrollador.
         if accion in {
             "ejecutar_autorreparacion",
@@ -887,33 +1143,30 @@ class Permisos:
             "gmail_enviar",
         }:
             return True
-        # Modo desarrollador (N3, con caducidad): no pide confirmación, pero
-        # permisos, cuotas, rutas protegidas y auditoría siguen igual.
+        # Modo desarrollador (N3, con caducidad): no pide confirmacion, pero
+        # permisos, cuotas, rutas protegidas y auditoria siguen igual.
         if _modo_desarrollador_activo():
             return False
-        if nivel == Nivel.N3:
+        if nivel >= Nivel.N2:
             return True
-        if origen_voz:
-            return False
-        if (
-            nivel == Nivel.N1
-            and accion == "control_multimedia"
-            and self.config.multimedia_sin_confirmacion
-        ):
-            return False
-        if nivel == Nivel.N1 and accion in {"abrir_aplicacion", "obs_cambiar_escena", "obs_control", "modo_stream", "modo_juego", "analizar_video"} and self.config.voz_n1_sin_confirmacion:
-            # ``analizar_video`` es solo lectura (descarga temporal, STT y visión
-            # local): no modifica la PC. Sin esta excepción, un link en modo
-            # estricto se quedaba esperando confirmación y la UI perdía la
-            # respuesta cuando el análisis tardaba más que su timeout.
-            return False
-        return self.config.modo_estricto and nivel > Nivel.N0
+        # N0/N1: sin confirmacion (ejecucion directa).
+        return False
 
     def confirmar(self, nivel: Nivel, respuesta: str | None) -> bool:
         """Interpreta la respuesta del usuario.
 
         N1/N2 aceptan s/si/y. N3 exige 'si' explicito: una 's' suelta no basta (AT-08).
         """
+        from core import rust_rules
+
+        mod = rust_rules.cargar_modulo()
+        if mod is not None:
+            return bool(
+                mod.confirmar(
+                    int(nivel),
+                    None if respuesta is None else str(respuesta),
+                )
+            )
         if nivel == Nivel.N0:
             return True
         if respuesta is None:
@@ -928,6 +1181,14 @@ class Permisos:
 
 
 def validar_mac_wol(mac: str | None) -> str:
+    from core import rust_rules
+
+    mod = rust_rules.cargar_modulo()
+    if mod is not None:
+        try:
+            return str(mod.validar_mac_wol(None if mac is None else str(mac)))
+        except mod.RustPermissionDenied as exc:
+            raise PermissionDenied(str(exc)) from None
     if mac is None or not re.fullmatch(r"(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}", mac):
         raise PermissionDenied("configura un MAC valido para Wake-on-LAN")
     normalizada = mac.replace("-", ":").lower()
@@ -938,6 +1199,15 @@ def validar_mac_wol(mac: str | None) -> str:
 
 
 def validar_config_wol(broadcast: str, puerto: int) -> None:
+    from core import rust_rules
+
+    mod = rust_rules.cargar_modulo()
+    if mod is not None:
+        try:
+            mod.validar_config_wol(str(broadcast), int(puerto))
+            return
+        except mod.RustPermissionDenied as exc:
+            raise PermissionDenied(str(exc)) from None
     try:
         ip = ipaddress.IPv4Address(broadcast)
     except ipaddress.AddressValueError as exc:

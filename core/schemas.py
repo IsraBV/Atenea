@@ -129,19 +129,41 @@ ACCIONES: dict[str, Nivel] = {
 }
 
 
-def nivel_de(accion: str) -> Nivel:
-    """Devuelve el nivel de una accion. Una accion desconocida lanza KeyError (se rechaza)."""
-    if accion in ACCIONES:
-        return ACCIONES[accion]
+def _cargar_skills_dinamicas() -> list[str] | None:
     try:
         from skills.installer import _cargar_manifiesto
+
         man = _cargar_manifiesto()
-        limpio = accion.removeprefix("skill_")
-        if limpio in man.get("skills", {}):
-            return Nivel.N2
+        skills = man.get("skills", {})
+        if isinstance(skills, dict):
+            return list(skills.keys())
     except Exception:
         pass
+    return None
+
+
+def _nivel_de_python(accion: str) -> Nivel:
+    """Implementacion Python pura de nivel_de (fuente de fallback y equivalencia)."""
+    if accion in ACCIONES:
+        return ACCIONES[accion]
+    skills = _cargar_skills_dinamicas()
+    if skills is not None:
+        limpio = accion.removeprefix("skill_")
+        if limpio in skills:
+            return Nivel.N2
     return ACCIONES[accion]
+
+
+def nivel_de(accion: str) -> Nivel:
+    """Devuelve el nivel de una accion. Una accion desconocida lanza KeyError (se rechaza)."""
+    from core import rust_rules
+
+    if rust_rules.rust_activo():
+        skills = None if accion in ACCIONES else _cargar_skills_dinamicas()
+        nivel_int = rust_rules.nivel_de_rust(ACCIONES, MODELOS, accion, skills)
+        if nivel_int is not None:
+            return Nivel(nivel_int)
+    return _nivel_de_python(accion)
 
 
 class _Parametros(BaseModel):
@@ -1121,20 +1143,31 @@ MODELOS: dict[str, type[_Parametros]] = {
 }
 
 
-def validar(accion: str, parametros: dict[str, Any] | None = None) -> Any:
-    """Valida los parametros de una accion. Accion desconocida -> KeyError."""
+def _validar_python(accion: str, parametros: dict[str, Any] | None = None) -> Any:
+    """Implementacion Python pura de validar (fuente de fallback y equivalencia)."""
     modelo = MODELOS.get(accion)
     if modelo is None:
-        try:
-            from skills.installer import _cargar_manifiesto
-            man = _cargar_manifiesto()
+        skills = _cargar_skills_dinamicas()
+        if skills is not None:
             limpio = accion.removeprefix("skill_")
-            if limpio in man.get("skills", {}):
+            if limpio in skills:
                 return ParamSkillDinamica.model_validate(parametros or {})
-        except Exception:
-            pass
         raise KeyError(accion)
     return modelo.model_validate(parametros or {})
+
+
+def validar(accion: str, parametros: dict[str, Any] | None = None) -> Any:
+    """Valida los parametros de una accion. Accion desconocida -> KeyError."""
+    from core import rust_rules
+
+    if rust_rules.rust_activo():
+        skills = None if accion in MODELOS else _cargar_skills_dinamicas()
+        ok, resultado = rust_rules.validar_rust(
+            ACCIONES, MODELOS, ParamSkillDinamica, accion, parametros, skills
+        )
+        if ok:
+            return resultado
+    return _validar_python(accion, parametros)
 
 
 class Propuesta(BaseModel):
@@ -1145,3 +1178,16 @@ class Propuesta(BaseModel):
     accion: str
     parametros: dict[str, Any] = Field(default_factory=dict)
     confianza: float = Field(default=0.0, ge=0.0, le=1.0)
+
+    @classmethod
+    def model_validate(cls, obj: Any, **kwargs: Any) -> Propuesta:
+        if isinstance(obj, dict) and not kwargs:
+            from core import rust_rules
+
+            res = rust_rules.validar_propuesta_rust(ACCIONES, MODELOS, obj)
+            if res is not None:
+                accion, parametros, confianza = res
+                return cls.model_construct(
+                    accion=accion, parametros=parametros, confianza=confianza
+                )
+        return super().model_validate(obj, **kwargs)
