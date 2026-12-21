@@ -1,0 +1,14 @@
+use pyo3::prelude::*;
+
+/// Version del crate nativo de reglas de Atenea.
+#[pyfunction]
+fn version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
+/// Modulo PyO3 `atenea_rules`.
+#[pymodule]
+fn atenea_rules(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(version, m)?)?;
+    Ok(())
+}

@@ -60,3 +60,7 @@ _tmp_*.png
 _tmp_*.txt
 skills/instaladas/xr_animator/repo/
 
+# Rust build artifacts (atenea_rules)
+rust/*/target/
+
+
