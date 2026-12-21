@@ -879,7 +879,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
       {/* Left Chats / Projects Subpanel */}
       {!immersiveMode && subpanelOpen && (
-        <aside className="w-[268px] shrink-0 glass-subpanel flex flex-col min-h-0 p-3 gap-2.5">
+        <aside className="w-[17.5rem] shrink-0 glass-subpanel flex flex-col min-h-0 p-3.5 gap-3">
           {/* Segmented Chats | Proyectos */}
           <div className="grid grid-cols-2 p-1 rounded-xl bg-white/[0.05] border border-white/10 text-xs font-medium">
             <button
@@ -1256,24 +1256,24 @@ export const ChatView: React.FC<ChatViewProps> = ({
         >
           {messages.length === 0 ? (
             <div className="h-full flex items-center justify-center">
-              <SpotlightCard className="max-w-xl w-full p-8 text-center flex flex-col items-center gap-4">
+              <SpotlightCard className="max-w-2xl w-full p-9 text-center flex flex-col items-center gap-5">
                 <AteneaOrb
-                  size={74}
+                  size={84}
                   emocion={orbState.emocion}
                   colorOverride={orbState.color}
                   hablando={orbState.hablando}
                   gameMode={gameMode}
                   interactive={false}
                 />
-                <div className="space-y-1.5">
+                <div className="space-y-2">
                   <h2 className="text-2xl font-semibold tracking-tight shiny-text">
                     ¿En qué trabajamos hoy, Israel?
                   </h2>
-                  <p className="text-xs text-[#9FB0CE]">
+                  <p className="text-sm text-[#9FB0CE]">
                     Escribe, arrastra imágenes o documentos, o pulsa tu atajo de voz para hablar con Atenea.
                   </p>
                 </div>
-                <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+                <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
                   {[
                     "Mira mi pantalla y dime qué ves",
                     "Revisa el estado de OBS",
@@ -1283,7 +1283,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       key={s}
                       type="button"
                       onClick={() => sendPrompt(s)}
-                      className="btn-glass px-3 py-1.5 rounded-full text-xs text-[#C8D5EC] cursor-pointer"
+                      className="btn-glass px-3.5 py-2 rounded-full text-xs text-[#C8D5EC] cursor-pointer"
                     >
                       {s}
                     </button>
@@ -1292,7 +1292,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
               </SpotlightCard>
             </div>
           ) : (
-            <div className="max-w-3xl mx-auto space-y-4">
+            <div className="max-w-5xl w-full mx-auto space-y-4">
               {messages.map((msg, idx) => {
                 const role = (msg.rol || msg.role || "assistant").toLowerCase();
                 const isUser = role === "user" || role === "usuario";
@@ -1314,7 +1314,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     )}
 
                     <div
-                      className={`group relative max-w-[90%] sm:max-w-[720px] rounded-2xl px-4 py-3 border backdrop-blur-xl ${
+                      className={`group relative max-w-[92%] xl:max-w-[54rem] rounded-2xl px-4.5 py-3.5 border backdrop-blur-xl ${
                         isUser
                           ? "bg-[var(--bg-user-bubble)] border-sky-300/25"
                           : isSystem
@@ -1469,7 +1469,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         </div>
 
         {/* Bottom Composer Dock */}
-        <div className="px-4 sm:px-6 pb-4 pt-2 max-w-3xl w-full mx-auto space-y-2">
+        <div className="px-5 sm:px-8 pb-5 pt-2 max-w-5xl w-full mx-auto space-y-2">
           {/* Active Mic Banner */}
           {recording && (
             <div className="flex items-center justify-between gap-3 px-4 py-2 rounded-xl bg-rose-500/20 border border-rose-400/40 text-xs text-rose-100">
@@ -1597,7 +1597,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     }
                   }}
                   placeholder="Escribe a Atenea, pega una imagen (Ctrl+V) o habla por micrófono…"
-                  className="flex-1 bg-transparent resize-none outline-none text-[13.5px] text-white placeholder:text-[#7C8DB0] py-1.5 max-h-60 select-text"
+                  className="flex-1 bg-transparent resize-none outline-none text-sm text-white placeholder:text-[#7C8DB0] py-2 max-h-60 select-text"
                 />
 
                 <div className="flex items-center gap-1.5 pb-0.5">

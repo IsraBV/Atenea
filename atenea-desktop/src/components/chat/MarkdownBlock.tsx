@@ -185,7 +185,7 @@ export const MarkdownBlock: React.FC<{
   );
 
   return (
-    <div className="space-y-2 text-[13.5px] leading-relaxed text-[#F1F5FD] select-text break-words">
+    <div className="space-y-2 text-[0.94rem] leading-relaxed text-[#F1F5FD] select-text break-words">
       {segments.map((seg, idx) => {
         if (seg.kind === "code") {
           const lang = seg.lang || "";

@@ -81,7 +81,7 @@ export const WheelSafeNumberInput: React.FC<WheelSafeNumberInputProps> = ({
         // and the wheel event scrolls the outer container cleanly.
         (e.currentTarget as HTMLInputElement).blur();
       }}
-      className={`input-glass px-3 py-2 text-[13px] font-mono tabular-nums w-full ${className}`}
+      className={`input-glass px-3 py-2 text-sm font-mono tabular-nums w-full ${className}`}
     />
   );
 };
@@ -114,7 +114,7 @@ export const WheelSafeSelect: React.FC<WheelSafeSelectProps> = ({
           e.currentTarget.blur();
         }
       }}
-      className={`input-glass px-3 py-2 text-[13px] w-full cursor-pointer ${className}`}
+      className={`input-glass px-3 py-2 text-sm w-full cursor-pointer ${className}`}
     >
       {options.map((opt) => (
         <option key={opt.value} value={opt.value}>

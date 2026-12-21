@@ -133,6 +133,28 @@ export const ConfigView: React.FC<ConfigViewProps> = ({
   const [micPermGranted, setMicPermGranted] = useState(
     () => getSavedPermission("microphone") === "granted"
   );
+  const [uiScale, setUiScale] = useState<string>(() => {
+    try {
+      return localStorage.getItem("atenea_ui_scale") || "auto";
+    } catch {
+      return "auto";
+    }
+  });
+
+  const applyUiScale = (val: string) => {
+    setUiScale(val);
+    try {
+      localStorage.setItem("atenea_ui_scale", val);
+    } catch {
+      // ignore
+    }
+    if (val === "auto") {
+      document.documentElement.removeAttribute("data-ui-scale");
+    } else {
+      document.documentElement.setAttribute("data-ui-scale", val);
+    }
+    flashSaved();
+  };
 
   // Cerebro draft state (distinguishes hot fields vs motor-restart fields)
   const [brainDraft, setBrainDraft] = useState<Record<string, unknown>>({});
@@ -454,7 +476,7 @@ export const ConfigView: React.FC<ConfigViewProps> = ({
 
       {/* Scrollable Tab Content */}
       <div className="flex-1 overflow-y-auto p-5 sm:p-6 pb-24">
-        <div className="max-w-4xl mx-auto space-y-4">
+        <div className="max-w-5xl mx-auto space-y-4">
           {/* TAB 1: PERMISOS */}
           {tab === "permisos" && (
             <SpotlightCard className="p-5 space-y-3">
@@ -1311,6 +1333,36 @@ export const ConfigView: React.FC<ConfigViewProps> = ({
                   onChange={(v) => saveSistemaPatch({ iniciar_con_windows: v })}
                   label="Iniciar Atenea automáticamente al encender Windows"
                 />
+
+                <div className="pt-3 border-t border-white/10 space-y-2">
+                  <div className="text-xs font-medium text-[#C8D5EC]">
+                    Tamaño / escala de la interfaz
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {(
+                      [
+                        { id: "auto", label: "Automática", sub: "Se adapta a cada monitor" },
+                        { id: "compact", label: "Compacta", sub: "Más contenido" },
+                        { id: "normal", label: "Normal", sub: "Equilibrada" },
+                        { id: "large", label: "Grande", sub: "Máxima legibilidad" },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => applyUiScale(opt.id)}
+                        className={`p-2.5 rounded-xl text-left text-xs cursor-pointer transition border ${
+                          uiScale === opt.id
+                            ? "bg-sky-400/20 border-sky-300/45 text-white"
+                            : "bg-white/[0.04] border-white/10 text-[#9FB0CE]"
+                        }`}
+                      >
+                        <div className="font-semibold">{opt.label}</div>
+                        <div className="text-[11px] opacity-80 mt-0.5">{opt.sub}</div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
                 <div className="pt-3 border-t border-white/10 space-y-2">
                   <div className="text-xs font-medium text-[#C8D5EC]">

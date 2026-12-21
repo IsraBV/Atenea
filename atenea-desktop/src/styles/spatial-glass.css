@@ -40,6 +40,25 @@
   box-sizing: border-box;
 }
 
+/* Responsive root scale: adapts automatically across monitors (1080p, 1440p, 4K, half-screen) */
+html {
+  font-size: 15px;
+}
+@media (min-width: 1180px) {
+  html { font-size: 16.5px; }
+}
+@media (min-width: 1560px) {
+  html { font-size: 18px; }
+}
+@media (min-width: 2200px) {
+  html { font-size: 19.5px; }
+}
+
+/* Optional manual override from Configuración -> Inicio */
+html[data-ui-scale="compact"] { font-size: 15px !important; }
+html[data-ui-scale="normal"] { font-size: 17px !important; }
+html[data-ui-scale="large"] { font-size: 19px !important; }
+
 html, body, #root {
   width: 100%;
   height: 100%;
@@ -48,7 +67,7 @@ html, body, #root {
   background: var(--bg-root);
   color: var(--text-primary);
   font-family: "Segoe UI Variable Text", "Segoe UI Variable", "Inter", system-ui, -apple-system, sans-serif;
-  font-size: 13.5px;
+  font-size: 0.94rem;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
 }
@@ -185,13 +204,13 @@ input[type="number"]::-webkit-outer-spin-button {
   100% { transform: translate3d(-64px, -38px, 0) scale(1.1); }
 }
 
-/* Style 4 · Degradado Aurora 3D Gliding Sidebar Indicator */
+/* Style 4 · Degradado Aurora 3D Gliding Sidebar Indicator (rem-based for perfect scaling) */
 .nav-glider-aurora {
   position: absolute;
   left: 0;
   right: 0;
-  height: 38px;
-  border-radius: 13px;
+  height: 2.65rem;
+  border-radius: 0.85rem;
   pointer-events: none;
   z-index: 1;
   background: linear-gradient(
@@ -210,8 +229,8 @@ input[type="number"]::-webkit-outer-spin-button {
 .nav-item-aurora {
   position: relative;
   z-index: 2;
-  height: 38px;
-  border-radius: 13px;
+  height: 2.65rem;
+  border-radius: 0.85rem;
   color: #9FB0CE;
   transition: color 0.18s ease, background 0.18s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }

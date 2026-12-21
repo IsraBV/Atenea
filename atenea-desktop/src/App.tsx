@@ -121,6 +121,20 @@ export default function App() {
     []
   );
 
+  // Apply saved UI scale preference (auto / compact / normal / large)
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("atenea_ui_scale") || "auto";
+      if (saved === "auto") {
+        document.documentElement.removeAttribute("data-ui-scale");
+      } else {
+        document.documentElement.setAttribute("data-ui-scale", saved);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
   // Toggle body.game-mode class for reduced motion
   const gameMode = Boolean(modelState.modo_juego);
   useEffect(() => {
@@ -434,13 +448,13 @@ export default function App() {
       <div className="dot-grid-bg" />
 
       {/* Topbar */}
-      <header className="relative z-20 h-[54px] shrink-0 glass-topbar px-4 flex items-center justify-between gap-3">
+      <header className="relative z-20 h-[3.6rem] shrink-0 glass-topbar px-4 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
             onClick={() => setSidebarCollapsed((v) => !v)}
             title={sidebarCollapsed ? "Expandir menú" : "Compactar menú"}
-            className="btn-glass p-1.5 rounded-xl text-[#B9C6E0] cursor-pointer"
+            className="btn-glass p-2 rounded-xl text-[#B9C6E0] cursor-pointer"
           >
             {sidebarCollapsed ? (
               <PanelLeftOpen className="w-4 h-4" />
@@ -450,7 +464,7 @@ export default function App() {
           </button>
 
           <AteneaOrb
-            size={36}
+            size={40}
             emocion={activeEmotion}
             colorOverride={orbState.color}
             hablando={orbState.hablando}
@@ -462,11 +476,11 @@ export default function App() {
           />
 
           <div className="flex items-center gap-2.5 min-w-0">
-            <span className="font-semibold text-sm text-white truncate">
+            <span className="font-semibold text-base text-white truncate">
               {currentSectionLabel}
             </span>
             <span
-              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full glass-panel text-xs text-[#DCE7FB]"
+              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full glass-panel text-xs text-[#DCE7FB]"
               title="Estado emocional actual de Atenea"
             >
               <span
@@ -487,9 +501,9 @@ export default function App() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2.5">
           {/* Model Profile Switcher (wheel-safe!) */}
-          <div className="w-44 hidden md:block">
+          <div className="w-52 hidden md:block">
             <WheelSafeSelect
               value={modelState.perfil_nombre || "Normal"}
               onChange={(val) => applyBrainProfile(val)}
@@ -514,10 +528,10 @@ export default function App() {
                 pushToast((err as Error).message, "error");
               }
             }}
-            className="btn-glass px-3 py-1.5 rounded-xl text-xs font-medium flex items-center gap-1.5 text-sky-200 border-sky-300/25 cursor-pointer"
+            className="btn-glass px-3.5 py-2 rounded-xl text-xs font-medium flex items-center gap-1.5 text-sky-200 border-sky-300/25 cursor-pointer"
             title="Mostrar u ocultar overlay 3D en el escritorio (Ctrl+Shift+A)"
           >
-            <Sparkles className="w-3.5 h-3.5 text-sky-300" />
+            <Sparkles className="w-4 h-4 text-sky-300" />
             <span className="hidden sm:inline">Overlay 3D</span>
           </button>
 
@@ -526,9 +540,9 @@ export default function App() {
             type="button"
             onClick={() => quitApp(false)}
             title="Salir de Atenea"
-            className="btn-glass px-2.5 py-1.5 rounded-xl text-xs text-[#9FB0CE] hover:text-rose-300 flex items-center gap-1.5 cursor-pointer"
+            className="btn-glass px-3 py-2 rounded-xl text-xs text-[#9FB0CE] hover:text-rose-300 flex items-center gap-1.5 cursor-pointer"
           >
-            <Power className="w-3.5 h-3.5" />
+            <Power className="w-4 h-4" />
             <span className="hidden lg:inline">Salir</span>
           </button>
         </div>
@@ -563,14 +577,14 @@ export default function App() {
       <div className="relative z-10 flex-1 flex min-h-0">
         <aside
           className={`${
-            sidebarCollapsed ? "w-[72px]" : "w-[224px]"
+            sidebarCollapsed ? "w-[4.5rem]" : "w-[14.5rem]"
           } shrink-0 glass-sidebar p-3 flex flex-col justify-between transition-[width] duration-200`}
         >
           {/* Navigation List with Style 4 Gliding Aurora 3D pill */}
           <nav className="relative space-y-1.5">
             <div
               className="nav-glider-aurora"
-              style={{ transform: `translateY(${activeNavIdx * 44}px)` }}
+              style={{ transform: `translateY(calc(${activeNavIdx} * 3.025rem))` }}
             />
             {NAV_ITEMS.map(({ id, label, Icon }) => {
               const active = section === id;
@@ -584,10 +598,10 @@ export default function App() {
                     setSection(id);
                   }}
                   className={`nav-item-aurora w-full flex items-center ${
-                    sidebarCollapsed ? "justify-center px-0" : "gap-3 px-3"
-                  } text-[13px] cursor-pointer ${active ? "is-active" : ""}`}
+                    sidebarCollapsed ? "justify-center px-0" : "gap-3 px-3.5"
+                  } text-sm cursor-pointer ${active ? "is-active" : ""}`}
                 >
-                  <Icon className="w-[17px] h-[17px] shrink-0" />
+                  <Icon className="w-[1.1rem] h-[1.1rem] shrink-0" />
                   {!sidebarCollapsed && <span className="truncate">{label}</span>}
                 </button>
               );

@@ -40,7 +40,7 @@ export const SquishSwitch: React.FC<SquishSwitchProps> = ({
   return (
     <div className="flex items-center justify-between gap-4 py-1.5">
       <div className="min-w-0">
-        <div className="text-[13.5px] font-medium text-[#F8FAFC] leading-snug">
+        <div className="text-sm font-medium text-[#F8FAFC] leading-snug">
           {label}
         </div>
         {description && (
