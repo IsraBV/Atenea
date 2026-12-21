@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from "react";
-import { ArrowLeft, Maximize2, Minimize2, MessageSquare, Sparkles } from "lucide-react";
+import { ArrowLeft, Maximize2, Minimize2, MessageSquare, Mic, MicOff, Sparkles } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { getApiBaseUrl } from "../lib/api";
 import type { OrbState } from "../lib/types";
 import { resolverPaletaEmocion } from "../lib/emotions";
-import { AteneaOrb } from "./ui/AteneaOrb";
 import { ChatView, type ChatViewHandle } from "./chat/ChatView";
 
 interface ImmersiveSphereModalProps {
@@ -23,15 +23,17 @@ interface ImmersiveSphereModalProps {
   chatRef: React.MutableRefObject<ChatViewHandle | null>;
 }
 
+/**
+ * Modo Inmersivo 3D con el avatar VRM real de Atenea (Atenea_def.vrm).
+ * Cuando `open === false`, el iframe WebGL se desmonta completamente (0 % GPU/CPU).
+ */
 export const ImmersiveSphereModal: React.FC<ImmersiveSphereModalProps> = ({
   open,
   orbState,
   gameMode,
   listening,
-  rms,
   chatAudioEnabled,
   onClose,
-  onSelectEmotion,
   onToggleOverlay3D,
   onToast,
   onGeneratingChange,
@@ -71,14 +73,17 @@ export const ImmersiveSphereModal: React.FC<ImmersiveSphereModalProps> = ({
     return () => window.removeEventListener("keydown", onKey);
   }, [open, fullscreen, onClose]);
 
+  // Desmontaje total cuando está cerrado -> 0 % render WebGL en segundo plano
   if (!open) return null;
+
   const pal = resolverPaletaEmocion(
     listening ? "escuchando" : orbState.emocion,
     orbState.color
   );
+  const vrmSrc = `${getApiBaseUrl()}/overlay/vrm?transparent=1&embed=1`;
 
   return (
-    <div className="fixed inset-0 z-[170] bg-[#070B16]/95 backdrop-blur-3xl flex flex-col animate-view-in">
+    <div className="fixed inset-0 z-[170] bg-[#070B16]/96 backdrop-blur-3xl flex flex-col animate-view-in">
       {/* Top immersive bar */}
       <div className="h-14 px-5 border-b border-white/10 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3">
@@ -95,9 +100,9 @@ export const ImmersiveSphereModal: React.FC<ImmersiveSphereModalProps> = ({
               }
               onClose();
             }}
-            className="btn-glass px-3 py-1.5 rounded-xl text-xs font-medium flex items-center gap-1.5 cursor-pointer"
+            className="btn-glass px-3.5 py-2 rounded-xl text-xs font-medium flex items-center gap-1.5 cursor-pointer"
           >
-            <ArrowLeft className="w-3.5 h-3.5" />
+            <ArrowLeft className="w-4 h-4" />
             Volver
           </button>
           <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full glass-panel text-xs">
@@ -106,7 +111,7 @@ export const ImmersiveSphereModal: React.FC<ImmersiveSphereModalProps> = ({
               style={{ background: pal.primary, color: pal.primary }}
             />
             <span className="font-medium text-white">
-              {orbState.etiqueta || pal.label}
+              Atenea 3D · {orbState.etiqueta || pal.label}
             </span>
           </span>
         </div>
@@ -114,20 +119,30 @@ export const ImmersiveSphereModal: React.FC<ImmersiveSphereModalProps> = ({
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={onToggleOverlay3D}
-            className="btn-glass px-3 py-1.5 rounded-xl text-xs font-medium flex items-center gap-1.5 cursor-pointer"
+            onClick={() => chatRef.current?.toggleMic()}
+            className={`px-3.5 py-2 rounded-xl text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
+              listening ? "btn-danger-glass" : "btn-glass"
+            }`}
           >
-            <Sparkles className="w-3.5 h-3.5 text-sky-300" />
-            Overlay 3D
+            {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4 text-sky-300" />}
+            {listening ? "Detener voz" : "Hablar"}
+          </button>
+          <button
+            type="button"
+            onClick={onToggleOverlay3D}
+            className="btn-glass px-3.5 py-2 rounded-xl text-xs font-medium flex items-center gap-1.5 cursor-pointer"
+          >
+            <Sparkles className="w-4 h-4 text-sky-300" />
+            Sacar al escritorio
           </button>
           <button
             type="button"
             onClick={() => setShowChat((v) => !v)}
-            className={`px-3 py-1.5 rounded-xl text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
+            className={`px-3.5 py-2 rounded-xl text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
               showChat ? "btn-primary-glass" : "btn-glass"
             }`}
           >
-            <MessageSquare className="w-3.5 h-3.5" />
+            <MessageSquare className="w-4 h-4" />
             Chat
           </button>
           <button
@@ -137,42 +152,33 @@ export const ImmersiveSphereModal: React.FC<ImmersiveSphereModalProps> = ({
             className="btn-glass p-2 rounded-xl cursor-pointer"
           >
             {fullscreen ? (
-              <Minimize2 className="w-3.5 h-3.5" />
+              <Minimize2 className="w-4 h-4" />
             ) : (
-              <Maximize2 className="w-3.5 h-3.5" />
+              <Maximize2 className="w-4 h-4" />
             )}
           </button>
         </div>
       </div>
 
-      {/* Split Orb + Chat */}
+      {/* Split Real 3D VRM Avatar + Chat */}
       <div className="flex-1 flex min-h-0">
         <div
           className={`${
-            showChat ? "w-80 lg:w-96 border-r border-white/10" : "flex-1"
-          } flex flex-col items-center justify-center p-6 gap-5`}
+            showChat ? "w-[42%] min-w-[360px] max-w-[640px] border-r border-white/10" : "flex-1"
+          } relative flex flex-col items-center justify-center overflow-hidden bg-gradient-to-b from-sky-500/[0.06] via-transparent to-purple-500/[0.08]`}
         >
-          <AteneaOrb
-            size={showChat ? 176 : 240}
-            emocion={orbState.emocion}
-            colorOverride={orbState.color}
-            hablando={orbState.hablando}
-            escuchando={listening}
-            rms={rms}
-            gameMode={gameMode}
-            onSelectEmotion={onSelectEmotion}
-            onClick={() => chatRef.current?.toggleMic()}
-            title="Clic: hablar · Clic derecho: cambiar emoción"
+          <iframe
+            src={vrmSrc}
+            title="Atenea 3D VRM"
+            className="w-full h-full border-0 bg-transparent"
+            allow="autoplay"
           />
-          <div className="text-center space-y-1">
-            <div className="text-lg font-semibold shiny-text">Atenea</div>
-            <div className="text-xs text-[#9FB0CE]">
-              {listening
-                ? "Escuchando tu voz…"
-                : orbState.hablando
-                ? "Hablando…"
-                : "Pulsa el orbe para hablar o escribe a la derecha"}
-            </div>
+          <div className="absolute bottom-4 left-1/2 -translate-x-1/2 px-3.5 py-1.5 rounded-full glass-panel text-xs text-[#C8D5EC] pointer-events-none">
+            {listening
+              ? "Escuchando tu voz…"
+              : orbState.hablando
+              ? "Atenea está hablando…"
+              : "Avatar 3D activo solo mientras estás en esta vista"}
           </div>
         </div>
 

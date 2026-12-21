@@ -258,21 +258,21 @@ export const ObsView: React.FC<ObsViewProps> = ({
               type="button"
               onClick={(e) => {
                 spawnClickSpark(e.clientX, e.clientY);
-                runObsAction(api.overlayAbrir, "Overlay 3D y escucha de voz iniciados");
+                runObsAction(api.overlayDesktopToggle, "Estado del avatar 3D actualizado");
               }}
               className="btn-primary-glass px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
             >
               <Play className="w-3.5 h-3.5" />
-              Lanzar overlay 3D
+              {overlay.avatar_escritorio ? "Retirar avatar 3D" : "Llamar a Atenea al escritorio"}
             </button>
             <button
               type="button"
               onClick={() =>
-                runObsAction(api.overlayDesktopToggle, "Estado del avatar 3D actualizado")
+                runObsAction(api.overlayAbrir, "Escucha de voz iniciada en segundo plano")
               }
               className="btn-glass px-3.5 py-2 rounded-xl text-xs font-medium cursor-pointer"
             >
-              {overlay.avatar_escritorio ? "Retirar avatar 3D" : "Mostrar avatar 3D"}
+              Activar escucha de voz
             </button>
             <button
               type="button"

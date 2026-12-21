@@ -26,7 +26,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http://127.0.0.1:8765 http://localhost:8765; media-src 'self' data: blob: http://127.0.0.1:8765; connect-src 'self' ws://127.0.0.1:8765 http://127.0.0.1:8765 http://localhost:8765 http://127.0.0.1:1234; worker-src 'self' blob:;"
+      "csp": "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http://127.0.0.1:8765 http://localhost:8765; media-src 'self' data: blob: http://127.0.0.1:8765; frame-src 'self' http://127.0.0.1:8765 http://localhost:8765; connect-src 'self' ws://127.0.0.1:8765 http://127.0.0.1:8765 http://localhost:8765 http://127.0.0.1:1234; worker-src 'self' blob:;"
     }
   },
   "bundle": {

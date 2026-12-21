@@ -6341,18 +6341,19 @@ def crear_app(
 
     @app.post("/voz/overlay/abrir", dependencies=dependencia)
     def voz_overlay_abrir() -> dict[str, Any]:
+        """Inicia la escucha de micrófono/PTT en segundo plano (sin abrir el avatar 3D automáticamente).
+
+        El avatar 3D de escritorio se activa únicamente bajo demanda mediante
+        `/voz/overlay/desktop/abrir` o `/voz/overlay/desktop/toggle`.
+        """
         voz = config_panel.leer_voz(base_config)
         if not bool(voz.get("overlay_habilitado")):
             voz["overlay_habilitado"] = True
             config_panel.guardar_voz(voz, base_config)
-        # 1. Lanzar overlay 3D nativo (atenea-overlay.exe) como único overlay visual.
-        res_3d = _abrir_avatar_desktop()
-        # 2. Mantener escucha de micrófono en segundo plano (sin ventana visual Qt).
         if proceso_overlay[0] is not None and proceso_overlay[0].poll() is None:
             return {
                 "ok": True,
-                "mensaje": "Overlay 3D y escucha de voz ya están activos.",
-                "overlay_3d": res_3d,
+                "mensaje": "Escucha de voz en segundo plano ya está activa.",
             }
         try:
             import subprocess
@@ -6390,11 +6391,10 @@ def crear_app(
                 pass
             return {
                 "ok": True,
-                "mensaje": "Overlay 3D y escucha de voz iniciados.",
-                "overlay_3d": res_3d,
+                "mensaje": "Escucha de voz iniciada en segundo plano.",
             }
         except Exception as exc:
-            return {"ok": False, "mensaje": str(exc), "overlay_3d": res_3d}
+            return {"ok": False, "mensaje": str(exc)}
 
     _avatar_cache: dict[str, float | bool] = {"ts": 0.0, "valor": False}
 
@@ -7454,12 +7454,119 @@ def crear_app(
         )
 
     _wardrobe_estado: dict[str, Any] = {}
+    _VRM_VENDOR_PERMITIDOS = frozenset(
+        {
+            "three.module.min.js",
+            "GLTFLoader.js",
+            "BufferGeometryUtils.js",
+            "three-vrm.module.min.js",
+            "three-vrm-animation.module.min.js",
+        }
+    )
+    _VRM_SRC_PERMITIDOS = frozenset(
+        {
+            "avatar.js",
+            "animator.js",
+            "states.js",
+            "procedural.js",
+            "face.js",
+            "lipsync.js",
+            "gestures.js",
+            "gestures_data.js",
+            "effects.js",
+            "physics.js",
+            "director.js",
+            "text.js",
+            "vocab.js",
+            "qwen.js",
+            "debug.js",
+            "util.js",
+            "wardrobe.js",
+        }
+    )
 
     @app.get("/overlay/vrm", response_class=HTMLResponse, include_in_schema=False)
     def overlay_vrm_html() -> HTMLResponse:
+        """Motor interno 3D VRM servido a atenea-overlay.exe y al Modo Inmersivo."""
+        html_path = _VRM_ATENEA_DIR / "index.html"
+        if not html_path.exists():
+            html_path = _VRM_DIR / "index.html"
+        if not html_path.exists():
+            return HTMLResponse(content="<h3>Visor VRM no encontrado</h3>", status_code=404)
         return HTMLResponse(
-            content="<h3>Overlay web VRM retirado: usa atenea-overlay.exe (3D nativo).</h3>",
-            status_code=410,
+            content=html_path.read_text(encoding="utf-8"),
+            headers={
+                "Cache-Control": "no-store, no-cache, must-revalidate",
+                "Access-Control-Allow-Origin": "*",
+                "Access-Control-Allow-Methods": "GET",
+                "Access-Control-Allow-Headers": "X-Atenea-Token",
+            },
+        )
+
+    @app.get("/overlay/vrm/vendor/{archivo}", include_in_schema=False)
+    def overlay_vrm_vendor(archivo: str) -> Response:
+        nombre = str(archivo or "").strip()
+        if nombre not in _VRM_VENDOR_PERMITIDOS:
+            raise HTTPException(status_code=404, detail="modulo no encontrado")
+        ruta = _VRM_DIR / "vendor" / nombre
+        if not ruta.exists():
+            raise HTTPException(status_code=404, detail="archivo no existe")
+        return Response(
+            content=ruta.read_bytes(),
+            media_type="application/javascript; charset=utf-8",
+            headers={
+                "Cache-Control": "public, max-age=86400",
+                "Access-Control-Allow-Origin": "*",
+                "Access-Control-Allow-Methods": "GET",
+                "Access-Control-Allow-Headers": "X-Atenea-Token",
+            },
+        )
+
+    @app.get("/overlay/vrm/src/{archivo}", include_in_schema=False)
+    def overlay_vrm_src(archivo: str) -> Response:
+        nombre = str(archivo or "").strip()
+        if nombre not in _VRM_SRC_PERMITIDOS:
+            raise HTTPException(status_code=404, detail="modulo src no encontrado")
+        ruta = _VRM_ATENEA_DIR / "src" / nombre
+        if not ruta.exists():
+            ruta = _VRM_DIR / "src" / nombre
+        if not ruta.exists():
+            raise HTTPException(status_code=404, detail="archivo src no existe")
+        return Response(
+            content=ruta.read_bytes(),
+            media_type="application/javascript; charset=utf-8",
+            headers={
+                "Cache-Control": "no-store",
+                "Access-Control-Allow-Origin": "*",
+                "Access-Control-Allow-Methods": "GET",
+                "Access-Control-Allow-Headers": "X-Atenea-Token",
+            },
+        )
+
+    @app.get("/overlay/vrm/audio_reacciones/{archivo}", include_in_schema=False)
+    def overlay_vrm_audio_reacciones(archivo: str) -> Response:
+        nombre = str(archivo or "").strip()
+        if not nombre or "/" in nombre or "\\" in nombre or ".." in nombre:
+            raise HTTPException(status_code=400, detail="nombre inválido")
+        if not nombre.lower().endswith((".wav", ".mp3", ".ogg", ".json")):
+            raise HTTPException(status_code=404, detail="archivo no permitido")
+        ruta = _VRM_ATENEA_DIR / "audio_reacciones" / nombre
+        if not ruta.exists():
+            raise HTTPException(status_code=404, detail="audio no encontrado")
+        media = (
+            "application/json; charset=utf-8"
+            if nombre.lower().endswith(".json")
+            else "audio/wav"
+            if nombre.lower().endswith(".wav")
+            else "audio/mpeg"
+        )
+        return Response(
+            content=ruta.read_bytes(),
+            media_type=media,
+            headers={
+                "Cache-Control": "public, max-age=3600",
+                "Access-Control-Allow-Origin": "*",
+            },
         )
 
     @app.get("/overlay/vrm/wardrobe/estado", include_in_schema=False)
