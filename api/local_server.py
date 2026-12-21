@@ -6932,17 +6932,75 @@ def crear_app(
             "chat_canales": est_chat["canales"],
         }
 
+    _overlay_obs_live_cache: dict[str, Any] = {"ts": 0.0, "transmitiendo": False}
+
+    def _obs_transmitiendo_rapido() -> bool:
+        ahora = time.time()
+        if ahora - float(_overlay_obs_live_cache.get("ts") or 0.0) < 4.0:
+            return bool(_overlay_obs_live_cache.get("transmitiendo", False))
+        vivo = False
+        try:
+            from skills.screen_capture import _obs_solicitar
+            cfg = cargar_config(base_config)
+            res = _obs_solicitar(
+                str(cfg.obs_host),
+                int(cfg.obs_puerto),
+                str(cfg.obs_password_env),
+                min(0.6, float(cfg.obs_timeout or 0.6)),
+                "GetStreamStatus",
+            )
+            vivo = bool(res.get("outputActive", False))
+        except Exception:
+            vivo = False
+        _overlay_obs_live_cache["ts"] = ahora
+        _overlay_obs_live_cache["transmitiendo"] = vivo
+        return vivo
+
+    def _verificar_loopback_local(request: Request) -> None:
+        host = str(getattr(request.client, "host", "") or "").strip()
+        if host not in {"127.0.0.1", "::1", "localhost", "testclient"}:
+            raise HTTPException(status_code=403, detail="Solo permitido desde loopback local")
+
     @app.get("/overlay/chat/mensajes", include_in_schema=False)
     def overlay_chat_mensajes(desde_id: int = 0, limite: int = 50) -> dict[str, Any]:
-        from skills.stream_chat import estado_chat_multiplataforma, obtener_mensajes_recientes
+        from skills.stream_chat import chat_activo, estado_chat_multiplataforma, obtener_mensajes_recientes
 
         est = estado_chat_multiplataforma()
         return {
             "ok": True,
+            "activo": bool(chat_activo()),
+            "obs_transmitiendo": _obs_transmitiendo_rapido(),
             "canales": est["canales"],
             "estados": est["estados"],
             "mensajes": obtener_mensajes_recientes(limite=limite, desde_id=desde_id),
         }
+
+    @app.post("/overlay/chat/conectar", include_in_schema=False)
+    def overlay_chat_conectar(request: Request, peticion: dict[str, Any]) -> dict[str, Any]:
+        """Permite conectar Twitch, Kick y TikTok directamente desde el chat de OBS (solo loopback)."""
+        _verificar_loopback_local(request)
+        from skills.stream_chat import chat_activo, conectar_multiplataforma
+
+        tw = str(peticion.get("twitch") or "").strip()
+        kk = str(peticion.get("kick") or "").strip()
+        tt = str(peticion.get("tiktok") or "").strip()
+        est = conectar_multiplataforma(twitch=tw, kick=kk, tiktok=tt)
+        activas = [p.capitalize() for p, u in est["canales"].items() if u]
+        msg = (
+            f"Conectando: {', '.join(activas)}"
+            if activas
+            else "Canales desconectados"
+        )
+        return {"ok": True, "activo": bool(chat_activo()), "mensaje": msg, **est}
+
+    @app.post("/overlay/chat/desconectar", include_in_schema=False)
+    def overlay_chat_desconectar(request: Request) -> dict[str, Any]:
+        """Desconecta los chats en vivo desde OBS conservando los canales guardados (solo loopback)."""
+        _verificar_loopback_local(request)
+        from skills.stream_chat import chat_activo, desconectar_multiplataforma
+
+        est = desconectar_multiplataforma()
+        return {"ok": True, "activo": bool(chat_activo()), "mensaje": "Chat desconectado", **est}
 
     @app.get("/overlay/chat", response_class=HTMLResponse, include_in_schema=False)
     def overlay_chat_html() -> HTMLResponse:
@@ -6951,164 +7009,620 @@ def crear_app(
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Atenea · Chat Multiplataforma OBS</title>
+<title>Atenea · Chat OBS</title>
 <style>
   :root {
-    --bg: #0B0C0E; --surface: #111216; --line: #23252A;
-    --ink: #F7F8F8; --muted: #8A8F98; --accent: #6E7BF2;
+    --bg: #080A0F;
+    --glass: rgba(12, 15, 23, 0.72);
+    --glass-soft: rgba(12, 15, 23, 0.44);
+    --line: rgba(255, 255, 255, 0.08);
+    --line-strong: rgba(255, 255, 255, 0.14);
+    --ink: #F3F6FB;
+    --ink-soft: #DCE3F0;
+    --muted: #7C879C;
+    --twitch: #9146FF;
+    --kick: #53FC18;
+    --tiktok: #FE2C55;
+    --accent: #38BDF8;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body {
-    height: 100%; background: var(--bg); color: var(--ink);
-    font-family: "Segoe UI Variable Text", "Inter", system-ui, sans-serif;
+    height: 100%;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "Inter", "Segoe UI Variable Text", system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
     overflow: hidden;
   }
   body.transparent { background: transparent; }
-  .shell { display: flex; flex-direction: column; height: 100%; }
+
+  .shell {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    position: relative;
+  }
+
+  /* ---- Header minimalista con apps en vivo + botón conectar ---- */
   .bar {
-    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-    padding: 10px 12px; background: rgba(17,18,22,0.92);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 11px;
+    background: rgba(10, 12, 19, 0.82);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
     border-bottom: 1px solid var(--line);
+    min-height: 38px;
+    z-index: 20;
+    transition: background .2s ease, border-color .2s ease;
   }
-  body.transparent .bar { display: none; }
-  .brand { font-size: 12px; font-weight: 700; letter-spacing: -0.2px; color: var(--ink); margin-right: auto; }
-  .pill {
-    display: inline-flex; align-items: center; gap: 5px; font-size: 11px;
-    padding: 2px 8px; border-radius: 999px; background: #17181C;
-    border: 1px solid var(--line); color: var(--muted);
+  body.transparent .bar {
+    background: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    border-bottom-color: transparent;
+    padding: 8px 10px 4px;
   }
-  .pill i { width: 7px; height: 7px; border-radius: 50%; background: #4B505C; display: inline-block; }
-  .pill.on { color: var(--ink); border-color: #343740; }
-  .pill.on.twitch i { background: #9146FF; box-shadow: 0 0 6px #9146FF; }
-  .pill.on.kick i { background: #53FC18; box-shadow: 0 0 6px #53FC18; }
-  .pill.on.tiktok i { background: #FE2C55; box-shadow: 0 0 6px #FE2C55; }
-  .feed {
-    flex: 1; overflow-y: auto; padding: 12px; display: flex;
-    flex-direction: column; gap: 8px;
+  body.nobar .bar { display: none; }
+
+  .live-strip {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    min-width: 0;
   }
-  .feed::-webkit-scrollbar { width: 5px; }
-  .feed::-webkit-scrollbar-thumb { background: #2A2D35; border-radius: 3px; }
-  .msg {
-    background: rgba(17, 18, 22, 0.88); border: 1px solid var(--line);
-    border-radius: 10px; padding: 8px 11px; line-height: 1.4;
-    font-size: 13px; animation: slideIn .2s cubic-bezier(.22,1,.36,1);
-    word-break: break-word;
-  }
-  @keyframes slideIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-  .tag {
-    display: inline-block; font-size: 10px; font-weight: 700; text-transform: uppercase;
-    padding: 1px 6px; border-radius: 5px; margin-right: 6px; vertical-align: 1px;
-  }
-  .tag.twitch { background: rgba(145,70,255,.18); color: #C084FC; border: 1px solid rgba(145,70,255,.4); }
-  .tag.kick   { background: rgba(83,252,24,.14);  color: #53FC18; border: 1px solid rgba(83,252,24,.38); }
-  .tag.tiktok { background: rgba(254,44,85,.16);  color: #FF6B8A; border: 1px solid rgba(254,44,85,.4); }
-  .tag.panel  { background: rgba(110,123,242,.18);color: #A5AEFF; border: 1px solid rgba(110,123,242,.4); }
-  .user { font-weight: 700; margin-right: 6px; color: #FFFFFF; }
-  .text { color: #D4D7DF; }
-  .msg.entrada {
-    background: linear-gradient(90deg, rgba(83,252,24,.12), rgba(17,18,22,.9) 58%);
-    border-color: rgba(83,252,24,.38);
-    border-left: 3px solid #53FC18;
-  }
-  .msg.entrada.tiktok {
-    background: linear-gradient(90deg, rgba(254,44,85,.16), rgba(37,244,238,.06) 42%, rgba(17,18,22,.92) 72%);
-    border-color: rgba(254,44,85,.42);
-    border-left: 3px solid #FE2C55;
-  }
-  .msg.entrada .user { text-shadow: 0 0 10px currentColor; }
-  .join-bar {
-    display: none; align-items: center; gap: 6px;
-    margin: 0 12px 10px 12px; padding: 5px 11px;
+
+  .live-badge {
+    display: none;
+    align-items: center;
+    gap: 5px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #FCA5A5;
+    padding: 3px 7px;
     border-radius: 999px;
-    background: rgba(15, 16, 22, 0.78);
-    border: 1px dashed rgba(254, 44, 85, 0.42);
-    font-size: 11.5px; line-height: 1.25;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    background: rgba(239, 68, 68, 0.16);
+    border: 1px solid rgba(239, 68, 68, 0.34);
+  }
+  .live-badge.on { display: inline-flex; }
+  .live-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #EF4444;
+    box-shadow: 0 0 8px #EF4444;
+    animation: pulseLive 1.6s ease-in-out infinite;
+  }
+  @keyframes pulseLive {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.45; transform: scale(0.82); }
+  }
+
+  .plat-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--muted);
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid transparent;
+    cursor: pointer;
+    transition: all .18s ease;
+    max-width: 145px;
+  }
+  body.transparent .plat-chip {
+    background: rgba(8, 10, 16, 0.56);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border-color: rgba(255, 255, 255, 0.09);
+  }
+  .plat-chip:hover {
+    background: rgba(255, 255, 255, 0.09);
+    color: var(--ink);
+  }
+  .plat-chip svg { width: 12px; height: 12px; flex-shrink: 0; opacity: 0.55; transition: opacity .18s ease; }
+  .plat-chip .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .plat-chip .dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: currentColor;
+    opacity: 0.4;
+    flex-shrink: 0;
+  }
+
+  /* Estados de cada plataforma */
+  .plat-chip.is-live { color: #FFFFFF; }
+  .plat-chip.is-live svg { opacity: 1; }
+  .plat-chip.is-live .dot { opacity: 1; animation: pulseLive 1.6s ease-in-out infinite; }
+  .plat-chip.twitch.is-live {
+    background: rgba(145, 70, 255, 0.18);
+    border-color: rgba(145, 70, 255, 0.44);
+  }
+  .plat-chip.twitch.is-live .dot { background: var(--twitch); box-shadow: 0 0 7px var(--twitch); }
+  .plat-chip.kick.is-live {
+    background: rgba(83, 252, 24, 0.13);
+    border-color: rgba(83, 252, 24, 0.38);
+  }
+  .plat-chip.kick.is-live .dot { background: var(--kick); box-shadow: 0 0 7px var(--kick); }
+  .plat-chip.tiktok.is-live {
+    background: rgba(254, 44, 85, 0.16);
+    border-color: rgba(254, 44, 85, 0.42);
+  }
+  .plat-chip.tiktok.is-live .dot { background: var(--tiktok); box-shadow: 0 0 7px var(--tiktok); }
+
+  .plat-chip.is-conn { color: var(--ink-soft); border-color: var(--line); }
+  .plat-chip.is-conn svg { opacity: 0.92; }
+  .plat-chip.twitch.is-conn .dot { background: var(--twitch); opacity: 0.78; }
+  .plat-chip.kick.is-conn .dot { background: var(--kick); opacity: 0.78; }
+  .plat-chip.tiktok.is-conn .dot { background: var(--tiktok); opacity: 0.78; }
+
+  .plat-chip.is-hidden { display: none; }
+
+  .empty-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 11px;
+    color: var(--muted);
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px dashed rgba(255, 255, 255, 0.14);
+    cursor: pointer;
+    transition: all .18s ease;
+  }
+  .empty-chip:hover { color: var(--ink); border-color: rgba(56, 189, 248, 0.45); background: rgba(56, 189, 248, 0.1); }
+
+  /* Botones discretos a la derecha */
+  .actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  body.transparent .actions { opacity: 0.16; transition: opacity .2s ease; }
+  body.transparent .bar:hover .actions,
+  body.transparent .actions.open { opacity: 1; }
+
+  .icon-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 26px;
+    padding: 0 8px;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all .16s ease;
+  }
+  .icon-btn:hover { color: var(--ink); background: rgba(255, 255, 255, 0.08); }
+  .icon-btn.active {
+    color: #E0F2FE;
+    background: rgba(56, 189, 248, 0.16);
+    border-color: rgba(56, 189, 248, 0.32);
+  }
+  .icon-btn svg { width: 13px; height: 13px; }
+
+  /* ---- Panel deslizable de conexión directa (inline desde OBS) ---- */
+  .drawer-wrap {
+    display: grid;
+    grid-template-rows: 0fr;
+    transition: grid-template-rows 240ms cubic-bezier(0.16, 1, 0.3, 1);
+    z-index: 18;
+  }
+  .drawer-wrap.open { grid-template-rows: 1fr; }
+  .drawer-clip { overflow: hidden; }
+  .drawer {
+    padding: 10px 12px 11px;
+    background: rgba(11, 14, 22, 0.94);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border-bottom: 1px solid var(--line-strong);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .field-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 9px;
+    border-radius: 9px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--line);
+    transition: border-color .16s ease, background .16s ease;
+  }
+  .field-row:focus-within {
+    border-color: rgba(56, 189, 248, 0.45);
+    background: rgba(255, 255, 255, 0.06);
+  }
+  .field-row svg { width: 14px; height: 14px; flex-shrink: 0; }
+  .field-row input {
+    flex: 1;
+    min-width: 0;
+    background: transparent;
+    border: 0;
+    outline: 0;
+    color: var(--ink);
+    font-size: 12px;
+    font-family: inherit;
+  }
+  .field-row input::placeholder { color: #5F6A80; }
+  .field-st {
+    font-size: 10px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .field-st.live { color: #4ADE80; font-weight: 600; }
+  .field-st.conn { color: #7DD3FC; }
+
+  .drawer-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding-top: 2px;
+  }
+  .btn-row { display: flex; align-items: center; gap: 6px; }
+  .btn {
+    border: 1px solid var(--line-strong);
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--ink-soft);
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 5px 11px;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: all .16s ease;
+  }
+  .btn:hover { background: rgba(255, 255, 255, 0.12); color: #FFF; }
+  .btn:disabled { opacity: 0.5; cursor: wait; }
+  .btn.primary {
+    background: linear-gradient(135deg, rgba(56, 189, 248, 0.32), rgba(129, 140, 248, 0.34));
+    border-color: rgba(56, 189, 248, 0.48);
+    color: #FFFFFF;
+  }
+  .btn.primary:hover { filter: brightness(1.15); }
+  .btn.danger {
+    background: rgba(244, 63, 94, 0.14);
+    border-color: rgba(244, 63, 94, 0.3);
+    color: #FDA4AF;
+  }
+  .btn.danger:hover { background: rgba(244, 63, 94, 0.24); }
+  .drawer-msg {
+    font-size: 11px;
+    color: #7DD3FC;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* ---- Feed minimalista ---- */
+  .feed {
+    flex: 1;
+    overflow-y: auto;
+    padding: 8px 10px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    mask-image: linear-gradient(to bottom, transparent 0%, #000 18px, #000 100%);
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 18px, #000 100%);
+  }
+  .feed::-webkit-scrollbar { width: 4px; }
+  .feed::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.12); border-radius: 99px; }
+  body.transparent .feed::-webkit-scrollbar { width: 0; }
+
+  .msg {
+    padding: 4px 8px;
+    border-radius: 8px;
+    line-height: 1.42;
+    font-size: 13.5px;
+    word-break: break-word;
+    animation: msgIn 220ms cubic-bezier(0.16, 1, 0.3, 1);
+    transition: background .15s ease;
+  }
+  .msg:hover { background: rgba(255, 255, 255, 0.035); }
+  body.transparent .msg {
+    background: rgba(8, 10, 16, 0.46);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    padding: 5px 10px;
+    margin-bottom: 2px;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+  }
+  @keyframes msgIn {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  .p-ico {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    height: 14px;
+    margin-right: 6px;
+    vertical-align: -2px;
+    opacity: 0.92;
+  }
+  .p-ico svg { width: 13px; height: 13px; }
+  .user {
+    font-weight: 650;
+    margin-right: 6px;
+    letter-spacing: -0.01em;
+  }
+  .text { color: var(--ink-soft); font-weight: 400; }
+
+  .empty {
+    margin: auto;
+    text-align: center;
+    color: var(--muted);
+    font-size: 12px;
+    padding: 20px 14px;
+    opacity: 0.78;
+  }
+
+  /* Aviso discreto de entrada (TikTok JoinEvent) */
+  .join-bar {
+    display: none;
+    align-items: center;
+    gap: 6px;
+    margin: 0 10px 8px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: rgba(12, 15, 23, 0.62);
+    border: 1px solid var(--line);
+    font-size: 11.5px;
+    line-height: 1.25;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     transition: opacity .35s ease;
   }
-  .join-bar.visible { display: flex; animation: joinPop .25s ease; }
-  @keyframes joinPop { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
-  .join-icon { margin-right: 2px; font-size: 12px; }
-  .join-user { font-weight: 700; }
-  .join-text { color: #9CA3AF; font-weight: 500; }
-  .msg.entrada.tiktok .join-text { color: #FECDD3; }
-  .empty { margin: auto; text-align: center; color: var(--muted); font-size: 12.5px; }
+  .join-bar.visible { display: flex; animation: msgIn .22s ease; }
+  .join-user { font-weight: 600; }
+  .join-text { color: var(--muted); }
 </style>
 </head>
 <body>
 <div class="shell">
   <div class="bar">
-    <span class="brand">Atenea · Chat Unificado</span>
-    <span id="p-twitch" class="pill twitch"><i></i>Twitch</span>
-    <span id="p-kick" class="pill kick"><i></i>Kick</span>
-    <span id="p-tiktok" class="pill tiktok"><i></i>TikTok</span>
+    <div id="live-strip" class="live-strip">
+      <span id="live-badge" class="live-badge"><span class="live-dot"></span>LIVE</span>
+      <button id="p-twitch" type="button" class="plat-chip twitch is-hidden" onclick="toggleDrawer(true, 'in-twitch')"></button>
+      <button id="p-kick" type="button" class="plat-chip kick is-hidden" onclick="toggleDrawer(true, 'in-kick')"></button>
+      <button id="p-tiktok" type="button" class="plat-chip tiktok is-hidden" onclick="toggleDrawer(true, 'in-tiktok')"></button>
+      <button id="p-empty" type="button" class="empty-chip" onclick="toggleDrawer(true, 'in-twitch')">Conectar plataformas…</button>
+    </div>
+    <div id="actions" class="actions">
+      <button id="btn-connect" type="button" class="icon-btn" title="Conectar plataformas" onclick="toggleDrawer()">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>
+        <span>Conectar</span>
+      </button>
+    </div>
   </div>
-  <div id="feed" class="feed"><div class="empty">Esperando mensajes de Twitch, Kick o TikTok…</div></div>
+
+  <div id="drawer-wrap" class="drawer-wrap">
+    <div class="drawer-clip">
+      <form id="connect-form" class="drawer" onsubmit="guardarYConectar(event)">
+        <div class="field-row">
+          <svg viewBox="0 0 24 24" fill="#9146FF"><path d="M4.265 3 3 6.236v13.223h4.502V21l2.531.85 2.392-2.391h3.658l4.923-4.924V3H4.265zm15.052 10.691-2.813 2.814h-4.502l-2.391 2.391v-2.391H5.813V4.688h13.504v9.003zm-2.813-5.768v4.923h-1.688V7.923h1.688zm-4.502 0v4.923h-1.688V7.923h1.688z"/></svg>
+          <input id="in-twitch" type="text" placeholder="Canal de Twitch (sin #)" autocomplete="off" />
+          <span id="st-twitch" class="field-st"></span>
+        </div>
+        <div class="field-row">
+          <svg viewBox="0 0 24 24" fill="#53FC18"><path d="M4 3h5.2v6.1L14.5 3H20l-6.3 7.6L20.5 21h-5.6l-5.7-7.1V21H4V3z"/></svg>
+          <input id="in-kick" type="text" placeholder="Usuario de Kick" autocomplete="off" />
+          <span id="st-kick" class="field-st"></span>
+        </div>
+        <div class="field-row">
+          <svg viewBox="0 0 24 24" fill="#FE2C55"><path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-5.2 1.74 2.89 2.89 0 0 1 2.31-4.64 2.93 2.93 0 0 1 .88.13V9.4a6.84 6.84 0 0 0-1-.05A6.33 6.33 0 0 0 5 20.1a6.34 6.34 0 0 0 10.86-4.43v-7a8.16 8.16 0 0 0 4.77 1.52v-3.4a4.85 4.85 0 0 1-1-.1z"/></svg>
+          <input id="in-tiktok" type="text" placeholder="Usuario de TikTok (sin @)" autocomplete="off" />
+          <span id="st-tiktok" class="field-st"></span>
+        </div>
+        <div class="drawer-foot">
+          <span id="drawer-msg" class="drawer-msg"></span>
+          <div class="btn-row">
+            <button id="btn-disc" type="button" class="btn danger" onclick="desconectarTodo()">Desconectar</button>
+            <button id="btn-save" type="submit" class="btn primary">Conectar</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="feed" class="feed"><div class="empty">Sin mensajes todavía</div></div>
   <div id="join-bar" class="join-bar"></div>
 </div>
 <script>
-  if (new URLSearchParams(location.search).get("transparent") === "1") {
-    document.body.classList.add("transparent");
-  }
+  const qp = new URLSearchParams(location.search);
+  if (qp.get("transparent") === "1") document.body.classList.add("transparent");
+  if (qp.get("nobar") === "1") document.body.classList.add("nobar");
+
+  const ICONS = {
+    twitch: '<svg viewBox="0 0 24 24" fill="#9146FF"><path d="M4.265 3 3 6.236v13.223h4.502V21l2.531.85 2.392-2.391h3.658l4.923-4.924V3H4.265zm15.052 10.691-2.813 2.814h-4.502l-2.391 2.391v-2.391H5.813V4.688h13.504v9.003zm-2.813-5.768v4.923h-1.688V7.923h1.688zm-4.502 0v4.923h-1.688V7.923h1.688z"/></svg>',
+    kick:   '<svg viewBox="0 0 24 24" fill="#53FC18"><path d="M4 3h5.2v6.1L14.5 3H20l-6.3 7.6L20.5 21h-5.6l-5.7-7.1V21H4V3z"/></svg>',
+    tiktok: '<svg viewBox="0 0 24 24" fill="#FE2C55"><path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-5.2 1.74 2.89 2.89 0 0 1 2.31-4.64 2.93 2.93 0 0 1 .88.13V9.4a6.84 6.84 0 0 0-1-.05A6.33 6.33 0 0 0 5 20.1a6.34 6.34 0 0 0 10.86-4.43v-7a8.16 8.16 0 0 0 4.77 1.52v-3.4a4.85 4.85 0 0 1-1-.1z"/></svg>',
+    panel:  '<svg viewBox="0 0 24 24" fill="#38BDF8"><circle cx="12" cy="12" r="7"/></svg>'
+  };
+
   let ultimoId = 0;
   let joinTimer = null;
+  let drawerOpen = false;
+  let inputsLoaded = false;
+
   const feed = document.getElementById("feed");
   const joinBar = document.getElementById("join-bar");
+  const drawerWrap = document.getElementById("drawer-wrap");
+  const btnConnect = document.getElementById("btn-connect");
+  const actionsEl = document.getElementById("actions");
+  const drawerMsg = document.getElementById("drawer-msg");
+  const liveBadge = document.getElementById("live-badge");
+  const emptyChip = document.getElementById("p-empty");
+
   function esc(s) {
     return String(s || "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
   }
+
   function colorPorUsuario(usuario, plat) {
     const str = String(plat || "") + ":" + String(usuario || "").trim().toLowerCase();
     let h = 2166136261;
-    for (let i = 0; i < str.length; i++) {
-      h ^= str.charCodeAt(i);
-      h = Math.imul(h, 16777619);
-    }
-    const hue = Math.abs(h) % 360;
-    return "hsl(" + hue + ", 82%, 70%)";
+    for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return "hsl(" + (Math.abs(h) % 360) + ", 80%, 74%)";
   }
+
+  function toggleDrawer(forceOpen, focusId) {
+    drawerOpen = (typeof forceOpen === "boolean") ? forceOpen : !drawerOpen;
+    drawerWrap.classList.toggle("open", drawerOpen);
+    btnConnect.classList.toggle("active", drawerOpen);
+    actionsEl.classList.toggle("open", drawerOpen);
+    if (drawerOpen && focusId) {
+      setTimeout(() => { document.getElementById(focusId)?.focus(); }, 120);
+    }
+  }
+
+  function setDrawerFeedback(text, isErr) {
+    drawerMsg.textContent = text || "";
+    drawerMsg.style.color = isErr ? "#FDA4AF" : "#7DD3FC";
+  }
+
+  async function guardarYConectar(ev) {
+    if (ev) ev.preventDefault();
+    const btn = document.getElementById("btn-save");
+    btn.disabled = true;
+    setDrawerFeedback("Conectando…", false);
+    try {
+      const r = await fetch("/overlay/chat/conectar", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          twitch: document.getElementById("in-twitch").value.trim(),
+          kick: document.getElementById("in-kick").value.trim(),
+          tiktok: document.getElementById("in-tiktok").value.trim(),
+        }),
+      });
+      const d = await r.json();
+      if (!r.ok || !d.ok) throw new Error(d.detail || d.mensaje || "Error al conectar");
+      setDrawerFeedback(d.mensaje || "Conectado", false);
+      actualizarEstados(d.estados || {}, d.canales || {}, false);
+      setTimeout(() => { toggleDrawer(false); setDrawerFeedback(""); }, 750);
+    } catch (err) {
+      setDrawerFeedback(err.message || "No se pudo conectar", true);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function desconectarTodo() {
+    const btn = document.getElementById("btn-disc");
+    btn.disabled = true;
+    try {
+      const r = await fetch("/overlay/chat/desconectar", { method: "POST" });
+      const d = await r.json();
+      setDrawerFeedback(d.mensaje || "Desconectado", false);
+      actualizarEstados(d.estados || {}, d.canales || {}, false);
+    } catch (_) {
+      setDrawerFeedback("Error al desconectar", true);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function actualizarEstados(est, can, obsLive) {
+    let anyLive = !!obsLive;
+    let anyConfigured = false;
+    const isTransp = document.body.classList.contains("transparent");
+
+    if (!inputsLoaded) {
+      ["twitch", "kick", "tiktok"].forEach(p => {
+        const inp = document.getElementById("in-" + p);
+        if (inp && !inp.value && can[p]) inp.value = can[p];
+      });
+      inputsLoaded = true;
+    }
+
+    const activeCount = ["twitch", "kick", "tiktok"].filter(p => {
+      const s = String(est[p] || "").toLowerCase();
+      return s === "en vivo" || s === "conectado" || s === "reconectando" || !!can[p];
+    }).length;
+
+    ["twitch", "kick", "tiktok"].forEach(p => {
+      const el = document.getElementById("p-" + p);
+      const stEl = document.getElementById("st-" + p);
+      const rawSt = String(est[p] || "desconectado").toLowerCase();
+      const chName = String(can[p] || "").trim();
+      const isLive = rawSt === "en vivo";
+      const isConn = rawSt === "conectado" || rawSt === "reconectando";
+      if (isLive) anyLive = true;
+      if (chName || isLive || isConn) anyConfigured = true;
+
+      if (stEl) {
+        stEl.className = "field-st" + (isLive ? " live" : isConn ? " conn" : "");
+        stEl.textContent = isLive ? "En vivo" : isConn ? "Conectado" : (chName ? (rawSt === "offline" ? "Offline" : "Listo") : "");
+      }
+      if (!el) return;
+      // En modo transparente mostrar únicamente las apps conectadas/en vivo; en dock mostrar las configuradas
+      const showChip = isTransp ? (isLive || isConn) : (!!chName || isLive || isConn);
+      el.className = "plat-chip " + p + (isLive ? " is-live" : isConn ? " is-conn" : "") + (showChip ? "" : " is-hidden");
+      const label = chName || (p.charAt(0).toUpperCase() + p.slice(1));
+      el.innerHTML = ICONS[p] + '<span class="name">' + esc(label) + '</span>' + ((isLive || isConn) ? '<span class="dot"></span>' : '');
+      el.title = p.toUpperCase() + " · " + (rawSt || "desconectado");
+    });
+
+    liveBadge.classList.toggle("on", anyLive);
+    emptyChip.style.display = (!anyConfigured && !isTransp) ? "inline-flex" : "none";
+    btnConnect.querySelector("span").textContent = activeCount > 0 ? "Canales" : "Conectar";
+  }
+
   async function sondear() {
     try {
       const r = await fetch("/overlay/chat/mensajes?desde_id=" + ultimoId, { cache: "no-store" });
       if (!r.ok) return;
       const d = await r.json();
-      const est = d.estados || {};
-      const can = d.canales || {};
-      ["twitch", "kick", "tiktok"].forEach(p => {
-        const el = document.getElementById("p-" + p);
-        if (!el) return;
-        const on = est[p] === "en vivo";
-        el.classList.toggle("on", !!on);
-        el.innerHTML = "<i></i>" + (can[p] ? esc(can[p]) : p.charAt(0).toUpperCase() + p.slice(1));
-      });
+      actualizarEstados(d.estados || {}, d.canales || {}, !!d.obs_transmitiendo);
+
       const msgs = d.mensajes || [];
       if (msgs.length) {
+        const nearBottom = (feed.scrollHeight - feed.scrollTop - feed.clientHeight) < 60;
         let huboComentarios = false;
         for (const m of msgs) {
           ultimoId = Math.max(ultimoId, m.id || 0);
           const plat = (m.plataforma || "panel").toLowerCase();
           const tipo = (m.tipo || "mensaje").toLowerCase();
           const colorUsuario = m.color_usuario || colorPorUsuario(m.usuario, plat);
+          const ico = ICONS[plat] || ICONS.panel;
+
           if (tipo === "entrada") {
-            if (joinBar) {
-              joinBar.className = "join-bar visible";
-              joinBar.style.opacity = "1";
-              joinBar.innerHTML =
-                '<span class="join-icon">👋</span>' +
-                '<span class="tag ' + esc(plat) + '">' + esc(plat) + '</span>' +
-                '<span class="join-user" style="color:' + esc(colorUsuario) + '">' + esc(m.usuario) + '</span>' +
-                '<span class="join-text">' + esc(m.texto || "se unió al directo") + '</span>';
-              if (joinTimer) clearTimeout(joinTimer);
-              joinTimer = setTimeout(() => { joinBar.style.opacity = "0.45"; }, 10000);
-            }
+            joinBar.className = "join-bar visible";
+            joinBar.style.opacity = "1";
+            joinBar.innerHTML =
+              '<span class="p-ico" style="margin-right:2px">' + ico + '</span>' +
+              '<span class="join-user" style="color:' + esc(colorUsuario) + '">' + esc(m.usuario) + '</span>' +
+              '<span class="join-text">' + esc(m.texto || "se unió") + '</span>';
+            if (joinTimer) clearTimeout(joinTimer);
+            joinTimer = setTimeout(() => { joinBar.style.opacity = "0"; }, 5000);
             continue;
           }
+
           const empty = feed.querySelector(".empty");
           if (empty) empty.remove();
           const div = document.createElement("div");
           div.className = "msg";
-          div.style.borderLeft = "3px solid " + colorUsuario;
-          div.innerHTML = '<span class="tag ' + esc(plat) + '">' + esc(plat) + '</span>' +
+          div.innerHTML =
+            '<span class="p-ico">' + ico + '</span>' +
             '<span class="user" style="color:' + esc(colorUsuario) + '">' + esc(m.usuario) + '</span>' +
             '<span class="text">' + esc(m.texto) + '</span>';
           feed.appendChild(div);
@@ -7116,11 +7630,12 @@ def crear_app(
         }
         if (huboComentarios) {
           while (feed.children.length > 80) feed.removeChild(feed.firstChild);
-          feed.scrollTop = feed.scrollHeight;
+          if (nearBottom) feed.scrollTop = feed.scrollHeight;
         }
       }
     } catch (_) {}
   }
+
   sondear();
   setInterval(sondear, 900);
 </script>
