@@ -719,7 +719,7 @@ def generar_tools_openai(*, solo_codigo: bool = False, texto: str = "") -> list[
     vistos: set[str] = set()
     for h in herramientas:
         nombre = str(h.get("nombre") or "").strip()
-        if not nombre or nombre in vistos:
+        if not nombre or nombre in vistos or nombre not in schemas.ACCIONES:
             continue
         vistos.add(nombre)
         modelo = schemas.MODELOS.get(nombre)
@@ -727,9 +727,11 @@ def generar_tools_openai(*, solo_codigo: bool = False, texto: str = "") -> list[
             try:
                 params_schema = _limpiar_schema_json(modelo.model_json_schema())
             except Exception:
-                params_schema = {"type": "object", "properties": {}}
+                params_schema = {"type": "object", "properties": {}, "additionalProperties": False}
         else:
-            params_schema = {"type": "object", "properties": {}}
+            params_schema = {"type": "object", "properties": {}, "additionalProperties": False}
+        if isinstance(params_schema, dict) and params_schema.get("type") == "object":
+            params_schema.setdefault("additionalProperties", False)
         tools.append({
             "type": "function",
             "function": {

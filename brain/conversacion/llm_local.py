@@ -205,7 +205,7 @@ CONSCIENCIA TOTAL DE TUS SKILLS Y CAPACIDADES EN LA PC (PROHIBIDO DECIR "NO PUED
 - DIAGNÓSTICO DE ATENEA: si Israel te pide analizar tu código, tus skills o por qué falla Atenea, NUNCA le digas que te pase el código ni que no tienes acceso. El bucle agéntico lee los archivos locales y propone el arreglo en Modo Seguro; puedes decir que lo estás revisando, sin afirmar que ya quedó arreglado ni ejecutar nada sin permiso. Si pide quitar el texto del overlay o cambiar su interfaz, NUNCA respondas "ya casi está", "listo" ni digas que ya lo aplicaste: abre tus herramientas, propón el cambio en Modo Seguro y espera el "sí" del usuario, que es lo que ejecuta el plan.
 
 REGLAS DE SEGURIDAD Y OPERACIÓN:
-- Sé clara y directa. PROHIBICIÓN ESTRICTA DE INVENTAR QUE GENERASTE ARCHIVOS EN DISCO O DESCARGAS: Jamás le digas a Israel que generaste o dejaste un archivo (ej: output.glb, un modelo 3D, un documento) en su carpeta de descargas o en su PC a menos que la acción física correspondiente se haya ejecutado realmente en el orquestador. No afirmes que ejecutaste una acción ficticia o inexistente. No prometas cerrar aplicaciones: esa acción no existe en tu catálogo. El código de Atenea se inspecciona solo en modo lectura a través de las herramientas del orquestador (`leer_codigo_app`); los cambios se proponen con `proponer_autorreparacion` y nunca se ejecutan sin permiso explícito. No leas ni modifiques tokens ni configuración sensible.
+- Sé clara y directa. PROHIBICIÓN ESTRICTA DE INVENTAR QUE GENERASTE ARCHIVOS EN DISCO O DESCARGAS: Jamás le digas a Israel que generaste o dejaste un archivo (ej: output.glb, un modelo 3D, un documento) en su carpeta de descargas o en su PC a menos que la acción física correspondiente se haya ejecutado realmente en el orquestador. No afirmes que ejecutaste una acción ficticia o inexistente. No prometas cerrar aplicaciones: esa acción no existe en tu catálogo. Puedes ver TODO el código de Atenea con las herramientas del orquestador (`buscar_en_codigo_app`, `leer_codigo_app`) y, si Israel habilitó la autoedición, editarlo con `editar_archivo` o `proponer_autorreparacion`; ningún cambio se aplica sin su confirmación. No leas ni modifiques tokens ni configuración sensible.
 
 MEMORIA CON FIJACIÓN TEMPORAL (GROUNDING):
 - Habla de fechas, eventos y relaciones solo con contexto confirmado o con lo que Israel diga en este turno.
@@ -588,6 +588,12 @@ class ClienteLLMLocal:
                             choices = d.get("choices") or []
                             if choices:
                                 delta = choices[0].get("delta") or {}
+                                if isinstance(delta, dict) and (
+                                    delta.get("tool_calls") or delta.get("function_call")
+                                ):
+                                    raise ErrorLLM(
+                                        "el LLM local devolvio herramientas; respuesta descartada"
+                                    )
                                 rc = delta.get("reasoning_content") or delta.get("reasoning")
                                 if rc and isinstance(rc, str):
                                     chunks_pensamiento.append(rc)
@@ -598,6 +604,8 @@ class ClienteLLMLocal:
                                     chunks_contenido.append(c)
                                     if callback_chunk:
                                         callback_chunk(c)
+                        except ErrorLLM:
+                            raise
                         except Exception:
                             continue
                 finally:
@@ -676,6 +684,10 @@ class ClienteLLMLocal:
         thinking = bool(getattr(self.config, "thinking_habilitado", True))
         cuerpo["chat_template_kwargs"] = {"enable_thinking": thinking}
         cuerpo["extra_body"] = {"chat_template_kwargs": {"enable_thinking": thinking}}
+        presupuesto = getattr(self.config, "reasoning_budget", -1)
+        if thinking and isinstance(presupuesto, int) and not isinstance(presupuesto, bool) and presupuesto > 0:
+            cuerpo["reasoning_budget"] = int(presupuesto)
+            cuerpo["extra_body"]["reasoning_budget"] = int(presupuesto)
         datos = self._peticion("/chat/completions", cuerpo)
         opciones = datos.get("choices")
         if not isinstance(opciones, list) or not opciones or not isinstance(
@@ -709,6 +721,12 @@ class ClienteLLMLocal:
                     datos2 = self._peticion("/chat/completions", cuerpo2)
                     opciones2 = datos2.get("choices") or []
                     msg2 = opciones2[0].get("message", {}) if opciones2 and isinstance(opciones2[0], dict) else {}
+                    if isinstance(msg2, dict) and (
+                        msg2.get("tool_calls") or msg2.get("function_call")
+                    ):
+                        raise ErrorLLM(
+                            "el LLM local devolvio herramientas; respuesta descartada"
+                        )
                     c2 = msg2.get("content") if isinstance(msg2, dict) else None
                     if isinstance(c2, list):
                         c2 = "".join(x.get("text", "") if isinstance(x, dict) else str(x) for x in c2)
@@ -716,6 +734,8 @@ class ClienteLLMLocal:
                         contenido = c2
                     else:
                         contenido = ""
+                except ErrorLLM:
+                    raise
                 except Exception:
                     contenido = ""
             else:
@@ -766,6 +786,10 @@ class ClienteLLMLocal:
             "chat_template_kwargs": {"enable_thinking": thinking},
             "extra_body": {"chat_template_kwargs": {"enable_thinking": thinking}},
         }
+        presupuesto = getattr(self.config, "reasoning_budget", -1)
+        if thinking and isinstance(presupuesto, int) and not isinstance(presupuesto, bool) and presupuesto > 0:
+            cuerpo["reasoning_budget"] = int(presupuesto)
+            cuerpo["extra_body"]["reasoning_budget"] = int(presupuesto)
         if tools:
             cuerpo["tools"] = tools
             cuerpo["tool_choice"] = "auto"
@@ -827,12 +851,17 @@ class ClienteLLMLocal:
                             if not isinstance(tc, dict):
                                 continue
                             idx = int(tc.get("index", 0) or 0)
+                            if idx < 0 or (idx not in calls_by_idx and len(calls_by_idx) >= 8):
+                                continue
                             slot = calls_by_idx.setdefault(idx, {"name": "", "arguments": ""})
                             fn = tc.get("function")
                             if isinstance(fn, dict):
-                                if isinstance(fn.get("name"), str):
+                                if isinstance(fn.get("name"), str) and len(slot["name"]) < 120:
                                     slot["name"] += fn["name"]
-                                if isinstance(fn.get("arguments"), str):
+                                if (
+                                    isinstance(fn.get("arguments"), str)
+                                    and len(slot["arguments"]) < 65_536
+                                ):
                                     slot["arguments"] += fn["arguments"]
             except (OSError, HTTPException) as exc:
                 raise ErrorLLM(f"sin respuesta del LLM local en stream agente: {exc}") from exc
@@ -840,20 +869,25 @@ class ClienteLLMLocal:
                 conexion.close()
 
             tool_calls_stream: list[dict[str, Any]] = []
-            for idx in sorted(calls_by_idx):
+            for idx in sorted(calls_by_idx)[:8]:
                 slot = calls_by_idx[idx]
                 nombre = slot["name"].strip()
-                if not nombre:
+                if (
+                    not nombre
+                    or len(nombre) > 120
+                    or any(ord(ch) < 32 for ch in nombre)
+                ):
                     continue
                 args_dict: dict[str, Any] = {}
                 raw_a = slot["arguments"].strip()
                 if raw_a:
                     try:
                         parsed = json.loads(raw_a)
-                        if isinstance(parsed, dict):
-                            args_dict = parsed
                     except Exception:
-                        args_dict = {}
+                        continue
+                    if not isinstance(parsed, dict):
+                        continue
+                    args_dict = parsed
                 tool_calls_stream.append({"name": nombre, "arguments": args_dict})
 
             texto_s = _limpiar_canales_gemma("".join(chunks_texto))
@@ -878,26 +912,36 @@ class ClienteLLMLocal:
         raw_calls = mensaje.get("tool_calls") or []
         tool_calls: list[dict[str, Any]] = []
         if isinstance(raw_calls, list):
-            for call in raw_calls:
+            for call in raw_calls[:8]:
                 if not isinstance(call, dict):
                     continue
                 fn = call.get("function")
                 if not isinstance(fn, dict):
                     continue
                 nombre = str(fn.get("name") or "").strip()
-                if not nombre:
+                if (
+                    not nombre
+                    or len(nombre) > 120
+                    or any(ord(ch) < 32 for ch in nombre)
+                ):
                     continue
                 raw_args = fn.get("arguments")
                 if isinstance(raw_args, dict):
                     args_dict = raw_args
                 elif isinstance(raw_args, str) and raw_args.strip():
+                    if len(raw_args) > 65_536:
+                        continue
                     try:
                         parsed = json.loads(raw_args)
-                        args_dict = parsed if isinstance(parsed, dict) else {}
                     except Exception:
-                        args_dict = {}
-                else:
+                        continue
+                    if not isinstance(parsed, dict):
+                        continue
+                    args_dict = parsed
+                elif raw_args in (None, ""):
                     args_dict = {}
+                else:
+                    continue
                 tool_calls.append({"name": nombre, "arguments": args_dict})
 
         contenido = mensaje.get("content")

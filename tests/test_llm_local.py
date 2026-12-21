@@ -614,3 +614,83 @@ def test_peticion_reintenta_tras_http_503_del_modelo(monkeypatch) -> None:
     cliente = ClienteLLMLocal(ConfigLLM(timeout=2.0))
     assert cliente._peticion("/chat/completions", {"model": "qwen"}) == {"ok": True}
     assert len(peticiones) == 2
+
+
+def test_d30_responder_reintento_descarta_tool_calls() -> None:
+    """D30: incluso en el reintento tras reasoning sin texto, responder() rechaza tool_calls."""
+    cliente = ClienteLLMLocal(ConfigLLM(modelo="modelo-q4", timeout=1.0))
+    respuestas = [
+        {"choices": [{"message": {"content": "", "reasoning_content": "pensando..."}}]},
+        {
+            "choices": [
+                {
+                    "message": {
+                        "content": "listo",
+                        "tool_calls": [{"id": "1", "function": {"name": "ejecutar_terminal"}}],
+                    }
+                }
+            ]
+        },
+    ]
+    cliente._peticion = lambda *_a, **_k: respuestas.pop(0)  # type: ignore[method-assign]
+    with pytest.raises(ErrorLLM, match="herramientas"):
+        cliente.responder([{"role": "user", "content": "hola"}])
+
+
+def test_d30_responder_agente_descarta_args_malformados_y_acota_llamadas() -> None:
+    """D30: responder_agente() descarta JSON roto o no-objeto y acota a 8 tool_calls."""
+    cliente = ClienteLLMLocal(ConfigLLM(modelo="modelo-q4", timeout=1.0))
+    calls = [
+        {"function": {"name": "leer_archivo", "arguments": '{"ruta": "a.txt"}'}},
+        {"function": {"name": "leer_archivo", "arguments": "{json_roto"}},
+        {"function": {"name": "leer_archivo", "arguments": '["lista_no_dict"]'}},
+        {"function": {"name": "bad\x00name", "arguments": "{}"}},
+    ] + [
+        {"function": {"name": "consultar_hora", "arguments": "{}"}}
+        for _ in range(10)
+    ]
+    cliente._peticion = lambda *_a, **_k: {  # type: ignore[method-assign]
+        "choices": [{"message": {"content": "", "tool_calls": calls}}]
+    }
+    res = cliente.responder_agente([{"role": "user", "content": "lee"}])
+    # Se evaluan maximo 8 raw_calls; 3 son invalidas (json roto, lista, control char) -> 5 validas
+    assert len(res["tool_calls"]) == 5
+    assert res["tool_calls"][0] == {"name": "leer_archivo", "arguments": {"ruta": "a.txt"}}
+
+
+def test_d30_decidir_paso_agente_filtra_tools_no_ofrecidas() -> None:
+    """D30: decidir_paso_agente() descarta tool_calls fuera del catalogo schemas.ACCIONES."""
+    from brain.qwen import CerebroQwen
+
+    class ClienteToolAlucinada:
+        def responder_agente(self, mensajes: list[dict[str, Any]], **_kw: Any) -> dict[str, Any]:
+            return {
+                "content": "No puedo hacer eso.",
+                "reasoning": "",
+                "tool_calls": [
+                    {"name": "formatear_disco_inventado", "arguments": {"unidad": "C:"}},
+                ],
+            }
+
+        def responder(self, mensajes: list[dict[str, Any]]) -> str:
+            return '{"tipo": "respuesta", "respuesta": "Solo texto"}'
+
+    cerebro = CerebroQwen()
+    cerebro._cliente = ClienteToolAlucinada()  # type: ignore[assignment]
+    paso = cerebro.decidir_paso_agente("revisa esto")
+    assert paso["tipo"] == "respuesta"
+    assert paso.get("accion") != "formatear_disco_inventado"
+
+
+def test_d30_tool_registry_solo_emite_acciones_de_schemas_sin_extras() -> None:
+    """D30: generar_tools_openai() usa core/schemas.py como fuente unica y prohibe extras."""
+    from core import schemas, tool_registry
+
+    tools = tool_registry.generar_tools_openai()
+    assert len(tools) > 50
+    for tool in tools:
+        fn = tool["function"]
+        assert fn["name"] in schemas.ACCIONES
+        params = fn["parameters"]
+        assert params.get("type") == "object"
+        assert params.get("additionalProperties") is False
