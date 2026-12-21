@@ -429,7 +429,9 @@ export interface ConfigSnapshot {
   apps?: Record<string, string>;
   lista_negra?: Record<string, string>;
   apps_bloqueadas?: Record<string, string>;
-  propuestas?: Array<Record<string, unknown> | string>;
+  propuestas?:
+    | Array<Record<string, unknown> | string>
+    | Record<string, unknown>;
   multimedia_sin_confirmacion?: boolean;
   spotify?: {
     habilitado?: boolean;

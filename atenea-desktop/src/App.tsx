@@ -32,6 +32,7 @@ import { ConfigView } from "./components/config/ConfigView";
 import { ImmersiveSphereModal } from "./components/ImmersiveSphereModal";
 import { AteneaOrb } from "./components/ui/AteneaOrb";
 import { spawnClickSpark } from "./components/ui/ClickSpark";
+import { ErrorBoundary } from "./components/ui/ErrorBoundary";
 import {
   AteneaPermissionModal,
   ModeSwitchModal,
@@ -624,57 +625,59 @@ export default function App() {
 
         {/* Active Section Viewport (Chat kept mounted to preserve live generation & mic!) */}
         <main className="flex-1 min-w-0 min-h-0 relative">
-          <div className={section === "chat" ? "h-full" : "hidden"}>
-            <ChatView
-              orbState={orbState}
-              gameMode={gameMode}
-              chatAudioEnabled={chatAudioEnabled}
-              pendingPrompt={pendingPrompt}
-              onPendingPromptConsumed={() => setPendingPrompt(null)}
-              onToast={pushToast}
-              onGeneratingChange={setGenerating}
-              onListeningChange={(l, r) => {
-                setListening(l);
-                setMicRms(r);
-              }}
-              onOpenVisor3D={(ruta) => setVisor3D({ ruta })}
-              viewRef={chatRef}
-            />
-          </div>
+          <ErrorBoundary resetKey={section}>
+            <div className={section === "chat" ? "h-full" : "hidden"}>
+              <ChatView
+                orbState={orbState}
+                gameMode={gameMode}
+                chatAudioEnabled={chatAudioEnabled}
+                pendingPrompt={pendingPrompt}
+                onPendingPromptConsumed={() => setPendingPrompt(null)}
+                onToast={pushToast}
+                onGeneratingChange={setGenerating}
+                onListeningChange={(l, r) => {
+                  setListening(l);
+                  setMicRms(r);
+                }}
+                onOpenVisor3D={(ruta) => setVisor3D({ ruta })}
+                viewRef={chatRef}
+              />
+            </div>
 
-          {section === "obs" && (
-            <ObsView
-              orbState={orbState}
-              gameMode={gameMode}
-              onSelectEmotion={handleSelectEmotion}
-              onToast={pushToast}
-            />
-          )}
+            {section === "obs" && (
+              <ObsView
+                orbState={orbState}
+                gameMode={gameMode}
+                onSelectEmotion={handleSelectEmotion}
+                onToast={pushToast}
+              />
+            )}
 
-          {section === "devices" && <DevicesView onToast={pushToast} />}
+            {section === "devices" && <DevicesView onToast={pushToast} />}
 
-          {section === "reminders" && <RemindersView onToast={pushToast} />}
+            {section === "reminders" && <RemindersView onToast={pushToast} />}
 
-          {section === "routines" && (
-            <RoutinesView
-              onExecuteRoutine={(frase) => {
-                setSection("chat");
-                setPendingPrompt(frase);
-              }}
-            />
-          )}
+            {section === "routines" && (
+              <RoutinesView
+                onExecuteRoutine={(frase) => {
+                  setSection("chat");
+                  setPendingPrompt(frase);
+                }}
+              />
+            )}
 
-          {section === "notes" && <NotesView onToast={pushToast} />}
+            {section === "notes" && <NotesView onToast={pushToast} />}
 
-          {section === "config" && (
-            <ConfigView
-              onToast={pushToast}
-              onPttHotkeyChanged={syncPttShortcut}
-              onChatAudioChanged={setChatAudioEnabled}
-              onApplyBrainProfile={applyBrainProfile}
-              onQuitApp={quitApp}
-            />
-          )}
+            {section === "config" && (
+              <ConfigView
+                onToast={pushToast}
+                onPttHotkeyChanged={syncPttShortcut}
+                onChatAudioChanged={setChatAudioEnabled}
+                onApplyBrainProfile={applyBrainProfile}
+                onQuitApp={quitApp}
+              />
+            )}
+          </ErrorBoundary>
         </main>
       </div>
 

@@ -233,8 +233,22 @@ export const ConfigView: React.FC<ConfigViewProps> = ({
 
   const voz = getVozObj(cfg);
   const sistema = cfg.sistema || {};
-  const bloqueadas = cfg.lista_negra || cfg.apps_bloqueadas || {};
-  const propuestas = cfg.propuestas || [];
+  const rawBloqueadas = cfg.lista_negra || cfg.apps_bloqueadas;
+  const bloqueadas: Record<string, string> =
+    rawBloqueadas && typeof rawBloqueadas === "object" && !Array.isArray(rawBloqueadas)
+      ? (rawBloqueadas as Record<string, string>)
+      : {};
+  const propuestas: Array<Record<string, unknown> | string> = Array.isArray(
+    cfg.propuestas
+  )
+    ? cfg.propuestas
+    : cfg.propuestas && typeof cfg.propuestas === "object"
+    ? Object.entries(cfg.propuestas).map(([app, val]) =>
+        typeof val === "object" && val !== null
+          ? { app, ...(val as Record<string, unknown>) }
+          : { app, ejecutable: String(val || "") }
+      )
+    : [];
 
   // Auto-save Voz / Modo Juego patch immediately
   const saveVozPatch = async (patch: Record<string, unknown>) => {
@@ -921,9 +935,15 @@ export const ConfigView: React.FC<ConfigViewProps> = ({
                       Voz activa de Atenea
                     </label>
                     <WheelSafeSelect
-                      value={String(voz.tts_voz || voces[0] || "VoiceLab-atenea_natural")}
+                      value={String(
+                        voz.tts_voz ||
+                          (voces[0] || "VoiceLab-atenea_natural").split(" (")[0].trim()
+                      )}
                       onChange={(v) => saveVozPatch({ tts_voz: v })}
-                      options={voces.map((v) => ({ value: v, label: v }))}
+                      options={voces.map((v) => ({
+                        value: v.split(" (")[0].trim(),
+                        label: v,
+                      }))}
                     />
                   </div>
 
