@@ -174,6 +174,8 @@ function detect3DModelPath(msg: ChatMessage): string | null {
 
 export interface ChatViewHandle {
   toggleMic: () => void;
+  onPttPress: () => void;
+  onPttRelease: () => void;
   sendPrompt: (text: string, opts?: { origenVoz?: boolean }) => void;
   exitMultiSelect: () => void;
   focusInput: () => void;
@@ -233,6 +235,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const [recording, setRecording] = useState(false);
   const [micRms, setMicRms] = useState(0);
   const recorderRef = useRef<WavMicRecorder | null>(null);
+  const recordingRef = useRef(false);
+  const pttPressStartRef = useRef<number>(0);
+  recordingRef.current = recording;
 
   // Modals
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
@@ -599,31 +604,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
     onToast("Generación detenida", "info");
   };
 
-  // Microphone toggle
-  const toggleMic = useCallback(async () => {
-    if (recording) {
-      setRecording(false);
-      setMicRms(0);
-      onListeningChange?.(false, 0);
-      playSoftChime("stop");
-      try {
-        const wavB64 = (await recorderRef.current?.stop()) || "";
-        recorderRef.current = null;
-        if (!wavB64) return;
-        onToast("Transcribiendo audio…", "info");
-        const res = await api.vozTranscribir(wavB64);
-        const text = (res.texto || "").trim();
-        if (text) {
-          await sendPrompt(text, { origenVoz: true });
-        } else {
-          onToast("No se detectó voz clara", "warn");
-        }
-      } catch (err) {
-        onToast(`Error transcribiendo: ${(err as Error).message}`, "error");
-      }
-      return;
-    }
-
+  // Microphone start/stop + transcription (soporta clic toggle Y PTT mantener-y-soltar)
+  const startMic = useCallback(async () => {
+    if (recordingRef.current) return;
     const allowed = await requestAppPermission("microphone");
     if (!allowed) {
       onToast("Permiso de micrófono denegado", "warn");
@@ -638,12 +621,79 @@ export const ChatView: React.FC<ChatViewProps> = ({
         setMicRms(rms);
         onListeningChange?.(true, rms);
       });
+      recordingRef.current = true;
       setRecording(true);
+      onListeningChange?.(true, 0.05);
       playSoftChime("start");
     } catch (err) {
+      recorderRef.current = null;
+      recordingRef.current = false;
+      setRecording(false);
       onToast(`No se pudo abrir el micrófono: ${(err as Error).message}`, "error");
     }
-  }, [onListeningChange, onToast, recording, sendPrompt]);
+  }, [onListeningChange, onToast]);
+
+  const stopMicAndTranscribe = useCallback(async () => {
+    if (!recordingRef.current) return;
+    recordingRef.current = false;
+    setRecording(false);
+    setMicRms(0);
+    onListeningChange?.(false, 0);
+    playSoftChime("stop");
+    try {
+      const wavB64 = (await recorderRef.current?.stop()) || "";
+      recorderRef.current = null;
+      if (!wavB64) {
+        onToast("No se capturó audio del micrófono", "warn");
+        return;
+      }
+      onToast("Transcribiendo audio…", "info");
+      const res = await api.vozTranscribir(wavB64, true);
+      if (res && res.ok === false) {
+        onToast(res.mensaje || "No se pudo transcribir el audio", "error");
+        return;
+      }
+      const text = (res?.texto || "").trim();
+      if (text) {
+        await sendPrompt(text, { origenVoz: true });
+      } else {
+        onToast("No se detectó voz clara", "warn");
+      }
+    } catch (err) {
+      onToast(`Error transcribiendo: ${(err as Error).message}`, "error");
+    }
+  }, [onListeningChange, onToast, sendPrompt]);
+
+  const toggleMic = useCallback(async () => {
+    if (recordingRef.current) {
+      await stopMicAndTranscribe();
+    } else {
+      await startMic();
+    }
+  }, [startMic, stopMicAndTranscribe]);
+
+  const onPttPress = useCallback(() => {
+    if (recordingRef.current) {
+      // Ya estaba grabando (modo toque/toggle): detener y enviar
+      pttPressStartRef.current = 0;
+      stopMicAndTranscribe();
+      return;
+    }
+    pttPressStartRef.current = Date.now();
+    startMic();
+  }, [startMic, stopMicAndTranscribe]);
+
+  const onPttRelease = useCallback(() => {
+    const startedAt = pttPressStartRef.current;
+    if (!startedAt || !recordingRef.current) return;
+    const heldMs = Date.now() - startedAt;
+    // Si sostuvo la tecla >= 300 ms (Push-To-Talk real), al soltar detiene, transcribe y envía automáticamente;
+    // si solo dio un toque rápido (< 300 ms), sigue grabando en modo toggle hasta volver a pulsar!
+    if (heldMs >= 300) {
+      pttPressStartRef.current = 0;
+      stopMicAndTranscribe();
+    }
+  }, [stopMicAndTranscribe]);
 
   // Expose handle to parent (global PTT shortcut, Esc, etc.)
   useEffect(() => {
@@ -651,6 +701,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
     viewRef.current = {
       toggleMic: () => {
         toggleMic();
+      },
+      onPttPress: () => {
+        onPttPress();
+      },
+      onPttRelease: () => {
+        onPttRelease();
       },
       sendPrompt: (t, o) => {
         sendPrompt(t, o);
@@ -661,7 +717,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       },
       focusInput: () => textareaRef.current?.focus(),
     };
-  }, [sendPrompt, toggleMic, viewRef]);
+  }, [onPttPress, onPttRelease, sendPrompt, toggleMic, viewRef]);
 
   // File & image attachment helpers
   const addImageFiles = async (files: FileList | File[]) => {
@@ -774,6 +830,41 @@ export const ChatView: React.FC<ChatViewProps> = ({
     } catch (err) {
       onToast(`No se pudo eliminar: ${(err as Error).message}`, "error");
     }
+  };
+
+  const handleDeleteAllChats = () => {
+    const count = filteredChats.length;
+    if (count === 0) return;
+    const scopeLabel =
+      ownerFilter === "mios"
+        ? "todos tus chats (Míos)"
+        : ownerFilter === "seguidores"
+        ? "todos los chats de Seguidores"
+        : "TODOS los chats";
+    setConfirmState({
+      open: true,
+      title: `Eliminar ${scopeLabel}`,
+      body: `¿Seguro que quieres eliminar ${count} chat(s) en esta vista? Esta acción no se puede deshacer.`,
+      confirmLabel: `Eliminar todos (${count})`,
+      danger: true,
+      onConfirm: async () => {
+        setConfirmState(null);
+        try {
+          const res = await api.eliminarTodosChats(ownerFilter);
+          const deletedIds = new Set(filteredChats.map((c) => c.id));
+          if (activeChatId && deletedIds.has(activeChatId)) {
+            setActiveChatId(null);
+            setMessages([]);
+          }
+          setSelectedIds(new Set());
+          setMultiSelect(false);
+          await loadSidebar();
+          onToast(`Se eliminaron ${res.eliminados ?? count} chat(s)`, "ok");
+        } catch (err) {
+          onToast(`Error al eliminar chats: ${(err as Error).message}`, "error");
+        }
+      },
+    });
   };
 
   const handleBulkDelete = () => {
@@ -946,6 +1037,16 @@ export const ChatView: React.FC<ChatViewProps> = ({
             >
               <CheckSquare className="w-3.5 h-3.5" />
             </button>
+            {subTab === "chats" && filteredChats.length > 0 && (
+              <button
+                type="button"
+                title={`Eliminar todos (${filteredChats.length})`}
+                onClick={handleDeleteAllChats}
+                className="p-1.5 rounded-lg btn-glass text-[#9FB0CE] hover:text-rose-300 hover:bg-rose-500/20 cursor-pointer transition"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
 
           {/* Owner filter (Míos | Seguidores | Todos) */}
@@ -994,6 +1095,15 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 >
                   Eliminar ({selectedIds.size})
                 </button>
+                {subTab === "chats" && filteredChats.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleDeleteAllChats}
+                    className="px-2 py-0.5 rounded-lg bg-rose-500/25 hover:bg-rose-500/35 text-rose-200 border border-rose-400/30 font-medium cursor-pointer transition"
+                  >
+                    Todos
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {

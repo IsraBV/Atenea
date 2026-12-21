@@ -155,6 +155,11 @@ export const api = {
     req("/chats/activo", { method: "POST", body: { chat_id: chatId } }),
   eliminarChat: (chatId: string) =>
     req(`/chats/${encodeURIComponent(chatId)}`, { method: "DELETE" }),
+  eliminarTodosChats: (filtro: "mios" | "seguidores" | "todos" = "mios") =>
+    req<{ ok?: boolean; eliminados?: number; filtro?: string }>(
+      `/chats?filtro=${encodeURIComponent(filtro)}`,
+      { method: "DELETE" }
+    ),
   eliminarMensaje: (chatId: string, mensajeId: string) =>
     req(
       `/chats/${encodeURIComponent(chatId)}/mensajes/${encodeURIComponent(mensajeId)}`,
@@ -248,10 +253,10 @@ export const api = {
   // Voice, Audio & Overlays
   vozActividad: () => req("/voz/actividad", { method: "POST" }),
   vozDetener: () => req("/voz/detener", { method: "POST" }),
-  vozTranscribir: (audio_b64: string) =>
-    req<{ texto?: string }>("/voz/transcribir", {
+  vozTranscribir: (audio_b64: string, forzar = true) =>
+    req<{ ok?: boolean; texto?: string; mensaje?: string }>("/voz/transcribir", {
       method: "POST",
-      body: { audio_b64, formato: "wav", idioma: "es" },
+      body: { audio_b64, formato: "wav", idioma: "es", forzar },
       timeoutMs: 90000,
     }),
   vozHablar: (texto: string, voz?: string, velocidad?: number) =>

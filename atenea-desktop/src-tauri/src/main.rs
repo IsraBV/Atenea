@@ -268,16 +268,24 @@ fn register_ptt_shortcut(
     }
     let app_clone = app.clone();
     let dock_shared = Arc::clone(&dock_state.0);
+    let ptt_held = Arc::new(std::sync::atomic::AtomicBool::new(false));
     app.global_shortcut()
         .on_shortcut(normalized.as_str(), move |_app, _shortcut, event| {
             if event.state() == ShortcutState::Pressed {
-                // Desplegar el dock superior al instante al pulsar la tecla de hablar
+                // Ignorar key-repeat de Windows mientras la tecla sigue sostenida
+                if ptt_held.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                    return;
+                }
                 if let Ok(mut d) = dock_shared.lock() {
                     d.keep_open = true;
                 }
-                let _ = app_clone.emit("ptt-triggered", ());
+                let _ = app_clone.emit("ptt-state", true);
                 let _ = app_clone.emit_to("dock", "dock-ptt-state", true);
             } else if event.state() == ShortcutState::Released {
+                if !ptt_held.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                    return;
+                }
+                let _ = app_clone.emit("ptt-state", false);
                 let _ = app_clone.emit_to("dock", "dock-ptt-state", false);
             }
         })

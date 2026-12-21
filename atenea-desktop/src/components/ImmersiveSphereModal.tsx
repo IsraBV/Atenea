@@ -80,7 +80,7 @@ export const ImmersiveSphereModal: React.FC<ImmersiveSphereModalProps> = ({
     listening ? "escuchando" : orbState.emocion,
     orbState.color
   );
-  const vrmSrc = `${getApiBaseUrl()}/overlay/vrm?transparent=1&embed=1`;
+  const vrmSrc = `${getApiBaseUrl()}/overlay/vrm?transparent=1&embed=1&immersive=1`;
 
   return (
     <div className="fixed inset-0 z-[170] bg-[#070B16]/96 backdrop-blur-3xl flex flex-col animate-view-in">

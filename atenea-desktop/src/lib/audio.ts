@@ -38,6 +38,7 @@ export class WavMicRecorder {
   private ctx: AudioContext | null = null;
   private processor: ScriptProcessorNode | null = null;
   private source: MediaStreamAudioSourceNode | null = null;
+  private silentGain: GainNode | null = null;
   private chunks: Float32Array[] = [];
   private sampleRate = 16000;
   private onRms?: (rms: number) => void;
@@ -54,9 +55,14 @@ export class WavMicRecorder {
       },
     });
     this.ctx = new AudioContext();
+    if (this.ctx.state === "suspended") {
+      await this.ctx.resume();
+    }
     this.sampleRate = this.ctx.sampleRate;
     this.source = this.ctx.createMediaStreamSource(this.stream);
     this.processor = this.ctx.createScriptProcessor(4096, 1, 1);
+    this.silentGain = this.ctx.createGain();
+    this.silentGain.gain.value = 0;
 
     this.processor.onaudioprocess = (ev) => {
       const input = ev.inputBuffer.getChannelData(0);
@@ -72,13 +78,16 @@ export class WavMicRecorder {
       }
     };
 
+    // Conectar pasando por GainNode en 0 para procesar 100% del audio sin eco en bocinas
     this.source.connect(this.processor);
-    this.processor.connect(this.ctx.destination);
+    this.processor.connect(this.silentGain);
+    this.silentGain.connect(this.ctx.destination);
   }
 
   async stop(): Promise<string> {
     try {
       this.processor?.disconnect();
+      this.silentGain?.disconnect();
       this.source?.disconnect();
       this.stream?.getTracks().forEach((t) => t.stop());
       await this.ctx?.close();
@@ -86,6 +95,7 @@ export class WavMicRecorder {
       // ignore cleanup error
     }
     this.processor = null;
+    this.silentGain = null;
     this.source = null;
     this.stream = null;
     this.ctx = null;

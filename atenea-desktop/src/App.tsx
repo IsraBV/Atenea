@@ -105,6 +105,9 @@ export default function App() {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const chatRef = useRef<ChatViewHandle | null>(null);
+  const immersiveChatRef = useRef<ChatViewHandle | null>(null);
+  const immersiveOpenRef = useRef(false);
+  immersiveOpenRef.current = immersiveOpen;
   const lastPttRef = useRef<string>("");
   const lastVisorIdRef = useRef<string>("");
   const minimizeOnCloseRef = useRef(true);
@@ -262,8 +265,24 @@ export default function App() {
     (async () => {
       try {
         unlisteners.push(
+          await listen<boolean>("ptt-state", (ev) => {
+            const pressed = Boolean(ev.payload);
+            const activeHandle = immersiveOpenRef.current
+              ? immersiveChatRef.current || chatRef.current
+              : chatRef.current;
+            if (pressed) {
+              activeHandle?.onPttPress();
+            } else {
+              activeHandle?.onPttRelease();
+            }
+          })
+        );
+        unlisteners.push(
           await listen("ptt-triggered", () => {
-            chatRef.current?.toggleMic();
+            const activeHandle = immersiveOpenRef.current
+              ? immersiveChatRef.current || chatRef.current
+              : chatRef.current;
+            activeHandle?.toggleMic();
           })
         );
         unlisteners.push(
@@ -749,7 +768,7 @@ export default function App() {
           setMicRms(r);
         }}
         onOpenVisor3D={(ruta) => setVisor3D({ ruta })}
-        chatRef={chatRef}
+        chatRef={immersiveChatRef}
       />
 
       <Visor3DModal

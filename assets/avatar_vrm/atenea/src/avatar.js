@@ -20,6 +20,7 @@ import { PostureTransitionController, stateToPostureFamily } from './transitions
 const params = new URLSearchParams(location.search);
 const isTransparent = params.get('transparent') === '1';
 const isDesktopMode = params.get('desktop') === '1';
+const isImmersiveMode = params.get('immersive') === '1' || (!isDesktopMode && !isTransparent);
 if (isTransparent) {
   document.body.classList.add('transparent');
   document.documentElement.classList.add('transparent');
@@ -120,9 +121,13 @@ const camera = new THREE.PerspectiveCamera(28, 1, 0.08, 20);
 
 const camState = { yaw: 0, pitch: 0.02, dist: 1.85, targetX: 0, targetY: 1.24, targetZ: 0 };
 const CAM_DEFAULT = { yaw: 0, pitch: 0.02, dist: 1.85, targetX: 0, targetY: 1.24, targetZ: 0 };
+let userManualCam = false;
+let lastAutoCamPosture = 'stand';
 const _camForward = new THREE.Vector3();
 const _camRight = new THREE.Vector3();
 const _camUp = new THREE.Vector3();
+const _camHeadPos = new THREE.Vector3();
+const _camChestPos = new THREE.Vector3();
 function updateCamera() {
   camera.position.set(
     camState.targetX + Math.sin(camState.yaw) * Math.cos(camState.pitch) * camState.dist,
@@ -133,13 +138,9 @@ function updateCamera() {
 }
 updateCamera();
 
-// En modo escritorio/transparente NO rotar la cámara con el mouse: arrastrar sirve para CARGAR a Atenea.
-// En Modo Esfera: controles completos estilo VRoid Studio:
-//   - Click derecho (o click izquierdo) + arrastrar: rotar órbita 360° alrededor de Atenea
-//   - Click en la rueda (botón central) + arrastrar (o Shift + click): desplazar cámara (pan arriba/abajo/izq/der)
-//   - Rueda del mouse: zoom fino (0.45m cara/detalles hasta 4.2m cuerpo entero)
-//   - Doble click en la rueda o tecla R: centrar cámara
-if (!isDesktopMode && !isTransparent) {
+// En modo escritorio NO rotar la cámara con el mouse: arrastrar sirve para CARGAR a Atenea.
+// En Modo Inmersivo / Esfera: controles completos estilo VRoid Studio + auto-enfoque inteligente al acostarse/sentarse.
+if (isImmersiveMode) {
   let dragMode = null; // 'orbit' | 'pan'
   let lastX = 0, lastY = 0;
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -155,6 +156,7 @@ if (!isDesktopMode && !isTransparent) {
     }
     lastX = e.clientX;
     lastY = e.clientY;
+    userManualCam = true;
     window._ateneaDragging = true;
     try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
   });
@@ -171,7 +173,6 @@ if (!isDesktopMode && !isTransparent) {
       camState.yaw -= dx * 0.0065;
       camState.pitch = Math.max(-0.65, Math.min(0.75, camState.pitch + dy * 0.0055));
     } else if (dragMode === 'pan') {
-      // Pan en el plano de la cámara (exactamente como VRoid Studio)
       const panScale = camState.dist * 0.0014;
       camera.getWorldDirection(_camForward);
       _camRight.crossVectors(_camForward, camera.up).normalize();
@@ -184,17 +185,20 @@ if (!isDesktopMode && !isTransparent) {
   });
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
+    userManualCam = true;
     const step = Math.max(0.04, camState.dist * 0.08);
     camState.dist = Math.max(0.45, Math.min(4.2, camState.dist + Math.sign(e.deltaY) * step));
     updateCamera();
   }, { passive: false });
   canvas.addEventListener('dblclick', () => {
+    userManualCam = false;
     Object.assign(camState, CAM_DEFAULT);
     updateCamera();
   });
   window.addEventListener('keydown', (e) => {
     if (e.target && ['INPUT', 'TEXTAREA'].includes(e.target.tagName)) return;
     if (e.key === 'r' || e.key === 'R') {
+      userManualCam = false;
       Object.assign(camState, CAM_DEFAULT);
       updateCamera();
     }
@@ -1295,6 +1299,67 @@ renderer.setAnimationLoop(() => {
   physics.update(dt, lieProg);
   vrm.update(dt);
   face.applyPostUpdate();
+
+  // 8. Auto-enfoque cinemático suave en Modo Inmersivo: sigue a Atenea cuando se acuesta, se sienta o se levanta
+  if (isImmersiveMode && !window._ateneaDragging) {
+    const curFam = stateToPostureFamily(states.name);
+    if (curFam !== lastAutoCamPosture) {
+      lastAutoCamPosture = curFam;
+      // Al cambiar de postura (p. ej. acostarse o levantarse), reactivar seguimiento automático para nunca perderla de vista
+      userManualCam = false;
+    }
+    if (!userManualCam) {
+      const rawHead = vrm.humanoid?.getRawBoneNode('head');
+      const rawChest = vrm.humanoid?.getRawBoneNode('chest') || vrm.humanoid?.getRawBoneNode('hips');
+      let wantTargetY = 1.24;
+      let wantTargetX = 0.0;
+      let wantDist = 1.85;
+      let wantPitch = 0.02;
+
+      if (rawHead && rawChest) {
+        rawHead.getWorldPosition(_camHeadPos);
+        rawChest.getWorldPosition(_camChestPos);
+        const focusY = _camHeadPos.y * 0.58 + _camChestPos.y * 0.42;
+        const focusX = _camHeadPos.x * 0.50 + _camChestPos.x * 0.50;
+        const isLow = curFam === 'lie' || curFam === 'sit_knees' || curFam === 'sit_chill' || lieProg > 0.12 || focusY < 1.05;
+        if (curFam === 'lie' || lieProg > 0.35) {
+          wantTargetY = Math.max(0.24, Math.min(1.24, focusY - 0.04));
+          wantTargetX = Math.max(-0.32, Math.min(0.32, focusX * 0.65));
+          wantDist = 2.45;
+          wantPitch = 0.16;
+        } else if (curFam === 'sit_knees' || curFam === 'sit_chill') {
+          wantTargetY = Math.max(0.42, Math.min(1.20, focusY - 0.02));
+          wantTargetX = Math.max(-0.22, Math.min(0.22, focusX * 0.5));
+          wantDist = 2.22;
+          wantPitch = 0.11;
+        } else if (curFam === 'sit_taskbar' || curFam === 'sit_crossed') {
+          wantTargetY = Math.max(0.76, Math.min(1.22, focusY));
+          wantTargetX = 0;
+          wantDist = 2.02;
+          wantPitch = 0.06;
+        } else if (isLow || transitions.isTransitioning) {
+          wantTargetY = Math.max(0.32, Math.min(1.26, focusY));
+          wantTargetX = Math.max(-0.25, Math.min(0.25, focusX * 0.5));
+          wantDist = 2.25;
+          wantPitch = 0.10;
+        } else {
+          wantTargetY = 1.24;
+          wantTargetX = 0;
+          wantDist = 1.85;
+          wantPitch = 0.02;
+        }
+      }
+
+      const camAlpha = 1 - Math.exp(-3.6 * dt);
+      camState.targetX += (wantTargetX - camState.targetX) * camAlpha;
+      camState.targetY += (wantTargetY - camState.targetY) * camAlpha;
+      camState.dist += (wantDist - camState.dist) * camAlpha;
+      camState.pitch += (wantPitch - camState.pitch) * camAlpha;
+      camState.yaw += (0 - camState.yaw) * camAlpha;
+      updateCamera();
+    }
+  }
+
   effects.update(dt);
   wardrobe.update(dt);
   updateSpeechBubble(dt);

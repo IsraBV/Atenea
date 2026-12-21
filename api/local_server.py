@@ -2230,6 +2230,27 @@ def crear_app(
             return {"ok": True, "chat_id": cid}
         return {"ok": False}
 
+    @app.delete("/chats", dependencies=dependencia)
+    def borrar_todos_chats(filtro: str = "mios") -> dict[str, Any]:
+        """Elimina en lote todos los chats sin proyecto según filtro ('mios', 'seguidores' o 'todos')."""
+        f = str(filtro or "mios").strip().lower()
+        lista = chats.listar_chats(incluir_sin_proyecto=False)
+        eliminados = 0
+        for c in lista:
+            if c.get("proyecto_id"):
+                continue
+            es_seg = _es_chat_de_seguidor(c)
+            if f == "mios" and es_seg:
+                continue
+            if f == "seguidores" and not es_seg:
+                continue
+            cid = str(c.get("id") or "")
+            if cid and chats.borrar_chat(cid):
+                eliminados += 1
+                if ultimo_chat_activo[0] == cid:
+                    ultimo_chat_activo[0] = None
+        return {"ok": True, "filtro": f, "eliminados": eliminados}
+
     @app.delete("/chats/{chat_id}", dependencies=dependencia)
     def borrar_chat(chat_id: str) -> dict[str, Any]:
         ok = chats.borrar_chat(chat_id)
@@ -5657,8 +5678,9 @@ def crear_app(
     @app.post("/voz/transcribir", dependencies=dependencia)
     def voz_transcribir(p: dict[str, Any]) -> dict[str, Any]:
         voz = config_panel.leer_voz(base_config)
-        if not bool(voz.get("stt_habilitado", True)):
-            return {"ok": False, "mensaje": "STT desactivado"}
+        forzar = bool(p.get("forzar", False))
+        if not forzar and not bool(voz.get("stt_habilitado", True)):
+            return {"ok": False, "mensaje": "STT desactivado en Configuración > Voz y Audio"}
         audio_b64 = str(p.get("audio_b64") or "").strip()
         if not audio_b64:
             raise HTTPException(status_code=422, detail="audio_b64 requerido")
