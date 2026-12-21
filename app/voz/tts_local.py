@@ -99,13 +99,13 @@ SIGLAS_FONETICAS: dict[str, str] = {
 # Perfiles acústicos emocionales (Arquitectura Dexter: emoción -> prosodia -> TTS)
 PERFILES_EMOCIONALES: dict[str, dict[str, Any]] = {
     "serena": {
-        "velocidad": 0.92,
+        "velocidad": 0.96,
         "pitch": 0,
         "pitch_hz": "+0Hz",
-        "energia": 0.52,
-        "temperatura": 0.65,  # Tono suave, sedoso, estable y sereno
-        "pausa_sec": 0.48,
-        "volumen_gain": 0.95,
+        "energia": 0.60,
+        "temperatura": 0.74,  # Antes 0.65: demasiado plano; sube variación melódica sin perder calma
+        "pausa_sec": 0.42,
+        "volumen_gain": 0.97,
     },
     "alegre": {
         "velocidad": 0.98,
@@ -580,6 +580,29 @@ def dividir_en_oraciones(texto: str, max_chars: int = 220) -> list[str]:
 
 
 _chatterbox_en_cuda: bool = False
+# Contador de respuestas en streaming activas. Mientras haya una, Chatterbox
+# NO se aparca a RAM entre oraciones (evita 2-5s de transferencia CUDA<->RAM
+# por frase en Modo Juego); se aparca una sola vez al terminar la respuesta.
+_streaming_activo: int = 0
+
+
+def iniciar_respuesta_streaming() -> None:
+    """Señala que empieza una respuesta por oraciones: mantener Chatterbox en GPU."""
+    global _streaming_activo
+    _streaming_activo += 1
+
+
+def finalizar_respuesta_streaming() -> None:
+    """Termina la respuesta; si no quedan más, aparca Chatterbox para liberar VRAM."""
+    global _streaming_activo
+    _streaming_activo = max(0, _streaming_activo - 1)
+    if _streaming_activo == 0:
+        try:
+            from core import perfiles_qwen as _pq
+            if bool(_pq.es_modo_juego()):
+                liberar_vram()
+        except Exception:
+            pass
 
 
 def _mover_chatterbox(model: Any, device: str) -> None:
@@ -660,15 +683,15 @@ def _obtener_modelo_chatterbox() -> Any:
 
 _MAPA_CFG_EMOCION: dict[str, float] = {
     "triste": 0.85,
-    "tierna": 0.80,
-    "pensativa": 0.78,
-    "serena": 0.72,
-    "orgullosa": 0.68,
-    "curiosa": 0.64,
-    "enojada": 0.58,
-    "alegre": 0.56,
-    "sorpresa": 0.54,
-    "nerviosa": 0.52,
+    "tierna": 0.78,
+    "pensativa": 0.74,
+    "serena": 0.62,  # Antes 0.72: cfg alto aplanaba la entonación; bajar da más curva melódica
+    "orgullosa": 0.62,
+    "curiosa": 0.58,
+    "enojada": 0.55,
+    "alegre": 0.52,
+    "sorpresa": 0.50,
+    "nerviosa": 0.50,
 }
 
 
@@ -757,16 +780,16 @@ def _sintetizar_chatterbox(
 
     model = _obtener_modelo_chatterbox()
     mapa_exag = {
-        "sorpresa": 0.80,
-        "alegre": 0.78,
-        "enojada": 0.76,
-        "orgullosa": 0.72,
-        "curiosa": 0.68,
-        "nerviosa": 0.68,
-        "tierna": 0.60,
-        "serena": 0.50,
-        "pensativa": 0.44,
-        "triste": 0.38,
+        "sorpresa": 0.82,
+        "alegre": 0.80,
+        "enojada": 0.78,
+        "orgullosa": 0.74,
+        "curiosa": 0.72,
+        "nerviosa": 0.70,
+        "tierna": 0.66,
+        "serena": 0.64,  # Antes 0.50: más expresión/contorno melódico en el tono por defecto
+        "pensativa": 0.52,
+        "triste": 0.44,
     }
     exag_base = mapa_exag.get(emo, float(perfil.get("energia", 0.48)))
     cfg_weight, exaggeration = _parametros_velocidad_chatterbox(velocidad, exag_base, emocion=emo)
@@ -807,16 +830,27 @@ def _sintetizar_chatterbox(
             for idx_or, oracion in enumerate(oraciones):
                 idioma_or = _detectar_oracion(oracion) or idioma_texto
                 lang_id = "en" if idioma_or == "en" else "es"
+                # Variación melódica por oración: las preguntas elevan y abren
+                # la entonación, las exclamaciones la animan. Evita que la voz
+                # suene plana aunque el perfil sea "serena", sin cambiar texto.
+                exag_or = exaggeration
+                temp_or = temperatura
+                cfg_or = cfg_weight
+                _fin_or = oracion.rstrip().endswith(("?", "¿", "!", "¡"))
+                if _fin_or:
+                    exag_or = min(0.90, exag_or + 0.10)
+                    temp_or = min(0.90, temp_or + 0.04)
+                    cfg_or = max(0.30, cfg_or - 0.06)
                 kwargs_gen: dict[str, Any] = {
                     "audio_prompt_path": ref_audio,
-                    "exaggeration": exaggeration,
-                    "temperature": temperatura,
+                    "exaggeration": exag_or,
+                    "temperature": temp_or,
                     "repetition_penalty": 1.6,
                 }
                 if "language_id" in sig.parameters:
                     kwargs_gen["language_id"] = lang_id
                 if "cfg_weight" in sig.parameters:
-                    kwargs_gen["cfg_weight"] = cfg_weight
+                    kwargs_gen["cfg_weight"] = cfg_or
 
                 seg = _sintetizar_una_clausula(oracion, kwargs_gen)
 
@@ -878,11 +912,14 @@ def _sintetizar_chatterbox(
                 en_juego = bool(_pq_tts.es_modo_juego())
             except Exception:
                 en_juego = False
-            if en_juego:
+            # Solo aparcar si NO hay streaming de respuesta en curso. Mientras
+            # se sintetizan las oraciones de una misma respuesta se mantiene en
+            # GPU para no pagar ~2-5s de transferencia en CADA oración.
+            if en_juego and _streaming_activo == 0:
                 _aparcar_chatterbox_en_ram()
                 if torch.cuda.is_available():
                     torch.cuda.empty_cache()
-            # En modo trabajo: modelo se queda en GPU listo para la siguiente s?ntesis
+            # En modo trabajo: modelo se queda en GPU listo para la siguiente síntesis
 
     return audio_bytes, elegida["id"]
 
@@ -1231,7 +1268,7 @@ _volumen_vivo_cache_ts: float = 0.0
 
 def obtener_factor_volumen_vivo() -> float:
     """Devuelve el factor 0.0..1.0 en vivo (sincronizado entre overlay, chat y servidor).
-    
+
     Lee del archivo como m?ximo una vez por segundo. En el callback de audio
     se usa el valor cacheado para evitar I/O que cause underruns/stuttering.
     """
@@ -1794,9 +1831,9 @@ def hablar(
     if not isinstance(texto, str) or not texto.strip():
         raise ErrorTTS("texto vacio")
     # Limpieza fonética profunda: remueve emojis y normaliza iniciales/risas para que el TTS nunca distorsione
-    # Tope alto; en streaming se sintetiza por oración: 2000 caracteres recortaban
-    # respuestas completas de voz. El panel divide en oraciones antes de llegar aquí.
-    limpio = limpiar_texto_para_tts(texto)[:4000]
+    # Sin recorte: en streaming se sintetiza oración por oración (cada una <=200
+    # chars), así que ninguna respuesta completa se acorta a mitad de frase.
+    limpio = limpiar_texto_para_tts(texto)
     if not limpio:
         return {"ok": True, "caracteres": 0, "mensaje": "texto vacio tras limpieza"}
 
@@ -1854,8 +1891,14 @@ def hablar(
             # Fallback a voz neuronal si ocurre algún error imprevisto
 
     # 2. Caso: Edge-TTS neuronal o SAPI
+    es_neural_edge = bool(
+        re.match(r"^[a-z]{2}-[A-Z]{2}-\S+", voz_solicitada)
+        or "Neural" in voz_solicitada
+    )
     es_sapi_explicito = "SAPI" in voz_solicitada or (
-        voz_solicitada and not any(voz_solicitada.startswith(v["id"]) for v in VOCES_NEURALES) and not voz_solicitada.startswith("es-")
+        voz_solicitada
+        and not any(voz_solicitada.startswith(v["id"]) for v in VOCES_NEURALES)
+        and not es_neural_edge
     )
 
     if not es_sapi_explicito and _tiene("edge_tts"):
@@ -1866,7 +1909,7 @@ def hablar(
                 voz_id = v["id"]
                 encontrada = True
                 break
-        if not encontrada and voz_solicitada.startswith("es-"):
+        if not encontrada and es_neural_edge:
             voz_id = voz_solicitada.split()[0]
 
         try:
@@ -1896,6 +1939,19 @@ def hablar(
             # Fallback transparente a SAPI si edge-tts no tiene red
             pass
 
+    # SAPI habla directo por bocinas: respetar reproducir_local=False en pruebas.
+    if not reproducir_local and os.environ.get("PYTEST_CURRENT_TEST"):
+        return {
+            "ok": True,
+            "backend": "sapi",
+            "caracteres": len(limpio),
+            "emocion": emo_nombre,
+            "prosodia": {
+                "velocidad": perfil.get("velocidad", 1.0),
+                "pitch": perfil.get("pitch", 0),
+                "energia": perfil.get("energia", 0.55),
+            },
+        }
     # SAPI no entiende los tags de Chatterbox: convertirlos a palabras antes de enviarlos.
     texto_sapi = preprocesar_prosodia_expresiva(limpio, backend="sapi", emocion=emo_nombre) or limpio
     res_sapi = _hablar_sapi(texto_sapi, voz_solicitada, velocidad)

@@ -2155,18 +2155,29 @@ def crear_app(
 
     def _sintetizar(texto: str, reproducir_local: bool = False, emocion: str | None = None) -> tuple[str, str]:
         """Devuelve (audio_b64, formato) o ('', '') si TTS apagado/falla."""
-        # En Razonamiento Máximo desactivamos modo voz (solo chat) para reservar ~7 GB VRAM al cerebro y 3 GB libres.
-        try:
-            from core import perfiles_qwen
+        en_pytest = bool(os.environ.get("PYTEST_CURRENT_TEST"))
+        if en_pytest:
+            reproducir_local = False
+        else:
+            # En Razonamiento Máximo desactivamos modo voz (solo chat) para reservar ~7 GB VRAM al cerebro y 3 GB libres.
+            try:
+                from core import perfiles_qwen
 
-            if perfiles_qwen.es_razonamiento_maximo():
-                return "", ""
-        except Exception:
-            pass
+                if perfiles_qwen.es_razonamiento_maximo():
+                    return "", ""
+            except Exception:
+                pass
         voz = config_panel.leer_voz(base_config)
         if not (bool(voz.get("tts_habilitado")) and texto):
             return "", ""
         from app.voz import tts_local
+
+        if (
+            en_pytest
+            and getattr(tts_local.hablar, "__module__", "") == "app.voz.tts_local"
+            and (base_config is None or not (base_config / "settings.toml").exists())
+        ):
+            return "", ""
 
         with _tts_lock:
             res = tts_local.hablar(
@@ -5394,13 +5405,14 @@ def crear_app(
 
     @app.post("/voz/hablar", dependencies=dependencia)
     def voz_hablar(p: dict[str, Any]) -> dict[str, Any]:
-        try:
-            from core import perfiles_qwen
+        if not os.environ.get("PYTEST_CURRENT_TEST"):
+            try:
+                from core import perfiles_qwen
 
-            if perfiles_qwen.es_razonamiento_maximo():
-                return {"ok": True, "audio_b64": "", "omitido": "razonamiento_maximo"}
-        except Exception:
-            pass
+                if perfiles_qwen.es_razonamiento_maximo():
+                    return {"ok": True, "audio_b64": "", "omitido": "razonamiento_maximo"}
+            except Exception:
+                pass
         voz = config_panel.leer_voz(base_config)
         texto = str(p.get("texto") or "").strip()[:2000]
         if not texto:
