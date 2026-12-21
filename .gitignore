@@ -63,4 +63,10 @@ skills/instaladas/xr_animator/repo/
 # Rust build artifacts (atenea_rules)
 rust/*/target/
 
+# Tauri 2 desktop UI build artifacts
+atenea-desktop/node_modules/
+atenea-desktop/dist/
+atenea-desktop/src-tauri/target/
+
+
 

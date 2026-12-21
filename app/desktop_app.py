@@ -1109,8 +1109,75 @@ def main() -> int:
             os._exit(0)
 
         threading.Thread(target=_limpieza_y_apagado, daemon=True, name="atenea-salir-clean").start()
-        # Fallback de seguridad incondicional: salir en máx 250ms
-        threading.Timer(0.25, lambda: os._exit(0)).start()
+        # Fallback de seguridad: da tiempo real a detener_llama_server() si se pidió liberar memoria
+        threading.Timer(3.5 if liberar_memoria else 0.6, lambda: os._exit(0)).start()
+
+    def _ruta_atenea_desktop_exe() -> Path | None:
+        for cand in (
+            RAIZ / "atenea-desktop" / "src-tauri" / "target" / "release" / "atenea-desktop.exe",
+            RAIZ / "atenea-desktop" / "src-tauri" / "target" / "debug" / "atenea-desktop.exe",
+        ):
+            if cand.is_file():
+                return cand
+        return None
+
+    usar_qt = ("--qt" in sys.argv) or (os.environ.get("ATENEA_USE_QT", "").strip() == "1")
+    exe_tauri = None if usar_qt else _ruta_atenea_desktop_exe()
+
+    if exe_tauri is not None:
+        env_tauri = dict(os.environ)
+        env_tauri["ATENEA_API_URL"] = f"http://{HOST}:{PUERTO}"
+        env_tauri["ATENEA_TOKEN"] = str(token or "")
+        proc_tauri = subprocess.Popen(
+            [str(exe_tauri)],
+            stdin=subprocess.PIPE,
+            env=env_tauri,
+            cwd=str(RAIZ),
+        )
+
+        def _mostrar_tauri() -> None:
+            try:
+                if proc_tauri.stdin and proc_tauri.poll() is None:
+                    proc_tauri.stdin.write(b"SHOW\n")
+                    proc_tauri.stdin.flush()
+            except Exception:
+                pass
+
+        try:
+            app_obj = getattr(srv, "app", None)
+            if app_obj is not None and hasattr(app_obj, "state"):
+                app_obj.state.mostrar_ventana = _mostrar_tauri
+        except Exception:
+            pass
+
+        atexit.register(matar_procesos_overlay)
+        atexit.register(matar_procesos_servidor)
+        exit_code = proc_tauri.wait()
+        liberar_mem = exit_code == 42
+        cerrando["valor"] = True
+        try:
+            from core import cierre_estado
+
+            cierre_estado.marcar_limpio("tauri_exit")
+        except Exception:
+            pass
+        try:
+            _api_post_local("/servidor/salir", token)
+        except Exception:
+            pass
+        matar_procesos_overlay()
+        matar_procesos_servidor()
+        if liberar_mem:
+            detener_llama_server()
+        srv.detener()
+        try:
+            if _MUTEX_HANDLE is not None and sys.platform == "win32":
+                import ctypes
+                ctypes.windll.kernel32.ReleaseMutex(_MUTEX_HANDLE)
+                ctypes.windll.kernel32.CloseHandle(_MUTEX_HANDLE)
+        except Exception:
+            pass
+        return 0
 
     def al_cerrar() -> None:
         if cerrando["valor"]:

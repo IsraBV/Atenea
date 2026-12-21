@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import Body, Depends, FastAPI, File, Header, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, Response, StreamingResponse
 from pydantic import AliasChoices, BaseModel, Field, field_validator
 
@@ -508,6 +509,23 @@ def crear_app(
         logger.debug("No se pudo verificar recuperación de autorreparación al arrancar.", exc_info=True)
 
     app = FastAPI(title="Atenea 0.1", docs_url=None, redoc_url=None)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[
+            "http://tauri.localhost",
+            "https://tauri.localhost",
+            "tauri://localhost",
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+            "http://localhost:1420",
+            "http://127.0.0.1:1420",
+            "http://127.0.0.1:8765",
+            "http://localhost:8765",
+        ],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
     def verificar_token(x_atenea_token: str = Header(default="")) -> None:
         if not clave:
@@ -559,6 +577,161 @@ def crear_app(
             "momento": str(aviso.get("momento") or "") if aviso else "",
             "fallos": list(aviso.get("fallos") or []) if aviso else [],
         }
+
+    @app.post("/cierre/descartar", dependencies=dependencia)
+    def descartar_cierre() -> dict[str, Any]:
+        """Descarta el aviso de cierre inesperado una vez leído por el usuario."""
+        aviso_cierre_previo[0] = None
+        try:
+            from core import cierre_estado
+
+            cierre_estado.consumir_aviso()
+        except Exception:
+            pass
+        return {"ok": True}
+
+    def _ruta_notas_locales() -> Path:
+        return Path(base_config) / "notas_locales.json"
+
+    def _leer_notas_locales() -> list[dict[str, Any]]:
+        ruta = _ruta_notas_locales()
+        if not ruta.exists():
+            return []
+        try:
+            datos = json.loads(ruta.read_text(encoding="utf-8"))
+            if isinstance(datos, list):
+                return [n for n in datos if isinstance(n, dict)]
+        except Exception:
+            pass
+        return []
+
+    def _escribir_notas_locales(notas: list[dict[str, Any]]) -> None:
+        ruta = _ruta_notas_locales()
+        ruta.parent.mkdir(parents=True, exist_ok=True)
+        tmp = ruta.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(notas, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, ruta)
+
+    @app.get("/notas", dependencies=dependencia)
+    def listar_notas_locales() -> dict[str, Any]:
+        return {"ok": True, "notas": _leer_notas_locales()}
+
+    @app.post("/notas", dependencies=dependencia)
+    def guardar_nota_local(p: dict[str, Any] = Body(default_factory=dict)) -> dict[str, Any]:
+        notas = _leer_notas_locales()
+        nota_id = str(p.get("id") or "").strip() or uuid.uuid4().hex[:12]
+        titulo = str(p.get("titulo") or "Nota sin título").strip() or "Nota sin título"
+        contenido = str(p.get("contenido") or "")
+        ahora = time.strftime("%Y-%m-%d %H:%M")
+        actualizada = {
+            "id": nota_id,
+            "titulo": titulo,
+            "contenido": contenido,
+            "actualizada": ahora,
+        }
+        encontrada = False
+        for idx, item in enumerate(notas):
+            if str(item.get("id") or "") == nota_id:
+                notas[idx] = actualizada
+                encontrada = True
+                break
+        if not encontrada:
+            notas.insert(0, actualizada)
+        _escribir_notas_locales(notas)
+        return {"ok": True, "nota": actualizada, "notas": notas}
+
+    @app.delete("/notas/{nota_id}", dependencies=dependencia)
+    def eliminar_nota_local(nota_id: str) -> dict[str, Any]:
+        notas = [n for n in _leer_notas_locales() if str(n.get("id") or "") != nota_id]
+        _escribir_notas_locales(notas)
+        return {"ok": True, "notas": notas}
+
+    @app.get("/visor3d/solicitud", dependencies=dependencia)
+    def visor3d_solicitud() -> dict[str, Any]:
+        try:
+            from core import visor_solicitud
+
+            dato = visor_solicitud.leer()
+            return {"ok": True, "solicitud": dato}
+        except Exception:
+            return {"ok": True, "solicitud": None}
+
+    @app.post("/visor3d/confirmar", dependencies=dependencia)
+    def visor3d_confirmar(p: dict[str, Any] = Body(default_factory=dict)) -> dict[str, Any]:
+        try:
+            from core import visor_solicitud
+
+            id_sol = str(p.get("id") or "").strip()
+            ruta = str(p.get("ruta") or "").strip()
+            ok_carga = bool(p.get("ok", True))
+            if id_sol:
+                visor_solicitud.consumir(id_sol)
+            if ruta:
+                visor_solicitud.registrar_apertura(ruta, ok=ok_carga)
+            return {"ok": True}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    @app.get("/visor3d/modelo", dependencies=dependencia)
+    def visor3d_servir_modelo(ruta: str) -> Response:
+        p = Path(ruta).expanduser()
+        if not p.is_file() or p.suffix.lower() not in {".glb", ".gltf"}:
+            raise HTTPException(status_code=404, detail="Modelo 3D no encontrado")
+        media = "model/gltf-binary" if p.suffix.lower() == ".glb" else "model/gltf+json"
+        return Response(content=p.read_bytes(), media_type=media)
+
+    @app.post("/app/abrir-carpeta", dependencies=dependencia)
+    def abrir_carpeta_local(p: dict[str, Any] = Body(default_factory=dict)) -> dict[str, Any]:
+        ruta_raw = str(p.get("ruta") or "").strip()
+        if not ruta_raw:
+            raise HTTPException(status_code=400, detail="falta ruta")
+        objetivo = Path(ruta_raw).expanduser()
+        seleccionar = bool(p.get("seleccionar", False))
+        try:
+            if sys.platform == "win32":
+                if seleccionar and objetivo.is_file():
+                    subprocess.Popen(["explorer.exe", f"/select,{objetivo}"])
+                elif objetivo.exists():
+                    os.startfile(str(objetivo))
+                elif objetivo.parent.exists():
+                    os.startfile(str(objetivo.parent))
+                else:
+                    raise HTTPException(status_code=404, detail="ruta no encontrada")
+            return {"ok": True}
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    @app.post("/audio/probar", dependencies=dependencia)
+    def probar_audio_sistema() -> dict[str, Any]:
+        def _sonar() -> None:
+            try:
+                if sys.platform == "win32":
+                    import winsound
+
+                    for freq in (523, 659, 784, 1046):
+                        winsound.Beep(freq, 110)
+            except Exception:
+                pass
+
+        threading.Thread(target=_sonar, daemon=True, name="atenea-audio-test").start()
+        return {"ok": True}
+
+    @app.post("/configuracion/apps/descartar-propuesta", dependencies=dependencia)
+    def descartar_propuesta_app(p: dict[str, Any] = Body(default_factory=dict)) -> dict[str, Any]:
+        app_id = str(p.get("app") or "").strip()
+        if not app_id:
+            raise HTTPException(status_code=400, detail="falta app")
+        config_panel.descartar_propuesta(app_id)
+        return {"ok": True, "propuestas": config_panel.propuestas_pendientes()}
+
+    @app.post("/configuracion/token/olvidar", dependencies=dependencia)
+    def olvidar_token_local(p: dict[str, Any] = Body(default_factory=dict)) -> dict[str, Any]:
+        if not bool(p.get("confirmar")):
+            raise HTTPException(status_code=400, detail="falta confirmacion")
+        config_panel.borrar_token_local()
+        return {"ok": True}
 
     @app.get("/capacidades", dependencies=dependencia)
     def obtener_capacidades() -> dict[str, Any]:
