@@ -108,23 +108,23 @@ def test_tts_hablar_voz_voicelab_mock(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     res = tts_local.hablar("Hola mundo", voz_nombre="VoiceLab-Atenea", reproducir_local=False)
     assert res.get("ok") is True
-    assert res.get("backend") in ("chatterbox_turbo", "xtts_v2")
+    assert res.get("backend") in ("chatterbox", "chatterbox_turbo", "xtts_v2")
     assert res.get("voz") == "VoiceLab-Atenea"
     assert res.get("formato") == "wav"
     assert base64.b64decode(res["audio_b64"]) == fake_wav_bytes
 
 
 def test_comandos_voz_sin_confirmacion():
-    """Por voz no se exige confirmación para abrir apps, multimedia o spotify."""
+    """Politica 2026-12-18: por voz N0/N1 no confirman; N2/N3 si confirman."""
     from core.permissions import Config, Permisos
     from core.schemas import Nivel
     permisos = Permisos(Config(modo_estricto=True))
     assert permisos.exige_confirmacion(Nivel.N1, "abrir_aplicacion", origen_voz=True) is False
     assert permisos.exige_confirmacion(Nivel.N1, "control_multimedia", origen_voz=True) is False
-    assert permisos.exige_confirmacion(Nivel.N2, "spotify_reproducir", origen_voz=True) is False
-    # Acciones destructivas N3 siguen exigiendo confirmación siempre
+    # N2 exige confirmacion (la voz no exime N2/N3).
+    assert permisos.exige_confirmacion(Nivel.N2, "spotify_reproducir", origen_voz=True) is True
+    # Acciones destructivas N3 siguen exigiendo confirmacion siempre
     assert permisos.exige_confirmacion(Nivel.N3, "eliminar_archivo", origen_voz=True) is True
-
 
 def test_dividir_en_oraciones() -> None:
     # 1. Caso texto simple

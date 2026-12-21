@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from fastapi.testclient import TestClient
 
 from api.local_server import crear_app
-from core import progreso
+from core import modo_confirmacion, progreso
 from core.ack import acuse_para
 from core.audit_log import RegistroAuditoria
 from core.orchestrator import Orquestador
@@ -35,8 +35,12 @@ def _cliente(tmp_path, propuesta):
 
 
 def test_chat_publica_acuse_y_etapas(tmp_path):
-    c = _cliente(tmp_path, Propuesta(accion="buscar_internet", parametros={"consulta": "steelers"}))
-    r = c.post("/chat", json={"texto": "investiga steelers", "progreso_id": "p-test-1"}, headers=CAB)
+    modo_confirmacion.activar("desarrollador", 1)
+    try:
+        c = _cliente(tmp_path, Propuesta(accion="buscar_internet", parametros={"consulta": "steelers"}))
+        r = c.post("/chat", json={"texto": "investiga steelers", "progreso_id": "p-test-1"}, headers=CAB)
+    finally:
+        modo_confirmacion.restablecer()
     assert r.status_code == 200 and "19-16" in r.json()["mensaje"]
     ev = c.get("/chat/progreso/p-test-1", headers=CAB).json()
     assert ev["fin"] is True
@@ -118,8 +122,12 @@ def test_regla_fuentes():
 
 
 def test_obtener_pasos_y_chat_retorna_pasos(tmp_path):
-    c = _cliente(tmp_path, Propuesta(accion="buscar_internet", parametros={"consulta": "steelers"}))
-    r = c.post("/chat", json={"texto": "investiga steelers", "progreso_id": "p-test-pasos"}, headers=CAB)
+    modo_confirmacion.activar("desarrollador", 1)
+    try:
+        c = _cliente(tmp_path, Propuesta(accion="buscar_internet", parametros={"consulta": "steelers"}))
+        r = c.post("/chat", json={"texto": "investiga steelers", "progreso_id": "p-test-pasos"}, headers=CAB)
+    finally:
+        modo_confirmacion.restablecer()
     assert r.status_code == 200
     data = r.json()
     assert "pasos" in data

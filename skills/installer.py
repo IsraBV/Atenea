@@ -39,15 +39,34 @@ def _asegurar_directorio() -> None:
             json.dump({"version": "1.0", "skills": {}}, f, indent=2, ensure_ascii=False)
 
 
+_MANIFEST_CACHE: dict[str, Any] = {"path": "", "mtime": 0.0, "data": None}
+
+
 def _cargar_manifiesto() -> dict[str, Any]:
-    """Carga el manifiesto de skills instaladas."""
+    """Carga el manifiesto de skills instaladas (cacheado por ruta y mtime)."""
     _asegurar_directorio()
+    ruta_key = str(MANIFESTO_SKILLS)
+    try:
+        mtime = MANIFESTO_SKILLS.stat().st_mtime
+    except OSError:
+        mtime = 0.0
+    cached = _MANIFEST_CACHE.get("data")
+    if (
+        cached is not None
+        and _MANIFEST_CACHE.get("path") == ruta_key
+        and _MANIFEST_CACHE.get("mtime") == mtime
+    ):
+        return cached
     try:
         with MANIFESTO_SKILLS.open("r", encoding="utf-8") as f:
-            return json.load(f)
+            data = json.load(f)
     except Exception as exc:
         logger.warning(f"Error al leer {MANIFESTO_SKILLS}: {exc}")
-        return {"version": "1.0", "skills": {}}
+        data = {"version": "1.0", "skills": {}}
+    _MANIFEST_CACHE["path"] = ruta_key
+    _MANIFEST_CACHE["mtime"] = mtime
+    _MANIFEST_CACHE["data"] = data
+    return data
 
 
 def _guardar_manifiesto(datos: dict[str, Any]) -> None:
@@ -55,6 +74,12 @@ def _guardar_manifiesto(datos: dict[str, Any]) -> None:
     DIR_SKILLS_INSTALADAS.mkdir(parents=True, exist_ok=True)
     with MANIFESTO_SKILLS.open("w", encoding="utf-8") as f:
         json.dump(datos, f, indent=2, ensure_ascii=False)
+    _MANIFEST_CACHE["path"] = str(MANIFESTO_SKILLS)
+    try:
+        _MANIFEST_CACHE["mtime"] = MANIFESTO_SKILLS.stat().st_mtime
+    except OSError:
+        _MANIFEST_CACHE["mtime"] = 0.0
+    _MANIFEST_CACHE["data"] = datos
 
 
 def _sanitizar_nombre(nombre: str) -> str:
