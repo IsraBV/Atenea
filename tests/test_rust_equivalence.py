@@ -33,8 +33,9 @@ from core.schemas import ACCIONES, MODELOS, Nivel, Propuesta, nivel_de, validar
 def _ejecutar_en_ambos_motores(
     monkeypatch: pytest.MonkeyPatch, fn: Callable[[], Any]
 ) -> tuple[tuple[str, Any], tuple[str, Any]]:
-    """Corre `fn` con Rust activo y con fallback Python puro; devuelve `(rust, python)`."""
+    """Corre `fn` con Rust activo (incluidos todos los schemas) y con fallback Python puro."""
     monkeypatch.delenv("ATENEA_DISABLE_RUST", raising=False)
+    monkeypatch.setenv("ATENEA_RUST_SCHEMAS", "all")
     assert rust_rules.rust_activo() is True
     try:
         res_rust = ("ok", fn())
@@ -49,25 +50,38 @@ def _ejecutar_en_ambos_motores(
         res_py = ("err", type(exc))
 
     monkeypatch.delenv("ATENEA_DISABLE_RUST", raising=False)
+    monkeypatch.delenv("ATENEA_RUST_SCHEMAS", raising=False)
     return res_rust, res_py
 
 
 # ---------------------------------------------------------------------------
-# 1. Disponibilidad, fallback y cobertura del registro D30
+# 1. Disponibilidad, modo hibrido, fallback y cobertura del registro D30
 # ---------------------------------------------------------------------------
 
 
-def test_rust_disponible_y_fallback_controlable(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_rust_disponible_hibrido_y_fallback_controlable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.delenv("ATENEA_DISABLE_RUST", raising=False)
+    monkeypatch.delenv("ATENEA_RUST_SCHEMAS", raising=False)
     assert rust_rules.rust_activo() is True
+    assert rust_rules.modo_schemas_rust() == "hibrido"
+    assert rust_rules.debe_usar_rust_en_schema("control_orbe") is True
+    assert rust_rules.debe_usar_rust_en_schema("abrir_aplicacion") is False
+    assert rust_rules.debe_usar_rust_en_propuesta() is False
 
     reg_info = rust_rules.obtener_registro_schemas(ACCIONES, MODELOS)
     assert reg_info is not None
     registro, _ = reg_info
     assert registro.cantidad_acciones() == len(ACCIONES)
 
+    # Modo hibrido operativo en schemas pesados y simples
+    assert validar("control_orbe", {"emocion": "azul marino", "duracion": "2 minutos"}).duracion == 120
+    assert validar("abrir_aplicacion", {"app": "notepad"}).app == "notepad"
+
     monkeypatch.setenv("ATENEA_DISABLE_RUST", "1")
     assert rust_rules.rust_activo() is False
+    assert rust_rules.debe_usar_rust_en_schema("control_orbe") is False
     assert nivel_de("consultar_hora") == Nivel.N0
     assert validar("abrir_aplicacion", {"app": "notepad"}).app == "notepad"
 

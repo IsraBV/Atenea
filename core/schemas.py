@@ -156,7 +156,7 @@ def _nivel_de_python(accion: str) -> Nivel:
 
 def nivel_de(accion: str) -> Nivel:
     """Devuelve el nivel de una accion. Una accion desconocida lanza KeyError (se rechaza)."""
-    if rust_rules.rust_activo():
+    if rust_rules.debe_usar_rust_en_propuesta():
         skills = None if accion in ACCIONES else _cargar_skills_dinamicas()
         nivel_int = rust_rules.nivel_de_rust(ACCIONES, MODELOS, accion, skills)
         if nivel_int is not None:
@@ -1156,7 +1156,7 @@ def _validar_python(accion: str, parametros: dict[str, Any] | None = None) -> An
 
 def validar(accion: str, parametros: dict[str, Any] | None = None) -> Any:
     """Valida los parametros de una accion. Accion desconocida -> KeyError."""
-    if rust_rules.rust_activo():
+    if rust_rules.debe_usar_rust_en_schema(accion):
         skills = None if accion in MODELOS else _cargar_skills_dinamicas()
         ok, resultado = rust_rules.validar_rust(
             ACCIONES, MODELOS, ParamSkillDinamica, accion, parametros, skills
@@ -1177,7 +1177,7 @@ class Propuesta(BaseModel):
 
     @classmethod
     def model_validate(cls, obj: Any, **kwargs: Any) -> Propuesta:
-        if isinstance(obj, dict) and not kwargs:
+        if isinstance(obj, dict) and not kwargs and rust_rules.debe_usar_rust_en_propuesta():
             res = rust_rules.validar_propuesta_rust(ACCIONES, MODELOS, obj)
             if res is not None:
                 accion, parametros, confianza = res

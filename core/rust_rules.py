@@ -17,6 +17,10 @@ from pydantic_core import PydanticCustomError, PydanticUndefined
 _MODULO_CACHE: Any = False  # False = aun no intentado; None = no disponible
 _REGISTRO_CACHE: tuple[tuple[int, int, int], Any, dict[str, dict[str, type[BaseModel]]]] | None = None
 
+# Acciones de schema con ganancia neta medida sobre pydantic-core (1.40x en benchmark).
+# El resto de schemas ya corren en Rust via pydantic-core sin doble salto de frontera.
+ACCIONES_SCHEMA_RUST: frozenset[str] = frozenset({"control_orbe"})
+
 
 def rust_deshabilitado() -> bool:
     return os.environ.get("ATENEA_DISABLE_RUST", "").strip().lower() in {
@@ -26,6 +30,31 @@ def rust_deshabilitado() -> bool:
         "sí",
         "yes",
     }
+
+
+def modo_schemas_rust() -> str:
+    """Modo de enrutado para schemas: 'hibrido' (defecto), 'all' o 'off'."""
+    val = os.environ.get("ATENEA_RUST_SCHEMAS", "hibrido").strip().lower()
+    if val in {"all", "todo", "todos", "1", "true"}:
+        return "all"
+    if val in {"off", "none", "0", "false"}:
+        return "off"
+    return "hibrido"
+
+
+def debe_usar_rust_en_schema(accion: str) -> bool:
+    if not rust_activo():
+        return False
+    modo = modo_schemas_rust()
+    if modo == "all":
+        return True
+    if modo == "off":
+        return False
+    return accion in ACCIONES_SCHEMA_RUST
+
+
+def debe_usar_rust_en_propuesta() -> bool:
+    return rust_activo() and modo_schemas_rust() == "all"
 
 
 def cargar_modulo() -> Any | None:
