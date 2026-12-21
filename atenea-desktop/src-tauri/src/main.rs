@@ -26,9 +26,15 @@ fn read_local_token() -> String {
         }
     }
     if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
-        let p = PathBuf::from(local_app).join("Atenea").join("token_api.txt");
-        if let Ok(raw) = std::fs::read_to_string(p) {
-            return raw.trim().to_string();
+        let base = PathBuf::from(local_app).join("Atenea");
+        for name in ["token.txt", "token_api.txt"] {
+            let p = base.join(name);
+            if let Ok(raw) = std::fs::read_to_string(p) {
+                let trimmed = raw.trim().to_string();
+                if !trimmed.is_empty() {
+                    return trimmed;
+                }
+            }
         }
     }
     String::new()
