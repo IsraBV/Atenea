@@ -7476,6 +7476,8 @@ def crear_app(
             "debug.js",
             "util.js",
             "wardrobe.js",
+            "inertializer.js",
+            "transitions.js",
         }
     )
     _VRM_ANIMATIONS_DIR = _VRM_ATENEA_DIR / "animations"
@@ -7570,6 +7572,8 @@ def crear_app(
             "debug.js",
             "util.js",
             "wardrobe.js",
+            "inertializer.js",
+            "transitions.js",
         }
     )
 
