@@ -443,7 +443,7 @@ async def handle_overlay_message(app: FastAPI, ws: WebSocket, msg: dict) -> None
             await ws.send_json({"type": "pong"})
         elif mtype == "request_obstacles":
             obstacles = scan_windows_for_overlay()
-            await ws.send_json({"type": "obstacles", "obstacles": obstacles})
+            await ws.send_json({"type": "obstacles_update", "obstacles": obstacles})
     except Exception as e:
         logger.debug(f"Overlay message handler error: {e}")
 
@@ -6146,14 +6146,31 @@ def crear_app(
         ultimo_evento_voz[0] = time.time()
         return {"ok": True, "voz_activa": True}
 
+    def _ruta_atenea_overlay_exe() -> Path | None:
+        raiz_repo = Path(__file__).resolve().parents[1]
+        for cand in (
+            raiz_repo.parent / "atenea-overlay" / "target" / "release" / "atenea-overlay.exe",
+            raiz_repo.parent / "atenea-overlay" / "target" / "debug" / "atenea-overlay.exe",
+        ):
+            if cand.is_file():
+                return cand
+        return None
+
     @app.post("/voz/overlay/abrir", dependencies=dependencia)
     def voz_overlay_abrir() -> dict[str, Any]:
         voz = config_panel.leer_voz(base_config)
         if not bool(voz.get("overlay_habilitado")):
             voz["overlay_habilitado"] = True
             config_panel.guardar_voz(voz, base_config)
+        # 1. Lanzar overlay 3D nativo (atenea-overlay.exe) como único overlay visual.
+        res_3d = _abrir_avatar_desktop()
+        # 2. Mantener escucha de micrófono en segundo plano (sin ventana visual Qt).
         if proceso_overlay[0] is not None and proceso_overlay[0].poll() is None:
-            return {"ok": True, "mensaje": "Overlay ya está activo en el escritorio."}
+            return {
+                "ok": True,
+                "mensaje": "Overlay 3D y escucha de voz ya están activos.",
+                "overlay_3d": res_3d,
+            }
         try:
             import subprocess
             import sys
@@ -6165,19 +6182,8 @@ def crear_app(
             env["ATENEA_TOKEN"] = str(clave or token or "")
             env["PYTHONPATH"] = str(raiz)
             env["ATENEA_PADRE_PID"] = str(os.getpid())
-            env["QSG_RHI_BACKEND"] = "opengl"
-            flags_ov = env.get("QTWEBENGINE_CHROMIUM_FLAGS", "").split()
-            for flag in (
-                "--ignore-gpu-blocklist",
-                "--enable-webgl",
-                "--disable-direct-composition",
-                "--no-sandbox",
-            ):
-                if flag not in flags_ov:
-                    flags_ov.append(flag)
-            env["QTWEBENGINE_CHROMIUM_FLAGS"] = " ".join(flags_ov)
+            env["ATENEA_OVERLAY_HEADLESS"] = "1"
 
-            # Buscar pythonw para ejecutar proceso GUI desacoplado sin ventana de consola
             exe = sys.executable
             candidatos_exe = [
                 raiz / ".venv" / "Scripts" / "pythonw.exe",
@@ -6199,21 +6205,23 @@ def crear_app(
                 (raiz / ".pid_overlay").write_text(str(proceso_overlay[0].pid), encoding="utf-8")
             except Exception:
                 pass
-            return {"ok": True, "mensaje": "Overlay iniciado en el escritorio."}
+            return {
+                "ok": True,
+                "mensaje": "Overlay 3D y escucha de voz iniciados.",
+                "overlay_3d": res_3d,
+            }
         except Exception as exc:
-            return {"ok": False, "mensaje": str(exc)}
+            return {"ok": False, "mensaje": str(exc), "overlay_3d": res_3d}
 
     _avatar_cache: dict[str, float | bool] = {"ts": 0.0, "valor": False}
 
     def _avatar_desktop_activo() -> bool:
-        """True si el avatar de escritorio sigue vivo (aunque la API se reinicie)."""
+        """True si el overlay 3D nativo (`atenea-overlay.exe`) sigue vivo."""
         ahora = time.time()
-        # Check cache first (but don't cache the proceso_avatar check result)
         if ahora - float(_avatar_cache["ts"] or 0.0) < 2.0:
             return bool(_avatar_cache["valor"])
 
         activo = False
-        # 1. Check tracked process
         if proceso_avatar[0] is not None and proceso_avatar[0].poll() is None:
             activo = True
         else:
@@ -6222,7 +6230,6 @@ def crear_app(
             try:
                 import psutil
 
-                # 2. Check PID file (validate it's actually our process)
                 pid = 0
                 try:
                     pid = int(pid_file.read_text(encoding="utf-8").strip() or 0)
@@ -6230,8 +6237,8 @@ def crear_app(
                     pid = 0
                 if pid:
                     try:
-                        cmd = " ".join(psutil.Process(pid).cmdline())
-                        activo = "overlay_desktop.py" in cmd
+                        proc = psutil.Process(pid)
+                        activo = "atenea-overlay" in (proc.name() or "").lower()
                     except Exception:
                         activo = False
                     if not activo:
@@ -6240,14 +6247,11 @@ def crear_app(
                         except Exception:
                             pass
 
-                # 3. Scan process list for any overlay_desktop.py
                 if not activo:
-                    for p in psutil.process_iter(["pid", "cmdline", "name"]):
+                    for p in psutil.process_iter(["pid", "name"]):
                         try:
-                            info = p.info
-                            cmd = " ".join(info.get("cmdline") or [])
-                            name = info.get("name", "") or ""
-                            if "overlay_desktop.py" in cmd or (name == "pythonw.exe" and "overlay_desktop" in cmd):
+                            name = (p.info.get("name") or "").lower()
+                            if "atenea-overlay" in name:
                                 activo = True
                                 break
                         except Exception:
@@ -6264,47 +6268,27 @@ def crear_app(
             return {
                 "ok": True,
                 "activo": True,
-                "mensaje": "Atenea ya está caminando por el escritorio.",
+                "mensaje": "El overlay 3D de Atenea ya está activo en el escritorio.",
+            }
+        exe_3d = _ruta_atenea_overlay_exe()
+        if exe_3d is None:
+            return {
+                "ok": False,
+                "activo": False,
+                "mensaje": "No se encontró atenea-overlay.exe compilado.",
             }
         try:
             import subprocess
-            from pathlib import Path as _P
 
-            raiz = _P(__file__).resolve().parents[1]
-            script = raiz / "app" / "voz" / "overlay_desktop.py"
+            raiz = Path(__file__).resolve().parents[1]
             env = {str(k): str(v) for k, v in os.environ.items() if isinstance(k, str)}
             env["ATENEA_API_URL"] = f"http://{HOST}:{PUERTO}"
             env["ATENEA_TOKEN"] = str(clave or token or "")
-            env["PYTHONPATH"] = str(raiz)
-            env["ATENEA_PADRE_PID"] = str(os.getpid())
-            env["QSG_RHI_BACKEND"] = "opengl"
-            flags_ov = env.get("QTWEBENGINE_CHROMIUM_FLAGS", "").split()
-            for flag in (
-                "--ignore-gpu-blocklist",
-                "--enable-webgl",
-                "--disable-direct-composition",
-                "--no-sandbox",
-            ):
-                if flag not in flags_ov:
-                    flags_ov.append(flag)
-            env["QTWEBENGINE_CHROMIUM_FLAGS"] = " ".join(flags_ov)
-
-            exe = sys.executable
-            candidatos_exe = [
-                raiz / ".venv" / "Scripts" / "pythonw.exe",
-                raiz / ".venv" / "Scripts" / "python.exe",
-                _P(sys.executable).parent / "pythonw.exe",
-                _P(sys.executable),
-            ]
-            for cand in candidatos_exe:
-                if cand.exists():
-                    exe = str(cand)
-                    break
 
             proceso_avatar[0] = subprocess.Popen(
-                [exe, str(script)],
+                [str(exe_3d)],
                 env=env,
-                cwd=str(raiz),
+                cwd=str(exe_3d.parents[2]),
             )
             try:
                 (raiz / ".pid_overlay_desktop").write_text(
@@ -6316,7 +6300,7 @@ def crear_app(
             return {
                 "ok": True,
                 "activo": True,
-                "mensaje": "Atenea ya camina por tu escritorio.",
+                "mensaje": "Overlay 3D de Atenea iniciado en el escritorio.",
             }
         except Exception as exc:
             return {"ok": False, "activo": False, "mensaje": str(exc)}
@@ -6325,7 +6309,6 @@ def crear_app(
         import subprocess
         pids_to_kill = set()
 
-        # 1. Tracked process
         if proceso_avatar[0] is not None:
             try:
                 pids_to_kill.add(proceso_avatar[0].pid)
@@ -6333,7 +6316,6 @@ def crear_app(
                 pass
             proceso_avatar[0] = None
 
-        # 2. PID file
         raiz = Path(__file__).resolve().parents[1]
         pid_file = raiz / ".pid_overlay_desktop"
         if pid_file.exists():
@@ -6345,22 +6327,18 @@ def crear_app(
             except Exception:
                 pass
 
-        # 3. Scan for any remaining
         try:
             import psutil
-            for p in psutil.process_iter(["pid", "cmdline", "name"]):
+            for p in psutil.process_iter(["pid", "name"]):
                 try:
-                    info = p.info
-                    cmd = " ".join(info.get("cmdline") or [])
-                    name = info.get("name", "") or ""
-                    if "overlay_desktop.py" in cmd or (name == "pythonw.exe" and "overlay_desktop" in cmd):
+                    name = (p.info.get("name") or "").lower()
+                    if "atenea-overlay" in name:
                         pids_to_kill.add(p.pid)
                 except Exception:
                     continue
         except Exception:
             pass
 
-        # Kill all collected PIDs
         for pid in pids_to_kill:
             try:
                 if sys.platform == "win32":
@@ -6375,10 +6353,9 @@ def crear_app(
             except Exception:
                 pass
 
-        # Clear cache
         _avatar_cache["ts"] = 0.0
         _avatar_cache["valor"] = False
-        return {"ok": True, "activo": False, "mensaje": "Avatar retirado del escritorio."}
+        return {"ok": True, "activo": False, "mensaje": "Overlay 3D retirado del escritorio."}
 
     @app.post("/voz/overlay/desktop/abrir", dependencies=dependencia)
     def voz_overlay_desktop_abrir() -> dict[str, Any]:
@@ -6398,6 +6375,7 @@ def crear_app(
         return _abrir_avatar_desktop()
 
     def _forzar_cierre_overlay() -> None:
+        _cerrar_avatar_desktop()
         if proceso_overlay[0] is not None:
             try:
                 proceso_overlay[0].kill()
@@ -6875,32 +6853,9 @@ def crear_app(
 
     @app.get("/overlay/avatar", response_class=HTMLResponse, include_in_schema=False)
     def overlay_avatar_html() -> HTMLResponse:
-        """Avatar 2D fluido (WebGL2 Live2D-style, 60 FPS) controlado por Atenea.
-
-        Soporta ``?transparent=1`` para Browser Source transparente en OBS Studio
-        y ``?embed=1`` para incrustar en la app nativa de Atenea.
-        """
-        html_path = _AVATAR_ASSETS_DIR / "index.html"
-        if not html_path.exists():
-            return HTMLResponse(
-                content="<h3>Avatar Kira no encontrado en assets/avatar_kira/index.html</h3>",
-                status_code=404,
-            )
-        return HTMLResponse(content=html_path.read_text(encoding="utf-8"))
-
-    @app.get("/overlay/avatar/assets/{archivo}", include_in_schema=False)
-    def overlay_avatar_asset(archivo: str) -> Response:
-        nombre = str(archivo or "").strip()
-        if nombre not in _AVATAR_ARCHIVOS_PERMITIDOS:
-            raise HTTPException(status_code=404, detail="asset no encontrado")
-        ruta = _AVATAR_ASSETS_DIR / nombre
-        if not ruta.exists():
-            raise HTTPException(status_code=404, detail="archivo no existe")
-        media = "image/webp" if nombre.endswith(".webp") else "image/png"
-        return Response(
-            content=ruta.read_bytes(),
-            media_type=media,
-            headers={"Cache-Control": "public, max-age=86400"},
+        return HTMLResponse(
+            content="<h3>Overlay 2D retirado: usa atenea-overlay.exe (3D nativo).</h3>",
+            status_code=410,
         )
 
     _director_estado: dict[str, Any] = {
@@ -7319,60 +7274,9 @@ def crear_app(
 
     @app.get("/overlay/vrm", response_class=HTMLResponse, include_in_schema=False)
     def overlay_vrm_html() -> HTMLResponse:
-        """Visor 3D Anime VRM (modular, 60-144 FPS, SpringBones, visemas y director, 100% local)."""
-        html_path = _VRM_ATENEA_DIR / "index.html"
-        if not html_path.exists():
-            html_path = _VRM_DIR / "index.html"
-        if not html_path.exists():
-            return HTMLResponse(content="<h3>Visor VRM no encontrado</h3>", status_code=404)
         return HTMLResponse(
-            content=html_path.read_text(encoding="utf-8"),
-            headers={
-                "Cache-Control": "no-store, no-cache, must-revalidate",
-                "Access-Control-Allow-Origin": "*",
-                "Access-Control-Allow-Methods": "GET",
-                "Access-Control-Allow-Headers": "X-Atenea-Token",
-            },
-        )
-
-    @app.get("/overlay/vrm/vendor/{archivo}", include_in_schema=False)
-    def overlay_vrm_vendor(archivo: str) -> Response:
-        nombre = str(archivo or "").strip()
-        if nombre not in _VRM_VENDOR_PERMITIDOS:
-            raise HTTPException(status_code=404, detail="modulo no encontrado")
-        ruta = _VRM_DIR / "vendor" / nombre
-        if not ruta.exists():
-            raise HTTPException(status_code=404, detail="archivo no existe")
-        return Response(
-            content=ruta.read_bytes(),
-            media_type="application/javascript; charset=utf-8",
-            headers={
-                "Cache-Control": "public, max-age=86400",
-                "Access-Control-Allow-Origin": "*",
-                "Access-Control-Allow-Methods": "GET",
-                "Access-Control-Allow-Headers": "X-Atenea-Token",
-            },
-        )
-
-    @app.get("/overlay/vrm/src/{archivo}", include_in_schema=False)
-    def overlay_vrm_src(archivo: str) -> Response:
-        nombre = str(archivo or "").strip()
-        if nombre not in _VRM_SRC_PERMITIDOS:
-            raise HTTPException(status_code=404, detail="modulo src no encontrado")
-        ruta = _VRM_ATENEA_DIR / "src" / nombre
-        if not ruta.exists():
-            ruta = _VRM_DIR / "src" / nombre
-        if not ruta.exists():
-            raise HTTPException(status_code=404, detail="archivo src no existe")
-        return Response(
-            content=ruta.read_bytes(),
-            media_type="application/javascript; charset=utf-8",
-            headers={
-                "Cache-Control": "no-store",
-                "Access-Control-Allow-Origin": "*",
-                "Access-Control-Allow-Methods": "GET",
-                "Access-Control-Allow-Headers": "X-Atenea-Token",
-            },
+            content="<h3>Overlay web VRM retirado: usa atenea-overlay.exe (3D nativo).</h3>",
+            status_code=410,
         )
 
     @app.get("/overlay/vrm/wardrobe/estado", include_in_schema=False)

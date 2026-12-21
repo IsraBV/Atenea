@@ -712,30 +712,10 @@ class ModoEsferaDialog(QDialog):
         top.addWidget(btn_salir)
         lay.addWidget(top_wrap)
 
-        # Conservamos self.orbe oculto para compatibilidad de señales/modo juego con main_window
-        self.orbe = AteneaOrbWidget(64, interactivo=True, mostrar_particulas=False)
-        self.orbe.hide()
-
-        # Visor 3D VRM nativo embebido (Three.js + three-vrm, 100% local)
+        self.orbe = AteneaOrbWidget(144, interactivo=True, mostrar_particulas=True)
         self.web_vrm = None
         self.avatar_kira = None
-        avatar_widget: QWidget
-        try:
-            from PySide6.QtCore import QUrl
-            from PySide6.QtWebEngineWidgets import QWebEngineView
-
-            import time as _t_vrm
-            web = QWebEngineView(self)
-            web.page().setBackgroundColor(QColor(7, 6, 13, 255))
-            web.setStyleSheet("background: #07060D; border: none;")
-            web.load(QUrl(f"http://127.0.0.1:8765/overlay/vrm?embed=1&v={int(_t_vrm.time())}"))
-            self.web_vrm = web
-            avatar_widget = web
-        except Exception:
-            from app.ui.avatar_view import KiraAvatarWidget
-
-            self.avatar_kira = KiraAvatarWidget(transparente=False, parent=self)
-            avatar_widget = self.avatar_kira
+        avatar_widget: QWidget = self.orbe
 
         self.btn_mic: QPushButton | None = None
         self.entrada: QLineEdit | None = None
@@ -937,15 +917,6 @@ class ModoEsferaDialog(QDialog):
             self.close()
             self._al_abrir_flotante()
             return
-        from app.ui.avatar_view import VentanaAvatarFlotante
-
-        if self._flotante is not None and self._flotante.isVisible():
-            self._flotante.close()
-            self._flotante = None
-            return
-        self._flotante = VentanaAvatarFlotante(self.parentWidget())
-        self._flotante.show()
-        self._flotante.raise_()
         self.close()
 
     def _enviar(self) -> None:

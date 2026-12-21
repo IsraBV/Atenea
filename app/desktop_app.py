@@ -81,8 +81,8 @@ def matar_procesos_overlay() -> None:
     except Exception:
         pass
 
-    # 2. Matar vía psutil cualquier proceso que esté ejecutando overlay_local.py
-    #    o el avatar de escritorio (overlay_desktop.py).
+    # 2. Matar vía psutil cualquier proceso del listener de voz (overlay_local.py)
+    #    o del overlay 3D nativo (atenea-overlay.exe).
     try:
         import psutil
 
@@ -91,8 +91,9 @@ def matar_procesos_overlay() -> None:
             try:
                 if p.pid == pid_actual:
                     continue
+                name = (p.info.get("name") or "").lower()
                 cmd = " ".join(p.info.get("cmdline") or [])
-                if "overlay_local.py" in cmd or "overlay_desktop.py" in cmd:
+                if "overlay_local.py" in cmd or "atenea-overlay" in name:
                     if sys.platform == "win32":
                         import subprocess
 

@@ -274,7 +274,7 @@ class VentanaAtenea:
         tb_lay.setSpacing(10)
 
         self.orbe_top = AteneaOrbWidget(34, interactivo=True, mostrar_particulas=False)
-        self.orbe_top.setToolTip("Click: Avatar 2D de Atenea · Clic derecho: cambiar emoción")
+        self.orbe_top.setToolTip("Click: Overlay 3D de Atenea · Clic derecho: cambiar emoción")
         self.orbe_top.clicked.connect(self._alternar_esfera)
         self.orbe_top.color_cambiado.connect(self._cambiar_color_orbe_manual)
         tb_lay.addWidget(self.orbe_top)
@@ -473,18 +473,12 @@ class VentanaAtenea:
         self.root.activateWindow()
         self.vista_chat.entrada.setFocus()
 
-    # --- Modo Esfera -----------------------------------------------------------
+    # --- Overlay 3D nativo (atenea-overlay.exe) --------------------------------
     def _abrir_avatar_flotante(self) -> None:
-        from app.ui.avatar_view import VentanaAvatarFlotante
-
-        if self._avatar_flotante is not None and self._avatar_flotante.isVisible():
-            self._avatar_flotante.raise_()
-            return
-        flot = VentanaAvatarFlotante(self.root, al_regresar=self._alternar_esfera)
-        flot.finished.connect(lambda _r: setattr(self, "_avatar_flotante", None))
-        self._avatar_flotante = flot
-        flot.show()
-        flot.raise_()
+        try:
+            self.api.post("/voz/overlay/desktop/toggle", {})
+        except Exception:
+            pass
 
     def _alternar_esfera(self) -> None:
         if self._avatar_flotante is not None and self._avatar_flotante.isVisible():

@@ -2740,16 +2740,38 @@ class OverlayLocal:
                 self._animar_subtitulo("✨ Atenea: ", f'"{msg}"', color="#C4B5FD", velocidad_ms=16)
 
                 dur = max(3.0, min(90.0, len(msg) * 0.075))
+                streaming_voz = False
                 if chat_res and chat_res.get("audio_b64"):
                     dur = self._reproducir_audio_respuesta(chat_res["audio_b64"], msg)
                 else:
                     # En modo streaming, el servidor local reproduce la voz oración por oración de forma secuencial.
-                    # Activamos el orbe de voz por la duración estimada del discurso.
+                    # Activamos el orbe de voz; _restaurar esperará a /voz/estado
+                    # para no cortar la última frase por una duración estimada.
+                    streaming_voz = True
                     self.activar_voz(True, duracion=dur)
 
                 # 3. Tras terminar de hablar, volver al estado normal "Atenea lista" sin quedarse congelado
                 def _restaurar() -> None:
-                    time.sleep(dur + 0.6)
+                    if streaming_voz:
+                        # Con el streaming por oración el servidor reproduce el
+                        # audio oración por oración, y la duración estimada por
+                        # caracteres no coincide con la real: apagábamos el orbe
+                        # (y soltábamos el mic) antes de la última frase, que
+                        # sonaba como un corte. Esperamos a que el servidor
+                        # reporte que ya no está hablando, con tope de seguridad.
+                        limite = time.time() + max(dur + 8.0, 20.0)
+                        time.sleep(0.4)  # margen para que arranque la 1ª oración
+                        while time.time() < limite:
+                            try:
+                                est = _api_get(self._base, "/voz/estado", token)
+                                if est and not bool(est.get("hablando")):
+                                    break
+                            except Exception:
+                                pass
+                            time.sleep(0.15)
+                        time.sleep(0.3)
+                    else:
+                        time.sleep(dur + 0.6)
                     self.activar_voz(False)
                     self._procesando_voz = False
                     if not self._grabando_voz and not self._voz_activa:
@@ -2853,54 +2875,11 @@ class OverlayLocal:
         self._guardar_volumen_async(nuevo)
 
     def _construir_dock_qt(self) -> Any:
-        from app.ui.overlay_dock import DockOverlayQt, EsferaFlotanteQt
-
+        """Dock visual Qt retirado: el único overlay visual es atenea-overlay (3D Tauri 2)."""
         self._volumen_voz = max(0, min(100, int(self._cfg("tts_volumen", 100))))
-        en_juego = self._perfil_solicitado == perfiles_qwen.JUEGO
-        dock = DockOverlayQt(
-            volumen_inicial=self._volumen_voz,
-            velocidad_inicial=int(self._cfg("tts_velocidad", 0) or 0),
-            tema_inicial=self._tema_dock,
-            transparencia_inicial=self._transparencia_dock,
-            sensibilidad_inicial=int(self._cfg("overlay_sensibilidad", 5) or 5),
-            auto_ocultar_inicial=bool(self._cfg("overlay_dock_auto_ocultar", True)),
-            texto_perfil=self._texto_perfil(),
-            en_juego=en_juego,
-            al_abrir_app=self._abrir_ventana_principal,
-            al_parar=self._interrumpir_atenea,
-            al_toggle_obs=self._toggle_obs_panel,
-            al_toggle_vision=self._toggle_vision,
-            al_cambiar_volumen=self._cambiar_volumen_delta,
-            al_fijar_volumen=self._fijar_volumen_voz,
-            al_cambiar_velocidad=self._fijar_velocidad_voz,
-            al_toggle_modo_juego=self._toggle_modo_juego_desde_dock,
-            al_cambiar_tema=self._guardar_tema_dock,
-            al_toggle_ajustes=self._toggle_ajustes_panel,
-            al_toggle_overlay_cfg=self._toggle_overlay_cfg_panel,
-            al_cambiar_transparencia=self._fijar_transparencia_dock,
-            al_cambiar_sensibilidad=self._fijar_sensibilidad_borde,
-            al_cambiar_auto_ocultar=self._fijar_auto_ocultar_dock,
-            al_accion_llamada=self._accion_llamada_desde_dock,
-            al_accion_obs=self._ejecutar_accion_obs,
-            al_actualizar_obs=self._actualizar_escenas_obs,
-            al_comentar_partida=self._comentar_partida_directo,
-            al_toggle_modo_stream=self._toggle_modo_stream,
-            al_chat_lg=self._hablar_con_seguidores_lg,
-            al_actualizar_monitores=self._actualizar_ui_monitores,
-            al_ver_todos=self._activar_todos_monitores,
-            al_ocultar_todos=self._bloquear_todos_monitores,
-            al_toggle_monitor=self._toggle_monitor_click,
-            al_toggle_esfera=self._toggle_esfera_flotante,
-            al_toggle_mic_usuario=self._toggle_mic_usuario,
-            al_toggle_canal_discord=self._consultar_canal_discord,
-            al_cambiar_color=lambda emo: self._publicar_estado_orbe(
-                emocion=emo, duracion=0 if emo == "automatico" else 60
-            ),
-            al_toggle_expandir=self._toggle_dock_expandido,
-            al_toggle_comentario_pantalla=self._toggle_comentario_pantalla,
-        )
-        dock.set_compacto(True)
-        self._qt_dock = dock
+        self._qt_dock = None
+        self._esfera_flotante = None
+        return None
         self._actualizar_boton_comentario_pantalla()
         self._esfera_flotante = EsferaFlotanteQt(
             al_abrir_app=self._abrir_ventana_principal,
@@ -3036,35 +3015,31 @@ class OverlayLocal:
             pass
 
     def ejecutar_en_hilo_principal(self) -> None:
-        """Ejecuta el bucle gráfico (Qt en el hilo principal, o Tkinter si Qt falta)."""
-        try:
-            from PySide6.QtWidgets import QApplication
+        """Ejecuta el servicio de escucha de voz en segundo plano (sin ventana visual Qt/Tk).
 
-            from app.ui.overlay_dock import RootQtAdapter
-            from app.ui.theme import construir_qss
-            tiene_qt = True
-        except Exception:
-            tiene_qt = False
-
-        if tiene_qt:
-            app = QApplication.instance()
-            if app is None:
-                app = QApplication(["AteneaOverlay"])
-            app.setStyle("Fusion")
-            app.setStyleSheet(construir_qss())
-            root = RootQtAdapter(app)
-            self._ui_thread = threading.current_thread()
-            self._root = root
-            self._dock = self._construir_dock_qt()
-            self._aplicar_config(self.config)
-            self._iniciar_hilos_y_loops(root)
-            try:
-                app.exec()
-            except Exception:
-                pass
-            return
-
-        self._run_tk()
+        El único overlay visual del escritorio es `atenea-overlay` (Tauri 2 3D).
+        """
+        self._ui_thread = threading.current_thread()
+        self._root = None
+        self._dock = None
+        self._qt_dock = None
+        self._esfera_flotante = None
+        self._aplicar_config(self.config)
+        threading.Thread(
+            target=self._loop_hotkey_ptt, daemon=True, name="atenea-overlay-ptt"
+        ).start()
+        threading.Thread(
+            target=self._loop_curiosidad_proactiva,
+            daemon=True,
+            name="atenea-curiosidad-proactiva",
+        ).start()
+        threading.Thread(
+            target=self._loop_comentario_pantalla,
+            daemon=True,
+            name="atenea-comentario-pantalla",
+        ).start()
+        while not self._stop.is_set():
+            self._stop.wait(0.5)
 
     def _run_tk(self) -> None:
         if tk is None:

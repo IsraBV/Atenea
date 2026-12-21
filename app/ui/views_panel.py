@@ -287,7 +287,7 @@ class VistaOBS(QWidget):
         fila_vrm = QHBoxLayout()
         lbl_vrm = QLabel("Avatar 3D:")
         lbl_vrm.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; font-weight: 600;")
-        self.url_vrm_obs = QLineEdit("http://127.0.0.1:8765/overlay/vrm?transparent=1")
+        self.url_vrm_obs = QLineEdit("atenea-overlay.exe (Overlay 3D nativo Tauri 2)")
         self.url_vrm_obs.setReadOnly(True)
         btn_copiar_vrm = QPushButton("Copiar URL 3D")
         btn_copiar_vrm.setIcon(svg_icon("copy", TEXT_PRIMARY, 14))

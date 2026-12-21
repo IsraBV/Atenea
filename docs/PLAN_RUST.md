@@ -62,9 +62,11 @@ sin perder funciones y sin tocar el modelo de seguridad.
 
 ---
 
-## 5. Componente aparte: `atenea-overlay` (Tauri 2)
+## 5. Overlay 3D nativo: `atenea-overlay` (Tauri 2)
 
-Se dejó **aparte / sin tocar por el momento** (`C:\Users\ifgom\Desktop\Atenea\atenea-overlay\`), fuera del alcance de `atenea_rules`.
+Integrado como **único overlay visual de escritorio** (`C:\Users\ifgom\Desktop\Atenea\atenea-overlay\target\release\atenea-overlay.exe`):
+- **Rust (`atenea-overlay`):** física de `spring_bones.rs` completada, bucle de 30 Hz + obstáculos cada 2 s + atajo `Ctrl+Shift+A` cableados en `main.rs`, corrección de estado `Arc<OverlayState>` y protocolo JSON/WS unificado en `ipc.rs`/`overlay.rs`, listener `overlay-event` en `overlay/main.js`. (`cargo test`: **3 / 3** aprobados; `cargo build --release` OK.)
+- **Integración y retiro de overlays anteriores (`Atenea`):** `api/local_server.py` lanza/controla `atenea-overlay.exe` + `app/voz/overlay_local.py` en modo headless (solo micrófono/PTT/voz sin ventana visual), mantiene las APIs de datos (`/overlay/avatar/estado`, `/overlay/vrm/modelo`, `/overlay/ws`, etc.) y retira las rutas HTML (`/overlay/avatar`, `/overlay/vrm` → HTTP 410). Eliminados `app/ui/avatar_view.py`, `app/voz/avatar_tha3.py`, `app/voz/overlay_desktop.py` y `app/ui/overlay_dock.py`.
 
 ---
 
