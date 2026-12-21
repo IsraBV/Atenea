@@ -537,7 +537,7 @@ def test_chat_conversacion_envia_el_tts_al_canal(cliente_discord, tmp_path: Path
         lambda *_args, **_kwargs: {"audio_b64": wav, "formato": "wav"},
     )
     (tmp_path / "settings.toml").write_text(
-        "[voz]\ntts_habilitado = true\ntts_voz = 'VoiceLab-Atenea'\n",
+        "[voz]\ntts_habilitado = true\ntts_voz = 'VoiceLab-atenea_natural'\n",
         encoding="utf-8",
     )
 
@@ -595,7 +595,7 @@ def test_chat_con_comando_de_voz_entra_al_voice_sin_clasificar(
     gestor.conectar = contar
 
     (tmp_path / "settings.toml").write_text(
-        "[voz]\ntts_habilitado = true\ntts_voz = 'VoiceLab-Atenea'\n",
+        "[voz]\ntts_habilitado = true\ntts_voz = 'VoiceLab-atenea_natural'\n",
         encoding="utf-8",
     )
     client = TestClient(
@@ -669,7 +669,7 @@ def test_chat_con_comando_de_voz_sale_del_voice_sin_clasificar(
     gestor.desconectar = contar_desc
 
     (tmp_path / "settings.toml").write_text(
-        "[voz]\ntts_habilitado = true\ntts_voz = 'VoiceLab-Atenea'\n",
+        "[voz]\ntts_habilitado = true\ntts_voz = 'VoiceLab-atenea_natural'\n",
         encoding="utf-8",
     )
     client = TestClient(

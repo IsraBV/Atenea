@@ -1,12 +1,15 @@
-"""Pruebas unitarias para STT y TTS (D27).
+"""Pruebas unitarias para STT y TTS con la voz única de Atenea (`VoiceLab-atenea_natural`).
 
-Valida integración de faster-whisper en CPU (int8) para percepción de voz ligera
-y edge-tts para síntesis de voz neuronal natural en español de México.
+Valida integración de faster-whisper en CPU (int8) y el motor único de voz
+local de Atenea (`VoiceLab-atenea_natural`, sin Edge-TTS ni SAPI Windows).
 """
 from __future__ import annotations
 
 import base64
+from pathlib import Path
+
 import pytest
+
 from app.voz import stt_local, tts_local
 
 
@@ -24,12 +27,15 @@ def test_tts_disponible() -> None:
     assert tts_local.disponible() is True
 
 
-def test_tts_voces_incluyen_neurales() -> None:
+def test_tts_solo_expone_voz_unica_atenea() -> None:
+    vcs = tts_local.voces_clonadas()
+    assert len(vcs) == 1
+    assert vcs[0]["id"] == "VoiceLab-atenea_natural"
+
     voces = tts_local.voces()
-    assert len(voces) > 0
-    # Verifica que la voz neuronal mexicana natural esté presente
-    assert any("es-MX-DaliaNeural" in v for v in voces)
-    assert any("es-MX-JorgeNeural" in v for v in voces)
+    assert len(voces) == 1
+    assert "VoiceLab-atenea_natural" in voces[0]
+    assert not any("DaliaNeural" in v or "SAPI" in v for v in voces)
 
 
 def test_tts_texto_vacio_falla() -> None:
@@ -37,39 +43,16 @@ def test_tts_texto_vacio_falla() -> None:
         tts_local.hablar("   ")
 
 
-def test_tts_sintetiza_audio_mp3_base64() -> None:
-    res = tts_local.hablar("Hola, prueba de voz natural.", voz_nombre="es-MX-DaliaNeural", reproducir_local=False)
-    assert res.get("backend") == "edge_tts"
-    assert "audio_b64" in res
-    assert len(res["audio_b64"]) > 500
-    # Verifica que los datos decodifican a bytes MP3 válidos
-    audio_bytes = base64.b64decode(res["audio_b64"])
-    assert len(audio_bytes) > 500
-    # Valida transcripción directa de este audio por faster-whisper en CPU
-    stt_res = stt_local.transcribir_audio(audio_bytes, formato="mp3", idioma="es")
+def test_stt_transcribe_voz_de_atenea() -> None:
+    """Transcribe directamente la muestra real de voz de Atenea (`atenea_natural.wav`)."""
+    wav_atenea = Path(tts_local.VOCES_DIR) / "atenea_natural.wav"
+    assert wav_atenea.is_file()
+    audio_bytes = wav_atenea.read_bytes()
+    stt_res = stt_local.transcribir_audio(audio_bytes, formato="wav", idioma="auto")
     assert stt_res.get("ok") is True
     assert stt_res.get("backend") == "faster_whisper"
+    assert stt_res.get("idioma") == "es"
     assert len(stt_res.get("texto", "")) > 0
-
-
-def test_stt_autodetecta_es_y_en() -> None:
-    # Transcribe con idioma='auto' (por defecto) en español
-    res_es = tts_local.hablar("Hola Atenea abre YouTube", voz_nombre="es-MX-DaliaNeural", reproducir_local=False)
-    if res_es.get("audio_b64"):
-        raw_es = base64.b64decode(res_es["audio_b64"])
-        stt_es = stt_local.transcribir_audio(raw_es, formato="mp3", idioma="auto")
-        assert stt_es.get("ok") is True
-        assert stt_es.get("idioma") == "es"
-        assert len(stt_es.get("texto", "")) > 0
-
-    # Transcribe con idioma='auto' (por defecto) en inglés
-    res_en = tts_local.hablar("Hello Atenea open YouTube", voz_nombre="en-US-JennyNeural", reproducir_local=False)
-    if res_en.get("audio_b64"):
-        raw_en = base64.b64decode(res_en["audio_b64"])
-        stt_en = stt_local.transcribir_audio(raw_en, formato="mp3", idioma="auto")
-        assert stt_en.get("ok") is True
-        assert stt_en.get("idioma") == "en"
-        assert len(stt_en.get("texto", "")) > 0
 
 
 def test_matar_procesos_overlay_seguro() -> None:
@@ -90,34 +73,29 @@ def test_consultar_y_configurar_inicio_windows() -> None:
     assert config_panel.consultar_inicio_windows() is False
 
 
-def test_tts_voces_voicelab_detectadas() -> None:
-    vcs = tts_local.voces_clonadas()
-    assert len(vcs) > 0
-    assert any("VoiceLab-Atenea" in v["id"] for v in vcs)
-    voces_todas = tts_local.voces()
-    assert any("VoiceLab-Atenea" in v for v in voces_todas)
-
-
-def test_tts_hablar_voz_voicelab_mock(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Simula inferencia de voz voicelab para verificar pipeline completo sin latencia
+def test_tts_hablar_voz_atenea_mock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verifica el pipeline completo de hablar() con la voz única de Atenea sin GPU."""
     fake_wav_bytes = b"RIFF" + b"\x00" * 200 + b"WAVEfmt "
     monkeypatch.setattr(
         tts_local,
         "_sintetizar_clonada",
-        lambda texto, voz: (fake_wav_bytes, "VoiceLab-Atenea"),
+        lambda texto, voz, **_kw: (fake_wav_bytes, "VoiceLab-atenea_natural"),
     )
-    res = tts_local.hablar("Hola mundo", voz_nombre="VoiceLab-Atenea", reproducir_local=False)
+    res = tts_local.hablar(
+        "Hola mundo", voz_nombre="VoiceLab-atenea_natural", reproducir_local=False
+    )
     assert res.get("ok") is True
-    assert res.get("backend") in ("chatterbox", "chatterbox_turbo", "xtts_v2")
-    assert res.get("voz") == "VoiceLab-Atenea"
+    assert res.get("backend") == "chatterbox"
+    assert res.get("voz") == "VoiceLab-atenea_natural"
     assert res.get("formato") == "wav"
     assert base64.b64decode(res["audio_b64"]) == fake_wav_bytes
 
 
-def test_comandos_voz_sin_confirmacion():
+def test_comandos_voz_sin_confirmacion() -> None:
     """Politica 2026-12-18: por voz N0/N1 no confirman; N2/N3 si confirman."""
     from core.permissions import Config, Permisos
     from core.schemas import Nivel
+
     permisos = Permisos(Config(modo_estricto=True))
     assert permisos.exige_confirmacion(Nivel.N1, "abrir_aplicacion", origen_voz=True) is False
     assert permisos.exige_confirmacion(Nivel.N1, "control_multimedia", origen_voz=True) is False
@@ -125,6 +103,7 @@ def test_comandos_voz_sin_confirmacion():
     assert permisos.exige_confirmacion(Nivel.N2, "spotify_reproducir", origen_voz=True) is True
     # Acciones destructivas N3 siguen exigiendo confirmacion siempre
     assert permisos.exige_confirmacion(Nivel.N3, "eliminar_archivo", origen_voz=True) is True
+
 
 def test_dividir_en_oraciones() -> None:
     # 1. Caso texto simple

@@ -224,12 +224,16 @@ def test_tts_hablar_prosodia_metadata(monkeypatch) -> None:
     """Verifica que tts_local.hablar reporte los metadatos de emoción y prosodia en el resultado."""
     from app.voz import tts_local
 
-    # Mock de _sintetizar_edge_tts para ejecutar la prueba sin depender de conexión a internet
-    monkeypatch.setattr(tts_local, "_sintetizar_edge_tts", lambda *args, **kwargs: b"RIFFFAKEWAV")
+    # Mock de _sintetizar_clonada para ejecutar la prueba con la voz única de Atenea sin GPU
+    monkeypatch.setattr(
+        tts_local,
+        "_sintetizar_clonada",
+        lambda *args, **kwargs: (b"RIFFFAKEWAV", "VoiceLab-atenea_natural"),
+    )
 
     res = tts_local.hablar(
         "Israel, todo el despliegue concluyó con éxito.",
-        voz_nombre="es-MX-DaliaNeural",
+        voz_nombre="VoiceLab-atenea_natural",
         emocion="feliz",
     )
     assert res["ok"] is True

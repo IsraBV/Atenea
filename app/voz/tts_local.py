@@ -1,25 +1,19 @@
-"""TTS local y neuronal de alta fidelidad (D27).
+"""TTS local de alta fidelidad con la voz única de Atenea (`VoiceLab-atenea_natural`).
 
-Prioriza síntesis neuronal ultra-ligera y humana (sin sonido robótico) vía edge-tts
-con voces en español (ej. es-MX-DaliaNeural para acento mexicano natural).
-Soporta clonación zero-shot de voz en local ejecutada 100% en CPU y memoria RAM
-(dejando la GPU y VRAM totalmente libres para el modelo LLM y juegos) mediante F5-TTS
-con muestras de referencia en app/voz/voces_personalizadas/.
-Incluye fallback automático a voces SAPI de Windows cuando está sin conexión.
+Sintetiza exclusivamente la voz clonada local de Atenea (Chatterbox Multilingual,
+con respaldo F5-TTS) usando la muestra en `app/voz/voces_personalizadas/atenea_natural.wav`.
+Sin voces externas de Edge-TTS ni SAPI Windows.
 
 Opt-in: solo se invoca si [voz].tts_habilitado = true. El texto hablado es
 salida de Atenea; no otorga permisos ni ejecuta acciones (R4).
 """
 from __future__ import annotations
 
-import asyncio
 import base64
-import concurrent.futures
 import importlib.util
 import io
 import queue
 import re
-import subprocess  # nosec B404
 import sys
 import threading
 import time
@@ -28,10 +22,11 @@ from typing import Any
 
 
 class ErrorTTS(RuntimeError):
-    """Fallo al sintetizar voz local o neuronal."""
+    """Fallo al sintetizar voz local de Atenea."""
 
 
-VOZ_PREDETERMINADA = "es-MX-DaliaNeural"
+VOZ_PREDETERMINADA = "VoiceLab-atenea_natural"
+VOZ_PREDETERMINADA_ETIQUETA = "VoiceLab-atenea_natural (Atenea Natural - VoiceStudio / Local)"
 
 VOCES_DIR = Path(__file__).resolve().parent / "voces_personalizadas"
 
@@ -405,13 +400,7 @@ def limpiar_texto_para_tts(texto: str) -> str:
     t = re.sub(r"\n{2,}", "\n", t)
     return t.strip()
 
-VOCES_NEURALES: list[dict[str, str]] = [
-    {"id": "es-MX-DaliaNeural", "nombre": "es-MX-DaliaNeural (Neuronal Mexicana - Natural)"},
-    {"id": "es-MX-JorgeNeural", "nombre": "es-MX-JorgeNeural (Neuronal Mexicano - Natural)"},
-    {"id": "es-ES-ElviraNeural", "nombre": "es-ES-ElviraNeural (Neuronal España - Natural)"},
-    {"id": "es-ES-AlvaroNeural", "nombre": "es-ES-AlvaroNeural (Neuronal España - Natural)"},
-    {"id": "es-US-PalomaNeural", "nombre": "es-US-PalomaNeural (Neuronal Latino - Natural)"},
-]
+VOCES_NEURALES: list[dict[str, str]] = []
 
 _f5_model: Any = None
 _f5_lock = threading.Lock()
@@ -443,19 +432,9 @@ def voces_clonadas() -> list[dict[str, Any]]:
                 ref_text = txt_path.read_text(encoding="utf-8").strip()
             except Exception:
                 pass
-        if nombre_base in ("atenea2.0", "atenea_2.0", "atenea2"):
-            voice_id = "atenea2.0"
-            label = "atenea2.0 (Atenea 2.0 - Voz Natural Bilingüe VoiceStudio)"
-        elif nombre_base == "atenea_referencia":
-            voice_id = "VoiceLab-Atenea"
-            label = "VoiceLab-Atenea (Español Nativo - Voz 1)"
-        elif nombre_base == "atenea_voz_2":
-            voice_id = "VoiceLab-Atenea-Voz2"
-            label = "VoiceLab-Atenea-Voz2 (Español Nativo - Voz 2)"
-        else:
-            nombre_limpio = nombre_base.replace("_", " ").title()
-            voice_id = f"VoiceLab-{nombre_base}"
-            label = f"{voice_id} ({nombre_limpio} - VoiceStudio / Local)"
+        nombre_limpio = nombre_base.replace("_", " ").title()
+        voice_id = f"VoiceLab-{nombre_base}"
+        label = f"{voice_id} ({nombre_limpio} - VoiceStudio / Local)"
         resultado.append({
             "id": voice_id,
             "nombre": label,
@@ -1007,170 +986,19 @@ def _sintetizar_f5_tts_cpu(
     return buf.getvalue(), elegida["id"]
 
 
-def _ps_command(texto: str, voz_nombre: str, velocidad: int) -> str:
-    def lit(valor: str) -> str:
-        return "'" + valor.replace("'", "''") + "'"
-
-    vel = max(-10, min(10, int(velocidad)))
-    vol = int(round(factor_volumen_voz() * 100))
-    elegir = ""
-    if voz_nombre.strip():
-        elegir = f"$s.SelectVoice({lit(voz_nombre.strip())}); "
-    return (
-        "Add-Type -AssemblyName System.Speech; "
-        "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
-        f"$s.Rate = {vel}; "
-        f"$s.Volume = {vol}; "
-        f"{elegir}"
-        f"$s.Speak({lit(texto)});"
-    )
-
-
 def disponible() -> bool:
-    if _tiene("edge_tts"):
-        return True
-    if sys.platform != "win32":
-        return False
-    try:
-        cp = subprocess.run(  # nosec B603 B607
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command", "Add-Type -AssemblyName System.Speech; 'ok'"],
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
-        )
-        return cp.returncode == 0 and "ok" in (cp.stdout or "")
-    except Exception:
-        return False
+    return bool(voces_clonadas())
 
 
 def voces() -> list[str]:
-    resultado: list[str] = []
-    # 1. Voces clonadas locales (100% CPU / RAM)
+    """Devuelve únicamente las voces locales configuradas para Atenea."""
     try:
-        for vc in voces_clonadas():
-            resultado.append(vc["nombre"])
+        return [vc["nombre"] for vc in voces_clonadas()]
     except Exception:
-        pass
-    # 2. Voces neuronales Edge-TTS
-    resultado.extend([v["nombre"] for v in VOCES_NEURALES])
-    # 3. Voces SAPI Windows
-    if sys.platform == "win32":
-        try:
-            script = (
-                "Add-Type -AssemblyName System.Speech; "
-                "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
-                "$s.GetInstalledVoices() | ForEach-Object { $_.VoiceInfo.Name }"
-            )
-            cp = subprocess.run(  # nosec B603 B607
-                ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
-                capture_output=True,
-                text=True,
-                timeout=10,
-                check=False,
-            )
-            if cp.returncode == 0:
-                sapi_voces = [linea.strip() + " (SAPI Windows)" for linea in (cp.stdout or "").splitlines() if linea.strip()]
-                resultado.extend(sapi_voces)
-        except Exception:
-            pass
-    return resultado
+        return []
 
 
 _ULTIMOS_WORD_BOUNDARIES: list[tuple[float, float, str]] = []
-
-
-async def _sintetizar_edge_tts_async(
-    texto: str,
-    voz_id: str,
-    rate_str: str = "+0%",
-    pitch_str: str = "+0Hz",
-    volume_str: str = "+0%",
-) -> bytes:
-    global _ULTIMOS_WORD_BOUNDARIES
-    import edge_tts
-
-    try:
-        communicate = edge_tts.Communicate(
-            texto,
-            voz_id,
-            rate=rate_str,
-            pitch=pitch_str,
-            volume=volume_str,
-            boundary="WordBoundary",
-        )
-    except TypeError:
-        communicate = edge_tts.Communicate(
-            texto,
-            voz_id,
-            rate=rate_str,
-            pitch=pitch_str,
-            volume=volume_str,
-        )
-    chunks: list[bytes] = []
-    boundaries: list[tuple[float, float, str]] = []
-    async for chunk in communicate.stream():
-        ctype = chunk.get("type")
-        if ctype == "audio":
-            chunks.append(chunk["data"])
-        elif ctype == "WordBoundary":
-            off_s = float(chunk.get("offset", 0)) / 10_000_000.0
-            dur_s = float(chunk.get("duration", 0)) / 10_000_000.0
-            wtxt = str(chunk.get("text") or "").strip()
-            if wtxt and dur_s > 0.0:
-                boundaries.append((off_s, dur_s, wtxt))
-    _ULTIMOS_WORD_BOUNDARIES = boundaries
-    return b"".join(chunks)
-
-
-def _sintetizar_edge_tts(
-    texto: str,
-    voz_id: str,
-    velocidad: int = 0,
-    emocion: str | None = None,
-) -> bytes:
-    perfil = obtener_perfil_emocional(emocion or texto)
-    vel_int = max(-10, min(10, int(velocidad)))
-    vel_factor = float(perfil.get("velocidad", 1.0))
-    rate_pct = int((vel_factor - 1.0) * 100) + (vel_int * 8)
-    rate_str = f"{rate_pct:+d}%"
-
-    pitch_str = str(perfil.get("pitch_hz", "+0Hz"))
-    energia = float(perfil.get("energia", 0.55))
-    vol_pct = int((energia - 0.55) * 40)
-    volume_str = f"{vol_pct:+d}%"
-
-    texto_procesado = preprocesar_prosodia_expresiva(texto, backend="edge_tts", emocion=emocion)
-    if not texto_procesado:
-        texto_procesado = texto
-
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        loop = None
-
-    if loop and loop.is_running():
-        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-            return pool.submit(
-                lambda: asyncio.run(
-                    _sintetizar_edge_tts_async(
-                        texto_procesado,
-                        voz_id,
-                        rate_str=rate_str,
-                        pitch_str=pitch_str,
-                        volume_str=volume_str,
-                    )
-                )
-            ).result(timeout=20)
-    return asyncio.run(
-        _sintetizar_edge_tts_async(
-            texto_procesado,
-            voz_id,
-            rate_str=rate_str,
-            pitch_str=pitch_str,
-            volume_str=volume_str,
-        )
-    )
 
 
 _cola_audio_local: queue.Queue[bytes | None] = queue.Queue()
@@ -1786,34 +1614,6 @@ def detener_audio() -> None:
         pass
 
 
-def _hablar_sapi(texto: str, voz_nombre: str = "", velocidad: int = 0) -> dict[str, Any]:
-    if sys.platform != "win32":
-        raise ErrorTTS("TTS SAPI requiere Windows")
-    nombre_limpio = voz_nombre.replace("(SAPI Windows)", "").strip()
-    comando = _ps_command(texto, nombre_limpio, velocidad)
-    encoded = base64.b64encode(comando.encode("utf-16-le")).decode("ascii")
-    try:
-        cp = subprocess.run(  # nosec B603 B607
-            [
-                "powershell",
-                "-NoProfile",
-                "-NonInteractive",
-                "-EncodedCommand",
-                encoded,
-            ],
-            capture_output=True,
-            text=True,
-            timeout=120,
-            check=False,
-        )
-    except Exception as exc:
-        raise ErrorTTS(f"no se pudo ejecutar TTS local: {exc}") from exc
-    if cp.returncode != 0:
-        detalle = (cp.stderr or cp.stdout or "").strip()[:300]
-        raise ErrorTTS(detalle or "fallo en síntesis de voz local")
-    return {"backend": "sapi", "caracteres": len(texto)}
-
-
 def hablar(
     texto: str,
     voz_nombre: str = "",
@@ -1821,13 +1621,7 @@ def hablar(
     reproducir_local: bool = False,
     emocion: str | None = None,
 ) -> dict[str, Any]:
-    """Sintetiza texto a voz modulando prosodia, tono, velocidad y energía según el perfil emocional.
-
-    Soporta:
-    1. Voces clonadas en local (100% CPU / RAM o GPU) con XTTS-v2 / Chatterbox / F5-TTS.
-    2. Voces neuronales naturales vía edge-tts (es-MX-DaliaNeural, etc.).
-    3. Fallback a voces locales SAPI de Windows.
-    """
+    """Sintetiza texto con la voz única local de Atenea (`VoiceLab-atenea_natural`)."""
     if not isinstance(texto, str) or not texto.strip():
         raise ErrorTTS("texto vacio")
     # Limpieza fonética profunda: remueve emojis y normaliza iniciales/risas para que el TTS nunca distorsione
@@ -1841,124 +1635,37 @@ def hablar(
     perfil = obtener_perfil_emocional(emocion or texto)
     emo_nombre = perfil["emocion"]
 
-    # Resolver voz a usar
-    voz_solicitada = (voz_nombre or "").strip()
-
-    # 1. Caso: Voz personalizada atenea2.0 o VoiceLab local con XTTS-v2 nativo bilingüe (o fallback F5-TTS)
-    es_clonada = (
-        voz_solicitada.lower() in ("atenea2.0", "atenea 2.0", "atenea2", "atenea 2", "voicelab-atenea-2.0")
-        or "atenea2" in voz_solicitada.lower()
-        or "atenea 2" in voz_solicitada.lower()
-        or voz_solicitada.startswith("VoiceLab-")
-        or "VoiceLab" in voz_solicitada
-        or "voicelab" in voz_solicitada.lower()
-        or voz_solicitada.startswith("Clonada-")
-        or "Clonada" in voz_solicitada
-        or "clonada" in voz_solicitada.lower()
-    )
-    if es_clonada:
+    # Siempre se usa la voz clonada local de Atenea (sin Edge-TTS ni SAPI Windows).
+    voz_solicitada = (voz_nombre or "").strip() or VOZ_PREDETERMINADA
+    try:
         try:
-            try:
-                audio_bytes, voz_id = _sintetizar_clonada(limpio, voz_solicitada, velocidad=velocidad, emocion=emocion)
-            except TypeError:
-                audio_bytes, voz_id = _sintetizar_clonada(limpio, voz_solicitada)
-            audio_b64 = base64.b64encode(audio_bytes).decode("ascii")
+            audio_bytes, voz_id = _sintetizar_clonada(
+                limpio, voz_solicitada, velocidad=velocidad, emocion=emocion
+            )
+        except TypeError:
+            audio_bytes, voz_id = _sintetizar_clonada(limpio, voz_solicitada)
+    except ErrorTTS:
+        raise
+    except Exception as exc:
+        raise ErrorTTS(f"Error sintetizando voz de Atenea: {exc}") from exc
 
-            if reproducir_local:
-                reproducir_audio_local(audio_bytes, texto=limpio)
-            else:
-                _registrar_envolvente_boca(audio_bytes, texto=limpio, retardo_s=0.08)
+    audio_b64 = base64.b64encode(audio_bytes).decode("ascii")
+    if reproducir_local:
+        reproducir_audio_local(audio_bytes, texto=limpio)
+    else:
+        _registrar_envolvente_boca(audio_bytes, texto=limpio, retardo_s=0.08)
 
-            backend_usado = "chatterbox"
-            return {
-                "ok": True,
-                "backend": backend_usado,
-                "voz": voz_id,
-                "caracteres": len(limpio),
-                "audio_b64": audio_b64,
-                "formato": "wav",
-                "emocion": emo_nombre,
-                "prosodia": {
-                    "velocidad": perfil.get("velocidad", 1.0),
-                    "pitch": perfil.get("pitch", 0),
-                    "energia": perfil.get("energia", 0.55),
-                },
-            }
-        except Exception as exc:
-            # Si no hay edge-tts disponible, fallar con error descriptivo
-            if not _tiene("edge_tts"):
-                raise ErrorTTS(f"Error sintetizando voz clonada: {exc}") from exc
-            # Fallback a voz neuronal si ocurre algún error imprevisto
-
-    # 2. Caso: Edge-TTS neuronal o SAPI
-    es_neural_edge = bool(
-        re.match(r"^[a-z]{2}-[A-Z]{2}-\S+", voz_solicitada)
-        or "Neural" in voz_solicitada
-    )
-    es_sapi_explicito = "SAPI" in voz_solicitada or (
-        voz_solicitada
-        and not any(voz_solicitada.startswith(v["id"]) for v in VOCES_NEURALES)
-        and not es_neural_edge
-    )
-
-    if not es_sapi_explicito and _tiene("edge_tts"):
-        voz_id = VOZ_PREDETERMINADA
-        encontrada = False
-        for v in VOCES_NEURALES:
-            if v["id"] in voz_solicitada or voz_solicitada.startswith(v["id"]):
-                voz_id = v["id"]
-                encontrada = True
-                break
-        if not encontrada and es_neural_edge:
-            voz_id = voz_solicitada.split()[0]
-
-        try:
-            audio_bytes = _sintetizar_edge_tts(limpio, voz_id, velocidad=velocidad, emocion=emocion)
-            audio_b64 = base64.b64encode(audio_bytes).decode("ascii")
-
-            if reproducir_local:
-                reproducir_audio_local(audio_bytes, texto=limpio)
-            else:
-                _registrar_envolvente_boca(audio_bytes, texto=limpio, retardo_s=0.08)
-
-            return {
-                "ok": True,
-                "backend": "edge_tts",
-                "voz": voz_id,
-                "caracteres": len(limpio),
-                "audio_b64": audio_b64,
-                "formato": "mp3",
-                "emocion": emo_nombre,
-                "prosodia": {
-                    "velocidad": perfil.get("velocidad", 1.0),
-                    "pitch": perfil.get("pitch", 0),
-                    "energia": perfil.get("energia", 0.55),
-                },
-            }
-        except Exception:
-            # Fallback transparente a SAPI si edge-tts no tiene red
-            pass
-
-    # SAPI habla directo por bocinas: respetar reproducir_local=False en pruebas.
-    if not reproducir_local and os.environ.get("PYTEST_CURRENT_TEST"):
-        return {
-            "ok": True,
-            "backend": "sapi",
-            "caracteres": len(limpio),
-            "emocion": emo_nombre,
-            "prosodia": {
-                "velocidad": perfil.get("velocidad", 1.0),
-                "pitch": perfil.get("pitch", 0),
-                "energia": perfil.get("energia", 0.55),
-            },
-        }
-    # SAPI no entiende los tags de Chatterbox: convertirlos a palabras antes de enviarlos.
-    texto_sapi = preprocesar_prosodia_expresiva(limpio, backend="sapi", emocion=emo_nombre) or limpio
-    res_sapi = _hablar_sapi(texto_sapi, voz_solicitada, velocidad)
-    res_sapi["emocion"] = emo_nombre
-    res_sapi["prosodia"] = {
-        "velocidad": perfil.get("velocidad", 1.0),
-        "pitch": perfil.get("pitch", 0),
-        "energia": perfil.get("energia", 0.55),
+    return {
+        "ok": True,
+        "backend": "chatterbox",
+        "voz": voz_id,
+        "caracteres": len(limpio),
+        "audio_b64": audio_b64,
+        "formato": "wav",
+        "emocion": emo_nombre,
+        "prosodia": {
+            "velocidad": perfil.get("velocidad", 1.0),
+            "pitch": perfil.get("pitch", 0),
+            "energia": perfil.get("energia", 0.55),
+        },
     }
-    return res_sapi

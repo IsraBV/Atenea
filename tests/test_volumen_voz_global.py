@@ -44,14 +44,6 @@ def test_volumen_100_no_reescribe_el_audio():
     assert tts_local.aplicar_volumen_wav(original, {"tts_volumen": 100}) == original
 
 
-def test_fallback_sapi_tambien_fija_el_volumen(monkeypatch):
-    monkeypatch.setattr(tts_local, "factor_volumen_voz", lambda *args, **kwargs: 0.3)
-
-    comando = tts_local._ps_command("hola", "", 0)
-
-    assert "$s.Volume = 30;" in comando
-
-
 def test_el_polling_no_rebota_el_volumen_que_el_usuario_bajo():
     overlay = overlay_local.OverlayLocal.__new__(overlay_local.OverlayLocal)
     overlay.config = {}
@@ -94,7 +86,7 @@ def test_chat_sin_progreso_id_entrega_el_audio_atenuado(tmp_path, monkeypatch):
     from core.schemas import Propuesta
 
     (tmp_path / "settings.toml").write_text(
-        "[voz]\ntts_habilitado = true\ntts_volumen = 25\ntts_voz = 'VoiceLab-Atenea'\n",
+        "[voz]\ntts_habilitado = true\ntts_volumen = 25\ntts_voz = 'VoiceLab-atenea_natural'\n",
         encoding="utf-8",
     )
 

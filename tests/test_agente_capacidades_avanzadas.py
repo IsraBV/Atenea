@@ -530,17 +530,16 @@ def test_sintetizar_clonada_prioriza_chatterbox_fuera_de_modo_juego(monkeypatch:
     from app.voz import tts_local
 
     llamadas: list[str] = []
-    monkeypatch.setattr(tts_local, "_sintetizar_chatterbox", lambda *a, **k: (llamadas.append("chatterbox") or b"WAV", "atenea2.0"))
-    monkeypatch.setattr(tts_local, "_sintetizar_xtts", lambda *a, **k: (llamadas.append("xtts") or b"WAV", "atenea2.0"))
+    monkeypatch.setattr(tts_local, "_sintetizar_chatterbox", lambda *a, **k: (llamadas.append("chatterbox") or b"WAV", "VoiceLab-atenea_natural"))
 
     monkeypatch.setattr(perfiles_qwen, "es_modo_juego", lambda: False)
-    tts_local._sintetizar_clonada("¡Qué buena jugada!", "atenea2.0", emocion="alegre")
+    tts_local._sintetizar_clonada("¡Qué buena jugada!", "VoiceLab-atenea_natural", emocion="alegre")
     assert llamadas == ["chatterbox"]
 
     llamadas.clear()
     monkeypatch.setattr(perfiles_qwen, "es_modo_juego", lambda: True)
-    tts_local._sintetizar_clonada("¡Qué buena jugada!", "atenea2.0", emocion="alegre")
-    assert llamadas == ["xtts"]
+    tts_local._sintetizar_clonada("¡Qué buena jugada!", "VoiceLab-atenea_natural", emocion="alegre")
+    assert llamadas == ["chatterbox"]
 
 
 def test_parametros_velocidad_chatterbox():

@@ -311,7 +311,7 @@ _VOZ_DEFAULTS: dict[str, Any] = {
     "push_to_talk_sonido": True,
     "push_to_talk_indicador": True,
     "push_to_talk_silenciar_audio": False,
-    "tts_voz": "",
+    "tts_voz": "VoiceLab-atenea_natural (Atenea Natural - VoiceStudio / Local)",
     "tts_velocidad": 0,
     "tts_volumen": 100,
     "dispositivo_entrada": "",
