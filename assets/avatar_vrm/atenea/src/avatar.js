@@ -513,39 +513,140 @@ const bubbleEl = document.getElementById('speech-bubble');
 const _headBoneForBubble = vrm.humanoid?.getRawBoneNode('head') || null;
 const _bubbleWorld = new THREE.Vector3();
 const _bubbleState = {
+  chunks: [],
+  chunkIdx: 0,
+  chunkDurs: [],
   fullText: '',
   shownChars: 0,
-  charRate: 36,
+  charRate: 42,
+  nextChunkAt: 0,
   hideAt: 0,
   visible: false,
+  fromTts: false,
+  lastTtsSubSeq: -1,
+  lastTtsSubAt: 0,
+  smoothX: null,
+  smoothTop: null,
 };
 
-function showSpeechBubble(text, durationSec = 0) {
-  const clean = String(text || '').replace(/\s+/g, ' ').trim();
-  if (!bubbleEl || !clean) return;
-  // Limitar a un fragmento legible para que nunca tape todo el escritorio
-  const display = clean.length > 155 ? `${clean.slice(0, 152).trimEnd()}…` : clean;
-  const dur = durationSec > 0 ? durationSec : Math.max(2.8, Math.min(10.5, display.length / 14 + 1.6));
-  _bubbleState.fullText = display;
-  _bubbleState.shownChars = 0;
-  _bubbleState.charRate = Math.max(28, Math.min(62, display.length / Math.max(0.55, Math.min(2.2, dur * 0.42))));
-  _bubbleState.hideAt = performance.now() + dur * 1000;
+function _splitSubtitleChunks(clean, maxChars = 132) {
+  if (clean.length <= maxChars) return [clean];
+  // Primero dividir en oraciones completas (. ! ? …), luego agrupar o cortar por comas/palabras sin truncar nada
+  const rawSents = clean.split(/(?<=[.!?…])\s+/).map((s) => s.trim()).filter(Boolean);
+  const out = [];
+  let buf = '';
+  const flushBuf = () => {
+    if (buf) {
+      out.push(buf);
+      buf = '';
+    }
+  };
+  for (const sent of rawSents) {
+    if (sent.length <= maxChars) {
+      if (!buf) {
+        buf = sent;
+      } else if ((buf.length + 1 + sent.length) <= maxChars) {
+        buf = `${buf} ${sent}`;
+      } else {
+        flushBuf();
+        buf = sent;
+      }
+      continue;
+    }
+    flushBuf();
+    // Oración larga: partir en cláusulas (, ; :) o por palabras para mostrar 100% del contenido
+    const clauses = sent.split(/(?<=[,;:])\s+/).map((c) => c.trim()).filter(Boolean);
+    for (const cl of clauses) {
+      if (cl.length <= maxChars) {
+        if (!buf) buf = cl;
+        else if ((buf.length + 1 + cl.length) <= maxChars) buf = `${buf} ${cl}`;
+        else {
+          flushBuf();
+          buf = cl;
+        }
+      } else {
+        flushBuf();
+        const words = cl.split(/\s+/);
+        for (const wd of words) {
+          if (!buf) buf = wd;
+          else if ((buf.length + 1 + wd.length) <= maxChars) buf = `${buf} ${wd}`;
+          else {
+            flushBuf();
+            buf = wd;
+          }
+        }
+        flushBuf();
+      }
+    }
+    flushBuf();
+  }
+  flushBuf();
+  return out.length ? out : [clean];
+}
+
+function _activateBubbleChunk(idx, now) {
+  const txt = _bubbleState.chunks[idx] || '';
+  const durSec = _bubbleState.chunkDurs[idx] || 3.2;
+  _bubbleState.chunkIdx = idx;
+  _bubbleState.fullText = txt;
+  _bubbleState.shownChars = Math.min(txt.length, 2);
+  // Revelar suavemente durante ~55% de la duración del chunk para lectura cómoda en tiempo real
+  _bubbleState.charRate = Math.max(26, Math.min(72, txt.length / Math.max(0.45, durSec * 0.55)));
+  const isLast = idx >= _bubbleState.chunks.length - 1;
+  _bubbleState.nextChunkAt = isLast ? 0 : (now + durSec * 1000);
+  _bubbleState.hideAt = now + (durSec + (isLast ? 1.4 : 0.6)) * 1000;
   _bubbleState.visible = true;
-  bubbleEl.textContent = display.slice(0, 1);
-  bubbleEl.classList.add('visible');
+  if (bubbleEl) {
+    bubbleEl.textContent = txt.slice(0, Math.ceil(_bubbleState.shownChars));
+    bubbleEl.classList.add('visible');
+  }
+}
+
+function showSpeechBubble(text, durationSec = 0, opts = {}) {
+  const clean = String(text || '').replace(/\[[^\]]*\]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!bubbleEl || !clean) return;
+  const now = performance.now();
+  const fromTts = !!(opts && opts.fromTts);
+  // Si ya están llegando subtítulos sincronizados oración por oración desde el TTS,
+  // evitar que el bloque completo de director.texto pise la oración viva actual.
+  if (!fromTts && _bubbleState.fromTts && (now - _bubbleState.lastTtsSubAt) < 2800) {
+    return;
+  }
+  const chunks = _splitSubtitleChunks(clean, isDesktopMode ? 128 : 152);
+  const totalChars = chunks.reduce((acc, s) => acc + s.length, 0) || 1;
+  const totalDur = durationSec > 0
+    ? Math.max(2.0, durationSec)
+    : Math.max(2.6, Math.min(48.0, totalChars / 14.5 + 0.9 * chunks.length));
+  const chunkDurs = chunks.map((s) => Math.max(1.8, totalDur * (s.length / totalChars)));
+  _bubbleState.chunks = chunks;
+  _bubbleState.chunkDurs = chunkDurs;
+  _bubbleState.fromTts = fromTts;
+  if (fromTts) _bubbleState.lastTtsSubAt = now;
+  _activateBubbleChunk(0, now);
 }
 
 function hideSpeechBubble() {
   _bubbleState.visible = false;
+  _bubbleState.chunks = [];
+  _bubbleState.chunkIdx = 0;
+  _bubbleState.nextChunkAt = 0;
+  _bubbleState.fromTts = false;
   if (bubbleEl) bubbleEl.classList.remove('visible');
 }
 
 function updateSpeechBubble(dt) {
   if (!_bubbleState.visible || !bubbleEl) return;
   const now = performance.now();
+  // Avanzar al siguiente bloque de subtítulos sin cortar nada de lo que dice Atenea
+  if (_bubbleState.nextChunkAt > 0 && now >= _bubbleState.nextChunkAt) {
+    const nextIdx = _bubbleState.chunkIdx + 1;
+    if (nextIdx < _bubbleState.chunks.length) {
+      _activateBubbleChunk(nextIdx, now);
+    }
+  }
   // Si sigue hablando por TTS, extender suavemente la visibilidad del globo hasta poco después de callarse
-  if (voiceActive && now > _bubbleState.hideAt - 600) {
-    _bubbleState.hideAt = now + 1100;
+  if (voiceActive && _bubbleState.chunkIdx >= _bubbleState.chunks.length - 1 && now > _bubbleState.hideAt - 700) {
+    _bubbleState.hideAt = now + 1350;
   }
   if (now >= _bubbleState.hideAt) {
     hideSpeechBubble();
@@ -560,18 +661,26 @@ function updateSpeechBubble(dt) {
   }
   if (_headBoneForBubble) {
     _headBoneForBubble.getWorldPosition(_bubbleWorld);
-    _bubbleWorld.y += 0.30;
+    _bubbleWorld.y += isDesktopMode ? 0.27 : 0.30;
     _bubbleWorld.project(camera);
-    const w = window.innerWidth || 400;
-    const h = window.innerHeight || 500;
+    const w = window.innerWidth || 380;
+    const h = window.innerHeight || 540;
     const px = (_bubbleWorld.x * 0.5 + 0.5) * w;
     const py = (-_bubbleWorld.y * 0.5 + 0.5) * h;
-    const bh = bubbleEl.offsetHeight || 38;
+    const bh = bubbleEl.offsetHeight || 40;
     const bw = bubbleEl.offsetWidth || 180;
-    const clampedX = Math.max(bw * 0.5 + 10, Math.min(w - bw * 0.5 - 10, px));
-    const clampedTop = Math.max(10, Math.min(h - bh - 24, py - bh - 12));
-    bubbleEl.style.left = `${clampedX.toFixed(1)}px`;
-    bubbleEl.style.top = `${clampedTop.toFixed(1)}px`;
+    const targetX = Math.max(bw * 0.5 + 9, Math.min(w - bw * 0.5 - 9, px));
+    const targetTop = Math.max(8, Math.min(h - bh - 24, py - bh - 12));
+    if (_bubbleState.smoothX === null || _bubbleState.smoothTop === null) {
+      _bubbleState.smoothX = targetX;
+      _bubbleState.smoothTop = targetTop;
+    } else {
+      const a = 1 - Math.exp(-11 * dt);
+      _bubbleState.smoothX += (targetX - _bubbleState.smoothX) * a;
+      _bubbleState.smoothTop += (targetTop - _bubbleState.smoothTop) * a;
+    }
+    bubbleEl.style.left = `${_bubbleState.smoothX.toFixed(1)}px`;
+    bubbleEl.style.top = `${_bubbleState.smoothTop.toFixed(1)}px`;
   }
 }
 
@@ -1090,6 +1199,28 @@ async function pollAtenea() {
         lastServerState = nextState;
         if (!isDesktopMode || voiceActive || !['grabbed', 'helicopter', 'fall', 'perch', 'ledge', 'sit_taskbar', 'sit_crossed', 'sit_knees', 'sit_chill', 'lie_down', 'idle_sway', 'walk', 'trot'].includes(desktopLocomotionState)) {
           if (!transitions.isTransitioning) states.set(nextState);
+        }
+      }
+    }
+    // Subtítulo vivo sincronizado oración por oración con lo que Atenea está diciendo por TTS
+    if (d.subtitulo && typeof d.subtitulo === 'object') {
+      const sSeq = Number(d.subtitulo.seq || 0);
+      if (_bubbleState.lastTtsSubSeq < 0) {
+        // Al conectar por primera vez, solo mostrar si está hablando activamente ahora mismo
+        _bubbleState.lastTtsSubSeq = sSeq;
+        if (!hablando && !d.subtitulo.activo && d.director && Number(d.director.seq || 0) > 0) {
+          director.lastSeq = Number(d.director.seq);
+        }
+        if (d.subtitulo.activo && d.subtitulo.texto) {
+          showSpeechBubble(d.subtitulo.texto, Number(d.subtitulo.duracion || 0), { fromTts: true });
+        }
+      } else if (sSeq !== _bubbleState.lastTtsSubSeq) {
+        _bubbleState.lastTtsSubSeq = sSeq;
+        const sTxt = String(d.subtitulo.texto || '').trim();
+        if (sTxt) {
+          showSpeechBubble(sTxt, Number(d.subtitulo.duracion || 0), { fromTts: true });
+        } else {
+          hideSpeechBubble();
         }
       }
     }

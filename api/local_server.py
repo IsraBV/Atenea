@@ -7785,7 +7785,7 @@ def crear_app(
         _director_estado["gesto"] = gesto
         _director_estado["mirada"] = mirada
         _director_estado["efecto"] = efecto
-        _director_estado["texto"] = raw[:600]
+        _director_estado["texto"] = raw[:2400]
         _director_estado["ts"] = time.time()
 
     def _ejecutar_acciones_libres_respuesta(texto_usuario: str, respuesta_cruda: str) -> None:
@@ -7908,12 +7908,14 @@ def crear_app(
         nivel_boca = 0.0
         hablando_tts = False
         vocal_boca = "sil"
+        subtitulo_tts: dict[str, Any] = {"seq": 0, "texto": "", "duracion": 0.0, "activo": False}
         try:
             from app.voz import tts_local
 
             nivel_boca, hablando_tts, vocal_boca = tts_local.obtener_estado_boca_actual()
             if not hablando_tts:
                 hablando_tts = bool(tts_local.esta_reproduciendo())
+            subtitulo_tts = tts_local.obtener_subtitulo_actual()
         except Exception:
             pass
         hablando_final = bool(hablando_tts or hablando_orbe)
@@ -7929,6 +7931,7 @@ def crear_app(
             "escuchando": escuchando,
             "boca": round(float(nivel_boca), 3),
             "vocal": vocal_boca,
+            "subtitulo": subtitulo_tts,
             "director": {
                 "seq": max(int(_director_estado["seq"]), int(_cmd_avatar.get("seq") or 0)),
                 "emocion": _cmd_avatar.get("emocion") or _director_estado["emocion"],

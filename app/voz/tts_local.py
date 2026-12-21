@@ -1339,6 +1339,9 @@ _LIPSYNC_INICIO: float = 0.0
 _LIPSYNC_ENVELOPE: list[float] = []
 _LIPSYNC_VISEMES: list[str] = []
 _LIPSYNC_FPS: float = 30.0
+_LIPSYNC_TEXTO: str = ""
+_LIPSYNC_SEQ: int = 0
+_LIPSYNC_DUR: float = 0.0
 
 _MAPA_VOCAL_VISEMA: dict[str, str] = {
     "a": "aa", "á": "aa", "à": "aa", "ä": "aa",
@@ -1406,9 +1409,10 @@ def _registrar_envolvente_boca(
     word_boundaries: list[tuple[float, float, str]] | None = None,
 ) -> None:
     """Extrae envolvente RMS + visemas reales en español a 30 FPS sincronizados palabra por palabra."""
-    global _LIPSYNC_INICIO, _LIPSYNC_ENVELOPE, _LIPSYNC_VISEMES
+    global _LIPSYNC_INICIO, _LIPSYNC_ENVELOPE, _LIPSYNC_VISEMES, _LIPSYNC_TEXTO, _LIPSYNC_SEQ, _LIPSYNC_DUR
     if not datos or len(datos) < 64:
         return
+    texto_sub = re.sub(r"\s+", " ", re.sub(r"\[[^\]]*\]", " ", str(texto or ""))).strip()
     try:
         import io
         import math
@@ -1520,16 +1524,35 @@ def _registrar_envolvente_boca(
             _LIPSYNC_ENVELOPE = env
             _LIPSYNC_VISEMES = vis
             _LIPSYNC_INICIO = time.monotonic() + max(0.0, float(retardo_s))
+            if texto_sub:
+                _LIPSYNC_TEXTO = texto_sub
+                _LIPSYNC_DUR = round(max(1.2, len(env) / float(_LIPSYNC_FPS)), 2)
+                _LIPSYNC_SEQ += 1
     except Exception:
         pass
 
 
-def _limpiar_envolvente_boca() -> None:
-    global _LIPSYNC_INICIO, _LIPSYNC_ENVELOPE, _LIPSYNC_VISEMES
+def _limpiar_envolvente_boca(*, limpiar_subtitulo: bool = False) -> None:
+    global _LIPSYNC_INICIO, _LIPSYNC_ENVELOPE, _LIPSYNC_VISEMES, _LIPSYNC_TEXTO, _LIPSYNC_SEQ, _LIPSYNC_DUR
     with _LIPSYNC_LOCK:
         _LIPSYNC_ENVELOPE = []
         _LIPSYNC_VISEMES = []
         _LIPSYNC_INICIO = 0.0
+        if limpiar_subtitulo:
+            _LIPSYNC_TEXTO = ""
+            _LIPSYNC_DUR = 0.0
+            _LIPSYNC_SEQ += 1
+
+
+def obtener_subtitulo_actual() -> dict[str, Any]:
+    """Devuelve el subtítulo vivo sincronizado exactamente con la oración que está sonando."""
+    with _LIPSYNC_LOCK:
+        return {
+            "seq": int(_LIPSYNC_SEQ),
+            "texto": str(_LIPSYNC_TEXTO or ""),
+            "duracion": float(_LIPSYNC_DUR or 0.0),
+            "activo": bool(_LIPSYNC_ENVELOPE or _reproduciendo_ahora.is_set()),
+        }
 
 
 def obtener_estado_boca_actual() -> tuple[float, bool, str]:
@@ -1613,7 +1636,7 @@ def detener_audio() -> None:
     with _playback_lock:
         _playback_gen += 1
     _evento_detener_audio.set()
-    _limpiar_envolvente_boca()
+    _limpiar_envolvente_boca(limpiar_subtitulo=True)
     _reproduciendo_ahora.clear()
     try:
         while not _cola_audio_local.empty():
