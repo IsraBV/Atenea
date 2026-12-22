@@ -58,18 +58,16 @@
     border: 1px solid rgba(148, 163, 184, 0.18); pointer-events: none;
   }
   #speech-bubble {
-    position: fixed; left: 50%; top: 14px;
-    transform: translate(-50%, 6px) scale(0.96);
+    position: fixed; left: 0; top: 0;
+    transform: translate3d(50vw, 14px, 0) translateX(-50%);
     max-width: min(352px, calc(100vw - 18px));
     min-width: 96px;
     padding: 8px 14px;
-    background: rgba(12, 14, 24, 0.88);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
+    background: rgba(12, 14, 24, 0.93);
     color: #f6f7fb;
-    border: 1px solid rgba(167, 139, 250, 0.34);
+    border: 1px solid rgba(167, 139, 250, 0.36);
     border-radius: 14px;
-    box-shadow: 0 8px 26px rgba(0, 0, 0, 0.52), 0 0 0 1px rgba(56, 189, 248, 0.10) inset;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(56, 189, 248, 0.10) inset;
     font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
     font-size: 13.2px; font-weight: 500; line-height: 1.36;
     text-align: center; letter-spacing: 0.01em;
@@ -78,20 +76,21 @@
     text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
     pointer-events: none;
     z-index: 35;
+    will-change: transform, opacity;
+    contain: layout style;
     opacity: 0;
     visibility: hidden;
-    transition: opacity 0.20s ease, transform 0.20s ease, visibility 0.20s ease;
+    transition: opacity 0.18s ease, visibility 0.18s ease;
   }
   #speech-bubble.visible {
     opacity: 1;
     visibility: visible;
-    transform: translate(-50%, 0) scale(1);
   }
   #speech-bubble::after {
     content: '';
     position: absolute; left: 50%; bottom: -6px;
     width: 10px; height: 10px;
-    background: rgba(12, 14, 24, 0.88);
+    background: rgba(12, 14, 24, 0.93);
     border-right: 1px solid rgba(167, 139, 250, 0.34);
     border-bottom: 1px solid rgba(167, 139, 250, 0.34);
     transform: translateX(-50%) rotate(45deg);
@@ -118,6 +117,6 @@ if (new URLSearchParams(location.search).get('transparent') === '1') {
 <div id="speech-bubble" role="status" aria-live="polite"></div>
 <div id="panel" hidden></div>
 <div id="status">Cargando Atenea…</div>
-<script type="module" src="/overlay/vrm/src/avatar.js?v=def33"></script>
+<script type="module" src="/overlay/vrm/src/avatar.js?v=def34"></script>
 </body>
 </html>

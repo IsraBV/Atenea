@@ -117,7 +117,7 @@ if (-not (Test-AteneaActiva)) {
         -RedirectStandardOutput $salida -RedirectStandardError $errores
 
     $levanto = $false
-    for ($intento = 0; $intento -lt 20; $intento++) {
+    for ($intento = 0; $intento -lt 60; $intento++) {
         Start-Sleep -Milliseconds 500
         if (Test-AteneaActiva) { $levanto = $true; break }
     }

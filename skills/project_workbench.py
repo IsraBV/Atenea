@@ -54,6 +54,20 @@ def aplicar_cambios_proyecto(parametros: Any = None, permisos: Any = None) -> di
                 "existe_esperado": existe_esperado,
                 "sha256_esperado": sha256_esperado,
             }
+            if bool(_get(cambio, "permitir_reemplazo_completo", False)):
+                item_norm["permitir_reemplazo_completo"] = True
+            for clave_lista in (
+                "firmas_protegidas",
+                "prohibidos",
+                "etiquetas_contrato",
+                "claves_pubspec_permitidas",
+            ):
+                valores = _get(cambio, clave_lista)
+                if isinstance(valores, list) and valores:
+                    item_norm[clave_lista] = [str(v) for v in valores]
+            max_lineas = _get(cambio, "max_lineas_cambiadas")
+            if max_lineas is not None:
+                item_norm["max_lineas_cambiadas"] = int(max_lineas)
             if ediciones_norm:
                 item_norm["ediciones"] = ediciones_norm
             else:

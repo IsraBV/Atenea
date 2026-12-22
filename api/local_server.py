@@ -7016,7 +7016,12 @@ def crear_app(
 
     @app.get("/overlay/chat/mensajes", include_in_schema=False)
     def overlay_chat_mensajes(desde_id: int = 0, limite: int = 50) -> dict[str, Any]:
-        from skills.stream_chat import chat_activo, estado_chat_multiplataforma, obtener_mensajes_recientes
+        from skills.stream_chat import (
+            chat_activo,
+            estado_chat_multiplataforma,
+            obtener_alertas_recientes,
+            obtener_mensajes_recientes,
+        )
 
         est = estado_chat_multiplataforma()
         return {
@@ -7026,6 +7031,7 @@ def crear_app(
             "canales": est["canales"],
             "estados": est["estados"],
             "mensajes": obtener_mensajes_recientes(limite=limite, desde_id=desde_id),
+            "alertas": obtener_alertas_recientes(limite=20),
         }
 
     @app.post("/overlay/chat/conectar", include_in_schema=False)
@@ -7087,7 +7093,7 @@ def crear_app(
     -webkit-font-smoothing: antialiased;
     overflow: hidden;
   }
-  body.transparent { background: transparent; }
+  body.transparent, body.glass { background: transparent; }
 
   .shell {
     display: flex;
@@ -7095,8 +7101,19 @@ def crear_app(
     height: 100%;
     position: relative;
   }
+  body.glass .shell {
+    background: rgba(8, 10, 16, var(--bg-alpha, 0.34));
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  body.transparent .shell {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+  }
 
-  /* ---- Header minimalista con apps en vivo + botón conectar ---- */
+  /* ---- Header minimalista (visible en el dock por defecto; oculto en ?transparent=1 salvo ?bar=1) ---- */
   .bar {
     display: flex;
     align-items: center;
@@ -7112,12 +7129,14 @@ def crear_app(
     transition: background .2s ease, border-color .2s ease;
   }
   body.transparent .bar {
+    display: none;
     background: transparent;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
     border-bottom-color: transparent;
     padding: 8px 10px 4px;
   }
+  body.show-bar .bar { display: flex; }
   body.nobar .bar { display: none; }
 
   .live-strip {
@@ -7262,6 +7281,11 @@ def crear_app(
     transition: all .16s ease;
   }
   .icon-btn:hover { color: var(--ink); background: rgba(255, 255, 255, 0.08); }
+  .icon-btn.connected {
+    color: #A7F3D0;
+    background: rgba(16, 185, 129, 0.14);
+    border-color: rgba(52, 211, 153, 0.30);
+  }
   .icon-btn.active {
     color: #E0F2FE;
     background: rgba(56, 189, 248, 0.16);
@@ -7387,14 +7411,134 @@ def crear_app(
     animation: msgIn 220ms cubic-bezier(0.16, 1, 0.3, 1);
     transition: background .15s ease;
   }
-  .msg:hover { background: rgba(255, 255, 255, 0.035); }
+  .msg:hover { background: rgba(255, 255, 255, 0.04); }
   body.transparent .msg {
-    background: rgba(8, 10, 16, 0.46);
-    backdrop-filter: blur(6px);
-    -webkit-backdrop-filter: blur(6px);
+    background: rgba(8, 10, 16, var(--bg-alpha, 0.44));
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
     padding: 5px 10px;
     margin-bottom: 2px;
     text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+  }
+  body.glass .msg {
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9), 0 0 8px rgba(0, 0, 0, 0.45);
+  }
+  .msg.entrada { opacity: 0.78; font-size: 12px; }
+
+  /* ---- Tarjetas destacadas para seguidores y donaciones (no se pierden en el chat) ---- */
+  .msg.alert-card {
+    padding: 8px 11px;
+    margin: 6px 0 10px 0;
+    border-radius: 11px;
+    position: relative;
+    z-index: 1;
+    overflow: hidden;
+    animation: alertPop 340ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .msg.alert-follow {
+    background: linear-gradient(135deg, rgba(16, 185, 129, 0.26), rgba(56, 189, 248, 0.16));
+    border: 1px solid rgba(52, 211, 153, 0.55);
+    border-left: 3.5px solid #34D399;
+    box-shadow: 0 4px 16px rgba(16, 185, 129, 0.18);
+  }
+  .msg.alert-donation {
+    background: linear-gradient(135deg, rgba(245, 158, 11, 0.32), rgba(234, 88, 12, 0.20));
+    border: 1px solid rgba(251, 191, 36, 0.65);
+    border-left: 3.5px solid #FBBF24;
+    box-shadow: 0 5px 20px rgba(245, 158, 11, 0.26);
+  }
+  .alert-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 3px;
+    flex-wrap: wrap;
+  }
+  .alert-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    padding: 2px 7px;
+    border-radius: 999px;
+  }
+  .alert-follow .alert-tag {
+    background: rgba(16, 185, 129, 0.34);
+    color: #A7F3D0;
+    border: 1px solid rgba(52, 211, 153, 0.45);
+  }
+  .alert-donation .alert-tag {
+    background: rgba(245, 158, 11, 0.38);
+    color: #FEF08A;
+    border: 1px solid rgba(251, 191, 36, 0.55);
+  }
+  .alert-val {
+    font-size: 11px;
+    font-weight: 700;
+    color: #FDE68A;
+    background: rgba(0, 0, 0, 0.32);
+    padding: 1px 7px;
+    border-radius: 999px;
+    margin-left: auto;
+  }
+  .alert-body {
+    font-size: 13.5px;
+    line-height: 1.38;
+    color: #FFFFFF;
+    font-weight: 500;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+    word-break: break-word;
+    overflow-wrap: break-word;
+    white-space: normal;
+  }
+  .alert-body .user { font-weight: 800; color: #FFFFFF !important; }
+  @keyframes alertPop {
+    0% { opacity: 0; transform: translateY(8px) scale(0.96); }
+    100% { opacity: 1; transform: translateY(0) scale(1); }
+  }
+
+  /* ---- Banner fijo superior para que el último seguidor/donación nunca pase desapercibido ---- */
+  .alert-spotlight {
+    display: none;
+    align-items: center;
+    gap: 8px;
+    margin: 8px 10px 2px;
+    padding: 8px 11px;
+    border-radius: 11px;
+    z-index: 15;
+    box-shadow: 0 6px 22px rgba(0, 0, 0, 0.45);
+    animation: alertPop 300ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .alert-spotlight.visible { display: flex; }
+  .alert-spotlight.follow {
+    background: linear-gradient(135deg, rgba(16, 185, 129, 0.36), rgba(14, 116, 144, 0.30));
+    border: 1px solid rgba(52, 211, 153, 0.65);
+  }
+  .alert-spotlight.donation {
+    background: linear-gradient(135deg, rgba(245, 158, 11, 0.42), rgba(217, 119, 6, 0.30));
+    border: 1px solid rgba(251, 191, 36, 0.78);
+  }
+  .spot-content { min-width: 0; flex: 1; }
+  .spot-title {
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    opacity: 0.95;
+    margin-bottom: 1px;
+  }
+  .alert-spotlight.follow .spot-title { color: #A7F3D0; }
+  .alert-spotlight.donation .spot-title { color: #FEF08A; }
+  .spot-text {
+    font-size: 13px;
+    font-weight: 650;
+    color: #FFFFFF;
+    line-height: 1.3;
+    word-break: break-word;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
   }
   @keyframes msgIn {
     from { opacity: 0; transform: translateY(6px); }
@@ -7436,13 +7580,14 @@ def crear_app(
     margin: 0 10px 8px;
     padding: 4px 10px;
     border-radius: 999px;
-    background: rgba(12, 15, 23, 0.62);
-    border: 1px solid var(--line);
+    background: rgba(8, 10, 16, 0.42);
+    border: 1px solid rgba(255, 255, 255, 0.08);
     font-size: 11.5px;
     line-height: 1.25;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
     transition: opacity .35s ease;
   }
   .join-bar.visible { display: flex; animation: msgIn .22s ease; }
@@ -7497,13 +7642,26 @@ def crear_app(
     </div>
   </div>
 
+  <div id="alert-spotlight" class="alert-spotlight"></div>
   <div id="feed" class="feed"><div class="empty">Sin mensajes todavía</div></div>
   <div id="join-bar" class="join-bar"></div>
 </div>
 <script>
   const qp = new URLSearchParams(location.search);
+  if (qp.get("dock") === "1") {
+    document.body.classList.add("dock", "show-bar");
+  }
+  if (qp.get("glass") === "1") document.body.classList.add("glass");
   if (qp.get("transparent") === "1") document.body.classList.add("transparent");
-  if (qp.get("nobar") === "1") document.body.classList.add("nobar");
+  if (qp.get("bar") === "1") document.body.classList.add("show-bar");
+  if (qp.get("nobar") === "1") {
+    document.body.classList.remove("show-bar");
+    document.body.classList.add("nobar");
+  }
+  const op = parseFloat(qp.get("opacity"));
+  if (!Number.isNaN(op) && op >= 0 && op <= 1) {
+    document.documentElement.style.setProperty("--bg-alpha", String(op));
+  }
 
   const ICONS = {
     twitch: '<svg viewBox="0 0 24 24" fill="#9146FF"><path d="M4.265 3 3 6.236v13.223h4.502V21l2.531.85 2.392-2.391h3.658l4.923-4.924V3H4.265zm15.052 10.691-2.813 2.814h-4.502l-2.391 2.391v-2.391H5.813V4.688h13.504v9.003zm-2.813-5.768v4.923h-1.688V7.923h1.688zm-4.502 0v4.923h-1.688V7.923h1.688z"/></svg>',
@@ -7513,11 +7671,16 @@ def crear_app(
   };
 
   let ultimoId = 0;
+  let primerSondeo = true;
   let joinTimer = null;
+  let spotTimer = null;
+  const spotQueue = [];
+  let spotBusy = false;
   let drawerOpen = false;
   let inputsLoaded = false;
 
   const feed = document.getElementById("feed");
+  const alertSpotlight = document.getElementById("alert-spotlight");
   const joinBar = document.getElementById("join-bar");
   const drawerWrap = document.getElementById("drawer-wrap");
   const btnConnect = document.getElementById("btn-connect");
@@ -7635,9 +7798,59 @@ def crear_app(
       el.title = p.toUpperCase() + " · " + (rawSt || "desconectado");
     });
 
+    const connectedCount = ["twitch", "kick", "tiktok"].filter(p => {
+      const s = String(est[p] || "").toLowerCase();
+      return s === "en vivo" || s === "conectado" || s === "reconectando";
+    }).length;
     liveBadge.classList.toggle("on", anyLive);
     emptyChip.style.display = (!anyConfigured && !isTransp) ? "inline-flex" : "none";
-    btnConnect.querySelector("span").textContent = activeCount > 0 ? "Canales" : "Conectar";
+    btnConnect.classList.toggle("connected", connectedCount > 0 && !drawerOpen);
+    btnConnect.querySelector("span").textContent =
+      connectedCount > 0 ? "Conectado" : (activeCount > 0 ? "Canales" : "Conectar");
+  }
+
+  function etiquetaAlerta(tipo, meta) {
+    const cat = String((meta && meta.categoria) || "").toLowerCase();
+    if (tipo === "seguidor") {
+      if (cat === "raid") return "⚡ RAID";
+      return "★ NUEVO SEGUIDOR";
+    }
+    if (cat === "bits") return "💎 BITS";
+    if (cat === "suscripcion") return "⭐ SUSCRIPCIÓN";
+    if (cat === "kicks") return "💚 KICKS";
+    if (cat === "regalo" || tipo === "regalo") return "🎁 REGALO";
+    return "💛 DONACIÓN";
+  }
+
+  function encolarSpotlight(m, ico) {
+    spotQueue.push({ m, ico });
+    if (!spotBusy) mostrarSiguienteSpotlight();
+  }
+
+  function mostrarSiguienteSpotlight() {
+    if (!alertSpotlight || !spotQueue.length) {
+      spotBusy = false;
+      if (alertSpotlight) alertSpotlight.className = "alert-spotlight";
+      return;
+    }
+    spotBusy = true;
+    const { m, ico } = spotQueue.shift();
+    const tipo = (m.tipo || "").toLowerCase();
+    const esFollow = tipo === "seguidor";
+    const badge = etiquetaAlerta(tipo, m.meta);
+    const val = (m.meta && m.meta.valor) ? (" · " + m.meta.valor) : "";
+    alertSpotlight.className = "alert-spotlight visible " + (esFollow ? "follow" : "donation");
+    alertSpotlight.innerHTML =
+      '<span class="p-ico" style="width:18px;height:18px;margin-right:2px">' + ico + '</span>' +
+      '<div class="spot-content">' +
+        '<div class="spot-title">' + esc(badge + val) + '</div>' +
+        '<div class="spot-text">' + esc(m.usuario) + ' ' + esc(m.texto) + '</div>' +
+      '</div>';
+    if (spotTimer) clearTimeout(spotTimer);
+    spotTimer = setTimeout(() => {
+      alertSpotlight.className = "alert-spotlight";
+      setTimeout(mostrarSiguienteSpotlight, 260);
+    }, 12000);
   }
 
   async function sondear() {
@@ -7673,11 +7886,33 @@ def crear_app(
           const empty = feed.querySelector(".empty");
           if (empty) empty.remove();
           const div = document.createElement("div");
-          div.className = "msg";
-          div.innerHTML =
-            '<span class="p-ico">' + ico + '</span>' +
-            '<span class="user" style="color:' + esc(colorUsuario) + '">' + esc(m.usuario) + '</span>' +
-            '<span class="text">' + esc(m.texto) + '</span>';
+
+          if (tipo === "seguidor" || tipo === "donacion" || tipo === "regalo") {
+            const esFollow = tipo === "seguidor";
+            const badge = etiquetaAlerta(tipo, m.meta);
+            const valHtml = (m.meta && m.meta.valor)
+              ? '<span class="alert-val">' + esc(m.meta.valor) + '</span>'
+              : '';
+            div.className = "msg alert-card " + (esFollow ? "alert-follow" : "alert-donation");
+            div.innerHTML =
+              '<div class="alert-head">' +
+                '<span class="p-ico" style="margin-right:0">' + ico + '</span>' +
+                '<span class="alert-tag">' + esc(badge) + '</span>' +
+                valHtml +
+              '</div>' +
+              '<div class="alert-body">' +
+                '<span class="user">' + esc(m.usuario) + '</span>' +
+                '<span class="text">' + esc(m.texto) + '</span>' +
+              '</div>';
+            const soloChat = !!(m.meta && m.meta.solo_chat) || plat === "tiktok";
+            if (!primerSondeo && !soloChat) encolarSpotlight(m, ico);
+          } else {
+            div.className = "msg";
+            div.innerHTML =
+              '<span class="p-ico">' + ico + '</span>' +
+              '<span class="user" style="color:' + esc(colorUsuario) + '">' + esc(m.usuario) + '</span>' +
+              '<span class="text">' + esc(m.texto) + '</span>';
+          }
           feed.appendChild(div);
           huboComentarios = true;
         }
@@ -7686,6 +7921,7 @@ def crear_app(
           if (nearBottom) feed.scrollTop = feed.scrollHeight;
         }
       }
+      primerSondeo = false;
     } catch (_) {}
   }
 
@@ -7695,22 +7931,6 @@ def crear_app(
 </body>
 </html>"""
         return HTMLResponse(content=html_chat)
-
-    _AVATAR_ASSETS_DIR = Path(__file__).resolve().parents[1] / "assets" / "avatar_kira"
-    _AVATAR_ARCHIVOS_PERMITIDOS = frozenset(
-        {
-            "neutral.webp",
-            "open.webp",
-            "happy.webp",
-            "thinking.webp",
-            "surprised.webp",
-            "sad.webp",
-            "angry.webp",
-            "blink.webp",
-            "blink_eyes.webp",
-            "mouth_patch.png",
-        }
-    )
 
     @app.get("/overlay/avatar", response_class=HTMLResponse, include_in_schema=False)
     def overlay_avatar_html() -> HTMLResponse:

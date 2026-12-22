@@ -68,9 +68,12 @@ def test_consultar_y_configurar_inicio_windows() -> None:
 
     actual = config_panel.consultar_inicio_windows()
     assert isinstance(actual, bool)
-    # Configurar y verificar lectura
-    config_panel.configurar_inicio_windows(False)
-    assert config_panel.consultar_inicio_windows() is False
+    # Configurar y verificar lectura, restaurando siempre la preferencia real del usuario
+    try:
+        config_panel.configurar_inicio_windows(False)
+        assert config_panel.consultar_inicio_windows() is False
+    finally:
+        config_panel.configurar_inicio_windows(actual)
 
 
 def test_tts_hablar_voz_atenea_mock(monkeypatch: pytest.MonkeyPatch) -> None:

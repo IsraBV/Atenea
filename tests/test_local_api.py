@@ -80,18 +80,17 @@ def test_chat_n0_responde_sin_confirmacion(tmp_path):
     assert ejecutadas == []
 
 
-def test_chat_n1_queda_pendiente_y_se_confirma(tmp_path):
+def test_chat_n2_queda_pendiente_y_se_confirma(tmp_path):
+    """N2 queda pendiente (politica 2026-12-18: N2 exige 1 confirmacion)."""
     propuesta = Propuesta(
-        accion="abrir_aplicacion", parametros={"app": "calculadora"}
+        accion="grabar_pantalla", parametros={"accion": "iniciar", "motor": "ffmpeg"}
     )
-    cliente, _, ejecutadas = _cliente(
-        tmp_path, propuesta, Config(apps={"calculadora": "calc.exe"})
-    )
+    cliente, _, ejecutadas = _cliente(tmp_path, propuesta)
 
-    pendiente = cliente.post("/chat", json={"texto": "abrela"}, headers=CABECERA).json()
+    pendiente = cliente.post("/chat", json={"texto": "graba la pantalla"}, headers=CABECERA).json()
 
     assert pendiente["decision"] == "pendiente_confirmacion"
-    assert pendiente["nivel"] == 1
+    assert pendiente["nivel"] == 2
     assert pendiente["confirmaciones_requeridas"] == 1
     assert ejecutadas == []
 
@@ -100,16 +99,14 @@ def test_chat_n1_queda_pendiente_y_se_confirma(tmp_path):
     ).json()
 
     assert confirmada["ok"] is True
-    assert ejecutadas == ["abrir_aplicacion"]
+    assert ejecutadas == ["grabar_pantalla"]
 
 
 def test_confirmacion_en_otro_chat_no_consume_la_pendiente(tmp_path):
     propuesta = Propuesta(
-        accion="abrir_aplicacion", parametros={"app": "calculadora"}
+        accion="grabar_pantalla", parametros={"accion": "iniciar", "motor": "ffmpeg"}
     )
-    cliente, _, ejecutadas = _cliente(
-        tmp_path, propuesta, Config(apps={"calculadora": "calc.exe"})
-    )
+    cliente, _, ejecutadas = _cliente(tmp_path, propuesta)
     chat_a = cliente.post(
         "/chats", json={"titulo": "A"}, headers=CABECERA
     ).json()["chat"]["id"]
@@ -119,12 +116,12 @@ def test_confirmacion_en_otro_chat_no_consume_la_pendiente(tmp_path):
 
     pendiente_a = cliente.post(
         "/chat",
-        json={"chat_id": chat_a, "texto": "abre la calculadora"},
+        json={"chat_id": chat_a, "texto": "graba la pantalla"},
         headers=CABECERA,
     ).json()
     respuesta_b = cliente.post(
         "/chat",
-        json={"chat_id": chat_b, "texto": "sí"},
+        json={"chat_id": chat_b, "texto": "s"},
         headers=CABECERA,
     ).json()
 
@@ -133,23 +130,21 @@ def test_confirmacion_en_otro_chat_no_consume_la_pendiente(tmp_path):
     assert ejecutadas == []
     confirmada_a = cliente.post(
         "/confirmar",
-        json={"id": pendiente_a["id"], "respuesta": "sí"},
+        json={"id": pendiente_a["id"], "respuesta": "s"},
         headers=CABECERA,
     ).json()
     assert confirmada_a["ok"] is True
-    assert ejecutadas == ["abrir_aplicacion"]
+    assert ejecutadas == ["grabar_pantalla"]
 
 
-def test_chat_n1_guarda_la_confirmacion_que_atenea_habla(tmp_path):
-    """Regresión: Atenea hablaba la confirmación pero no aparecía en el chat."""
+def test_chat_n2_guarda_la_confirmacion_que_atenea_habla(tmp_path):
+    """Regresion: Atenea hablaba la confirmacion pero no aparecia en el chat."""
     propuesta = Propuesta(
-        accion="abrir_aplicacion", parametros={"app": "calculadora"}
+        accion="grabar_pantalla", parametros={"accion": "iniciar", "motor": "ffmpeg"}
     )
-    cliente, _, _ = _cliente(
-        tmp_path, propuesta, Config(apps={"calculadora": "calc.exe"})
-    )
+    cliente, _, _ = _cliente(tmp_path, propuesta)
 
-    pendiente = cliente.post("/chat", json={"texto": "abrela"}, headers=CABECERA).json()
+    pendiente = cliente.post("/chat", json={"texto": "graba la pantalla"}, headers=CABECERA).json()
 
     assert pendiente["decision"] == "pendiente_confirmacion"
     assert pendiente.get("chat_id")
@@ -189,12 +184,10 @@ def test_confirmacion_de_cambios_de_proyecto_muestra_diff(tmp_path):
 
 def test_chat_confirmar_con_no_no_ejecuta(tmp_path):
     propuesta = Propuesta(
-        accion="abrir_aplicacion", parametros={"app": "calculadora"}
+        accion="grabar_pantalla", parametros={"accion": "iniciar", "motor": "ffmpeg"}
     )
-    cliente, _, ejecutadas = _cliente(
-        tmp_path, propuesta, Config(apps={"calculadora": "calc.exe"})
-    )
-    pendiente = cliente.post("/chat", json={"texto": "abrela"}, headers=CABECERA).json()
+    cliente, _, ejecutadas = _cliente(tmp_path, propuesta)
+    pendiente = cliente.post("/chat", json={"texto": "graba la pantalla"}, headers=CABECERA).json()
 
     respuesta = cliente.post(
         "/confirmar", json={"id": pendiente["id"], "respuesta": "n"}, headers=CABECERA
@@ -484,21 +477,32 @@ def test_api_overlay_y_config_voz(tmp_path):
     assert "conectado" in obs
     assert "escenas" in obs
 
-    # Configuración de sistema: inicio con Windows
-    r_sis = cliente.get("/configuracion/sistema", headers=CABECERA)
-    assert r_sis.status_code == 200
-    assert "sistema" in r_sis.json()
-    assert "iniciar_con_windows" in r_sis.json()["sistema"]
+    # Configuración de sistema: inicio con Windows (aislado para no tocar el registro real)
+    from core import config_panel as _cp_sis
 
-    # Modificar inicio con Windows
-    r_post_sis = cliente.post(
-        "/configuracion/sistema",
-        headers=CABECERA,
-        json={"confirmar": True, "iniciar_con_windows": False},
-    )
-    assert r_post_sis.status_code == 200
-    assert r_post_sis.json()["ok"] is True
-    assert r_post_sis.json()["sistema"]["iniciar_con_windows"] is False
+    estado_falso = {"win": False}
+    orig_consultar = _cp_sis.consultar_inicio_windows
+    orig_configurar = _cp_sis.configurar_inicio_windows
+    _cp_sis.consultar_inicio_windows = lambda: estado_falso["win"]
+    _cp_sis.configurar_inicio_windows = lambda act: (estado_falso.__setitem__("win", bool(act)) or bool(act))
+    try:
+        r_sis = cliente.get("/configuracion/sistema", headers=CABECERA)
+        assert r_sis.status_code == 200
+        assert "sistema" in r_sis.json()
+        assert "iniciar_con_windows" in r_sis.json()["sistema"]
+
+        # Modificar inicio con Windows
+        r_post_sis = cliente.post(
+            "/configuracion/sistema",
+            headers=CABECERA,
+            json={"confirmar": True, "iniciar_con_windows": False},
+        )
+        assert r_post_sis.status_code == 200
+        assert r_post_sis.json()["ok"] is True
+        assert r_post_sis.json()["sistema"]["iniciar_con_windows"] is False
+    finally:
+        _cp_sis.consultar_inicio_windows = orig_consultar
+        _cp_sis.configurar_inicio_windows = orig_configurar
 
 
 def test_un_chat_de_seguidor_no_roba_el_chat_activo_de_la_voz(tmp_path):

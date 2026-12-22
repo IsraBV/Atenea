@@ -673,10 +673,31 @@ def interpretar_apertura_app(texto: str) -> Propuesta | None:
 
     # Preguntas de actualidad deportiva ("cómo les fue en el partido de hoy", "quién ganó ayer")
     if re.search(
-        r"\b(?:como\s+(?:les|le|nos)\s+(?:fue|va|ha\s+ido)|quien\s+gano|cuanto\s+quedo|resultado\s+del?\s+(?:partido|juego))\b.*\b(?:partido|juego|hoy|ayer|anoche)\b",
+        r"\b(?:como\s+(?:les|le|nos)\s+(?:fue|va|ha\s+ido|quedo)|"
+        r"quien\s+(?:gano|gan[oó]|va\s+ganando)|"
+        r"cuanto\s+quedo|como\s+quedo|"
+        r"resultado\s+del?\s+(?:partido|juego)|"
+        r"marcador\s+del?\s+(?:partido|juego))\b"
+        r".*\b(?:partido|juego|encuentro|hoy|ayer|anoche|equipo|liga|futbol|fútbol|soccer|nfl|nba|mlb|"
+        r"tigres|america|am[eé]rica|monterrey|chivas|pumas|cruz\s+azul|rayados|le[oó]n|toluca|santos|pachuca|"
+        r"mazatl[aá]n|necaxa|quer[eé]taro|atlas|ju[aá]rez|puebla|tijuana|san\s+luis)\b",
         t,
-    ) or re.search(r"\b(?:como\s+(?:les|le)\s+fue\s+(?:hoy|ayer|anoche))\b", t):
-        return Propuesta(accion="buscar_internet", parametros={"consulta": t}, confianza=0.9)
+        re.IGNORECASE,
+    ) or re.search(
+        r"\b(?:como\s+(?:les|le)\s+fue\s+(?:hoy|ayer|anoche))\b",
+        t,
+        re.IGNORECASE,
+    ) or re.search(
+        r"\b(?:resultado|marcador|como\s+quedo|cuanto\s+quedo|quien\s+gano)\b.*\b(?:partido|juego|encuentro)\b",
+        t,
+        re.IGNORECASE,
+    ):
+        tema = extraer_tema_investigacion(texto) or t
+        return Propuesta(
+            accion="investigar_y_abrir",
+            parametros={"query": tema, "open_results": True, "max_results": 4, "tipo": "web"},
+            confianza=0.95,
+        )
 
     # Casos estilo "en el navegador <sitio/cosa>" (ej: "en el navegador youtube", "en el navegador abre twitch")
     m_en_nav = re.match(

@@ -118,18 +118,14 @@ def test_pausa_y_reanuda_comparten_tecla_y_lo_dice_con_honestidad(monkeypatch):
     assert enviadas == [0xB3, 0xB3]
 
 
-def test_multimedia_pide_confirmacion_por_defecto():
+
+def test_confirmacion_politica_n0n1_n2n3():
+    """Politica 2026-12-18: N0/N1 sin confirmacion; N2/N3 con confirmacion.
+    La doble confirmacion de eliminar/sobrescribir se valida en el orquestador."""
     permisos = Permisos(Config())
 
-    assert permisos.exige_confirmacion(Nivel.N1, "control_multimedia") is True
-
-
-def test_optin_solo_relaja_n1_multimedia():
-    config = Config(multimedia_sin_confirmacion=True)
-    permisos = Permisos(config)
-
     assert permisos.exige_confirmacion(Nivel.N1, "control_multimedia") is False
-    assert permisos.exige_confirmacion(Nivel.N1, "abrir_aplicacion") is True
+    assert permisos.exige_confirmacion(Nivel.N1, "abrir_aplicacion") is False
     assert permisos.exige_confirmacion(Nivel.N2, "spotify_reproducir") is True
     assert permisos.exige_confirmacion(Nivel.N3, "eliminar_archivo") is True
 
@@ -229,20 +225,25 @@ def test_pausar_video_no_toca_spotify(monkeypatch):
         ParamControlMultimedia(accion="pausar", app="video"), Permisos(Config())
     )
 
-    assert dirigidos == [(22, 14)]  # la ventana de Edge, no la de Spotify
-    assert globales == []
+    # El video es la ventana en primer plano: fast-path usa tecla global.
+    # Lo importante: NO se dirige a Spotify (hwnd 11) y el mensaje refiere al video.
+    assert (11, 14) not in dirigidos
+    assert globales == [0xB3]
     assert "video" in mensaje.lower()
 
 
 def test_pausa_sin_objetivo_usa_la_app_en_primer_plano(monkeypatch):
     dirigidos, globales = _dos_reproductores(monkeypatch)
 
-    multimedia.control_multimedia(
+    mensaje = multimedia.control_multimedia(
         ParamControlMultimedia(accion="pausar"), Permisos(Config())
     )
 
-    assert dirigidos == [(22, 14)]
-    assert globales == []
+    # Sin objetivo explicito, elige la app en primer plano (Edge/video, hwnd 22).
+    # Fast-path por foco: tecla global, sin tocar Spotify.
+    assert (11, 14) not in dirigidos
+    assert globales == [0xB3]
+    assert "video" in mensaje.lower()
 
 
 def test_pausa_ambigua_pregunta_y_no_pausa_nada(monkeypatch):

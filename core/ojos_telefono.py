@@ -245,7 +245,7 @@ def _serial_autorizado(adb: str, serial: str = "") -> tuple[str, str]:
 
 
 def _mantener_pantalla_encendida(adb: str, serial: str, *, activar: bool) -> None:
-    """Evita (o restaura) el bloqueo de pantalla mientras se usa la c?mara por USB."""
+    """Evita (o restaura) el bloqueo de pantalla mientras se usa la cámara por USB."""
     valor = "3" if activar else "0"  # 3 = USB+AC
     comandos = [
         [adb, "-s", serial, "shell", "settings", "put", "global", "stay_on_while_plugged_in", valor],
@@ -275,7 +275,7 @@ def _pantalla_bloqueada(adb: str, serial: str) -> tuple[bool, bool]:
         cp = _adb_shell(adb, serial, "dumpsys", "window", timeout=6.0)
         out = (cp.stdout or "") + "\n" + (cp.stderr or "")
         low = out.lower()
-        # se?ales comunes (var?an por Android/Huawei)
+        # señales comunes (varían por Android/Huawei)
         if "mdreaminglockscreen=true" in low or "miskeyguardshowing=true" in low or "mshowinglockscreen=true" in low:
             keyguard = True
         if "minputrestricted=true" in low and ("keyguard" in low or "lockscreen" in low):
@@ -299,7 +299,7 @@ def _pantalla_bloqueada(adb: str, serial: str) -> tuple[bool, bool]:
 def _despertar_y_desbloquear(adb: str, serial: str) -> str:
     """Best-effort: enciende pantalla y quita lockscreen no seguro (swipe/sin PIN).
 
-    No introduce PIN/contrase?a/patr?n. Si hay bloqueo seguro, solo despierta y
+    No introduce PIN/contraseña/patrón. Si hay bloqueo seguro, solo despierta y
     reporta que hace falta desbloqueo manual.
     """
     try:
@@ -328,6 +328,15 @@ def _despertar_y_desbloquear(adb: str, serial: str) -> str:
         return "desbloqueado"
     except (OSError, subprocess.SubprocessError):
         return "error"
+
+
+def despertar_y_preparar_camara(adb: str, serial: str) -> str:
+    """API pública: despierta la pantalla y descarta lockscreen no seguro.
+
+    Se usa cuando el usuario pide ver por la cámara pero el teléfono quedó
+    con pantalla apagada/bloqueo por deslizamiento. No introduce PIN/patrón.
+    """
+    return _despertar_y_desbloquear(adb, serial)
 
 
 def _abrir_camara(adb: str, serial: str) -> tuple[bool, str]:
@@ -520,18 +529,18 @@ def iniciar_cable(*, serial: str = "", fps: float = 2.5) -> tuple[bool, str]:
     objetivo, error = _serial_autorizado(adb, serial)
     if error:
         return False, error
-    # Si la pantalla est? apagada/bloqueada, intentar despertarla y quitar
-    # lockscreen no seguro (swipe). Nunca se introduce PIN/contrase?a/patr?n.
+    # Si la pantalla está apagada/bloqueada, intentar despertarla y quitar
+    # lockscreen no seguro (swipe). Nunca se introduce PIN/contraseña/patrón.
     estado_desbloqueo = _despertar_y_desbloquear(adb, objetivo)
     if estado_desbloqueo == "keyguard_activo":
         return False, (
-            "El tel?fono est? bloqueado con PIN/contrase?a/patr?n. "
-            "Desbloqu?alo manualmente una vez y vuelve a pedirme ver por la c?mara."
+            "El teléfono está bloqueado con PIN/contraseña/patrón. "
+            "Desbloquéalo manualmente una vez y vuelve a pedirme ver por la cámara."
         )
 
     abierta, mensaje = _abrir_camara(adb, objetivo)
     if not abierta and estado_desbloqueo != "pantalla_activa":
-        # un reintento tras despertar (algunos dispositivos tardan en mostrar la c?mara)
+        # un reintento tras despertar (algunos dispositivos tardan en mostrar la cámara)
         _despertar_y_desbloquear(adb, objetivo)
         abierta, mensaje = _abrir_camara(adb, objetivo)
     if not abierta:

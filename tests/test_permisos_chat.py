@@ -46,18 +46,24 @@ def test_guardar_un_permiso_no_borra_los_demas(tmp_path) -> None:
     }
 
 
-def test_el_bloqueo_solo_vive_dentro_del_alcance_del_chat() -> None:
+def test_el_permiso_del_chat_controla_confirmacion_no_bloqueo_duro() -> None:
     permisos = Permisos()
 
     with alcance_permisos_chat({"ejecutar_comandos": False}):
-        with pytest.raises(PermissionDenied):
-            permisos.comprobar("ejecutar_terminal", None)
-        # Las demás capacidades de ese chat siguen activas.
+        # Desactivado en el chat: no bloquea duro, pero exige confirmacion.
+        assert permisos.denegacion_chat("ejecutar_terminal") == ""
+        assert permisos.exige_confirmacion(3, "ejecutar_terminal") is True
+        # Las demas capacidades de ese chat siguen activas y no piden confirmacion.
         assert permisos.denegacion_chat("leer_archivo") == ""
+        assert permisos.exige_confirmacion(1, "leer_archivo") is False
 
-    # Al salir del alcance no queda ningún override pegado.
+    # Al salir del alcance no queda ningun override pegado.
     assert permisos_chat_actual() is None
     assert permisos.denegacion_chat("ejecutar_terminal") == ""
+
+    # Activado en el chat: no pide confirmacion.
+    with alcance_permisos_chat({"ejecutar_comandos": True}):
+        assert permisos.exige_confirmacion(3, "ejecutar_terminal") is False
 
 
 def test_los_permisos_llegan_a_los_hilos_del_lote_paralelo() -> None:

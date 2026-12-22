@@ -154,14 +154,28 @@ export interface OverlayStatus {
 }
 
 export interface StreamChatMessage {
+  id?: number;
   usuario?: string;
   texto?: string;
   plataforma?: string;
+  tipo?: string;
+  color?: string;
+  color_usuario?: string;
+  timestamp?: number;
   hora?: string;
+  meta?: {
+    categoria?: string;
+    item?: string;
+    cantidad?: number;
+    monedas?: number;
+    valor?: string;
+    [key: string]: unknown;
+  };
 }
 
 export interface StreamChatState {
   mensajes?: StreamChatMessage[];
+  alertas?: StreamChatMessage[];
   estados?: Record<string, string>;
   canales?: Record<string, string>;
 }

@@ -1209,8 +1209,14 @@ class PanelConfiguracion(QWidget):
                 self.lista_propuestas.addItem(str(prop.get("app") or prop) if isinstance(prop, dict) else str(prop))
 
         sp = dict(self._config.get("spotify") or {})
-        conectado = bool(sp.get("conectado") or sp.get("autorizado"))
-        self.badge_spotify.set_estado("Conectado" if conectado else "Desconectado", SUCCESS if conectado else DANGER)
+        error_spotify = str(sp.get("error") or "")
+        self.badge_spotify.setToolTip(error_spotify)
+        if error_spotify:
+            self.badge_spotify.set_estado("Error local", DANGER)
+            self._avisar(f"Estado de Spotify: {error_spotify}")
+        else:
+            conectado = bool(sp.get("conectado") or sp.get("autorizado"))
+            self.badge_spotify.set_estado("Conectado" if conectado else "Desconectado", SUCCESS if conectado else DANGER)
         gmail = dict(self._config.get("gmail") or {})
         error_gmail = str(gmail.get("error") or "")
         self.badge_gmail.setToolTip(error_gmail)

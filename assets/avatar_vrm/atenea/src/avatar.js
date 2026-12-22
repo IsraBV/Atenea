@@ -8,12 +8,12 @@ import { States } from './states.js?v=3';
 import { Gestures } from './gestures.js';
 import { Effects } from './effects.js';
 import { Physics } from './physics.js?v=2';
-import { Director } from './director.js?v=5';
+import { Director } from './director.js?v=6';
 import { parseTags, SentenceStream } from './text.js?v=3';
 import { buildSystemPrompt, QWEN_PARAMS, emotionList, gestureList } from './qwen.js';
 import { initDebug } from './debug.js';
 import { WardrobeManager } from './wardrobe.js?v=20';
-import { AvatarAnimator } from './animator.js?v=5';
+import { AvatarAnimator } from './animator.js?v=6';
 import { PoseInertializer } from './inertializer.js?v=1';
 import { PostureTransitionController, stateToPostureFamily } from './transitions.js?v=2';
 
@@ -94,7 +94,7 @@ const renderer = new THREE.WebGLRenderer({
   alpha: true,
   antialias: true,
   premultipliedAlpha: true,
-  preserveDrawingBuffer: isTransparent,
+  preserveDrawingBuffer: false,
   powerPreference: 'high-performance',
 });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -518,6 +518,7 @@ const _bubbleState = {
   chunkDurs: [],
   fullText: '',
   shownChars: 0,
+  lastRenderedChars: 0,
   charRate: 42,
   nextChunkAt: 0,
   hideAt: 0,
@@ -527,6 +528,11 @@ const _bubbleState = {
   lastTtsSubAt: 0,
   smoothX: null,
   smoothTop: null,
+  cachedW: 180,
+  cachedH: 40,
+  sizeDirty: true,
+  lastTx: -9999,
+  lastTy: -9999,
 };
 
 function _splitSubtitleChunks(clean, maxChars = 132) {
@@ -590,14 +596,16 @@ function _activateBubbleChunk(idx, now) {
   _bubbleState.chunkIdx = idx;
   _bubbleState.fullText = txt;
   _bubbleState.shownChars = Math.min(txt.length, 2);
+  _bubbleState.lastRenderedChars = Math.ceil(_bubbleState.shownChars);
   // Revelar suavemente durante ~55% de la duración del chunk para lectura cómoda en tiempo real
   _bubbleState.charRate = Math.max(26, Math.min(72, txt.length / Math.max(0.45, durSec * 0.55)));
   const isLast = idx >= _bubbleState.chunks.length - 1;
   _bubbleState.nextChunkAt = isLast ? 0 : (now + durSec * 1000);
   _bubbleState.hideAt = now + (durSec + (isLast ? 1.4 : 0.6)) * 1000;
   _bubbleState.visible = true;
+  _bubbleState.sizeDirty = true;
   if (bubbleEl) {
-    bubbleEl.textContent = txt.slice(0, Math.ceil(_bubbleState.shownChars));
+    bubbleEl.textContent = txt.slice(0, _bubbleState.lastRenderedChars);
     bubbleEl.classList.add('visible');
   }
 }
@@ -652,12 +660,23 @@ function updateSpeechBubble(dt) {
     hideSpeechBubble();
     return;
   }
+  // Leer dimensiones ANTES de cualquier escritura DOM en este frame (evita forced synchronous reflow a 60 FPS)
+  if (_bubbleState.sizeDirty) {
+    _bubbleState.cachedH = bubbleEl.offsetHeight || 40;
+    _bubbleState.cachedW = bubbleEl.offsetWidth || 180;
+    _bubbleState.sizeDirty = false;
+  }
   if (_bubbleState.shownChars < _bubbleState.fullText.length) {
     _bubbleState.shownChars = Math.min(
       _bubbleState.fullText.length,
       _bubbleState.shownChars + dt * _bubbleState.charRate,
     );
-    bubbleEl.textContent = _bubbleState.fullText.slice(0, Math.ceil(_bubbleState.shownChars));
+    const nextChars = Math.ceil(_bubbleState.shownChars);
+    if (nextChars !== _bubbleState.lastRenderedChars) {
+      _bubbleState.lastRenderedChars = nextChars;
+      bubbleEl.textContent = _bubbleState.fullText.slice(0, nextChars);
+      _bubbleState.sizeDirty = true;
+    }
   }
   if (_headBoneForBubble) {
     _headBoneForBubble.getWorldPosition(_bubbleWorld);
@@ -667,8 +686,8 @@ function updateSpeechBubble(dt) {
     const h = window.innerHeight || 540;
     const px = (_bubbleWorld.x * 0.5 + 0.5) * w;
     const py = (-_bubbleWorld.y * 0.5 + 0.5) * h;
-    const bh = bubbleEl.offsetHeight || 40;
-    const bw = bubbleEl.offsetWidth || 180;
+    const bh = _bubbleState.cachedH;
+    const bw = _bubbleState.cachedW;
     const targetX = Math.max(bw * 0.5 + 9, Math.min(w - bw * 0.5 - 9, px));
     const targetTop = Math.max(8, Math.min(h - bh - 24, py - bh - 12));
     if (_bubbleState.smoothX === null || _bubbleState.smoothTop === null) {
@@ -679,8 +698,13 @@ function updateSpeechBubble(dt) {
       _bubbleState.smoothX += (targetX - _bubbleState.smoothX) * a;
       _bubbleState.smoothTop += (targetTop - _bubbleState.smoothTop) * a;
     }
-    bubbleEl.style.left = `${_bubbleState.smoothX.toFixed(1)}px`;
-    bubbleEl.style.top = `${_bubbleState.smoothTop.toFixed(1)}px`;
+    const tx = Math.round(_bubbleState.smoothX * 2) / 2;
+    const ty = Math.round(_bubbleState.smoothTop * 2) / 2;
+    if (tx !== _bubbleState.lastTx || ty !== _bubbleState.lastTy) {
+      _bubbleState.lastTx = tx;
+      _bubbleState.lastTy = ty;
+      bubbleEl.style.transform = `translate3d(${tx}px, ${ty}px, 0) translateX(-50%)`;
+    }
   }
 }
 
@@ -868,10 +892,12 @@ let overlayYawTarget = 0;
 let lastWalkDir = 1;
 let desktopLocomotionState = 'idle';
 let voiceActive = false;
+let voiceReleaseUntil = 0;
 let currentWalkSpeedPx = 0;
 let currentWalkWidgetH = 440;
 let _lastWalkClip = 'caminando1';
 let _deferredClipAfterRise = null;
+let _idleWalkClipTimer = 0;
 
 // Velocidad real (m/s) medida en los BVH originales de Bandai Namco para sincronizar zancadas 1:1 sin patinaje
 const WALK_CLIP_MPS = {
@@ -880,6 +906,21 @@ const WALK_CLIP_MPS = {
   caminando_normal: 1.281,
   caminando_activa: 1.478,
 };
+const WALK_CLIP_IDS = new Set(Object.keys(WALK_CLIP_MPS));
+
+function isWalkClipActive() {
+  return !!(animator && animator.activeBaseId && WALK_CLIP_IDS.has(animator.activeBaseId));
+}
+
+function stopWalkClipIfPlaying(fade = 0.22) {
+  if (isWalkClipActive()) {
+    animator.stopBaseClip(fade);
+  }
+  currentWalkSpeedPx = 0;
+  if (procedural && procedural.setMoveSpeed) {
+    procedural.setMoveSpeed(0, currentWalkWidgetH);
+  }
+}
 
 const inertializer = new PoseInertializer(vrm);
 const transitions = new PostureTransitionController();
@@ -902,8 +943,15 @@ function pickWalkMocapClip(state) {
 window.ateneaFacing = (dir) => {
   const d = Number(dir) || 0;
   if (Math.abs(d) > 0.1) lastWalkDir = d > 0 ? 1 : -1;
+  // Mientras habla/piensa/escucha, mantener la vista al frente hacia el usuario en vez de voltear de perfil
+  if (voiceActive && Math.abs(d) > 0.1) {
+    overlayYawTarget = 0;
+    return;
+  }
   overlayYawTarget = Math.max(-1.46, Math.min(1.46, d * 1.44));
 };
+
+window.ateneaIsVoiceActive = () => voiceActive;
 
 // Velocidad de arrastre para balanceo de péndulo al agarrar a Atenea
 window.ateneaGrabVelocity = (vx = 0) => {
@@ -926,13 +974,19 @@ window.ateneaExternalMotion = (velX = 0, velY = 0, accelX = 0, accelY = 0) => {
 };
 
 // Velocidad real de desplazamiento en píxeles/s para sincronizar zancadas mocap y procedural sin patinar
-window.ateneaMoveSpeed = (pxPerSec = 0, widgetHeightPx = 460) => {
+// dirSign (-1 izq, 0 detenido, +1 der) bloquea el giro del avatar exactamente a la dirección real de la ventana (0 moonwalk)
+window.ateneaMoveSpeed = (pxPerSec = 0, widgetHeightPx = 460, dirSign = 0) => {
   currentWalkSpeedPx = Math.max(0, Number(pxPerSec) || 0);
   if (Number.isFinite(widgetHeightPx) && widgetHeightPx > 100) {
     currentWalkWidgetH = widgetHeightPx;
   }
+  const d = Number(dirSign) || 0;
+  if (currentWalkSpeedPx > 4.0 && Math.abs(d) > 0.1 && !voiceActive) {
+    lastWalkDir = d > 0 ? 1 : -1;
+    overlayYawTarget = lastWalkDir * 1.44;
+  }
   if (procedural && procedural.setMoveSpeed) {
-    procedural.setMoveSpeed(currentWalkSpeedPx, currentWalkWidgetH);
+    procedural.setMoveSpeed(voiceActive ? 0 : currentWalkSpeedPx, currentWalkWidgetH);
   }
 };
 
@@ -985,7 +1039,13 @@ window.ateneaSetState = (rawState, blendDuration = 0.3) => {
   const state = STATE_ALIASES[rawState] || rawState;
   desktopLocomotionState = state;
   // Si Atenea está hablando/escuchando/pensando, priorizar la voz salvo en interacciones físicas directas
-  if (voiceActive && !['grabbed', 'helicopter', 'fall', 'pat', 'boop'].includes(state)) return;
+  if (voiceActive && !['grabbed', 'helicopter', 'fall', 'pat', 'boop'].includes(state)) {
+    // Aunque la voz tenga prioridad, si el motor de escritorio ya dejó de caminar, cortar el clip de caminata de inmediato
+    if (state !== 'walk' && state !== 'trot') {
+      stopWalkClipIfPlaying(0.22);
+    }
+    return;
+  }
 
   // Interacciones aéreas (agarrar / caer / helicóptero) cancelan de inmediato cualquier transición de suelo
   const destFam = stateToPostureFamily(state);
@@ -1159,6 +1219,13 @@ window.ateneaAnimator = animator;
 window.ateneaPlayAnim = (name, opts = {}) => animator.play(name, { force: true, ...(opts || {}) });
 window.ateneaStopAnim = (fade = 0.4) => animator.stopBaseClip(fade);
 await animator.init();
+// Precargar clips de caminata en segundo plano tras arrancar para evitar tirones al iniciar el primer paso
+setTimeout(() => {
+  for (const cid of ['caminando1', 'caminando_normal', 'caminando2']) {
+    const meta = animator.manifest?.clips?.[cid];
+    if (meta?.file) animator.loadVrmaClip(meta.file, { upperBodyOnly: false }).catch(() => {});
+  }
+}, 2400);
 // En Modo Esfera, saludar alegre al iniciar con la animación "Saluda al iniciar"
 if (!isDesktopMode && !isTransparent && params.get('noPoll') !== '1') {
   setTimeout(() => {
@@ -1175,6 +1242,10 @@ if (!isDesktopMode && !isTransparent && params.get('noPoll') !== '1') {
 const noPoll = params.get('noPoll') === '1';
 let lastServerState = null;
 let pollInFlight = false;
+const PRESERVE_POSTURE_ON_VOICE = new Set([
+  'grabbed', 'helicopter', 'fall', 'landing', 'perch', 'ledge',
+  'sit_taskbar', 'sit_crossed', 'sit_knees', 'sit_chill', 'lie_down',
+]);
 async function pollAtenea() {
   if (pollInFlight) return;
   pollInFlight = true;
@@ -1185,7 +1256,13 @@ async function pollAtenea() {
     const hablando = !!d.hablando;
     const pensando = !!d.pensando;
     const escuchando = !!d.escuchando;
-    voiceActive = hablando || pensando || escuchando;
+    const rawVoice = hablando || pensando || escuchando;
+    const nowMs = performance.now();
+    if (rawVoice) {
+      voiceReleaseUntil = nowMs + 340;
+    }
+    const prevVoiceActive = voiceActive;
+    voiceActive = rawVoice || (nowMs < voiceReleaseUntil);
 
     if (!lip.speaking) {
       lip.setServerInput({
@@ -1194,11 +1271,38 @@ async function pollAtenea() {
         speaking: hablando,
         demo: lip.server.demo,
       });
-      const nextState = hablando ? 'speaking' : pensando ? 'thinking' : escuchando ? 'listening' : (isDesktopMode ? desktopLocomotionState : 'idle');
-      if (nextState !== lastServerState) {
-        lastServerState = nextState;
-        if (!isDesktopMode || voiceActive || !['grabbed', 'helicopter', 'fall', 'perch', 'ledge', 'sit_taskbar', 'sit_crossed', 'sit_knees', 'sit_chill', 'lie_down', 'idle_sway', 'walk', 'trot'].includes(desktopLocomotionState)) {
-          if (!transitions.isTransitioning) states.set(nextState);
+
+      if (voiceActive) {
+        // Al empezar a responder/pensar/escuchar: detener cualquier caminata activa y girar suavemente al usuario
+        if (states.name === 'walk' || states.name === 'trot' || isWalkClipActive()) {
+          stopWalkClipIfPlaying(0.22);
+          overlayYawTarget = 0;
+          if (desktopLocomotionState === 'walk' || desktopLocomotionState === 'trot') {
+            desktopLocomotionState = 'idle';
+          }
+        }
+        const voiceState = hablando ? 'speaking' : pensando ? 'thinking' : escuchando ? 'listening' : (lastServerState || 'speaking');
+        if (voiceState !== lastServerState) {
+          lastServerState = voiceState;
+          if (!transitions.isTransitioning && !PRESERVE_POSTURE_ON_VOICE.has(states.name)) {
+            states.set(voiceState);
+          }
+        }
+      } else if (prevVoiceActive || lastServerState === 'speaking' || lastServerState === 'thinking' || lastServerState === 'listening') {
+        // Al terminar de responder: restaurar limpiamente el estado de escritorio (sin dejar walk trabado ni quedarse en speaking)
+        let restore = isDesktopMode ? desktopLocomotionState : 'idle';
+        if ((restore === 'walk' || restore === 'trot') && currentWalkSpeedPx <= 4.0) {
+          restore = 'idle';
+          desktopLocomotionState = 'idle';
+        }
+        lastServerState = restore;
+        if (!transitions.isTransitioning) {
+          if (restore === 'walk' || restore === 'trot') {
+            applyStateDirect(restore, 0.26);
+          } else {
+            stopWalkClipIfPlaying(0.24);
+            states.set(restore);
+          }
         }
       }
     }
@@ -1233,7 +1337,7 @@ async function pollAtenea() {
   }
 }
 if (!noPoll) {
-  const pollMs = Math.max(33, Math.min(500, Number(params.get('poll')) || 33));
+  const pollMs = Math.max(40, Math.min(500, Number(params.get('poll')) || 50));
   setInterval(pollAtenea, pollMs);
 } else {
   console.log('[atenea] Polling desactivado (noPoll=1)');
@@ -1330,6 +1434,28 @@ renderer.setAnimationLoop(() => {
   inertializer.restoreRaw();
   procedural.restoreAdditiveBase();
 
+  // Seguro estricto anti-moonwalk / anti-caminar-en-el-sitio:
+  // Si hay un clip de caminata activo pero ya no estamos caminando (voz activa, estado distinto o velocidad 0), cortarlo de inmediato
+  if (isWalkClipActive()) {
+    if (voiceActive || (states.name !== 'walk' && states.name !== 'trot')) {
+      _idleWalkClipTimer = 0;
+      animator.stopBaseClip(0.22);
+    } else if (isDesktopMode && currentWalkSpeedPx <= 2.5 && !transitions.isTransitioning) {
+      _idleWalkClipTimer += dt;
+      if (_idleWalkClipTimer > 0.35) {
+        _idleWalkClipTimer = 0;
+        animator.stopBaseClip(0.24);
+        desktopLocomotionState = 'idle';
+        states.set('idle');
+        overlayYawTarget = 0;
+      }
+    } else {
+      _idleWalkClipTimer = 0;
+    }
+  } else {
+    _idleWalkClipTimer = 0;
+  }
+
   // Sincronizar velocidad del clip mocap de caminata 1:1 con la velocidad real en píxeles/s (geometría exacta de cámara!)
   if ((states.name === 'walk' || states.name === 'trot') && animator.hasActiveBaseClip && !transitions.isTransitioning) {
     const halfTan = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
@@ -1374,13 +1500,17 @@ renderer.setAnimationLoop(() => {
   } else if (_AIR_STATES.has(states.name)) {
     effectiveYawTarget = 0;
   } else if (states.name === 'walk' || states.name === 'trot') {
-    if (Math.abs(effectiveYawTarget) < 1.0) effectiveYawTarget = lastWalkDir * 1.44;
+    effectiveYawTarget = lastWalkDir * 1.44;
   } else if (lieProg > 0.02) {
     const yawU = Math.max(0, Math.min(1, lieProg / 0.34));
     effectiveYawTarget = 0.88 * yawU * yawU * (3 - 2 * yawU);
   } else if (states.name === 'sit_knees') {
     effectiveYawTarget = -0.64;
-  } else if (states.name === 'idle' || states.name === 'sit_taskbar' || states.name === 'sit_crossed' || states.name === 'sit_chill' || states.name === 'idle_sway') {
+  } else if (
+    states.name === 'idle' || states.name === 'idle_sway'
+    || states.name === 'speaking' || states.name === 'thinking' || states.name === 'listening'
+    || states.name === 'sit_taskbar' || states.name === 'sit_crossed' || states.name === 'sit_chill'
+  ) {
     effectiveYawTarget = 0;
   }
   overlayYawPrev = overlayYaw;

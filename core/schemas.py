@@ -77,7 +77,7 @@ ACCIONES: dict[str, Nivel] = {
     "buscar_internet": Nivel.N2,
     "investigar_programacion": Nivel.N2,
     "grabar_pantalla": Nivel.N2,
-    "spotify_reproducir": Nivel.N2,
+    "spotify_reproducir": Nivel.N1,
     "obs_cambiar_escena": Nivel.N1,
     "obs_control": Nivel.N1,
     "modo_stream": Nivel.N1,
@@ -876,6 +876,12 @@ class ParamCambioProyecto(_Parametros):
     ediciones: list[ParamEdicionBloque] | None = Field(default=None, max_length=50)
     existe_esperado: bool | None = None
     sha256_esperado: str = Field(default="", pattern=r"^[a-fA-F0-9]{0,64}$")
+    permitir_reemplazo_completo: bool = False
+    firmas_protegidas: list[str] = Field(default_factory=list, max_length=20)
+    prohibidos: list[str] = Field(default_factory=list, max_length=30)
+    etiquetas_contrato: list[str] = Field(default_factory=list, max_length=10)
+    claves_pubspec_permitidas: list[str] = Field(default_factory=list, max_length=10)
+    max_lineas_cambiadas: int | None = Field(default=None, ge=1, le=2000)
 
     @field_validator("ruta_relativa")
     @classmethod
@@ -899,7 +905,20 @@ class ParamAplicarCambiosProyecto(_Parametros):
 
 class ParamEjecutarPruebasProyecto(_Parametros):
     carpeta: str = Field(default="", max_length=500)
-    runner: Literal["pytest", "npm_test", "cargo_test", "go_test", "dotnet_test"]
+    runner: Literal[
+        "pytest",
+        "ruff",
+        "npm_test",
+        "npm_lint",
+        "npm_build",
+        "cargo_test",
+        "go_test",
+        "dotnet_test",
+        "flutter_analyze",
+        "flutter_test",
+        "flutter_build_apk",
+        "gradle_compile_kotlin",
+    ]
     timeout: int = Field(default=600, ge=1, le=600)
 
 

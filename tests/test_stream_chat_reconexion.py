@@ -100,3 +100,133 @@ def test_el_vigilante_si_actualiza_cuando_conoce_el_estado(monkeypatch):
     stream_chat._actualizar_estado_vivo("kick", "isra-210")
 
     assert stream_chat._ESTADOS["kick"] == "offline"
+
+
+def test_twitch_gql_detecta_en_vivo_y_offline(monkeypatch):
+    import io
+    import json
+    import urllib.request
+
+    class _Resp:
+        def __init__(self, payload: dict):
+            self._buf = io.BytesIO(json.dumps(payload).encode("utf-8"))
+
+        def read(self):
+            return self._buf.read()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+    monkeypatch.setattr(
+        urllib.request,
+        "urlopen",
+        lambda *_a, **_kw: _Resp(
+            {"data": {"user": {"stream": {"id": "12345", "type": "live"}}}}
+        ),
+    )
+    assert stream_chat._twitch_esta_en_vivo("isra_210") is True
+
+    monkeypatch.setattr(
+        urllib.request,
+        "urlopen",
+        lambda *_a, **_kw: _Resp({"data": {"user": {"stream": None}}}),
+    )
+    assert stream_chat._twitch_esta_en_vivo("isra_210") is False
+
+
+def test_alertas_twitch_bits_subs_y_follow():
+    stream_chat._BUFFER_CHAT.clear()
+    stream_chat._BUFFER_ALERTAS.clear()
+
+    # Bits / Cheer
+    assert stream_chat._procesar_linea_twitch(
+        "@bits=500;display-name=Carlos :carlos!carlos@carlos.tmi.twitch.tv PRIVMSG #isra_210 :Cheer500 buen gol!"
+    )
+    # Resub
+    assert stream_chat._procesar_linea_twitch(
+        "@display-name=Sofi;msg-id=resub;msg-param-cumulative-months=4;msg-param-sub-plan=1000 :tmi.twitch.tv USERNOTICE #isra_210 :aguante el stream"
+    )
+    # Gift sub
+    assert stream_chat._procesar_linea_twitch(
+        "@display-name=Luis;msg-id=subgift;msg-param-recipient-display-name=Ana;msg-param-sub-plan=1000 :tmi.twitch.tv USERNOTICE #isra_210"
+    )
+    # Follow anunciado por bot
+    assert stream_chat._procesar_linea_twitch(
+        "@display-name=StreamElements :streamelements!se@se.tmi.twitch.tv PRIVMSG #isra_210 :@Marco just followed!"
+    )
+
+    alertas = stream_chat.obtener_alertas_recientes(limite=10)
+    assert len(alertas) == 4
+    assert alertas[0]["tipo"] == "donacion"
+    assert alertas[0]["usuario"] == "Carlos"
+    assert "500 Bits" in alertas[0]["texto"]
+    assert alertas[0]["meta"]["valor"] == "500 Bits"
+
+    assert alertas[1]["tipo"] == "donacion"
+    assert alertas[1]["usuario"] == "Sofi"
+    assert "4 meses" in alertas[1]["texto"]
+
+    assert alertas[2]["tipo"] == "donacion"
+    assert alertas[2]["usuario"] == "Luis"
+    assert "Ana" in alertas[2]["texto"]
+
+    assert alertas[3]["tipo"] == "seguidor"
+    assert alertas[3]["usuario"] == "Marco"
+
+
+def test_alertas_kick_kicks_subs_y_follow():
+    stream_chat._BUFFER_CHAT.clear()
+    stream_chat._BUFFER_ALERTAS.clear()
+
+    # Kicks gifted
+    stream_chat._procesar_push_kick({
+        "push": {
+            "pub": {
+                "data": {
+                    "event": "KicksGifted",
+                    "data": {
+                        "sender": {"username": "Mateo"},
+                        "gift": {"name": "Cohete", "amount": 250},
+                        "message": "para las skins",
+                    },
+                }
+            }
+        }
+    })
+    # Gifted subs
+    stream_chat._procesar_push_kick({
+        "push": {
+            "pub": {
+                "data": {
+                    "event": "App\\Events\\GiftedSubscriptionsEvent",
+                    "data": {
+                        "gifter_username": "Valeria",
+                        "gifted_usernames": ["Uno", "Dos", "Tres"],
+                    },
+                }
+            }
+        }
+    })
+    # Follow
+    stream_chat._procesar_push_kick({
+        "push": {
+            "pub": {
+                "data": {
+                    "event": "App\\Events\\FollowersUpdated",
+                    "data": {"username": "Diego"},
+                }
+            }
+        }
+    })
+
+    alertas = stream_chat.obtener_alertas_recientes(limite=10)
+    assert len(alertas) == 3
+    assert alertas[0]["plataforma"] == "kick"
+    assert alertas[0]["tipo"] == "donacion"
+    assert alertas[0]["usuario"] == "Mateo"
+    assert "Cohete" in alertas[0]["texto"] and "250 Kicks" in alertas[0]["texto"]
+    assert alertas[1]["usuario"] == "Valeria" and "3 suscripciones" in alertas[1]["texto"]
+    assert alertas[2]["tipo"] == "seguidor" and alertas[2]["usuario"] == "Diego"

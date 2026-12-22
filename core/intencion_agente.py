@@ -292,7 +292,11 @@ def requiere_agente(
     # una captura o se diga "en mi pantalla".
     if es_modificacion_app(t):
         return True
-    # Una orden explícita de autorreparación/código/proyecto (ej. "haz esta
+    # Consulta de pantalla en vivo / seguimiento visual: prioridad al flujo de vision.
+    # (no secuestrar por palabras de diagnostico; el modo pantalla tiene su propia ruta)
+    if es_consulta_pantalla or correccion_visual or seguimiento_visual:
+        return False
+    # Una orden explAcita de autorreparacion/codigo/proyecto (ej. "haz esta
     # autoreparacion" con captura adjunta del bug) tampoco debe bloquearse por
     # traer imagen.
     if not _EXCLUIR.search(t):
@@ -300,12 +304,7 @@ def requiere_agente(
             return True
         if _OBJETO.search(t) and _ACCION.search(t):
             return True
-    if (
-        imagenes
-        or correccion_visual
-        or seguimiento_visual
-        or es_consulta_pantalla
-    ):
+    if imagenes:
         return False
     if _EXCLUIR.search(t):
         return False

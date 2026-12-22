@@ -43,8 +43,12 @@ export class Director {
   begin(duration = 0) {
     const n = this.next ?? { actions: [], hasEmotion: false }; this.next = null;
     this.idleIn = null; this.spoke = true;
+    // Si estaba caminando al empezar a hablar, detener el clip de caminata para no caminar en el sitio
+    if (this.states.name === 'walk' || this.states.name === 'trot') {
+      this.animator?.stopBaseClip?.(0.22);
+    }
     // Si está sentada o acostada, conservar su postura física al hablar en vez de pararla bruscamente
-    const keepPosture = ['sit_taskbar', 'sit_crossed', 'sit_knees', 'sit_chill', 'lie_down'].includes(this.states.name);
+    const keepPosture = ['sit_taskbar', 'sit_crossed', 'sit_knees', 'sit_chill', 'lie_down', 'grabbed', 'fall', 'landing'].includes(this.states.name);
     if (!keepPosture) this.states.set('speaking');
     this.playing = { events: n.actions.map((a) => ({ ...a, t: this._time(a.frac, duration) })), clock: 0, hasEmotion: n.hasEmotion, i: 0 };
     this._runDue();
@@ -60,8 +64,8 @@ export class Director {
       this.idleIn -= dt;
       if (this.idleIn <= 0) {
         this.idleIn = null;
-        // No levantarla automáticamente si eligió quedarse sentada/cruzada/acostada/balanceándose
-        const keepPosture = ['sit_taskbar', 'sit_crossed', 'sit_knees', 'sit_chill', 'lie_down', 'idle_sway'].includes(this.states.name);
+        // No interrumpir posturas de descanso, caminata ni físicas aéreas al vencer idleIn
+        const keepPosture = ['sit_taskbar', 'sit_crossed', 'sit_knees', 'sit_chill', 'lie_down', 'idle_sway', 'walk', 'trot', 'grabbed', 'fall', 'landing', 'perch', 'ledge'].includes(this.states.name);
         if (!keepPosture) this.states.set('idle');
       }
     }

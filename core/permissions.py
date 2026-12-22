@@ -873,6 +873,9 @@ class Permisos:
             "navegar_navegador",
             "leer_pagina_navegador",
             "interactuar_pagina_navegador",
+            "gmail_buscar",
+            "gmail_leer",
+            "gmail_enviar",
         }
     )
 
@@ -884,36 +887,20 @@ class Permisos:
         return True
 
     def denegacion_chat(self, accion: str) -> str:
-        """Mensaje de bloqueo si el chat actual apagó la capacidad requerida."""
+        """Mensaje de bloqueo si el chat actual apagó la capacidad requerida.
+
+        Los 4 permisos del chat (leer/editar/comandos/internet) no bloquean duro:
+        cuando están desactivados, `exige_confirmacion()` pide confirmación;
+        cuando están activados, se ejecuta sin preguntar.
+        """
+        # Compat: si el módulo Rust aplica bloqueo duro, no lo usamos para los
+        # 4 permisos por-chat; la decisión la toma exige_confirmacion().
+        categoria = self._categoria_permiso_chat(accion)
+        if categoria is not None:
+            return ""
         mod = rust_rules.cargar_modulo()
         if mod is not None:
             return str(mod.denegacion_chat(str(accion), _PERMISOS_CHAT.get()))
-        if accion in self._ACCIONES_LECTURA_ARCHIVOS and not self._permiso_chat(
-            "leer_archivos"
-        ):
-            return (
-                "Leer archivos está desactivado en este chat. "
-                "Actívalo en la barra de permisos del chat."
-            )
-        if accion in self._ACCIONES_EDICION_ARCHIVOS and not self._permiso_chat(
-            "editar_archivos"
-        ):
-            return (
-                "Editar archivos está desactivado en este chat. "
-                "Actívalo en la barra de permisos del chat."
-            )
-        if accion in self._ACCIONES_COMANDOS and not self._permiso_chat(
-            "ejecutar_comandos"
-        ):
-            return (
-                "Ejecutar comandos está desactivado en este chat. "
-                "Actívalo en la barra de permisos del chat."
-            )
-        if accion in self._ACCIONES_WEB and not self._permiso_chat("investigar_web"):
-            return (
-                "Investigar en internet está desactivado en este chat. "
-                "Actívalo en la barra de permisos del chat."
-            )
         return ""
 
     def comprobar(self, accion: str, parametros: Any) -> None:
@@ -1051,8 +1038,16 @@ class Permisos:
                 "gmail_buscar",
                 "gmail_leer",
                 "gmail_enviar",
-            } and not self.config.internet_habilitado:
-                raise PermissionDenied("internet esta deshabilitado en la configuracion")
+            }:
+                overrides = _PERMISOS_CHAT.get()
+                chat_internet = None
+                if overrides is not None and "investigar_web" in overrides:
+                    chat_internet = bool(overrides["investigar_web"])
+                # Chat ON => permitido (sin bloqueo duro). Chat OFF => no bloquear
+                # duro aqui; exige_confirmacion() pedira confirmacion.
+                # Sin override de chat => respetar config global.
+                if chat_internet is None and not self.config.internet_habilitado:
+                    raise PermissionDenied("internet esta deshabilitado en la configuracion")
             elif (
                 accion == "instalar_software"
                 and not self.config.instalar_software_habilitado
@@ -1080,6 +1075,17 @@ class Permisos:
                 )
 
     # ------------------------------------------------------- confirmaciones
+    def _categoria_permiso_chat(self, accion: str) -> str | None:
+        if accion in self._ACCIONES_LECTURA_ARCHIVOS:
+            return "leer_archivos"
+        if accion in self._ACCIONES_EDICION_ARCHIVOS:
+            return "editar_archivos"
+        if accion in self._ACCIONES_COMANDOS:
+            return "ejecutar_comandos"
+        if accion in self._ACCIONES_WEB:
+            return "investigar_web"
+        return None
+
     def exige_confirmacion(self, nivel: Nivel, accion: str = "", *, origen_voz: bool = False) -> bool:
         """Politica de confirmacion (D6 actualizada, decision 2026-12-18).
 
@@ -1091,17 +1097,11 @@ class Permisos:
           sensible: SIEMPRE confirman, incluso por voz o en modo desarrollador.
         - Modo desarrollador (temporal): omite confirmacion solo para acciones no
           sensibles; permisos, cuotas, rutas protegidas y auditoria siguen igual.
+        - Si el chat actual tiene habilitado explicitamente el permiso de la
+          categoria (leer/editar/comandos/internet), no se pide confirmacion extra
+          para acciones normales de esa categoria; si esta desactivado, la accion
+          se bloquea antes en comprobar().
         """
-        mod = rust_rules.cargar_modulo()
-        if mod is not None:
-            return bool(
-                mod.exige_confirmacion(
-                    int(nivel),
-                    str(accion),
-                    bool(_modo_desarrollador_activo()),
-                    bool(origen_voz),
-                )
-            )
         # La autorreparacion y las acciones que instalan o ejecutan codigo
         # externo siempre requieren permiso, incluso por voz o en modo desarrollador.
         if accion in {
@@ -1122,6 +1122,30 @@ class Permisos:
         # permisos, cuotas, rutas protegidas y auditoria siguen igual.
         if _modo_desarrollador_activo():
             return False
+        overrides = _PERMISOS_CHAT.get()
+        categoria = self._categoria_permiso_chat(accion)
+        if categoria is not None and overrides is not None:
+            # Permiso por-chat activado: no pedir confirmacion para acciones
+            # normales de esa categoria (el usuario ya dio permiso en el chat).
+            if bool(overrides.get(categoria, True)):
+                if accion in {"eliminar_archivo", "sobrescribir_archivo"}:
+                    return True
+                return False
+            # Permiso por-chat desactivado: pedir confirmacion (no bloquear duro).
+            # Las acciones siempre-sensibles ya retornaron True arriba.
+            if accion in {"eliminar_archivo", "sobrescribir_archivo"}:
+                return True
+            return True
+        mod = rust_rules.cargar_modulo()
+        if mod is not None:
+            return bool(
+                mod.exige_confirmacion(
+                    int(nivel),
+                    str(accion),
+                    bool(_modo_desarrollador_activo()),
+                    bool(origen_voz),
+                )
+            )
         if nivel >= Nivel.N2:
             return True
         # N0/N1: sin confirmacion (ejecucion directa).

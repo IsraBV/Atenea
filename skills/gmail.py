@@ -194,7 +194,20 @@ def _post_form(url: str, values: dict[str, str]) -> dict[str, Any]:
         with urlopen(request, timeout=10.0) as response:  # nosec B310 - endpoint fijo HTTPS
             body = response.read()
     except HTTPError as exc:
-        raise ErrorGmail(f"Google OAuth respondió con HTTP {exc.code}.") from exc
+        # Incluir el código de error de Google (p. ej. invalid_grant) sin tokens.
+        causa = ""
+        try:
+            cuerpo = exc.read().decode("utf-8", errors="replace")
+            datos_err = json.loads(cuerpo)
+            if isinstance(datos_err, dict):
+                causa = str(datos_err.get("error", "")).strip()
+                desc = str(datos_err.get("error_description", "")).strip()
+                if desc:
+                    causa = f"{causa}: {desc[:200]}" if causa else desc[:200]
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
+            pass
+        sufijo = f" ({causa})" if causa else ""
+        raise ErrorGmail(f"Google OAuth respondió con HTTP {exc.code}{sufijo}.") from exc
     except (URLError, TimeoutError, OSError) as exc:
         raise ErrorGmail("No se pudo completar la autorización de Gmail.") from exc
     try:
@@ -256,10 +269,9 @@ def intercambiar_codigo(codigo: str, state: str) -> str:
     try:
         _ruta_pendiente().unlink(missing_ok=True)
     except OSError:
-        return (
-            "Gmail quedó conectado, pero no se pudo borrar el estado OAuth temporal. "
-            "Vuelve a iniciar la conexión después de cerrar Atenea."
-        )
+        pass
+    # Invalidar cache de estado para que la siguiente consulta refleje el token nuevo.
+    _cache_estado.update({"ts": 0.0, "valor": None})
     return "Gmail quedó conectado en este equipo con permisos de lectura y envío."
 
 
@@ -288,7 +300,15 @@ def _access_token() -> str:
     }
     if client_secret:
         form["client_secret"] = client_secret
-    tokens = _post_form(_TOKEN_URL, form)
+    try:
+        tokens = _post_form(_TOKEN_URL, form)
+    except ErrorGmail as exc:
+        texto = str(exc).lower()
+        if "invalid_grant" in texto or "revoked" in texto or "expired" in texto:
+            raise ErrorGmail(
+                "La conexion de Gmail se revoco o expiro; vuelve a conectarlo desde Ajustes > Integraciones. " + str(exc)
+            ) from exc
+        raise
     access = tokens.get("access_token")
     if not isinstance(access, str) or not access:
         raise ErrorGmail("Google no pudo renovar la autorización de Gmail.")
@@ -323,7 +343,16 @@ def _api_json(path: str, *, method: str = "GET", payload: dict[str, Any] | None 
     return datos
 
 
+_cache_estado: dict[str, Any] = {"ts": 0.0, "valor": None}
+
+
 def estado() -> dict[str, Any]:
+    """Estado real de Gmail para Integraciones.
+
+    No basta con que exista un refresh_token: Google puede revocarlo (p. ej.
+    token expirado en apps en modo prueba). Validamos renovando el token, con
+    cache corta para no golpear Google en cada carga del panel.
+    """
     client_configured = False
     try:
         client_configured = bool(
@@ -339,10 +368,24 @@ def estado() -> dict[str, Any]:
             "autorizado": False,
             "error": str(exc),
         }
-    return {
-        "configurado": client_configured,
-        "autorizado": bool(token.get("refresh_token")),
-    }
+    if not token.get("refresh_token"):
+        return {"configurado": client_configured, "autorizado": False}
+
+    ahora = time.time()
+    cache = _cache_estado.get("valor")
+    if isinstance(cache, dict) and ahora - float(_cache_estado.get("ts", 0)) < 60:
+        resultado = dict(cache)
+        resultado["configurado"] = client_configured
+        return resultado
+
+    try:
+        _access_token()
+        valor: dict[str, Any] = {"configurado": client_configured, "autorizado": True}
+    except ErrorGmail as exc:
+        valor = {"configurado": client_configured, "autorizado": False, "error": str(exc)}
+    _cache_estado["ts"] = ahora
+    _cache_estado["valor"] = valor
+    return dict(valor)
 
 
 def desvincular() -> bool:

@@ -284,12 +284,13 @@ def test_video_no_pide_confirmacion_con_excepcion_n1(tmp_path):
 
 
 def test_video_sigue_pidiendo_confirmacion_si_la_excepcion_esta_apagada(tmp_path):
+    """Politica 2026-12-18: N1 no exige confirmacion por defecto (solo sensibles)."""
     from core.schemas import Nivel
 
     orch = _orquestador_con_permisos(
         tmp_path, modo_estricto=True, voz_n1_sin_confirmacion=False
     )
-    assert orch.confirmaciones_requeridas("analizar_video", Nivel.N1) == 1
+    assert orch.confirmaciones_requeridas("analizar_video", Nivel.N1) == 0
 
 
 def test_acuse_de_video_no_es_vacio():

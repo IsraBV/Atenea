@@ -36,10 +36,19 @@ from contextlib import contextmanager
 from typing import Any
 
 from core import descubrimiento, integrity
+from core.code_guardrails import (
+    ErrorGuardrail,
+    ParcheBloque,
+    aplicar_parches_texto,
+    compactar_error_literal,
+    evaluar_guardarrailes,
+    resolver_python,
+)
 
 logger = logging.getLogger("atenea.autoreparacion")
 
 RAIZ_APP = Path(__file__).resolve().parent.parent
+_MIN_LINEAS_EXIGIR_PARCHE = 20
 
 # Rutas o patrones que JAMÁS puede leer/modificar la autorreparación
 _SEGMENTOS_PROHIBIDOS = frozenset({
@@ -71,6 +80,17 @@ _EXTENSIONES_PERMITIDAS = frozenset({
     ".js",
     ".yaml",
     ".yml",
+    ".qss",
+    ".ini",
+    ".cfg",
+    ".ps1",
+    ".bat",
+    ".cmd",
+    ".ts",
+    ".tsx",
+    ".jsx",
+    ".glsl",
+    ".svg",
 })
 
 
@@ -252,7 +272,7 @@ def buscar_en_codigo_app(
         datos = descubrimiento.buscar(
             consulta,
             raiz=base,
-            extensiones={".py"},
+            extensiones=set(_EXTENSIONES_PERMITIDAS),
             max_resultados=max_resultados,
             validar=permitida,
         )
@@ -286,12 +306,18 @@ class CambioArchivo:
     buscar: str = ""
     reemplazo: str = ""
     contenido_nuevo: str = ""
+    permitir_reemplazo_completo: bool = False
+    firmas_protegidas: list[str] = field(default_factory=list)
+    prohibidos: list[str] = field(default_factory=list)
+    etiquetas_contrato: list[str] = field(default_factory=list)
+    max_lineas_cambiadas: int | None = None
 
     def a_dict(self) -> dict[str, Any]:
         return asdict(self)
 
     @classmethod
     def desde_dict(cls, data: dict[str, Any]) -> "CambioArchivo":
+        max_lin = data.get("max_lineas_cambiadas")
         return cls(
             ruta_relativa=str(data.get("ruta_relativa", "")).strip(),
             operacion=str(data.get("operacion", "editar")).strip().lower(),
@@ -299,6 +325,11 @@ class CambioArchivo:
             buscar=str(data.get("buscar", "")),
             reemplazo=str(data.get("reemplazo", "")),
             contenido_nuevo=str(data.get("contenido_nuevo", "")),
+            permitir_reemplazo_completo=bool(data.get("permitir_reemplazo_completo", False)),
+            firmas_protegidas=[str(x) for x in (data.get("firmas_protegidas") or ()) if str(x)],
+            prohibidos=[str(x) for x in (data.get("prohibidos") or ()) if str(x)],
+            etiquetas_contrato=[str(x) for x in (data.get("etiquetas_contrato") or ()) if str(x)],
+            max_lineas_cambiadas=int(max_lin) if max_lin is not None else None,
         )
 
 
@@ -353,32 +384,59 @@ def _simular_cambio(cambio: CambioArchivo, *, raiz: Path) -> tuple[str, str]:
     if op not in {"editar", "crear", "reemplazar", "eliminar"}:
         raise ErrorAutorreparacion(f"Operación no soportada: {op}")
 
-    actual = ruta.read_text(encoding="utf-8") if ruta.is_file() else ""
+    if ruta.is_file():
+        try:
+            actual = ruta.read_bytes().decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ErrorAutorreparacion(
+                f"El archivo no es texto UTF-8 válido: {cambio.ruta_relativa}"
+            ) from exc
+    else:
+        actual = ""
 
+    modo_guard = "parche"
     if op == "crear":
         if ruta.is_file():
             raise ErrorAutorreparacion(
                 f"El archivo ya existe ({cambio.ruta_relativa}); usa 'editar' o 'reemplazar'."
             )
         final = cambio.contenido_nuevo
+        modo_guard = "crear"
     elif op == "reemplazar":
         # Si el modelo escribió "reemplazar" pensando en search-and-replace de un bloque
         # (pasando `buscar` y sin `contenido_nuevo`), tratarlo de forma segura como "editar".
         if cambio.buscar and not cambio.contenido_nuevo:
             if not ruta.is_file():
                 raise ErrorAutorreparacion(f"No existe el archivo a editar: {cambio.ruta_relativa}")
-            if cambio.buscar not in actual:
-                raise ErrorAutorreparacion(
-                    f"No se encontró el bloque exacto a reemplazar en {cambio.ruta_relativa}."
+            try:
+                final = aplicar_parches_texto(
+                    actual,
+                    [ParcheBloque(buscar=cambio.buscar, reemplazar=cambio.reemplazo)],
                 )
-            final = actual.replace(cambio.buscar, cambio.reemplazo, 1)
+            except ErrorGuardrail as exc:
+                raise ErrorAutorreparacion(f"{cambio.ruta_relativa}: {exc}") from exc
+            modo_guard = "parche"
         else:
             if not cambio.contenido_nuevo.strip() and actual.strip():
                 raise ErrorAutorreparacion(
                     f"Bloqueado por Modo Seguro: 'reemplazar' con contenido vacío borraría todo "
                     f"{cambio.ruta_relativa}. Usa operacion='editar' con 'buscar' y 'reemplazo'."
                 )
+            if (
+                ruta.is_file()
+                and not cambio.permitir_reemplazo_completo
+                and (
+                    ruta.name.lower() == "pubspec.yaml"
+                    or len(actual.splitlines()) >= _MIN_LINEAS_EXIGIR_PARCHE
+                )
+            ):
+                raise ErrorAutorreparacion(
+                    f"Bloqueado por Modo Seguro: reescritura completa rechazada para archivo "
+                    f"existente '{cambio.ruta_relativa}'. Usa operacion='editar' con 'buscar' y "
+                    "'reemplazo' (o habilita permitir_reemplazo_completo=True)."
+                )
             final = cambio.contenido_nuevo
+            modo_guard = "reemplazar" if cambio.permitir_reemplazo_completo else "parche"
     elif op == "eliminar":
         if not ruta.is_file():
             raise ErrorAutorreparacion(f"No existe el archivo a eliminar: {cambio.ruta_relativa}")
@@ -390,21 +448,38 @@ def _simular_cambio(cambio: CambioArchivo, *, raiz: Path) -> tuple[str, str]:
             raise ErrorAutorreparacion(
                 f"El cambio 'editar' en {cambio.ruta_relativa} requiere texto 'buscar'."
             )
-        if cambio.buscar not in actual:
-            raise ErrorAutorreparacion(
-                f"No se encontró el bloque exacto a reemplazar en {cambio.ruta_relativa}."
-            )
-        final = actual.replace(cambio.buscar, cambio.reemplazo, 1)
-
-    # Pre-validación de sintaxis para archivos Python ANTES siquiera de proponer el plan
-    if ruta.suffix.lower() == ".py" and op != "eliminar":
         try:
-            ast.parse(final, filename=str(ruta))
-        except SyntaxError as exc:
+            final = aplicar_parches_texto(
+                actual,
+                [ParcheBloque(buscar=cambio.buscar, reemplazar=cambio.reemplazo)],
+            )
+        except ErrorGuardrail as exc:
+            raise ErrorAutorreparacion(f"{cambio.ruta_relativa}: {exc}") from exc
+        modo_guard = "parche"
+
+    # Guardarrailes deterministicos compartidos (diff, firmas, prohibidos + promovidas, sintaxis)
+    if op != "eliminar":
+        rel_posix = ruta.relative_to(raiz.resolve()).as_posix()
+        res_guard = evaluar_guardarrailes(
+            contenido_original=actual,
+            contenido_final=final,
+            ruta_relativa=rel_posix,
+            modo=modo_guard,
+            etiquetas_contrato=cambio.etiquetas_contrato,
+            prohibidos_extra=cambio.prohibidos,
+            firmas_protegidas=cambio.firmas_protegidas,
+            max_lineas_cambiadas=cambio.max_lineas_cambiadas,
+            max_ratio_cambio=0.55 if modo_guard == "parche" else None,
+        )
+        if not res_guard.ok:
+            detalle = "; ".join(
+                f"[{h.codigo}]" + (f" L{h.linea}" if h.linea else "") + f": {h.mensaje}"
+                for h in res_guard.hallazgos
+                if h.severidad == "error"
+            )
             raise ErrorAutorreparacion(
-                f"El cambio propuesto para {cambio.ruta_relativa} tiene un error de sintaxis "
-                f"(línea {exc.lineno}): {exc.msg}"
-            ) from exc
+                f"Cambio rechazado por guardarrailes en {cambio.ruta_relativa}: {detalle}"
+            )
 
     return actual, final
 
@@ -662,6 +737,7 @@ def _validar_post_cambios(
     """Ejecuta validaciones estrictas de Modo Seguro sobre los archivos tocados."""
     errores: list[str] = []
     modulos_py: list[str] = []
+    rutas_py_tocadas: list[Path] = []
 
     for cambio in plan.cambios:
         if cambio.operacion == "eliminar":
@@ -677,6 +753,7 @@ def _validar_post_cambios(
         except Exception as exc:
             errores.append(f"Error de sintaxis/compilación en {cambio.ruta_relativa}: {exc}")
             continue
+        rutas_py_tocadas.append(ruta)
 
         # Calcular nombre de módulo para smoke-test de importación
         rel_sin_ext = cambio.ruta_relativa[:-3]
@@ -684,6 +761,34 @@ def _validar_post_cambios(
             mod = rel_sin_ext.replace("/", ".")
             if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.]*", mod):
                 modulos_py.append(mod)
+
+    if errores:
+        return False, errores
+
+    # Gate opcional de errores fatales Python (E9/F: sintaxis, nombres indefinidos, imports rotos)
+    if rutas_py_tocadas:
+        py_exe = Path(resolver_python(raiz))
+        ruff_venv = py_exe.parent / ("ruff.exe" if os.name == "nt" else "ruff")
+        ruff_exe = str(ruff_venv) if ruff_venv.is_file() else (shutil.which("ruff") or "")
+        if ruff_exe:
+            try:
+                proc_ruff = subprocess.run(
+                    [ruff_exe, "check", "--select", "E9,F", *[str(p) for p in rutas_py_tocadas]],
+                    cwd=str(raiz),
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    shell=False,
+                    check=False,
+                )
+                if proc_ruff.returncode != 0:
+                    salida_ruff = compactar_error_literal(
+                        (proc_ruff.stdout or "") + "\n" + (proc_ruff.stderr or ""),
+                        max_chars=1200,
+                    )
+                    errores.append(f"Ruff (E9,F) detectó errores en archivos tocados:\n{salida_ruff}")
+            except Exception as exc:
+                logger.warning("Gate opcional ruff omitido por error: %s", exc)
 
     if errores:
         return False, errores
@@ -705,7 +810,10 @@ def _validar_post_cambios(
                         check=False,
                     )
                     if proc.returncode != 0:
-                        stderr = (proc.stderr or proc.stdout or "").strip()[-400:]
+                        stderr = compactar_error_literal(
+                            (proc.stderr or proc.stdout or "").strip(),
+                            max_chars=800,
+                        )
                         errores.append(f"Fallo al importar {mod}: {stderr}")
                 except Exception as exc:
                     errores.append(f"Error validando importación de {mod}: {exc}")
@@ -741,7 +849,10 @@ def _validar_post_cambios(
                         check=False,
                     )
                     if proc.returncode != 0:
-                        salida = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()[-600:]
+                        salida = compactar_error_literal(
+                            (proc.stdout or "") + "\n" + (proc.stderr or ""),
+                            max_chars=1200,
+                        )
                         errores.append(f"Pruebas fallidas ({', '.join(argumentos)}): {salida}")
                 except Exception as exc:
                     errores.append(f"Error ejecutando pytest: {exc}")
@@ -801,7 +912,7 @@ def ejecutar_plan(
                 ruta.unlink()
             else:
                 ruta.parent.mkdir(parents=True, exist_ok=True)
-                ruta.write_text(final, encoding="utf-8")
+                ruta.write_text(final, encoding="utf-8", newline="")
             hashes_aplicados[cambio.ruta_relativa] = _hash_archivo(ruta)
     except Exception as exc:
         rb = revertir_transaccion(plan.plan_id)
@@ -829,6 +940,7 @@ def ejecutar_plan(
             "estado": "revertido",
             "error": "La validación en Modo Seguro falló; se revirtieron todos los cambios automáticamente.",
             "errores_validacion": errores_val,
+            "error_compacto": compactar_error_literal("\n".join(errores_val), max_chars=1800),
             "rollback": rb,
         }
         plan.estado = "revertido"

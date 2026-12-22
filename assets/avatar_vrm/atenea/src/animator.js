@@ -354,7 +354,8 @@ export class AvatarAnimator {
       if (actClip) {
         if (!this._activeOneShot && this.activeBaseId) {
           const prevMeta = this.manifest.clips?.[this.activeBaseId];
-          this._returnToBaseId = (prevMeta && prevMeta.loop) ? this.activeBaseId : null;
+          // Nunca restaurar un clip de caminata al terminar una acción expresiva one-shot (evita caminar en el lugar)
+          this._returnToBaseId = (prevMeta && prevMeta.loop && prevMeta.posture !== 'walk') ? this.activeBaseId : null;
         }
         this._queue = [];
         this._startBaseAction(id, actClip, { fade: fadeSec, loop: false, oneShot: true, meta });

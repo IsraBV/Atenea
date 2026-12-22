@@ -3081,7 +3081,7 @@ class VistaChat(QWidget):
     def _encolar_audio(self, audio_b64: str) -> None:
         if not audio_b64:
             return
-        # Si el overlay est? activo, es ?l quien reproduce el audio para evitar doble reproducci?n
+        # Si el overlay está activo, es él quien reproduce el audio para evitar doble reproducción
         try:
             from core import config_panel
             cfg = config_panel.leer_voz()
@@ -3089,6 +3089,8 @@ class VistaChat(QWidget):
                 return
         except Exception:
             pass
+        # Permitir reproducir audio nuevo aunque se haya detenido uno anterior.
+        self._detener_audio_evento.clear()
         if not self._hilo_audio_iniciado:
             self._hilo_audio_iniciado = True
             self._en_hilo(self._bucle_audio, "atenea-tts-queue")
@@ -3123,8 +3125,8 @@ class VistaChat(QWidget):
             item = self._cola_audio.get()
             try:
                 if item is None or self._detener_audio_evento.is_set():
-                    self._cola_audio.task_done()
                     continue
+                reproducido = False
                 try:
                     import soundfile as sf
                     from app.voz import tts_local
@@ -3132,19 +3134,19 @@ class VistaChat(QWidget):
                     wav_bytes = base64.b64decode(item)
                     data, sr = sf.read(io.BytesIO(wav_bytes))
                     factor_pre = max(0.05, tts_local.obtener_factor_volumen_vivo())
-                    ok = tts_local.reproducir_pcm_en_vivo(
+                    reproducido = tts_local.reproducir_pcm_en_vivo(
                         data,
                         sr,
                         evento_detener=self._detener_audio_evento,
                         factor_preaplicado=factor_pre,
                         bloqueante=True,
                     )
-                    if ok:
-                        continue
                 except Exception:
-                    pass
-                finally:
-                    self._cola_audio.task_done()
+                    reproducido = False
+
+                if reproducido or self._detener_audio_evento.is_set():
+                    continue
+
                 try:
                     import pygame
                     from app.voz import tts_local
@@ -3163,10 +3165,9 @@ class VistaChat(QWidget):
                         time.sleep(0.05)
                 except Exception:
                     pass
-                finally:
-                    self._cola_audio.task_done()
             except Exception:
-                # Safety net: ensure task_done is called even on unexpected errors
+                pass
+            finally:
                 try:
                     self._cola_audio.task_done()
                 except Exception:

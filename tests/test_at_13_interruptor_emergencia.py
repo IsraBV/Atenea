@@ -64,9 +64,11 @@ def test_at_13_alto_cancela_confirmaciones_pendientes(tmp_path):
     orquestador = _orquestador(tmp_path, llamadas)
     cliente = TestClient(crear_app(orquestador=orquestador, token=TOKEN))
     cabeceras = {"X-Atenea-Token": TOKEN}
+    # N2 exige 1 confirmacion (politica 2026-12-18: N0/N1=0, N2/N3=1).
+    # grabar_pantalla: N2, sin rama especial del orquestador, pasa permisos.
     peticion = {
-        "accion": "abrir_aplicacion",
-        "parametros": {"app": "calculadora"},
+        "accion": "grabar_pantalla",
+        "parametros": {"accion": "iniciar", "motor": "ffmpeg"},
     }
 
     pendiente = cliente.post("/ejecutar", json=peticion, headers=cabeceras)
@@ -103,7 +105,7 @@ def test_at_13_alto_cancela_confirmaciones_pendientes(tmp_path):
         headers=cabeceras,
     )
     assert confirmada.json()["decision"] == "aceptada"
-    assert llamadas == ["abrir_aplicacion"]
+    assert llamadas == ["grabar_pantalla"]
 
 
 def test_api_alto_informa_detencion_de_grabacion(tmp_path, monkeypatch):

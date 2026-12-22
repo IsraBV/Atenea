@@ -123,7 +123,21 @@ def _http_json(
         with urlopen(peticion, timeout=_TIMEOUT) as respuesta:  # nosec B310 - URLs fijas
             cuerpo = respuesta.read()
     except HTTPError as exc:
-        raise ErrorSpotify(f"Spotify devolvio {exc.code}") from exc
+        # Incluir el motivo real (p. ej. invalid_grant) sin exponer tokens.
+        causa = ""
+        try:
+            cuerpo = exc.read().decode("utf-8", errors="replace")
+            datos_err = json.loads(cuerpo)
+            if isinstance(datos_err, dict):
+                causa = str(
+                    datos_err.get("error")
+                    or datos_err.get("message")
+                    or datos_err.get("error_description", "")
+                ).strip()
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
+            pass
+        sufijo = f" ({causa[:200]})" if causa else ""
+        raise ErrorSpotify(f"Spotify devolvio {exc.code}{sufijo}") from exc
     except (URLError, TimeoutError, OSError) as exc:
         raise ErrorSpotify(f"no se pudo contactar a Spotify: {exc}") from exc
     if permitir_vacio and not cuerpo.strip():
@@ -205,6 +219,8 @@ def intercambiar_codigo(
         },
     )
     _ruta_pendiente().unlink(missing_ok=True)
+    # Invalidar cache de estado para que la siguiente consulta refleje el token nuevo.
+    _cache_estado.update({"ts": 0.0, "valor": None})
     return "Spotify quedo autorizado en este equipo."
 
 
@@ -230,12 +246,20 @@ def _token(client_id: str = "") -> str:
             "client_id": cid,
         }
     ).encode()
-    tokens = _http_json(
-        f"{_AUTH}/api/token",
-        metodo="POST",
-        datos=cuerpo,
-        cabeceras={"Content-Type": "application/x-www-form-urlencoded"},
-    )
+    try:
+        tokens = _http_json(
+            f"{_AUTH}/api/token",
+            metodo="POST",
+            datos=cuerpo,
+            cabeceras={"Content-Type": "application/x-www-form-urlencoded"},
+        )
+    except ErrorSpotify as exc:
+        texto = str(exc).lower()
+        if "invalid_grant" in texto or "revoked" in texto or "expired" in texto:
+            raise ErrorSpotify(
+                "La conexion de Spotify se revoco o expiro; vuelve a conectarlo desde Ajustes > Integraciones. " + str(exc)
+            ) from exc
+        raise
     nuevo = tokens.get("access_token")
     if not isinstance(nuevo, str) or not nuevo:
         raise ErrorSpotify("no se pudo renovar el token de Spotify")
@@ -926,7 +950,15 @@ def reproducir(parametros: Any, permisos: Any) -> str:
     return "Le di a reproducir la música."
 
 
+_cache_estado: dict[str, Any] = {"ts": 0.0, "valor": None}
+
+
 def estado(client_id: str = "") -> dict[str, Any]:
+    """Estado real de Spotify para Integraciones.
+
+    No basta con que exista un refresh_token: Spotify puede revocarlo. Validamos
+    renovando el token, con cache corta para no golpear la API en cada carga.
+    """
     datos = _leer(_ruta_tokens())
     cid = (
         client_id
@@ -937,20 +969,50 @@ def estado(client_id: str = "") -> dict[str, Any]:
     tiene_refresco = bool(datos.get("refresh_token"))
     expira_en = float(datos.get("expira", 0)) - time.time()
     expirado = expira_en <= 0
-    if (expirado or expira_en < 300) and tiene_refresco and cid:
-        try:
-            _token(cid)
-            datos = _leer(_ruta_tokens())
-            expirado = float(datos.get("expira", 0)) <= time.time()
-            tiene_acceso = bool(datos.get("access_token"))
-        except Exception:
-            pass
-    autorizado = tiene_refresco or tiene_acceso
-    return {
+
+    ahora = time.time()
+    cache = _cache_estado.get("valor")
+    if isinstance(cache, dict) and ahora - float(_cache_estado.get("ts", 0)) < 60:
+        return dict(cache)
+
+    if expirado or expira_en < 300:
+        if tiene_refresco and cid:
+            try:
+                _token(cid)
+                datos = _leer(_ruta_tokens())
+                expira_en = float(datos.get("expira", 0)) - time.time()
+                expirado = expira_en <= 0
+                tiene_acceso = bool(datos.get("access_token"))
+            except ErrorSpotify as exc:
+                valor = {
+                    "autorizado": False,
+                    "expirado": True,
+                    "sesion_guardada": False,
+                    "error": str(exc),
+                }
+                _cache_estado["ts"] = ahora
+                _cache_estado["valor"] = valor
+                return dict(valor)
+        elif tiene_refresco and not cid:
+            valor = {
+                "autorizado": False,
+                "expirado": True,
+                "sesion_guardada": False,
+                "error": "Falta el client_id de Spotify para renovar la sesion; vuelve a conectarlo desde Ajustes > Integraciones.",
+            }
+            _cache_estado["ts"] = ahora
+            _cache_estado["valor"] = valor
+            return dict(valor)
+
+    autorizado = (tiene_acceso and not expirado) or (tiene_refresco and not expirado)
+    valor = {
         "autorizado": autorizado,
-        "expirado": False if tiene_refresco else expirado,
+        "expirado": False if autorizado else expirado,
         "sesion_guardada": autorizado,
     }
+    _cache_estado["ts"] = ahora
+    _cache_estado["valor"] = valor
+    return dict(valor)
 
 
 def desvincular() -> bool:

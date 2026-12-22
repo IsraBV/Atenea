@@ -205,6 +205,27 @@ def terminada(pid: str | None = None) -> bool:
         return True if canal is None else bool(canal["fin"])
 
 
+def marcar_tts_stream(pid: str | None = None, valor: bool = True) -> None:
+    """Marca que la voz de esta petición se está sintetizando desde el stream de Qwen."""
+    pid = pid or _ACTUAL.get()
+    if not pid:
+        return
+    with _LOCK:
+        canal = _CANALES.get(pid)
+        if canal is not None:
+            canal["tts_stream"] = bool(valor)
+
+
+def tts_stream(pid: str | None = None) -> bool:
+    """Indica si el worker de voz en streaming tomó esta petición."""
+    pid = pid or _ACTUAL.get()
+    if not pid:
+        return False
+    with _LOCK:
+        canal = _CANALES.get(pid)
+        return bool(canal.get("tts_stream")) if canal is not None else False
+
+
 def obtener_pasos(pid: str | None = None) -> list[dict[str, Any]]:
     """Devuelve la lista consolidada de etapas para guardar en el historial del chat."""
     pid = pid or _ACTUAL.get()

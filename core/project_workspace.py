@@ -18,6 +18,15 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from core.code_guardrails import (
+    ErrorGuardrail,
+    ParcheBloque,
+    aplicar_parches_texto,
+    compactar_error_literal,
+    evaluar_guardarrailes,
+    resolver_flutter,
+    resolver_python,
+)
 from core.descubrimiento import EXTENSIONES_CODIGO
 from core.permissions import RAIZ as RAIZ_ATENEA
 from core.permissions import PermissionDenied, proyecto_autorizado_actual
@@ -34,6 +43,7 @@ _IGNORAR_DIRS = frozenset({
     ".git", ".svn", ".hg", ".venv", "venv", "env", "__pycache__",
     ".mypy_cache", ".pytest_cache", ".ruff_cache", "node_modules",
     "site-packages", "dist", "build", "vendor", ".next", "coverage",
+    ".dart_tool", ".gradle", ".kotlin",
 })
 _SENSIBLE = ("secret", "token", "password", "credential", "private_key", ".env")
 _DECLARACIONES = re.compile(
@@ -43,11 +53,19 @@ _DECLARACIONES = re.compile(
 )
 _RUNNERS: dict[str, tuple[str, ...]] = {
     "pytest": ("python", "-m", "pytest", "-q"),
+    "ruff": ("python", "-m", "ruff", "check", "."),
     "npm_test": ("npm", "test", "--", "--run"),
+    "npm_lint": ("npm", "run", "lint"),
+    "npm_build": ("npm", "run", "build"),
     "cargo_test": ("cargo", "test"),
     "go_test": ("go", "test", "./..."),
     "dotnet_test": ("dotnet", "test", "--nologo"),
+    "flutter_analyze": ("flutter", "analyze"),
+    "flutter_test": ("flutter", "test"),
+    "flutter_build_apk": ("flutter", "build", "apk", "--debug"),
+    "gradle_compile_kotlin": ("gradlew", ":app:compileDebugKotlin"),
 }
+_MIN_LINEAS_EXIGIR_PARCHE = 20
 _REDACTAR = re.compile(
     r"(?i)\b(api[_-]?key|token|password|secret|authorization)\b"
     r"(\s*[:=]\s*|\s+)([^\s,;]+)"
@@ -274,14 +292,28 @@ def _extraer_simbolos(ruta: Path, texto: str) -> list[str]:
 
 def _detectar_runners(root: Path) -> list[str]:
     runners: list[str] = []
-    if (root / "pyproject.toml").is_file() or (root / "pytest.ini").is_file() or (root / "tests").is_dir():
+    pyproject = root / "pyproject.toml"
+    if pyproject.is_file() or (root / "pytest.ini").is_file() or (root / "tests").is_dir():
         runners.append("pytest")
+    tiene_ruff_cfg = (root / "ruff.toml").is_file() or (root / ".ruff.toml").is_file()
+    if not tiene_ruff_cfg and pyproject.is_file():
+        try:
+            tiene_ruff_cfg = "[tool.ruff" in pyproject.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            tiene_ruff_cfg = False
+    if tiene_ruff_cfg:
+        runners.append("ruff")
     package = root / "package.json"
     if package.is_file():
         try:
             scripts = json.loads(package.read_text(encoding="utf-8")).get("scripts", {})
-            if isinstance(scripts, dict) and scripts.get("test"):
-                runners.append("npm_test")
+            if isinstance(scripts, dict):
+                if scripts.get("test"):
+                    runners.append("npm_test")
+                if scripts.get("lint"):
+                    runners.append("npm_lint")
+                if scripts.get("build"):
+                    runners.append("npm_build")
         except (OSError, ValueError, AttributeError):
             pass
     if (root / "Cargo.toml").is_file():
@@ -290,6 +322,14 @@ def _detectar_runners(root: Path) -> list[str]:
         runners.append("go_test")
     if any(root.glob("*.sln")) or any(root.glob("*.csproj")):
         runners.append("dotnet_test")
+    if (root / "pubspec.yaml").is_file():
+        runners.append("flutter_analyze")
+        if (root / "test").is_dir():
+            runners.append("flutter_test")
+        if (root / "android").is_dir():
+            runners.append("flutter_build_apk")
+    if (root / "android" / "gradlew.bat").is_file() or (root / "android" / "gradlew").is_file():
+        runners.append("gradle_compile_kotlin")
     return runners
 
 
@@ -379,8 +419,26 @@ def diagnosticar_herramientas(root: str | Path) -> dict[str, Any]:
                 }
         herramientas.append(item)
 
+    runners_detectados = _detectar_runners(base)
+
     if ".py" in extensiones or {"pyproject.toml", "requirements.txt"} & nombres_archivo:
         comprobar("Python", "python")
+    if "ruff" in runners_detectados:
+        py_exe = Path(resolver_python(base))
+        ruff_venv = py_exe.parent / ("ruff.exe" if os.name == "nt" else "ruff")
+        ruff_ruta = str(ruff_venv) if ruff_venv.is_file() else (shutil.which("ruff") or "")
+        item_ruff: dict[str, Any] = {
+            "nombre": "Ruff",
+            "comando": "ruff",
+            "disponible": bool(ruff_ruta),
+            "ruta": ruff_ruta,
+        }
+        if not ruff_ruta:
+            item_ruff["plan_instalacion"] = {
+                "accion": "manual",
+                "motivo": "instala ruff en el entorno Python (pip install ruff)",
+            }
+        herramientas.append(item_ruff)
     if "cargo.toml" in nombres_archivo:
         comprobar("Rust / Cargo", "cargo", "Rustlang.Rustup")
         comprobar("Rust compiler", "rustc", "Rustlang.Rustup")
@@ -409,6 +467,44 @@ def diagnosticar_herramientas(root: str | Path) -> dict[str, Any]:
     if "package.json" in nombres_archivo:
         comprobar("Node.js", "node", "OpenJS.NodeJS.LTS")
         comprobar("npm", "npm", "OpenJS.NodeJS.LTS")
+    if "pubspec.yaml" in nombres_archivo:
+        flutter_exe = resolver_flutter()
+        item_flutter: dict[str, Any] = {
+            "nombre": "Flutter SDK",
+            "comando": "flutter",
+            "disponible": flutter_exe is not None,
+            "ruta": flutter_exe or "",
+        }
+        if flutter_exe is None:
+            item_flutter["plan_instalacion"] = {
+                "accion": "manual",
+                "motivo": "instala Flutter SDK y agregalo al PATH o a ~/flutter/bin",
+            }
+        herramientas.append(item_flutter)
+    if (
+        "gradle_compile_kotlin" in runners_detectados
+        or "build.gradle.kts" in nombres_archivo
+        or "build.gradle" in nombres_archivo
+    ):
+        gradlew_nombre = "gradlew.bat" if os.name == "nt" else "gradlew"
+        gradlew_path = base / "android" / gradlew_nombre
+        gradle_ruta = (
+            str(gradlew_path)
+            if gradlew_path.is_file()
+            else (shutil.which("gradle") or "")
+        )
+        item_gradle: dict[str, Any] = {
+            "nombre": "Gradle (Android)",
+            "comando": gradlew_nombre,
+            "disponible": bool(gradle_ruta),
+            "ruta": gradle_ruta,
+        }
+        if not gradle_ruta:
+            item_gradle["plan_instalacion"] = {
+                "accion": "manual",
+                "motivo": "falta android/gradlew o Gradle instalado en PATH",
+            }
+        herramientas.append(item_gradle)
     if "go.mod" in nombres_archivo:
         comprobar("Go", "go", "GoLang.Go", "sistema")
     if any(nombre.endswith((".sln", ".csproj")) for nombre in nombres_archivo):
@@ -455,6 +551,7 @@ def diagnosticar_herramientas(root: str | Path) -> dict[str, Any]:
         "faltantes": [h["nombre"] for h in herramientas if not h["disponible"]],
         "planes_instalacion": planes,
         "winget_disponible": winget_disponible,
+        "runners_pruebas": runners_detectados,
     }
 
 
@@ -615,7 +712,7 @@ def buscar_candidatos(root: str | Path, consulta: str, *, max_resultados: int = 
 
 
 def _resolver_contenido_cambio(destino: Path, relativo: str, cambio: dict[str, Any]) -> str:
-    """Resuelve el texto final de un cambio, ya sea por contenido completo o parches buscar/reemplazar."""
+    """Resuelve el texto final de un cambio, exigiendo parches unicos en archivos existentes."""
     ediciones = cambio.get("ediciones")
     if isinstance(ediciones, list) and ediciones:
         if not destino.is_file():
@@ -624,6 +721,7 @@ def _resolver_contenido_cambio(destino: Path, relativo: str, cambio: dict[str, A
             texto = destino.read_bytes().decode("utf-8")
         except UnicodeDecodeError as exc:
             raise ValueError(f"el archivo no es texto UTF-8: {relativo}") from exc
+        parches: list[ParcheBloque] = []
         for idx, ed in enumerate(ediciones, 1):
             if not isinstance(ed, dict):
                 raise ValueError(f"edición #{idx} inválida en {relativo}")
@@ -631,13 +729,89 @@ def _resolver_contenido_cambio(destino: Path, relativo: str, cambio: dict[str, A
             reemplazar = str(ed.get("reemplazar") or "")
             if not buscar:
                 raise ValueError(f"edición #{idx} sin texto 'buscar' en {relativo}")
-            if buscar not in texto:
-                raise ValueError(
-                    f"no se encontró el bloque a reemplazar (#{idx}) en {relativo}: {buscar[:80]!r}"
-                )
-            texto = texto.replace(buscar, reemplazar, 1)
-        return texto
+            parches.append(ParcheBloque(buscar=buscar, reemplazar=reemplazar))
+        try:
+            return aplicar_parches_texto(texto, parches)
+        except ErrorGuardrail as exc:
+            raise ValueError(f"{relativo}: {exc}") from exc
+
+    permitir_reemplazo = bool(cambio.get("permitir_reemplazo_completo", False))
+    if destino.is_file() and not permitir_reemplazo:
+        try:
+            actual = destino.read_bytes().decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ValueError(f"el archivo no es texto UTF-8: {relativo}") from exc
+        es_pubspec = destino.name.lower() == "pubspec.yaml"
+        if es_pubspec or len(actual.splitlines()) >= _MIN_LINEAS_EXIGIR_PARCHE:
+            raise ValueError(
+                f"reescritura completa bloqueada para archivo existente '{relativo}': "
+                "usa 'ediciones' [{buscar, reemplazar}] para cambios acotados "
+                "(o habilita explicitamente permitir_reemplazo_completo=True)."
+            )
     return str(cambio.get("contenido") or "")
+
+
+def _validar_guardarrailes_cambio(
+    base: Path,
+    destino: Path,
+    relativo: str,
+    contenido_final: str,
+    cambio: dict[str, Any],
+) -> None:
+    """Aplica el motor comun de guardarrailes antes de previsualizar o escribir."""
+    existe = destino.is_file()
+    if existe:
+        try:
+            contenido_original = destino.read_bytes().decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ValueError(f"el archivo no es texto UTF-8: {relativo}") from exc
+    else:
+        contenido_original = ""
+
+    ediciones = cambio.get("ediciones")
+    permitir_reemplazo = bool(cambio.get("permitir_reemplazo_completo", False))
+    if not existe:
+        modo = "crear"
+    elif isinstance(ediciones, list) and ediciones:
+        modo = "parche"
+    elif permitir_reemplazo:
+        modo = "reemplazar"
+    else:
+        modo = "parche"
+
+    etiquetas = [
+        str(e).strip().lower()
+        for e in (cambio.get("etiquetas_contrato") or ())
+        if str(e).strip()
+    ]
+    ref = f"{base} {relativo}".lower()
+    if "desklink" in ref and "desklink" not in etiquetas:
+        etiquetas.append("desklink")
+
+    max_lineas = cambio.get("max_lineas_cambiadas")
+    max_ratio = cambio.get("max_ratio_cambio")
+    if modo == "parche" and max_ratio is None:
+        max_ratio = 0.55
+
+    resultado = evaluar_guardarrailes(
+        contenido_original=contenido_original,
+        contenido_final=contenido_final,
+        ruta_relativa=Path(relativo).as_posix(),
+        modo=modo,
+        etiquetas_contrato=etiquetas,
+        prohibidos_extra=cambio.get("prohibidos") or (),
+        firmas_protegidas=cambio.get("firmas_protegidas") or (),
+        claves_pubspec_permitidas=cambio.get("claves_pubspec_permitidas") or (),
+        max_lineas_cambiadas=int(max_lineas) if max_lineas is not None else None,
+        max_ratio_cambio=float(max_ratio) if max_ratio is not None else None,
+    )
+    if not resultado.ok:
+        detalle = "; ".join(
+            f"[{h.codigo}]" + (f" L{h.linea}" if h.linea else "") + f": {h.mensaje}"
+            for h in resultado.hallazgos
+            if h.severidad == "error"
+        )
+        raise ValueError(f"cambio rechazado por guardarrailes en {relativo}: {detalle}")
 
 
 def aplicar_cambios(
@@ -654,7 +828,6 @@ def aplicar_cambios(
     for cambio in cambios:
         relativo = str(cambio.get("ruta_relativa") or "").strip()
         destino = _ruta_segura(base, relativo, escritura=True)
-        contenido = _resolver_contenido_cambio(destino, relativo, cambio)
         existe_esperado = cambio.get("existe_esperado")
         sha256_esperado = str(cambio.get("sha256_esperado") or "")
         if existe_esperado is not None:
@@ -665,6 +838,8 @@ def aplicar_cambios(
                 or hashlib.sha256(destino.read_bytes()).hexdigest() != sha256_esperado
             ):
                 raise ValueError(f"el archivo cambió desde que se mostró el diff: {relativo}")
+        contenido = _resolver_contenido_cambio(destino, relativo, cambio)
+        _validar_guardarrailes_cambio(base, destino, relativo, contenido, cambio)
         clave = Path(relativo).as_posix().lower()
         if clave in vistos:
             raise ValueError(f"cambio duplicado para {relativo}")
@@ -792,6 +967,7 @@ def preparar_revision(
         vistos.add(clave)
         destino = _ruta_segura(base, relativo, escritura=True)
         nuevo_texto = _resolver_contenido_cambio(destino, relativo, cambio)
+        _validar_guardarrailes_cambio(base, destino, relativo, nuevo_texto, cambio)
         bytes_total += len(nuevo_texto.encode("utf-8"))
         if bytes_total > MAX_TAMANO_CAMBIOS:
             raise ValueError("el conjunto de cambios excede 5 MB")
@@ -917,14 +1093,26 @@ def ejecutar_pruebas(
     if runner not in disponibles:
         raise ValueError(f"el proyecto no declara el runner {runner}")
     comando = list(_RUNNERS[runner])
-    if runner == "pytest":
-        comando[0] = sys.executable
+    cwd_ejecucion = base
+    if runner in {"pytest", "ruff"}:
+        comando[0] = resolver_python(base)
+    elif runner in {"flutter_analyze", "flutter_test", "flutter_build_apk"}:
+        flutter_exe = resolver_flutter()
+        if not flutter_exe:
+            raise ValueError("no se encontró el ejecutable 'flutter' en PATH ni en rutas locales")
+        comando[0] = flutter_exe
+    elif runner == "gradle_compile_kotlin":
+        gradlew = base / "android" / ("gradlew.bat" if os.name == "nt" else "gradlew")
+        if not gradlew.is_file():
+            raise ValueError("no se encontró android/gradlew para compilar Kotlin")
+        comando[0] = str(gradlew)
+        cwd_ejecucion = base / "android"
     inicio = datetime.now(UTC).isoformat()
     inicio_monotono = time.perf_counter()
     try:
         proc = subprocess.run(
             comando,
-            cwd=str(base),
+            cwd=str(cwd_ejecucion),
             capture_output=True,
             text=True,
             stdin=subprocess.DEVNULL,
@@ -982,6 +1170,7 @@ def ejecutar_pruebas(
         "codigo_salida": codigo,
         "duracion_ms": duracion_ms,
         "salida": salida,
+        "error_compacto": "" if pasado else compactar_error_literal(salida),
         "mensaje": "Las pruebas terminaron correctamente." if pasado else "Las pruebas fallaron; revisa la salida antes de decidir si revertir.",
     }
 

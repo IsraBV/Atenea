@@ -408,25 +408,112 @@ export const ObsView: React.FC<ObsViewProps> = ({
             </div>
           </div>
 
-          {/* Live messages feed (fixed dead data from Qt UI!) */}
-          <div className="rounded-xl bg-[#060A16]/70 border border-white/10 p-3 max-h-44 overflow-y-auto space-y-1.5">
-            {!chatState.mensajes || chatState.mensajes.length === 0 ? (
-              <div className="text-xs text-[#7C8DB0] text-center py-4">
-                Sin mensajes en vivo todavía
+          {/* Historial fijo de seguidores y donaciones para que nunca se pierdan */}
+          {chatState.alertas && chatState.alertas.length > 0 && (
+            <div className="rounded-xl bg-amber-500/[0.07] border border-amber-400/25 p-3 space-y-1.5">
+              <div className="text-[11px] uppercase tracking-wider font-bold text-amber-300 flex items-center justify-between">
+                <span>Seguidores y Donaciones recientes</span>
+                <span className="text-[10px] font-medium text-amber-200/80">
+                  {chatState.alertas.length}
+                </span>
               </div>
-            ) : (
-              chatState.mensajes.slice(-20).map((m, i) => (
-                <div key={i} className="text-xs leading-snug select-text">
-                  <span className="uppercase text-[10px] font-semibold px-1.5 py-0.5 rounded bg-white/10 text-sky-300 mr-1.5">
-                    {m.plataforma || "chat"}
-                  </span>
-                  <span className="font-semibold text-white mr-1.5">
-                    {m.usuario || "usuario"}:
-                  </span>
-                  <span className="text-[#D5E1F6]">{m.texto}</span>
-                </div>
-              ))
-            )}
+              <div className="max-h-36 overflow-y-auto space-y-1.5">
+                {chatState.alertas
+                  .slice(-10)
+                  .reverse()
+                  .map((a, idx) => {
+                    const isFollow = (a.tipo || "").toLowerCase() === "seguidor";
+                    const hora = a.timestamp
+                      ? new Date(a.timestamp * 1000).toLocaleTimeString([], {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })
+                      : "";
+                    return (
+                      <div
+                        key={a.id ?? idx}
+                        className={`text-xs rounded-lg px-2.5 py-1.5 border flex items-center justify-between gap-2 ${
+                          isFollow
+                            ? "bg-emerald-500/15 border-emerald-400/35 text-emerald-100"
+                            : "bg-amber-500/18 border-amber-400/45 text-amber-50"
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <span className="uppercase text-[10px] font-bold px-1.5 py-0.5 rounded bg-black/30 mr-1.5">
+                            {a.plataforma || "chat"}
+                          </span>
+                          <span className="font-bold text-white mr-1">
+                            {a.usuario || "Usuario"}
+                          </span>
+                          <span className="text-white/90">{a.texto}</span>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {a.meta?.valor && (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-black/35 text-amber-200">
+                              {a.meta.valor}
+                            </span>
+                          )}
+                          {hora && (
+                            <span className="text-[10px] text-white/55">{hora}</span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+              </div>
+            </div>
+          )}
+
+          {/* Live messages feed (fixed dead data from Qt UI!) */}
+          <div className="rounded-xl bg-[#060A16]/70 border border-white/10 p-3 max-h-48 overflow-y-auto space-y-1.5">
+            {(() => {
+              const visibles = (chatState.mensajes || []).filter(
+                (m) => (m.tipo || "mensaje").toLowerCase() !== "entrada"
+              );
+              if (visibles.length === 0) {
+                return (
+                  <div className="text-xs text-[#7C8DB0] text-center py-4">
+                    Sin mensajes en vivo todavía
+                  </div>
+                );
+              }
+              return visibles.slice(-25).map((m, i) => {
+                const tipo = (m.tipo || "mensaje").toLowerCase();
+                const isFollow = tipo === "seguidor";
+                const isDon = tipo === "donacion" || tipo === "regalo";
+                if (isFollow || isDon) {
+                  return (
+                    <div
+                      key={m.id ?? i}
+                      className={`text-xs leading-snug select-text rounded-lg px-2.5 py-1.5 border ${
+                        isFollow
+                          ? "bg-emerald-500/15 border-emerald-400/40 text-emerald-100"
+                          : "bg-amber-500/18 border-amber-400/50 text-amber-50"
+                      }`}
+                    >
+                      <span className="uppercase text-[10px] font-bold px-1.5 py-0.5 rounded bg-black/30 mr-1.5">
+                        {m.plataforma || "chat"} · {isFollow ? "SEGUIDOR" : "DONACIÓN"}
+                      </span>
+                      <span className="font-bold text-white mr-1">
+                        {m.usuario || "usuario"}
+                      </span>
+                      <span>{m.texto}</span>
+                    </div>
+                  );
+                }
+                return (
+                  <div key={m.id ?? i} className="text-xs leading-snug select-text">
+                    <span className="uppercase text-[10px] font-semibold px-1.5 py-0.5 rounded bg-white/10 text-sky-300 mr-1.5">
+                      {m.plataforma || "chat"}
+                    </span>
+                    <span className="font-semibold text-white mr-1.5">
+                      {m.usuario || "usuario"}:
+                    </span>
+                    <span className="text-[#D5E1F6]">{m.texto}</span>
+                  </div>
+                );
+              });
+            })()}
           </div>
         </SpotlightCard>
       </div>

@@ -1583,6 +1583,15 @@ class CerebroQwen(Brain):
                 contexto_aprendizaje = contexto_para_prompt(texto)
         except (ImportError, OSError):
             contexto_aprendizaje = ""
+        contexto_codigo = ""
+        if solo_codigo:
+            try:
+                from core.code_guardrails import contexto_codigo_para_agente
+
+                # Prefijo estable por turno (sin observaciones cambiantes) para preservar cache KV.
+                contexto_codigo = contexto_codigo_para_agente(texto, forzar=True)
+            except (ImportError, OSError):
+                contexto_codigo = ""
         _incluir_proy = False
         _incluir_prog = False
         try:
@@ -1658,6 +1667,7 @@ class CerebroQwen(Brain):
             "de terceros para intentar arreglarlo sin una confirmación aparte.\n\n"
             f"{catalogo}\n\n"
             f"{contexto_aprendizaje}\n\n"
+            f"{contexto_codigo}\n\n"
             "RESPONDE ÚNICAMENTE CON UN OBJETO JSON VÁLIDO (sin texto fuera del JSON):\n"
             "- Para usar una herramienta:\n"
             '  {"tipo": "accion", "razonamiento": "por qué elegiste esta herramienta", '
@@ -1732,6 +1742,13 @@ class CerebroQwen(Brain):
                             f"Archivo: {datos_o.get('ruta_relativa')} "
                             f"(líneas {datos_o.get('inicio', 1)}-{datos_o.get('fin', '')}):\n"
                             f"{str(datos_o.get('contenido') or '')[:max_campo_obs]}"
+                        )
+                    elif datos_o.get("error_compacto"):
+                        runner_o = str(datos_o.get("runner") or acc_o)
+                        cod_o = datos_o.get("codigo_salida")
+                        cuerpo_o = (
+                            f"Fallo en `{runner_o}` (exit={cod_o}). ERROR LITERAL:\n"
+                            f"{str(datos_o.get('error_compacto') or '')[:max_campo_obs]}"
                         )
                     elif isinstance(datos_o.get("archivos"), list):
                         top = datos_o["archivos"][:10 if razonamiento_max else 6]

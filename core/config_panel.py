@@ -572,15 +572,28 @@ def configurar_inicio_windows(activar: bool) -> bool:
     key_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
     if activar:
         raiz = RAIZ
-        pythonw = raiz / ".venv" / "Scripts" / "pythonw.exe"
-        if not pythonw.exists():
-            pythonw = Path(sys.executable).parent / "pythonw.exe"
-        if not pythonw.exists():
-            pythonw = Path(sys.executable)
-        script = raiz / "app" / "desktop_app.py"
-        comando = f'"{pythonw}" "{script}"'
+        lanzador_vbs = raiz / "scripts" / "iniciar_atenea.vbs"
+        if lanzador_vbs.exists():
+            comando = f'wscript.exe //B "{lanzador_vbs}"'
+        else:
+            pythonw = raiz / ".venv" / "Scripts" / "pythonw.exe"
+            if not pythonw.exists():
+                pythonw = Path(sys.executable).parent / "pythonw.exe"
+            if not pythonw.exists():
+                pythonw = Path(sys.executable)
+            script = raiz / "app" / "desktop_app.py"
+            comando = f'"{pythonw}" "{script}"'
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_SET_VALUE) as key:
             winreg.SetValueEx(key, "Atenea", 0, winreg.REG_SZ, comando)
+        # Asegurar que no quedó marcada como deshabilitada en StartupApproved
+        try:
+            approved_path = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, approved_path, 0, winreg.KEY_SET_VALUE) as akey:
+                winreg.DeleteValue(akey, "Atenea")
+        except FileNotFoundError:
+            pass
+        except Exception:
+            pass
         return True
     else:
         try:
